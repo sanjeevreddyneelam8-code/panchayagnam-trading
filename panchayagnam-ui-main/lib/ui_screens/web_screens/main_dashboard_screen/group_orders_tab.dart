@@ -1695,13 +1695,13 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     const SizedBox(height: 12),
 
                     if (isMotilal || selectedBroker == 'Zerodha' || selectedBroker == 'Upstox') ...[
-                      const Text('Broker API Secret Key', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF374151))),
+                      const Text('Broker API Secret Key (Optional if 1 Key)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF374151))),
                       const SizedBox(height: 5),
                       TextField(
                         controller: apiSecretCtrl,
                         decoration: InputDecoration(
                           hintText: isMotilal
-                              ? 'API Secret Key from Motilal OpenAPI portal (required)'
+                              ? 'Leave blank if Motilal gave you only 1 API Key'
                               : 'API Secret Key from broker developer portal',
                           hintStyle: TextStyle(fontSize: 12, color: Colors.grey.shade400),
                           isDense: true,
@@ -1790,8 +1790,8 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     setDlgState(() => dialogError = 'Please enter Password/MPIN, Broker API Key, and TOTP Secret Key.');
                     return;
                   }
-                  if (isMotilal && (apiSecretCtrl.text.trim().isEmpty || twoFaCtrl.text.trim().isEmpty)) {
-                    setDlgState(() => dialogError = 'Motilal Oswal requires both Broker API Secret Key and 2FA (DOB / PAN).');
+                  if (isMotilal && twoFaCtrl.text.trim().isEmpty) {
+                    setDlgState(() => dialogError = 'Motilal Oswal requires 2FA (Date of Birth or PAN).');
                     return;
                   }
                   setDlgState(() => dialogError = null);
@@ -5260,14 +5260,14 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     const SizedBox(height: 12),
 
                     if (needsSecret) ...[
-                      const Text('Broker API Secret Key', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                      const Text('Broker API Secret Key (Optional if 1 Key)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
                       const SizedBox(height: 5),
                       TextField(
                         controller: apiSecretCtrl,
                         decoration: InputDecoration(
                           isDense: true,
                           hintText: isMotilal
-                              ? 'API Secret Key from Motilal OpenAPI portal (required)'
+                              ? 'Leave blank if Motilal gave you only 1 API Key'
                               : 'API Secret Key from broker portal',
                           contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
@@ -5437,8 +5437,8 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                               setModalState(() => modalError = 'Please enter MPIN/Password, Broker API Key, and TOTP Secret Key.');
                               return;
                             }
-                            if (isMotilal && (apiSecretVal.isEmpty || twoFaVal.isEmpty)) {
-                              setModalState(() => modalError = 'Motilal Oswal requires both Broker API Secret Key and 2FA (DOB / PAN).');
+                            if (isMotilal && twoFaVal.isEmpty) {
+                              setModalState(() => modalError = 'Motilal Oswal requires 2FA (Date of Birth or PAN).');
                               return;
                             }
                             setModalState(() => modalError = null);

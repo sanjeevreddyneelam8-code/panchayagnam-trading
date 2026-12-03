@@ -32,21 +32,28 @@ import org.springframework.stereotype.Component;
 public class ApiRequestHandler {
 
     private OkHttpClient client;
+    private OkHttpClient directClient;
     private String USER_AGENT = "javasmartapiconnect/3.0.0";
-    private boolean proxyConfigured = false;
+    private volatile boolean proxyConfigured = false;
+    private static volatile boolean staticProxyBlocked = false;
     private static final Logger log = LoggerFactory.getLogger(ApiRequestHandler.class);
 
     public ApiRequestHandler() {
-        OkHttpClient.Builder builder = new OkHttpClient.Builder();
-        builder.connectTimeout(15000, TimeUnit.MILLISECONDS);
-        builder.readTimeout(20000, TimeUnit.MILLISECONDS);
+        OkHttpClient.Builder directBuilder = new OkHttpClient.Builder()
+                .connectTimeout(15000, TimeUnit.MILLISECONDS)
+                .readTimeout(20000, TimeUnit.MILLISECONDS);
+        directClient = directBuilder.build();
 
-        configureStaticProxyIfPresent(builder);
+        if (staticProxyBlocked) {
+            client = directClient;
+            return;
+        }
 
-        HttpLoggingInterceptor logging = new HttpLoggingInterceptor();
-        logging.setLevel(HttpLoggingInterceptor.Level.BODY);
-
-        client = builder.build();
+        OkHttpClient.Builder proxyBuilder = new OkHttpClient.Builder()
+                .connectTimeout(15000, TimeUnit.MILLISECONDS)
+                .readTimeout(20000, TimeUnit.MILLISECONDS);
+        configureStaticProxyIfPresent(proxyBuilder);
+        client = proxyConfigured ? proxyBuilder.build() : directClient;
     }
 
     private void configureStaticProxyIfPresent(OkHttpClient.Builder builder) {
@@ -101,7 +108,37 @@ public class ApiRequestHandler {
     }
 
     public boolean isStaticProxyConfigured() {
-        return proxyConfigured;
+        return proxyConfigured && !staticProxyBlocked;
+    }
+
+    private boolean isProxyFailure(Throwable e) {
+        if (!proxyConfigured || e == null) return false;
+        String msg = e.getMessage() != null ? e.getMessage().toLowerCase() : "";
+        return msg.contains("connect: 403")
+                || msg.contains("connect: 407")
+                || msg.contains("connect: 502")
+                || msg.contains("connect: 503")
+                || msg.contains("proxy")
+                || msg.contains("unexpected response code for connect");
+    }
+
+    private Response executeCall(Request request) throws IOException {
+        try {
+            return client.newCall(request).execute();
+        } catch (IOException e) {
+            if (isProxyFailure(e)) {
+                log.warn("⚠️ Static proxy tunnel failed ({}) — switching AngelOne HTTP calls to direct connection", e.getMessage());
+                staticProxyBlocked = true;
+                proxyConfigured = false;
+                cachedPublicIp = null;
+                client = directClient;
+                Request rebuilt = request.header("X-ClientPublicIP") != null
+                        ? request.newBuilder().header("X-ClientPublicIP", resolveClientPublicIp()).build()
+                        : request;
+                return directClient.newCall(rebuilt).execute();
+            }
+            throw e;
+        }
     }
 
     public JSONObject postRequest(String apiKey, String url, JSONObject params)
@@ -109,7 +146,7 @@ public class ApiRequestHandler {
 
         Request request = createPostRequest(apiKey, url, params);
         try {
-            Response response = client.newCall(request).execute();
+            Response response = executeCall(request);
             String body = response.body().string();
             ObjectMapper objectMapper = new ObjectMapper();
             JsonNode jsonNode = objectMapper.readTree(body);
@@ -160,7 +197,7 @@ public class ApiRequestHandler {
             throws IOException, SmartAPIException, JSONException {
         Request request = createGetRequest(apiKey, url, accessToken);
         try {
-            Response response = client.newCall(request).execute();
+            Response response = executeCall(request);
             String body = response.body().string();
             ObjectMapper objectMapper = new ObjectMapper();
             JsonNode jsonNode = objectMapper.readTree(body);
@@ -191,17 +228,17 @@ public class ApiRequestHandler {
                 .header("X-SourceID", "WEB").build();
     }
 
-    private String cachedPublicIp = null;
+    private volatile String cachedPublicIp = null;
 
     public String getPublicIp() {
-        if (cachedPublicIp == null) {
+        if (cachedPublicIp == null || "unknown".equals(cachedPublicIp)) {
             try {
                 Request ipRequest = new Request.Builder()
                         .url("https://api.ipify.org")
                         .build();
-                Response ipResponse = client.newCall(ipRequest).execute();
+                Response ipResponse = executeCall(ipRequest);
                 cachedPublicIp = ipResponse.body().string().trim();
-                log.info("Public IP resolved and cached (proxy={}): {}", proxyConfigured, cachedPublicIp);
+                log.info("Public IP resolved and cached (proxy={}): {}", isStaticProxyConfigured(), cachedPublicIp);
             } catch (Exception e) {
                 log.warn("Could not fetch public IP: {}", e.getMessage());
                 cachedPublicIp = "unknown";
@@ -217,7 +254,7 @@ public class ApiRequestHandler {
         log.info("API call outgoing | publicIp={} targetUrl={}", getPublicIp(), url);
 
         try {
-            Response response = client.newCall(request).execute();
+            Response response = executeCall(request);
             String body = response.body().string();
             ObjectMapper objectMapper = new ObjectMapper();
             JsonNode jsonNode = objectMapper.readTree(body);
@@ -262,7 +299,7 @@ public class ApiRequestHandler {
             throws IOException, SmartAPIException, JSONException {
         Request request = createPostRequest(apiKey, url, params, accessToken);
         try {
-            Response response = client.newCall(request).execute();
+            Response response = executeCall(request);
             String body = response.body().string();
             ObjectMapper objectMapper = new ObjectMapper();
             JsonNode jsonNode = objectMapper.readTree(body);

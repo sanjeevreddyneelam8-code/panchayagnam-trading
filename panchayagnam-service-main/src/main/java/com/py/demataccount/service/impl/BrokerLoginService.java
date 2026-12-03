@@ -194,31 +194,63 @@ public class BrokerLoginService {
         if (apiKey.isBlank()) {
             throw new IllegalArgumentException("Motilal requires your API Key from the Motilal OpenAPI portal.");
         }
-        if (apiSecret.isBlank()) {
-            throw new IllegalArgumentException("Motilal requires your API Secret Key from the Motilal OpenAPI portal.");
-        }
         if (twoFa.isBlank()) {
             throw new IllegalArgumentException("Motilal requires 2FA (Date of Birth or PAN).");
         }
+        String effectiveSecret = !apiSecret.isBlank() ? apiSecret : apiKey;
 
         log.info("Motilal login attempt | clientId={}", clientId);
 
         PyBrokerIpConfigEntity ipConfig = getIpConfig(request.getIp());
         String baseUrl = PyCommonUtil.getBaseUrl(ipConfig);
         String totp    = totpUtil.generate(totpKey);
-        String hashedPassword = profileLoader.generateMotilalPasswordHash(
-                passwordOrMpin, apiKey);
 
-        // ── Step 1: Login ─────────────────────────────────────────────────────
-        JSONObject loginResponse = motilalClient.login(
-                baseUrl,
-                clientId,
-                hashedPassword,
-                twoFa,
-                totp,
-                apiKey,
-                apiSecret,
-                vendorInfo);
+        String activeApiKey = apiKey;
+        String activeSecret = effectiveSecret;
+        JSONObject loginResponse;
+
+        try {
+            String hashedPassword = profileLoader.generateMotilalPasswordHash(passwordOrMpin, activeApiKey);
+            loginResponse = motilalClient.login(
+                    baseUrl,
+                    clientId,
+                    hashedPassword,
+                    twoFa,
+                    totp,
+                    activeApiKey,
+                    activeSecret,
+                    vendorInfo);
+        } catch (RuntimeException primaryErr) {
+            String msg = primaryErr.getMessage() != null ? primaryErr.getMessage() : "";
+            boolean isKeyHeaderErr = msg.contains("MO2006") || msg.contains("MO2005")
+                    || msg.toLowerCase().contains("apisecretkey") || msg.toLowerCase().contains("apikey");
+            if (!isKeyHeaderErr) {
+                throw primaryErr;
+            }
+            // Retry with swapped/retail mappings if user pasted 1 key or swapped Key & Secret
+            if (apiSecret.isBlank() || apiSecret.equals(apiKey)) {
+                log.warn("Motilal primary login rejected ({}); retrying retail mapping (apiKey=clientId, apiSecret=enteredKey)", msg);
+                activeApiKey = clientId;
+                activeSecret = apiKey;
+            } else {
+                log.warn("Motilal primary login rejected ({}); retrying with swapped apiKey/apiSecretKey", msg);
+                activeApiKey = apiSecret;
+                activeSecret = apiKey;
+            }
+            String retryHash = profileLoader.generateMotilalPasswordHash(passwordOrMpin, activeApiKey);
+            loginResponse = motilalClient.login(
+                    baseUrl,
+                    clientId,
+                    retryHash,
+                    twoFa,
+                    totp,
+                    activeApiKey,
+                    activeSecret,
+                    vendorInfo);
+            // Persist the working key orientation for future token refreshes
+            request.setApiKey(activeApiKey);
+            request.setApiSecretKey(activeSecret);
+        }
 
         validateMotilalResponse(loginResponse, "Login", clientId);
 
@@ -226,8 +258,8 @@ public class BrokerLoginService {
         JSONObject tokenResponse = motilalClient.getAccessToken(
                 baseUrl,
                 loginResponse.getString("AuthToken"),
-                apiKey,
-                apiSecret,
+                activeApiKey,
+                activeSecret,
                 vendorInfo);
 
         validateMotilalResponse(tokenResponse, "GetAccessToken", clientId);
