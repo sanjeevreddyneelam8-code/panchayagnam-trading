@@ -193,26 +193,42 @@ public class PyTokenValidationService {
                     account.getClientId());
 
             PyBrokerSecret secret = account.getSecret();
-            if (secret == null || secret.getTotpSecret() == null || secret.getTotpSecret().isBlank()
-                    || secret.getPassword() == null || secret.getPassword().isBlank()
-                    || secret.getApiKey() == null || secret.getApiKey().isBlank()) {
-                log.warn("Cannot auto-refresh AngelOne token for clientId={} — missing API key, MPIN, or TOTP secret",
-                        account.getClientId());
+            if (secret == null) {
+                String msg = "AngelOne credentials missing for " + account.getClientId()
+                        + " — please update API Key, MPIN and TOTP Key in Parent Children Trading";
+                log.warn(msg);
+                recordAccountLoginFailure(account, msg);
+                return null;
+            }
+            java.util.List<String> missing = new java.util.ArrayList<>();
+            if (secret.getApiKey() == null || secret.getApiKey().isBlank()) missing.add("API Key");
+            if (secret.getPassword() == null || secret.getPassword().isBlank()) missing.add("MPIN");
+            if (secret.getTotpSecret() == null || secret.getTotpSecret().isBlank()) missing.add("TOTP Key");
+            if (!missing.isEmpty()) {
+                String msg = "Cannot auto-refresh AngelOne session for " + account.getClientId()
+                        + " — missing " + String.join(", ", missing) + ". Please update credentials in Parent Children Trading.";
+                log.warn(msg);
+                recordAccountLoginFailure(account, msg);
                 return null;
             }
 
-            String totp = totpUtil.generate(secret.getTotpSecret());
+            String totp = totpUtil.generate(secret.getTotpSecret().trim());
             String baseUrl = getBaseUrl(account);
 
             JSONObject loginData = angelOneClient.login(
                     baseUrl,
-                    account.getClientId(),
-                    secret.getPassword(),
+                    account.getClientId().trim(),
+                    secret.getPassword().trim(),
                     totp,
-                    secret.getApiKey());
+                    secret.getApiKey().trim());
 
             if (loginData == null) {
-                throw new RuntimeException("Null response from AngelOne microservice");
+                throw new RuntimeException("Null response from AngelOne login");
+            }
+
+            String jwtToken = loginData.optString("jwtToken", loginData.optString("accessToken", ""));
+            if (jwtToken == null || jwtToken.isBlank()) {
+                throw new RuntimeException("AngelOne returned an empty session token");
             }
 
             PyBrokerToken token = account.getToken();
@@ -220,12 +236,13 @@ public class PyTokenValidationService {
                 token = new PyBrokerToken();
                 token.setBrokerAccount(account);
             }
-            token.setAccessToken(loginData.getString("jwtToken"));
+            token.setAccessToken(jwtToken);
             token.setRefreshToken(loginData.optString("refreshToken", ""));
             token.setFeedToken(loginData.optString("feedToken", ""));
             token.setExpiresAt(getTokenExpiry(BrokerType.ANGELONE));
             PyBrokerToken saved = pyBrokerTokenRepository.save(token);
 
+            account.setActive(true);
             account.setLastLoginStatus("SUCCESS");
             account.setLastLoginError(null);
             account.setLastLoginAttempt(LocalDateTime.now());
@@ -250,9 +267,17 @@ public class PyTokenValidationService {
                     account.getClientId());
 
             PyBrokerSecret secret = account.getSecret();
-            String totp = totpUtil.generate(secret.getTotpSecret());
+            if (secret == null || secret.getTotpSecret() == null || secret.getTotpSecret().isBlank()
+                    || secret.getPassword() == null || secret.getPassword().isBlank()
+                    || secret.getApiKey() == null || secret.getApiKey().isBlank()) {
+                String msg = "Cannot auto-refresh Motilal session for " + account.getClientId()
+                        + " — missing API Key, password/MPIN, or TOTP Key.";
+                recordAccountLoginFailure(account, msg);
+                return null;
+            }
+            String totp = totpUtil.generate(secret.getTotpSecret().trim());
             String hashedPassword = DigestUtils.sha256Hex(
-                    secret.getPassword() + secret.getApiKey());
+                    secret.getPassword().trim() + secret.getApiKey().trim());
             String baseUrl = getBaseUrl(account);
 
             log.info("Motilal re-login initiated for clientId={}",
@@ -261,11 +286,11 @@ public class PyTokenValidationService {
             // ── Step 1: Login → get AuthToken ─────────────────────────────
             JSONObject loginResponse = motilalClient.login(
                     baseUrl,
-                    account.getClientId(),
+                    account.getClientId().trim(),
                     hashedPassword,
                     secret.getTwoFa(),
                     totp,
-                    secret.getApiKey(),
+                    secret.getApiKey().trim(),
                     secret.getApiSecret(),
                     secret.getVenderInfo());
 
@@ -275,7 +300,7 @@ public class PyTokenValidationService {
             JSONObject accessTokenResponse = motilalClient.getAccessToken(
                     baseUrl,
                     authToken,
-                    secret.getApiKey(),
+                    secret.getApiKey().trim(),
                     secret.getApiSecret(),
                     secret.getVenderInfo());
 
@@ -283,19 +308,29 @@ public class PyTokenValidationService {
 
             // ── Step 3: Persist new tokens ────────────────────────────────
             PyBrokerToken token = account.getToken();
+            if (token == null) {
+                token = new PyBrokerToken();
+                token.setBrokerAccount(account);
+            }
             token.setRefreshToken(authToken);
             token.setAccessToken(accessToken);
             token.setExpiresAt(getMotilalTokenExpiry());
             PyBrokerToken saved = pyBrokerTokenRepository.save(token);
+
+            account.setActive(true);
+            account.setLastLoginStatus("SUCCESS");
+            account.setLastLoginError(null);
+            account.setLastLoginAttempt(LocalDateTime.now());
+            pyBrokerAccountRepository.save(account);
 
             log.info("Motilal token refreshed successfully for clientId={}",
                     account.getClientId());
             return saved.getAccessToken();
 
         } catch (Exception e) {
-            log.error("Motilal token refresh failed for clientId={} — marking inactive. Reason: {}",
+            log.error("Motilal token refresh failed for clientId={}. Reason: {}",
                     account.getClientId(), e.getMessage());
-            markAccountInactive(account, "Motilal token refresh failed: " + e.getMessage());
+            recordAccountLoginFailure(account, "Motilal token refresh failed: " + e.getMessage());
             return null;
         }
     }
@@ -307,30 +342,47 @@ public class PyTokenValidationService {
                     account.getClientId());
 
             PyBrokerSecret secret = account.getSecret();
-            String totp = totpUtil.generate(secret.getTotpSecret());
+            if (secret == null || secret.getTotpSecret() == null || secret.getTotpSecret().isBlank()
+                    || secret.getPassword() == null || secret.getPassword().isBlank()) {
+                String msg = "Cannot auto-refresh Dhan session for " + account.getClientId()
+                        + " — missing PIN or TOTP Key.";
+                recordAccountLoginFailure(account, msg);
+                return null;
+            }
+            String totp = totpUtil.generate(secret.getTotpSecret().trim());
             String baseUrl = getBaseUrl(account);
 
             JSONObject loginResponse = dhanClient.login(
                     baseUrl,
-                    account.getClientId(),
-                    secret.getPassword(),
+                    account.getClientId().trim(),
+                    secret.getPassword().trim(),
                     totp);
 
             String accessToken = loginResponse.getString("accessToken");
 
             PyBrokerToken token = account.getToken();
+            if (token == null) {
+                token = new PyBrokerToken();
+                token.setBrokerAccount(account);
+            }
             token.setAccessToken(accessToken);
             token.setExpiresAt(getTokenExpiry(BrokerType.DHAN));
             PyBrokerToken saved = pyBrokerTokenRepository.save(token);
+
+            account.setActive(true);
+            account.setLastLoginStatus("SUCCESS");
+            account.setLastLoginError(null);
+            account.setLastLoginAttempt(LocalDateTime.now());
+            pyBrokerAccountRepository.save(account);
 
             log.info("Dhan token refreshed successfully for clientId={}",
                     account.getClientId());
             return saved.getAccessToken();
 
         } catch (Exception e) {
-            log.error("Dhan token refresh failed for clientId={} — marking inactive. Reason: {}",
+            log.error("Dhan token refresh failed for clientId={}. Reason: {}",
                     account.getClientId(), e.getMessage());
-            markAccountInactive(account, "Dhan token refresh failed: " + e.getMessage());
+            recordAccountLoginFailure(account, "Dhan token refresh failed: " + e.getMessage());
             return null;
         }
     }

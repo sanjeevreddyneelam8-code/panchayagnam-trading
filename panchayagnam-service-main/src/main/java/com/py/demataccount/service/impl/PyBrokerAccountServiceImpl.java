@@ -779,11 +779,18 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
 
             String accessToken = pyTokenValidationService.getValidAccessToken(dematAccount.getId());
             if (accessToken == null) {
+                PyBrokerAccountEntity latestAccount = pyBrokerAccountRepository
+                        .findById(dematAccount.getId())
+                        .orElse(dematAccount);
+                String loginError = latestAccount.getLastLoginError();
+                String reason = (loginError != null && !loginError.isBlank())
+                        ? loginError
+                        : "Broker session expired or credentials need refresh. Please reconnect in Parent Children Trading.";
                 audit.setStatus("FAILED");
-                audit.setRemarks("Token unavailable — account deactivated due to login failure");
+                audit.setRemarks("Session unavailable — " + reason);
                 individualOrderAuditRepository.save(audit);
-                throw new RuntimeException("Token unavailable for clientId: "
-                        + dematAccount.getClientId() + " — account has been deactivated");
+                throw new RuntimeException("Broker session unavailable for clientId "
+                        + dematAccount.getClientId() + ": " + reason);
             }
 
             audit.setSymbolToken(request.getSymbolToken());

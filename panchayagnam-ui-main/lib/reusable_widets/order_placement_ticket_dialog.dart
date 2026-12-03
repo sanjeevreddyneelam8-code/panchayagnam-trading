@@ -237,6 +237,7 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
   String _orderType = 'LIMIT'; // 'LIMIT' (left) or 'MARKET' (right)
   int _selectedAccountIndex = 0;
   bool _isSubmitting = false;
+  bool _isRefreshingSession = false;
   bool _isAmo = false;
   String? _orderErrorMessage;
   double? _liveAvailableMargin;
@@ -473,8 +474,8 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
     });
   }
 
-  void _executeOrder() async {
-    if (_isSubmitting) return;
+  Future<void> _executeOrder({bool allowSessionAutoRecover = true}) async {
+    if (_isSubmitting && allowSessionAutoRecover) return;
 
     final role = (html.window.sessionStorage['user_role'] ?? '').toUpperCase();
     final cleanPhone = (html.window.sessionStorage['user_phoneNumber'] ??
@@ -699,12 +700,36 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
           ),
         );
       } else {
-        final rawErr = (decoded['message'] ??
+        String rawErr = (decoded['message'] ??
                 decoded['error'] ??
                 (response.body.isNotEmpty && response.body.length < 220
                     ? response.body
                     : 'Order rejected by broker (HTTP ${response.statusCode})'))
             .toString();
+
+        final lowerRaw = rawErr.toLowerCase();
+        final isSessionError = lowerRaw.contains('token unavailable') ||
+            lowerRaw.contains('session unavailable') ||
+            lowerRaw.contains('not connected') ||
+            lowerRaw.contains('token expired') ||
+            lowerRaw.contains('ag800') ||
+            lowerRaw.contains('mo800') ||
+            lowerRaw.contains('deactivated');
+        if (allowSessionAutoRecover && isSessionError) {
+          final rec = await ServiceClass().refreshOrResyncAccountSession(
+            clientId: selectedAcc.clientId,
+            accId: int.tryParse(selectedAcc.id),
+          );
+          if (rec['success'] == true && mounted) {
+            await _executeOrder(allowSessionAutoRecover: false);
+            return;
+          }
+          final recMsg = rec['message']?.toString().trim() ?? '';
+          if (recMsg.isNotEmpty && !rawErr.contains(recMsg)) {
+            rawErr = '$rawErr ($recMsg)';
+          }
+        }
+
         final errMsg = rawErr.contains('AG7002') || rawErr.toLowerCase().contains('not a registered ip')
             ? '$rawErr\n\nFix: Go to smartapi.angelone.in → My Apps → Edit your App → set Static IP to ${LiveMarketDataService().serverOutboundIp} and save.'
             : rawErr;
@@ -788,11 +813,11 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
     final accounts = engine.accounts;
     final safeIdx = _selectedAccountIndex < accounts.length ? _selectedAccountIndex : 0;
     final selectedAcc = accounts.isNotEmpty ? accounts[safeIdx] : engine.masterAccount;
+    final activeAccounts = accounts.where((a) => a.id != 'none' && a.clientId.isNotEmpty && a.isActive).toList();
     final brokerCount = engine.totalAccountsCount;
-    final activeCount = engine.childAccounts.where((a) => a.isActive).length;
-    final readyCount = activeCount > 0 ? activeCount : (brokerCount > 0 ? brokerCount : 1);
-    final totalPooled = engine.childAccounts.fold<double>(0.0, (s, a) => s + a.balance);
-    final pooledCrores = totalPooled > 0 ? (totalPooled / 10000000).toStringAsFixed(2) : '3.50';
+    final readyCount = activeAccounts.isNotEmpty ? activeAccounts.length : (brokerCount > 0 ? brokerCount : 1);
+    final totalPooled = activeAccounts.fold<double>(0.0, (s, a) => s + a.balance);
+    final pooledCrores = (totalPooled / 10000000).toStringAsFixed(2);
     final isSingleAccount = brokerCount <= 1;
     final primaryBroker = selectedAcc.broker;
     final primaryName = selectedAcc.name;
@@ -1525,6 +1550,57 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
                                       });
                                       _executeOrder();
                                     },
+                                  ),
+                                ),
+                              ],
+                              if (_orderErrorMessage!.toLowerCase().contains('token') ||
+                                  _orderErrorMessage!.toLowerCase().contains('session') ||
+                                  _orderErrorMessage!.toLowerCase().contains('not connected') ||
+                                  _orderErrorMessage!.toLowerCase().contains('deactivated')) ...[
+                                const SizedBox(height: 6),
+                                SizedBox(
+                                  width: double.infinity,
+                                  height: 32,
+                                  child: ElevatedButton.icon(
+                                    icon: _isRefreshingSession
+                                        ? const SizedBox(
+                                            width: 12,
+                                            height: 12,
+                                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                          )
+                                        : const Icon(Icons.refresh_rounded, size: 14),
+                                    label: Text(
+                                      _isRefreshingSession
+                                          ? 'Refreshing ${selectedAcc.broker} Session...'
+                                          : 'Refresh ${selectedAcc.broker} Session & Retry',
+                                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                                    ),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: const Color(0xFF1D4ED8),
+                                      foregroundColor: Colors.white,
+                                      elevation: 0,
+                                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                                    ),
+                                    onPressed: (_isSubmitting || _isRefreshingSession)
+                                        ? null
+                                        : () async {
+                                            setState(() => _isRefreshingSession = true);
+                                            final rec = await ServiceClass().refreshOrResyncAccountSession(
+                                              clientId: selectedAcc.clientId,
+                                              accId: int.tryParse(selectedAcc.id),
+                                            );
+                                            if (!mounted) return;
+                                            setState(() => _isRefreshingSession = false);
+                                            if (rec['success'] == true) {
+                                              setState(() => _orderErrorMessage = null);
+                                              _executeOrder(allowSessionAutoRecover: false);
+                                            } else {
+                                              setState(() {
+                                                _orderErrorMessage = (rec['message'] ?? 'Unable to refresh session. Please update credentials in Parent Children Trading.').toString();
+                                              });
+                                            }
+                                          },
                                   ),
                                 ),
                               ],

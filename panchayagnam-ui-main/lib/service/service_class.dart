@@ -472,6 +472,112 @@ class ServiceClass {
     } catch (_) {}
   }
 
+  Future<Map<String, dynamic>> refreshOrResyncAccountSession({
+    required String clientId,
+    int? accId,
+  }) async {
+    final cleanCid = clientId.trim();
+    if (cleanCid.isEmpty && (accId == null || accId <= 0)) {
+      return {'success': false, 'message': 'No client ID provided'};
+    }
+
+    // 1. Try direct server token refresh first (accepts pyBrokerId or clientId)
+    try {
+      final qp = <String, String>{};
+      if (accId != null && accId > 0) qp['pyBrokerId'] = accId.toString();
+      if (cleanCid.isNotEmpty) qp['clientId'] = cleanCid;
+      final uri = Uri.parse('$_baseUrl/pyBrokerApi/account/refreshToken').replace(queryParameters: qp);
+      final res = await _client.post(uri, headers: AuthHeaderHelper.getHeaders()).timeout(const Duration(seconds: 20));
+      Map<String, dynamic> decoded = {};
+      try {
+        final raw = jsonDecode(res.body);
+        if (raw is Map<String, dynamic>) decoded = raw;
+      } catch (_) {}
+
+      if (res.statusCode == 200) {
+        return {'success': true, 'message': (decoded['message'] ?? 'Session refreshed').toString()};
+      }
+
+      // If not found (e.g. Render H2 restarted) or missing credentials on server, check local credentials
+      final localCreds = _findLocalCredentialsByClientId(cleanCid);
+      final pyUserId = int.tryParse(html.window.sessionStorage['user_id'] ?? '') ?? 1;
+      if (localCreds != null) {
+        final apiKey = (localCreds['apiKey'] ?? '').toString().trim();
+        final mpin = (localCreds['mpin'] ?? localCreds['password'] ?? '').toString().trim();
+        final totpKey = (localCreds['totpKey'] ?? localCreds['totpReferenceKey'] ?? '').toString().trim();
+        if (apiKey.isNotEmpty && mpin.isNotEmpty && totpKey.isNotEmpty) {
+          final action = res.statusCode == 404 ? 'ADD' : 'UPDATE';
+          final broker = (localCreds['brokerType'] ?? localCreds['broker'] ?? 'ANGELONE').toString().toUpperCase().replaceAll(' ', '');
+          final req = AddDematAccountRequest(
+            clientId: cleanCid,
+            apiKey: apiKey,
+            mpin: mpin,
+            password: mpin,
+            totpReferenceKey: totpKey,
+            brokerType: broker == 'MOTILALOSWAL' ? 'MOTILAL' : (broker == 'ANGELONE' || broker == 'ANGEL' ? 'ANGELONE' : broker),
+            isAdmin: localCreds['isAdmin'] == true || localCreds['isOwnAccount'] == true || localCreds['isMaster'] == true,
+            mobileNumber: (localCreds['mobileNumber'] ?? '').toString(),
+            isActive: true,
+            isOwn: localCreds['isOwnAccount'] == true || localCreds['isMaster'] == true,
+            childIds: const [],
+            nickName: (localCreds['userName'] ?? localCreds['nickName'] ?? localCreds['name'] ?? '$broker $cleanCid').toString(),
+            ip: (localCreds['ip'] ?? '74.220.52.132').toString(),
+            pyUserId: pyUserId,
+            dob: localCreds['dob']?.toString(),
+            apiSecretKey: localCreds['apiSecretKey']?.toString(),
+            vendorInfo: localCreds['vendorInfo']?.toString(),
+          );
+          final syncRes = await _client
+              .post(
+                Uri.parse('$_baseUrl/pyBrokerApi/brokerAccOperations').replace(queryParameters: {'actionType': action}),
+                headers: AuthHeaderHelper.getHeaders(),
+                body: jsonEncode(req.toJson()),
+              )
+              .timeout(const Duration(seconds: 25));
+          Map<String, dynamic> syncDecoded = {};
+          try {
+            final raw = jsonDecode(syncRes.body);
+            if (raw is Map<String, dynamic>) syncDecoded = raw;
+          } catch (_) {}
+          if (syncRes.statusCode == 200 || syncRes.statusCode == 201) {
+            await fetchDematAccountsApi(pyUserId);
+            return {'success': true, 'message': 'Broker session re-authenticated & synced'};
+          }
+          return {
+            'success': false,
+            'message': (syncDecoded['message'] ?? syncDecoded['error'] ?? decoded['message'] ?? 'Re-authentication failed').toString(),
+          };
+        }
+      }
+
+      return {
+        'success': false,
+        'message': (decoded['message'] ?? decoded['error'] ?? 'Token refresh failed (HTTP ${res.statusCode})').toString(),
+      };
+    } catch (e) {
+      return {'success': false, 'message': 'Unable to refresh session: $e'};
+    }
+  }
+
+  Map<String, dynamic>? _findLocalCredentialsByClientId(String clientId) {
+    final target = clientId.trim().toUpperCase();
+    for (final raw in [
+      html.window.localStorage[_permanentAccountsStorageKey],
+      html.window.localStorage['panchayagnam_trading_accounts'],
+    ]) {
+      if (raw == null || raw.isEmpty) continue;
+      try {
+        for (final item in (jsonDecode(raw) as List)) {
+          if (item is Map) {
+            final cid = (item['clientId'] ?? item['loginId'] ?? '').toString().trim().toUpperCase();
+            if (cid == target) return Map<String, dynamic>.from(item);
+          }
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
   Future<AddDematAccountResponse> addDematAccount(
     AddDematAccountRequest request,
     String actionType,
@@ -559,7 +665,7 @@ class ServiceClass {
           'userName': request.nickName.isNotEmpty ? request.nickName : '${request.brokerType} ${request.clientId}',
           'clientId': request.clientId,
           'brokerType': request.brokerType.toUpperCase(),
-          'availableCash': 1000000.0,
+          'availableCash': 0.0,
           'active': true,
           'isOwnAccount': request.isOwn == true,
           'createdDate': DateTime.now().toIso8601String().split('T').first,

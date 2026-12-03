@@ -138,25 +138,32 @@ public class BrokerLoginService {
 
     // ── ANGELONE ──────────────────────────────────────────────────────────────
     private JSONObject loginAngelOne(DematAccountAddRequest request) {
-        log.info("AngelOne login attempt | clientId={}", request.getClientId());
+        String clientId = request.getClientId() != null ? request.getClientId().trim() : "";
+        String mpin = (request.getMpin() != null && !request.getMpin().isBlank())
+                ? request.getMpin().trim()
+                : (request.getPassword() != null ? request.getPassword().trim() : "");
+        String apiKey = request.getApiKey() != null ? request.getApiKey().trim() : "";
+        String totpKey = request.getTotpReferenceKey() != null ? request.getTotpReferenceKey().trim() : "";
+
+        log.info("AngelOne login attempt | clientId={}", clientId);
 
         PyBrokerIpConfigEntity ipConfig = getIpConfig(request.getIp());
         String baseUrl = PyCommonUtil.getBaseUrl(ipConfig);
-        String totp    = totpUtil.generate(request.getTotpReferenceKey());
+        String totp    = totpUtil.generate(totpKey);
 
         JSONObject data = angelOneClient.login(
                 baseUrl,
-                request.getClientId(),
-                request.getMpin(),
+                clientId,
+                mpin,
                 totp,
-                request.getApiKey());
+                apiKey);
 
         if (data == null) {
             throw new RuntimeException(
                     "AngelOne login failed: null response from microservice");
         }
 
-        log.info("AngelOne login SUCCESS | clientId={}", request.getClientId());
+        log.info("AngelOne login SUCCESS | clientId={}", clientId);
         return data;
     }
 
@@ -170,40 +177,47 @@ public class BrokerLoginService {
     //   - "errorcode" is always lowercase
     //   - "data" on failure is the string "null", not JSON null or JSONObject.NULL
     private JSONObject loginMotilal(DematAccountAddRequest request) {
-        log.info("Motilal login attempt | clientId={}", request.getClientId());
+        String clientId = request.getClientId() != null ? request.getClientId().trim() : "";
+        String passwordOrMpin = (request.getMpin() != null && !request.getMpin().isBlank())
+                ? request.getMpin().trim()
+                : (request.getPassword() != null ? request.getPassword().trim() : "");
+        String apiKey = request.getApiKey() != null ? request.getApiKey().trim() : "";
+        String totpKey = request.getTotpReferenceKey() != null ? request.getTotpReferenceKey().trim() : "";
+
+        log.info("Motilal login attempt | clientId={}", clientId);
 
         PyBrokerIpConfigEntity ipConfig = getIpConfig(request.getIp());
         String baseUrl = PyCommonUtil.getBaseUrl(ipConfig);
-        String totp    = totpUtil.generate(request.getTotpReferenceKey());
+        String totp    = totpUtil.generate(totpKey);
         String hashedPassword = profileLoader.generateMotilalPasswordHash(
-                request.getMpin(), request.getApiKey());
+                passwordOrMpin, apiKey);
 
         // ── Step 1: Login ─────────────────────────────────────────────────────
         JSONObject loginResponse = motilalClient.login(
                 baseUrl,
-                request.getClientId(),
+                clientId,
                 hashedPassword,
                 request.getTwoFa(),
                 totp,
-                request.getApiKey(),
+                apiKey,
                 request.getApiSecretKey(),
                 request.getVendorInfo());
 
-        validateMotilalResponse(loginResponse, "Login", request.getClientId());
+        validateMotilalResponse(loginResponse, "Login", clientId);
 
         // ── Step 2: Get access token ──────────────────────────────────────────
         JSONObject tokenResponse = motilalClient.getAccessToken(
                 baseUrl,
                 loginResponse.getString("AuthToken"),
-                request.getApiKey(),
+                apiKey,
                 request.getApiSecretKey(),
                 request.getVendorInfo());
 
-        validateMotilalResponse(tokenResponse, "GetAccessToken", request.getClientId());
+        validateMotilalResponse(tokenResponse, "GetAccessToken", clientId);
 
         loginResponse.put("AccessToken", tokenResponse.get("accesstoken"));
 
-        log.info("Motilal login SUCCESS | clientId={}", request.getClientId());
+        log.info("Motilal login SUCCESS | clientId={}", clientId);
         return loginResponse;
     }
 

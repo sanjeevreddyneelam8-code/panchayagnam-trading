@@ -238,15 +238,38 @@ public class PyBrokerController {
     }
     
 
+    private static boolean isPlaceholderClientId(String clientId) {
+        if (clientId == null || clientId.isBlank()) return true;
+        String upper = clientId.trim().toUpperCase();
+        return upper.matches("^PY-\\d+$")
+                || "1100345678".equals(upper)
+                || "NONE".equals(upper)
+                || upper.contains("DEMO")
+                || upper.contains("MOCK")
+                || upper.contains("SAMPLE")
+                || upper.contains("_SEED");
+    }
+
     @Operation(summary = "Refresh Demat Account Broker Token",
             description = "Manually refresh session token via broker TOTP and microservice")
     @PostMapping("/account/refreshToken")
-    public ResponseEntity<?> refreshAccountToken(@RequestParam Long pyBrokerId) {
-        log.info("POST /account/refreshToken | pyBrokerId={}", pyBrokerId);
+    public ResponseEntity<?> refreshAccountToken(
+            @RequestParam(required = false) Long pyBrokerId,
+            @RequestParam(required = false) String clientId) {
+        log.info("POST /account/refreshToken | pyBrokerId={} clientId={}", pyBrokerId, clientId);
         try {
-            validateAccountOwnership(pyBrokerId);
-            PyBrokerAccountEntity account = pyBrokerAccountRepository.findById(pyBrokerId)
-                    .orElseThrow(() -> new IllegalArgumentException("Broker account not found: " + pyBrokerId));
+            PyBrokerAccountEntity account;
+            if (pyBrokerId != null && pyBrokerId > 0) {
+                account = pyBrokerAccountRepository.findById(pyBrokerId)
+                        .orElseThrow(() -> new IllegalArgumentException("Broker account not found: " + pyBrokerId));
+            } else if (clientId != null && !clientId.isBlank()) {
+                account = pyBrokerAccountRepository.findByClientIdIgnoreCase(clientId.trim())
+                        .orElseThrow(() -> new IllegalArgumentException("Broker account not found for clientId: " + clientId));
+            } else {
+                return ResponseEntity.badRequest().body(ApiResponse.error(400, "pyBrokerId or clientId is required"));
+            }
+
+            validateAccountOwnership(account.getId());
 
             String newToken = pyTokenValidationService.refreshTokenInNewTransaction(account);
             if (newToken != null && !newToken.isBlank()) {
@@ -256,8 +279,12 @@ public class PyBrokerController {
                         "status", "CONNECTED"
                 )));
             } else {
-                return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ApiResponse.error(401,
-                        "Failed to refresh session token for " + account.getClientId() + ". Please re-authenticate."));
+                PyBrokerAccountEntity refreshed = pyBrokerAccountRepository.findById(account.getId()).orElse(account);
+                String reason = refreshed.getLastLoginError();
+                String errMsg = (reason != null && !reason.isBlank())
+                        ? reason
+                        : "Failed to refresh session token for " + account.getClientId() + ". Please verify API key, MPIN, and TOTP key.";
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ApiResponse.error(401, errMsg));
             }
         } catch (SecurityException se) {
             log.warn("Security rejection in /account/refreshToken | pyBrokerId={}: {}", pyBrokerId, se.getMessage());
@@ -787,10 +814,13 @@ public class PyBrokerController {
             return ResponseEntity.ok(ApiResponse.success("Empty child accounts", List.of()));
         }
         try {
-            var accounts = childAccountRepository.findByPyUserIdOrderByCreatedAtAsc(targetPyId);
+            var rawAccounts = childAccountRepository.findByPyUserIdOrderByCreatedAtAsc(targetPyId);
+            var accounts = rawAccounts.stream()
+                    .filter(a -> !isPlaceholderClientId(a.getClientId()))
+                    .toList();
             if (accounts.isEmpty() && pyBrokerAccountRepository != null) {
                 var brokerAccounts = pyBrokerAccountRepository.findByPyUserIdOrderByIsOwnDesc(targetPyId).stream()
-                        .filter(a -> !Boolean.TRUE.equals(a.getIsOwn()))
+                        .filter(a -> !Boolean.TRUE.equals(a.getIsOwn()) && !isPlaceholderClientId(a.getClientId()))
                         .map(a -> {
                             com.py.demataccount.entity.PyCopyTradingChildAccountEntity entity = new com.py.demataccount.entity.PyCopyTradingChildAccountEntity();
                             entity.setPyUserId(targetPyId);
@@ -800,7 +830,7 @@ public class PyBrokerController {
                             entity.setMultiplier(1.0);
                             entity.setCopyMode("ALL");
                             entity.setActive(Boolean.TRUE.equals(a.getActive()));
-                            entity.setBalance(1000000.0);
+                            entity.setBalance(0.0);
                             entity.setMaxDailyLoss(15000.0);
                             return entity;
                         })
@@ -828,15 +858,15 @@ public class PyBrokerController {
         try {
             for (Map<String, Object> item : accountPayloads) {
                 String cid = (String) item.getOrDefault("clientId", item.get("loginId"));
-                if (cid == null || cid.isBlank()) continue;
+                if (isPlaceholderClientId(cid)) continue;
                 String broker = (String) item.getOrDefault("broker", item.getOrDefault("brokerType", "ANGELONE"));
                 String name = (String) item.getOrDefault("name", item.getOrDefault("userName", cid));
                 Number multNum = (Number) item.getOrDefault("multiplier", 1.0);
                 Double mult = multNum != null ? multNum.doubleValue() : 1.0;
                 String copyMode = (String) item.getOrDefault("copyMode", "ALL");
                 Boolean active = (Boolean) item.getOrDefault("active", item.getOrDefault("isActive", true));
-                Number balNum = (Number) item.getOrDefault("balance", item.getOrDefault("availableCash", 1000000.0));
-                Double bal = balNum != null ? balNum.doubleValue() : 1000000.0;
+                Number balNum = (Number) item.getOrDefault("balance", item.getOrDefault("availableCash", 0.0));
+                Double bal = balNum != null ? balNum.doubleValue() : 0.0;
                 Number maxLossNum = (Number) item.getOrDefault("maxDailyLoss", 15000.0);
                 Double maxLoss = maxLossNum != null ? maxLossNum.doubleValue() : 15000.0;
 
@@ -853,7 +883,9 @@ public class PyBrokerController {
                 entity.setMaxDailyLoss(maxLoss);
                 childAccountRepository.save(entity);
             }
-            var all = childAccountRepository.findByPyUserIdOrderByCreatedAtAsc(targetPyId);
+            var all = childAccountRepository.findByPyUserIdOrderByCreatedAtAsc(targetPyId).stream()
+                    .filter(a -> !isPlaceholderClientId(a.getClientId()))
+                    .toList();
             return ResponseEntity.ok(ApiResponse.success("Child accounts synced successfully across all devices", all));
         } catch (Exception e) {
             log.error("Failed to sync child accounts: {}", e.getMessage(), e);

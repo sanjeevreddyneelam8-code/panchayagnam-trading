@@ -83,7 +83,7 @@ class ChildAccountConfig {
     this.copyMode = 'ALL',
     this.maxDailyLoss = 15000.0,
     this.currentPnl = 0.0,
-    this.balance = 1000000.0,
+    this.balance = 0.0,
     this.status = 'ONLINE',
     this.lastOrderId,
     this.lastLatencyMs = 12,
@@ -214,6 +214,7 @@ class CopyTradingEngine extends ChangeNotifier {
     if (rawCid == null) return false;
     final cid = rawCid.toString().trim().toUpperCase();
     if (cid.isEmpty || cid == 'NONE') return false;
+    if (RegExp(r'^PY-\d+$').hasMatch(cid)) return false;
     if (cid.contains('DEMO') || cid.contains('MOCK') || cid.contains('SAMPLE') || cid.contains('_SEED')) {
       return false;
     }
@@ -245,7 +246,7 @@ class CopyTradingEngine extends ChangeNotifier {
             final broker = (a['brokerType'] ?? a['broker'] ?? 'ANGELONE').toString().toUpperCase();
             final name = (a['userName'] ?? a['nickName'] ?? a['name'] ?? '$broker Demat').toString();
             final isMaster = a['isOwnAccount'] == true || a['isAdmin'] == true;
-            final bal = (a['availableCash'] as num?)?.toDouble() ?? 1000000.0;
+            final bal = (a['availableCash'] as num?)?.toDouble() ?? 0.0;
             final mult = (a['multiplier'] as num?)?.toDouble() ?? 1.0;
             final active = a['active'] != false;
             final copyMode = (a['copyMode'] ?? 'ALL').toString();
@@ -286,8 +287,8 @@ class CopyTradingEngine extends ChangeNotifier {
             final broker = (a['broker'] ?? a['brokerType'] ?? 'ANGELONE').toString().toUpperCase();
             final name = (a['nickname'] ?? a['name'] ?? '$broker Demat').toString();
             final isMaster = a['isMaster'] == true || (a['role']?.toString().contains('MASTER') ?? false);
-            final rawBal = a['margin']?.toString().replaceAll(RegExp(r'[^0-9.]'), '') ?? '1000000';
-            final bal = double.tryParse(rawBal) ?? 1000000.0;
+            final rawBal = a['margin']?.toString().replaceAll(RegExp(r'[^0-9.]'), '') ?? '0';
+            final bal = double.tryParse(rawBal) ?? 0.0;
             final rawMult = a['multiplier']?.toString().replaceAll('x', '') ?? '1.0';
             final mult = double.tryParse(rawMult) ?? 1.0;
             final active = a['live'] != false && a['status'] != 'Paused';
@@ -504,12 +505,19 @@ class CopyTradingEngine extends ChangeNotifier {
           for (final raw in list) {
             if (raw is Map) {
               final cid = (raw['clientId'] ?? '').toString().trim();
-              if (cid.isEmpty || !isRealBrokerAccount(cid)) continue;
+              if (cid.isEmpty) continue;
+              if (!isRealBrokerAccount(cid)) {
+                unawaited(http.delete(
+                  Uri.parse('${ApiUrls.baseUrl}/pyBrokerApi/copy-trading/accounts/${Uri.encodeComponent(cid)}?pyId=$pyUserId'),
+                  headers: AuthHeaderHelper.getHeaders(),
+                ).timeout(const Duration(seconds: 5)).catchError((_) => http.Response('', 500)));
+                continue;
+              }
               final existingIdx = _accounts.indexWhere((a) => a.clientId.toUpperCase() == cid.toUpperCase());
               final mult = (raw['multiplier'] as num?)?.toDouble() ?? 1.0;
               final active = raw['active'] == true;
               final mode = (raw['copyMode'] ?? 'ALL').toString();
-              final bal = (raw['balance'] as num?)?.toDouble() ?? 1000000.0;
+              final bal = (raw['balance'] as num?)?.toDouble() ?? 0.0;
               final broker = (raw['broker'] ?? 'ANGELONE').toString();
               final name = (raw['name'] ?? '$broker Demat').toString();
 
@@ -553,7 +561,7 @@ class CopyTradingEngine extends ChangeNotifier {
       if (acc.clientId.isNotEmpty && isRealBrokerAccount(acc.clientId)) {
         try {
           final realFunds = await LiveMarketDataService().fetchLiveFunds(clientId: acc.clientId);
-          if (realFunds != null && realFunds > 0 && (acc.balance - realFunds).abs() > 0.01) {
+          if (realFunds != null && (acc.balance - realFunds).abs() > 0.01) {
             acc.balance = realFunds;
             changed = true;
           }
@@ -889,6 +897,7 @@ class CopyTradingEngine extends ChangeNotifier {
     required double price,
     required String orderType,
     required String productType,
+    bool allowRetry = true,
   }) async {
     try {
       final endpoint = side.toUpperCase() == 'BUY'
@@ -993,6 +1002,35 @@ class CopyTradingEngine extends ChangeNotifier {
         String errMsg = 'Broker rejected order';
         if (dec is Map && dec['message'] != null) {
           errMsg = dec['message'].toString();
+        }
+        final lowerErr = errMsg.toLowerCase();
+        if (allowRetry &&
+            (lowerErr.contains('token unavailable') ||
+                lowerErr.contains('session unavailable') ||
+                lowerErr.contains('not connected') ||
+                lowerErr.contains('token expired') ||
+                lowerErr.contains('ag800') ||
+                lowerErr.contains('mo800') ||
+                lowerErr.contains('deactivated'))) {
+          final rec = await ServiceClass().refreshOrResyncAccountSession(
+            clientId: account.clientId,
+            accId: accId,
+          );
+          if (rec['success'] == true) {
+            return _dispatchLiveOrder(
+              account: account,
+              symbol: symbol,
+              side: side,
+              qty: qty,
+              price: price,
+              orderType: orderType,
+              productType: productType,
+              allowRetry: false,
+            );
+          }
+          if (rec['message'] != null && rec['message'].toString().isNotEmpty) {
+            errMsg = '$errMsg (${rec['message']})';
+          }
         }
         return LiveOrderResult(success: false, orderId: '', message: errMsg);
       }

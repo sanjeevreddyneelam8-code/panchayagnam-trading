@@ -11,8 +11,11 @@ public class TotpUtil {
     private static final Logger log = LoggerFactory.getLogger(TotpUtil.class);
 
     public String generate(String secretKey) {
+        if (secretKey == null || secretKey.isBlank()) {
+            throw new IllegalArgumentException("TOTP secret key is missing");
+        }
         try {
-            String cleanSecret = secretKey.replace(" ", "").toUpperCase();
+            String cleanSecret = secretKey.replaceAll("\\s+", "").toUpperCase();
             GoogleAuthenticator gAuth = new GoogleAuthenticator();
             int code = gAuth.getTotpPassword(cleanSecret);
             String totp = String.format("%06d", code);

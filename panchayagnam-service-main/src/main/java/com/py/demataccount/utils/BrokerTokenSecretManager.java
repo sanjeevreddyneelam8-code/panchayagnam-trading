@@ -17,6 +17,17 @@ import java.time.LocalDateTime;
 @Component
 public class BrokerTokenSecretManager {
 
+    private String trimOrNull(String value) {
+        return (value == null || value.isBlank()) ? null : value.trim();
+    }
+
+    private String resolveMpinOrPassword(DematAccountAddRequest request) {
+        if (request.getMpin() != null && !request.getMpin().isBlank()) {
+            return request.getMpin().trim();
+        }
+        return trimOrNull(request.getPassword());
+    }
+
     /**
      * Creates and initializes a broker secret from request.
      *
@@ -25,14 +36,14 @@ public class BrokerTokenSecretManager {
      */
     public PyBrokerSecret createSecret(DematAccountAddRequest request) {
         PyBrokerSecret secret = new PyBrokerSecret();
-        secret.setApiKey(request.getApiKey());
-        secret.setApiSecret(request.getApiSecretKey());
-        secret.setTotpSecret(request.getTotpReferenceKey());
-        secret.setPassword(request.getMpin());
-        secret.setVenderInfo(request.getVendorInfo());
-        secret.setTwoFa(request.getTwoFa());
-        secret.setMobileNo(request.getMobileNumber());
-        secret.setRedirectUrl(request.getRedirectUri());
+        secret.setApiKey(trimOrNull(request.getApiKey()));
+        secret.setApiSecret(trimOrNull(request.getApiSecretKey()));
+        secret.setTotpSecret(trimOrNull(request.getTotpReferenceKey()));
+        secret.setPassword(resolveMpinOrPassword(request));
+        secret.setVenderInfo(trimOrNull(request.getVendorInfo()));
+        secret.setTwoFa(trimOrNull(request.getTwoFa()));
+        secret.setMobileNo(trimOrNull(request.getMobileNumber()));
+        secret.setRedirectUrl(trimOrNull(request.getRedirectUri()));
         return secret;
     }
 
@@ -43,13 +54,13 @@ public class BrokerTokenSecretManager {
      * @param request the new data from request
      */
     public void updateSecret(PyBrokerSecret secret, DematAccountAddRequest request) {
-        secret.setApiKey(request.getApiKey());
-        secret.setApiSecret(request.getApiSecretKey());
-        secret.setPassword(request.getMpin());
-        secret.setTotpSecret(request.getTotpReferenceKey());
-        secret.setVenderInfo(request.getVendorInfo());
-        secret.setTwoFa(request.getTwoFa());
-        secret.setMobileNo(request.getMobileNumber());
+        secret.setApiKey(trimOrNull(request.getApiKey()));
+        secret.setApiSecret(trimOrNull(request.getApiSecretKey()));
+        secret.setPassword(resolveMpinOrPassword(request));
+        secret.setTotpSecret(trimOrNull(request.getTotpReferenceKey()));
+        secret.setVenderInfo(trimOrNull(request.getVendorInfo()));
+        secret.setTwoFa(trimOrNull(request.getTwoFa()));
+        secret.setMobileNo(trimOrNull(request.getMobileNumber()));
     }
 
     /**

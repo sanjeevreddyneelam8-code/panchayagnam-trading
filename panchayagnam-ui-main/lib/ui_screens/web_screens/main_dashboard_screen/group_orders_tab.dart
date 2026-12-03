@@ -224,15 +224,21 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
 
   void _saveTradingAccountsToStorage() {
     try {
-      final encoded = jsonEncode(_tradingAccountsHierarchy);
+      final filteredHierarchy = _tradingAccountsHierarchy.where((a) {
+        final cid = (a['loginId'] ?? a['code'] ?? a['clientId'] ?? '').toString().trim();
+        return CopyTradingEngine.isRealBrokerAccount(cid);
+      }).toList();
+      final encoded = jsonEncode(filteredHierarchy);
       html.window.localStorage['panchayagnam_trading_accounts'] = encoded;
       html.window.sessionStorage['custom_trading_accounts'] = encoded;
 
-      final permList = _tradingAccountsHierarchy.map((a) {
+      final permList = filteredHierarchy.map((a) {
         final cid = (a['loginId'] ?? a['code'] ?? a['clientId'] ?? '').toString();
         final broker = (a['broker'] ?? a['brokerType'] ?? 'ANGELONE').toString();
         final name = (a['nickname'] ?? a['name'] ?? '$broker Demat').toString();
         final isMaster = a['isMaster'] == true || (a['role']?.toString().contains('MASTER') ?? false);
+        final rawCash = a['margin']?.toString().replaceAll(RegExp(r'[^0-9.]'), '') ?? '0';
+        final parsedCash = double.tryParse(rawCash) ?? 0.0;
         return {
           'id': a['id'] ?? 'ACC_${DateTime.now().millisecondsSinceEpoch}_$cid',
           'broker': broker,
@@ -245,7 +251,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
           'isOwnAccount': isMaster,
           'isAdmin': isMaster,
           'active': a['live'] != false && a['status'] != 'Paused',
-          'availableCash': 1000000.0,
+          'availableCash': parsedCash,
           'multiplier': double.tryParse(a['multiplier']?.toString().replaceAll('x', '') ?? '1.0') ?? 1.0,
           'copyMode': 'ALL',
         };
