@@ -1412,8 +1412,11 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
     final mpinCtrl = TextEditingController();
     final totpCtrl = TextEditingController();
     final apiKeyCtrl = TextEditingController();
+    final apiSecretCtrl = TextEditingController();
     final twoFaCtrl = TextEditingController();
+    final vendorCtrl = TextEditingController();
     final nicknameCtrl = TextEditingController(text: 'Motilal Oswal Demat');
+    String? dialogError;
 
     showDialog(
       context: context,
@@ -1691,13 +1694,44 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     ),
                     const SizedBox(height: 12),
 
+                    if (isMotilal || selectedBroker == 'Zerodha' || selectedBroker == 'Upstox') ...[
+                      const Text('Broker API Secret Key', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF374151))),
+                      const SizedBox(height: 5),
+                      TextField(
+                        controller: apiSecretCtrl,
+                        decoration: InputDecoration(
+                          hintText: isMotilal
+                              ? 'API Secret Key from Motilal OpenAPI portal (required)'
+                              : 'API Secret Key from broker developer portal',
+                          hintStyle: TextStyle(fontSize: 12, color: Colors.grey.shade400),
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+
                     if (isMotilal) ...[
                       const Text('2FA (Date of Birth / PAN)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF374151))),
                       const SizedBox(height: 5),
                       TextField(
                         controller: twoFaCtrl,
                         decoration: InputDecoration(
-                          hintText: 'YYYY-MM-DD (e.g. 1990-05-15) or PAN',
+                          hintText: 'DOB (DD/MM/YYYY or YYYY-MM-DD per Motilal) or PAN',
+                          hintStyle: TextStyle(fontSize: 12, color: Colors.grey.shade400),
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      const Text('Vendor Code (Optional)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF374151))),
+                      const SizedBox(height: 5),
+                      TextField(
+                        controller: vendorCtrl,
+                        decoration: InputDecoration(
+                          hintText: 'Leave blank to use Client ID (or enter Motilal Vendor ID)',
                           hintStyle: TextStyle(fontSize: 12, color: Colors.grey.shade400),
                           isDense: true,
                           contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
@@ -1720,6 +1754,22 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
                       ),
                     ),
+                    if (dialogError != null) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF2F2),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFFFCA5A5)),
+                        ),
+                        child: Text(
+                          dialogError!,
+                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF991B1B)),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -1733,11 +1783,18 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                 onPressed: () async {
                   final cid = loginIdCtrl.text.trim();
                   if (cid.isEmpty) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Please enter Client ID / User Code'), backgroundColor: Colors.red),
-                    );
+                    setDlgState(() => dialogError = 'Please enter Client ID / User Code.');
                     return;
                   }
+                  if (apiKeyCtrl.text.trim().isEmpty || mpinCtrl.text.trim().isEmpty || totpCtrl.text.trim().isEmpty) {
+                    setDlgState(() => dialogError = 'Please enter Password/MPIN, Broker API Key, and TOTP Secret Key.');
+                    return;
+                  }
+                  if (isMotilal && (apiSecretCtrl.text.trim().isEmpty || twoFaCtrl.text.trim().isEmpty)) {
+                    setDlgState(() => dialogError = 'Motilal Oswal requires both Broker API Secret Key and 2FA (DOB / PAN).');
+                    return;
+                  }
+                  setDlgState(() => dialogError = null);
 
                   // AlgoDelta Rule: Verify client has funds in wallet (deduct only after registration succeeds)
                   if (!WalletService.instance.canAddDematAccount()) {
@@ -1767,7 +1824,9 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     'mpin': mpinCtrl.text.trim(),
                     'totpKey': totpCtrl.text.trim(),
                     'apiKey': apiKeyCtrl.text.trim(),
+                    'apiSecretKey': apiSecretCtrl.text.trim(),
                     'twoFa': twoFaCtrl.text.trim(),
+                    if (vendorCtrl.text.trim().isNotEmpty) 'vendorInfo': vendorCtrl.text.trim(),
                     'role': role,
                     'isMaster': isMasterAcc,
                     'multiplier': '${multiplier}x',
@@ -1777,22 +1836,22 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                   };
 
                   // Persist to backend database + broker gateway so Child/Master order execution works!
-                  String? serverError;
-                  if (apiKeyCtrl.text.trim().isNotEmpty && mpinCtrl.text.trim().isNotEmpty && totpCtrl.text.trim().isNotEmpty) {
-                    serverError = await _registerDematOnBackend(
-                      brokerDisplay: selectedBroker,
-                      clientId: cid,
-                      nickName: nick,
-                      mpin: mpinCtrl.text.trim(),
-                      totpKey: totpCtrl.text.trim(),
-                      apiKey: apiKeyCtrl.text.trim(),
-                      twoFa: twoFaCtrl.text.trim(),
-                      isMaster: isMasterAcc,
-                    );
-                  }
+                  final serverError = await _registerDematOnBackend(
+                    brokerDisplay: selectedBroker,
+                    clientId: cid,
+                    nickName: nick,
+                    mpin: mpinCtrl.text.trim(),
+                    totpKey: totpCtrl.text.trim(),
+                    apiKey: apiKeyCtrl.text.trim(),
+                    twoFa: twoFaCtrl.text.trim(),
+                    apiSecret: apiSecretCtrl.text.trim(),
+                    vendorInfo: vendorCtrl.text.trim(),
+                    isMaster: isMasterAcc,
+                  );
 
                   if (!mounted) return;
                   if (serverError != null) {
+                    setDlgState(() => dialogError = serverError);
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
                         content: Text('⚠️ Backend broker registration failed for $cid: $serverError'),
@@ -1832,6 +1891,9 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                         mpin: mpinCtrl.text.trim(),
                         totpKey: totpCtrl.text.trim(),
                         apiKey: apiKeyCtrl.text.trim(),
+                        apiSecret: apiSecretCtrl.text.trim(),
+                        twoFa: twoFaCtrl.text.trim(),
+                        vendorInfo: vendorCtrl.text.trim(),
                       );
                     }
                     CopyTradingEngine().syncWithStorage();
@@ -5030,21 +5092,27 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
     final nameCtrl = TextEditingController(text: 'Angel Child 1');
     final clientIdCtrl = TextEditingController();
     final apiKeyCtrl = TextEditingController();
+    final apiSecretCtrl = TextEditingController();
     final passwordCtrl = TextEditingController();
     final totpCtrl = TextEditingController();
+    final twoFaCtrl = TextEditingController();
+    final vendorCtrl = TextEditingController();
     double multiplier = 1.0;
     String copyMode = 'ALL';
+    String? modalError;
 
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) {
+          final isMotilal = broker == 'MOTILAL';
+          final needsSecret = isMotilal || broker == 'ZERODHA' || broker == 'UPSTOX';
           return Dialog(
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
             backgroundColor: Colors.white,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 520),
-              child: Padding(
+              constraints: const BoxConstraints(maxWidth: 520, maxHeight: 680),
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.all(22),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -5191,6 +5259,68 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     ),
                     const SizedBox(height: 12),
 
+                    if (needsSecret) ...[
+                      const Text('Broker API Secret Key', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                      const SizedBox(height: 5),
+                      TextField(
+                        controller: apiSecretCtrl,
+                        decoration: InputDecoration(
+                          isDense: true,
+                          hintText: isMotilal
+                              ? 'API Secret Key from Motilal OpenAPI portal (required)'
+                              : 'API Secret Key from broker portal',
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+
+                    if (isMotilal) ...[
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('2FA (DOB / PAN)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                                const SizedBox(height: 5),
+                                TextField(
+                                  controller: twoFaCtrl,
+                                  decoration: InputDecoration(
+                                    isDense: true,
+                                    hintText: 'DD/MM/YYYY or PAN',
+                                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('Vendor Code (Optional)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                                const SizedBox(height: 5),
+                                TextField(
+                                  controller: vendorCtrl,
+                                  decoration: InputDecoration(
+                                    isDense: true,
+                                    hintText: 'Defaults to Client ID',
+                                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+
                     // Multiplier & Mode Row
                     Row(
                       children: [
@@ -5300,15 +5430,18 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                             final mpinVal = passwordCtrl.text.trim();
                             final apiKeyVal = apiKeyCtrl.text.trim();
                             final totpVal = totpCtrl.text.trim();
+                            final apiSecretVal = apiSecretCtrl.text.trim();
+                            final twoFaVal = twoFaCtrl.text.trim();
+                            final vendorVal = vendorCtrl.text.trim();
                             if (mpinVal.isEmpty || apiKeyVal.isEmpty || totpVal.isEmpty) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Please enter MPIN/Password, Broker API Key, and TOTP Secret Key so Child orders can execute live!'),
-                                  backgroundColor: Color(0xFFDC2626),
-                                ),
-                              );
+                              setModalState(() => modalError = 'Please enter MPIN/Password, Broker API Key, and TOTP Secret Key.');
                               return;
                             }
+                            if (isMotilal && (apiSecretVal.isEmpty || twoFaVal.isEmpty)) {
+                              setModalState(() => modalError = 'Motilal Oswal requires both Broker API Secret Key and 2FA (DOB / PAN).');
+                              return;
+                            }
+                            setModalState(() => modalError = null);
 
                             final nick = nameCtrl.text.trim().isNotEmpty ? nameCtrl.text.trim() : '$broker Child';
                             final serverErr = await _registerDematOnBackend(
@@ -5318,16 +5451,20 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                               mpin: mpinVal,
                               totpKey: totpVal,
                               apiKey: apiKeyVal,
+                              twoFa: twoFaVal,
+                              apiSecret: apiSecretVal,
+                              vendorInfo: vendorVal,
                               isMaster: false,
                             );
 
                             if (!mounted) return;
                             if (serverErr != null) {
+                              setModalState(() => modalError = serverErr);
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
                                   content: Text('⚠️ Could not verify Child Demat ($cid): $serverErr'),
                                   backgroundColor: const Color(0xFFDC2626),
-                                  duration: const Duration(seconds: 6),
+                                  duration: const Duration(seconds: 7),
                                 ),
                               );
                               return;
@@ -5349,6 +5486,9 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                               mpin: mpinVal,
                               totpKey: totpVal,
                               apiKey: apiKeyVal,
+                              apiSecret: apiSecretVal,
+                              twoFa: twoFaVal,
+                              vendorInfo: vendorVal,
                             );
 
                             CopyTradingEngine().syncWithStorage();
@@ -5376,6 +5516,22 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                         ),
                       ],
                     ),
+                    if (modalError != null) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF2F2),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFFFCA5A5)),
+                        ),
+                        child: Text(
+                          modalError!,
+                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF991B1B)),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -5395,6 +5551,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
     required String apiKey,
     String twoFa = '',
     String apiSecret = '',
+    String vendorInfo = '',
     bool isMaster = false,
   }) async {
     final pyUserId = int.tryParse(html.window.sessionStorage['user_id'] ?? '') ?? 1;
@@ -5424,7 +5581,9 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
       pyUserId: pyUserId,
       dob: twoFa.trim().isNotEmpty ? twoFa.trim() : null,
       apiSecretKey: apiSecret.trim().isNotEmpty ? apiSecret.trim() : null,
-      vendorInfo: brokerType == 'MOTILAL' ? clientId.trim() : null,
+      vendorInfo: vendorInfo.trim().isNotEmpty
+          ? vendorInfo.trim()
+          : (brokerType == 'MOTILAL' ? clientId.trim() : null),
     );
     try {
       await ServiceClass().addDematAccount(req, 'ADD');
@@ -5452,6 +5611,9 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
     String mpin = '',
     String totpKey = '',
     String apiKey = '',
+    String apiSecret = '',
+    String twoFa = '',
+    String vendorInfo = '',
   }) {
     try {
       final permRaw = html.window.localStorage['py_permanent_demat_accounts_v2'];
@@ -5487,6 +5649,10 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
         if (mpin.isNotEmpty) 'mpin': mpin,
         if (totpKey.isNotEmpty) 'totpKey': totpKey,
         if (apiKey.isNotEmpty) 'apiKey': apiKey,
+        if (apiSecret.isNotEmpty) 'apiSecretKey': apiSecret,
+        if (twoFa.isNotEmpty) 'twoFa': twoFa,
+        if (twoFa.isNotEmpty) 'dob': twoFa,
+        if (vendorInfo.isNotEmpty) 'vendorInfo': vendorInfo,
       };
 
       if (existingIdx >= 0) {
@@ -11859,7 +12025,7 @@ class _AutoTraderCreateAccountFormState extends State<_AutoTraderCreateAccountFo
       'twoFa': _twoFaCtrl.text.trim(),
       'appSource': _appSourceCtrl.text.trim(),
       'role': widget.initialAccount?['role'] ?? 'CHILD (Follower)',
-      'margin': widget.initialAccount?['margin'] ?? '₹20,00,000',
+      'margin': widget.initialAccount?['margin'] ?? '₹0',
       'multiplier': widget.initialAccount?['multiplier'] ?? '1.0x',
       'status': 'Connected',
       'isMaster': widget.initialAccount?['isMaster'] ?? false,

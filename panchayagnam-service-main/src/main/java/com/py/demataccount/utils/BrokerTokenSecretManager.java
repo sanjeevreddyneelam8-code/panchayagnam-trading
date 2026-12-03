@@ -28,6 +28,17 @@ public class BrokerTokenSecretManager {
         return trimOrNull(request.getPin());
     }
 
+    private String resolveTwoFa(DematAccountAddRequest request) {
+        String tf = trimOrNull(request.getTwoFa());
+        return tf != null ? tf : trimOrNull(request.getDob());
+    }
+
+    private String resolveVendorInfo(DematAccountAddRequest request) {
+        String vi = trimOrNull(request.getVendorInfo());
+        if (vi != null) return vi;
+        return request.getBrokerType() == BrokerType.MOTILAL ? trimOrNull(request.getClientId()) : null;
+    }
+
     /**
      * Creates and initializes a broker secret from request.
      *
@@ -40,8 +51,8 @@ public class BrokerTokenSecretManager {
         secret.setApiSecret(trimOrNull(request.getApiSecretKey()));
         secret.setTotpSecret(trimOrNull(request.getTotpReferenceKey()));
         secret.setPassword(resolveMpinOrPassword(request));
-        secret.setVenderInfo(trimOrNull(request.getVendorInfo()));
-        secret.setTwoFa(trimOrNull(request.getTwoFa()));
+        secret.setVenderInfo(resolveVendorInfo(request));
+        secret.setTwoFa(resolveTwoFa(request));
         secret.setMobileNo(trimOrNull(request.getMobileNumber()));
         secret.setRedirectUrl(trimOrNull(request.getRedirectUri()));
         return secret;
@@ -58,8 +69,8 @@ public class BrokerTokenSecretManager {
         secret.setApiSecret(trimOrNull(request.getApiSecretKey()));
         secret.setPassword(resolveMpinOrPassword(request));
         secret.setTotpSecret(trimOrNull(request.getTotpReferenceKey()));
-        secret.setVenderInfo(trimOrNull(request.getVendorInfo()));
-        secret.setTwoFa(trimOrNull(request.getTwoFa()));
+        secret.setVenderInfo(resolveVendorInfo(request));
+        secret.setTwoFa(resolveTwoFa(request));
         secret.setMobileNo(trimOrNull(request.getMobileNumber()));
     }
 

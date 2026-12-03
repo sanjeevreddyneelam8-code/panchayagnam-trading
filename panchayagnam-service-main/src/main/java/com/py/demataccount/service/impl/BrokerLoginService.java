@@ -182,7 +182,24 @@ public class BrokerLoginService {
                 ? request.getMpin().trim()
                 : (request.getPin() != null ? request.getPin().trim() : "");
         String apiKey = request.getApiKey() != null ? request.getApiKey().trim() : "";
+        String apiSecret = request.getApiSecretKey() != null ? request.getApiSecretKey().trim() : "";
         String totpKey = request.getTotpReferenceKey() != null ? request.getTotpReferenceKey().trim() : "";
+        String twoFa = (request.getTwoFa() != null && !request.getTwoFa().isBlank())
+                ? request.getTwoFa().trim()
+                : (request.getDob() != null ? request.getDob().trim() : "");
+        String vendorInfo = (request.getVendorInfo() != null && !request.getVendorInfo().isBlank())
+                ? request.getVendorInfo().trim()
+                : clientId;
+
+        if (apiKey.isBlank()) {
+            throw new IllegalArgumentException("Motilal requires your API Key from the Motilal OpenAPI portal.");
+        }
+        if (apiSecret.isBlank()) {
+            throw new IllegalArgumentException("Motilal requires your API Secret Key from the Motilal OpenAPI portal.");
+        }
+        if (twoFa.isBlank()) {
+            throw new IllegalArgumentException("Motilal requires 2FA (Date of Birth or PAN).");
+        }
 
         log.info("Motilal login attempt | clientId={}", clientId);
 
@@ -197,11 +214,11 @@ public class BrokerLoginService {
                 baseUrl,
                 clientId,
                 hashedPassword,
-                request.getTwoFa(),
+                twoFa,
                 totp,
                 apiKey,
-                request.getApiSecretKey(),
-                request.getVendorInfo());
+                apiSecret,
+                vendorInfo);
 
         validateMotilalResponse(loginResponse, "Login", clientId);
 
@@ -210,8 +227,8 @@ public class BrokerLoginService {
                 baseUrl,
                 loginResponse.getString("AuthToken"),
                 apiKey,
-                request.getApiSecretKey(),
-                request.getVendorInfo());
+                apiSecret,
+                vendorInfo);
 
         validateMotilalResponse(tokenResponse, "GetAccessToken", clientId);
 

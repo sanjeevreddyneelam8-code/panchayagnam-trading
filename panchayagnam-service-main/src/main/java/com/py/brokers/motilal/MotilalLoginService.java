@@ -3,6 +3,7 @@ package com.py.brokers.motilal;
 import com.py.demataccount.entity.PyBrokerSecret;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.stereotype.Service;
 
@@ -10,6 +11,9 @@ import org.springframework.stereotype.Service;
 public class MotilalLoginService {
 
     private static final Logger log = LoggerFactory.getLogger(MotilalLoginService.class);
+
+    @Value("${trading.static-ip:74.220.52.132}")
+    private String clientPublicIp;
 
     public HttpHeaders buildHeaders(String apiKey, String apiSecret,
             String vendorInfo, String authToken, String accessToken) {
@@ -21,12 +25,12 @@ public class MotilalLoginService {
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.set("Accept", "application/json");
         headers.set("User-Agent", "MOSL/V.1.1.0");
-        headers.set("apikey", apiKey);
-        headers.set("apisecretkey", apiSecret);
+        headers.set("apikey", apiKey != null ? apiKey.trim() : "");
+        headers.set("apisecretkey", apiSecret != null ? apiSecret.trim() : "");
         headers.set("SourceId", "WEB");
         headers.set("macAddress", "00:00:00:00:00:00");
         headers.set("clientlocalIp", "192.168.1.1");
-        headers.set("ClientPublicIp", "103.120.51.70");
+        headers.set("ClientPublicIp", clientPublicIp != null && !clientPublicIp.isBlank() ? clientPublicIp.trim() : "74.220.52.132");
         headers.set("osname", "Windows 10");
         headers.set("osversion", "10.0");
         headers.set("devicemodel", "PC");
@@ -35,7 +39,7 @@ public class MotilalLoginService {
         headers.set("productversion", "1.0");
         headers.set("browsername", "Chrome");
         headers.set("browserversion", "120.0");
-        headers.set("vendorinfo", vendorInfo != null ? vendorInfo : "");
+        headers.set("vendorinfo", vendorInfo != null ? vendorInfo.trim() : "");
 
         if (authToken != null && !authToken.isBlank()) {
             headers.set("Authorization", authToken);
@@ -59,12 +63,12 @@ public class MotilalLoginService {
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.set("Accept", "application/json");
         headers.set("User-Agent", "MOSL/V.1.1.0");
-        headers.set("apikey", secret.getApiKey());
-        headers.set("apisecretkey", secret.getApiSecret());
+        headers.set("apikey", secret.getApiKey() != null ? secret.getApiKey().trim() : "");
+        headers.set("apisecretkey", secret.getApiSecret() != null ? secret.getApiSecret().trim() : "");
         headers.set("SourceId", "WEB");
         headers.set("macAddress", "00:00:00:00:00:00");
         headers.set("clientlocalIp", "192.168.1.1");
-        headers.set("ClientPublicIp", "103.120.51.70");
+        headers.set("ClientPublicIp", clientPublicIp != null && !clientPublicIp.isBlank() ? clientPublicIp.trim() : "74.220.52.132");
         headers.set("osname", "Windows 10");
         headers.set("osversion", "10.0");
         headers.set("devicemodel", "PC");
@@ -74,7 +78,7 @@ public class MotilalLoginService {
         headers.set("browsername", "Chrome");
         headers.set("browserversion", "120.0");
         headers.set("vendorinfo",
-                secret.getVenderInfo() != null ? secret.getVenderInfo() : "");
+                secret.getVenderInfo() != null ? secret.getVenderInfo().trim() : "");
 
         // Authorization = authToken (JWT from login Step 1)
         if (authToken != null && !authToken.isBlank()) {

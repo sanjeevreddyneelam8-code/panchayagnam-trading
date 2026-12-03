@@ -458,8 +458,8 @@ class ServiceClass {
         nickName: (loc['userName'] ?? loc['nickName'] ?? loc['name'] ?? '$broker $cid').toString(),
         ip: (loc['ip'] ?? '178.214.212.207').toString(),
         pyUserId: pyUserId,
-        dob: loc['dob']?.toString(),
-        apiSecretKey: loc['apiSecretKey']?.toString(),
+        dob: (loc['twoFa'] ?? loc['dob'])?.toString(),
+        apiSecretKey: (loc['apiSecretKey'] ?? loc['apiSecret'])?.toString(),
         vendorInfo: loc['vendorInfo']?.toString(),
       );
       await _client
@@ -523,8 +523,8 @@ class ServiceClass {
             nickName: (localCreds['userName'] ?? localCreds['nickName'] ?? localCreds['name'] ?? '$broker $cleanCid').toString(),
             ip: (localCreds['ip'] ?? '74.220.52.132').toString(),
             pyUserId: pyUserId,
-            dob: localCreds['dob']?.toString(),
-            apiSecretKey: localCreds['apiSecretKey']?.toString(),
+            dob: (localCreds['twoFa'] ?? localCreds['dob'])?.toString(),
+            apiSecretKey: (localCreds['apiSecretKey'] ?? localCreds['apiSecret'])?.toString(),
             vendorInfo: localCreds['vendorInfo']?.toString(),
           );
           final syncRes = await _client

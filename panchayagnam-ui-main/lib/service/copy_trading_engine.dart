@@ -385,7 +385,7 @@ class CopyTradingEngine extends ChangeNotifier {
                 final cid = (item['clientId'] ?? item['loginId'] ?? '').toString().trim().toUpperCase();
                 if (cid.isEmpty) continue;
                 final prev = existingCreds[cid] ?? <String, dynamic>{};
-                for (final k in ['mpin', 'apiKey', 'totpKey', 'password', 'apiSecretKey', 'vendorInfo', 'dob', 'twoFa']) {
+                for (final k in ['mpin', 'apiKey', 'totpKey', 'password', 'apiSecretKey', 'apiSecret', 'vendorInfo', 'dob', 'twoFa']) {
                   if (item[k] != null && item[k].toString().isNotEmpty) {
                     prev[k] = item[k];
                   }
