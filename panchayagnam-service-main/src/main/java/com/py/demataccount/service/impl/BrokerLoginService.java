@@ -141,7 +141,7 @@ public class BrokerLoginService {
         String clientId = request.getClientId() != null ? request.getClientId().trim() : "";
         String mpin = (request.getMpin() != null && !request.getMpin().isBlank())
                 ? request.getMpin().trim()
-                : (request.getPassword() != null ? request.getPassword().trim() : "");
+                : (request.getPin() != null ? request.getPin().trim() : "");
         String apiKey = request.getApiKey() != null ? request.getApiKey().trim() : "";
         String totpKey = request.getTotpReferenceKey() != null ? request.getTotpReferenceKey().trim() : "";
 
@@ -180,7 +180,7 @@ public class BrokerLoginService {
         String clientId = request.getClientId() != null ? request.getClientId().trim() : "";
         String passwordOrMpin = (request.getMpin() != null && !request.getMpin().isBlank())
                 ? request.getMpin().trim()
-                : (request.getPassword() != null ? request.getPassword().trim() : "");
+                : (request.getPin() != null ? request.getPin().trim() : "");
         String apiKey = request.getApiKey() != null ? request.getApiKey().trim() : "";
         String totpKey = request.getTotpReferenceKey() != null ? request.getTotpReferenceKey().trim() : "";
 

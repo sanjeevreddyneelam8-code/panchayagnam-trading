@@ -25,7 +25,7 @@ public class BrokerTokenSecretManager {
         if (request.getMpin() != null && !request.getMpin().isBlank()) {
             return request.getMpin().trim();
         }
-        return trimOrNull(request.getPassword());
+        return trimOrNull(request.getPin());
     }
 
     /**
