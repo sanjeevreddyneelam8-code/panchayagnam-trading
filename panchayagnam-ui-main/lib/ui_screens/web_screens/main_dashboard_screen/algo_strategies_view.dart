@@ -306,63 +306,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     ),
   ];
 
-  final List<ExecutionLog> _executionLogs = [
-    ExecutionLog(
-      id: 'LOG-8812',
-      timestamp: '09:20:04 AM',
-      strategyName: '9:20 AM Bank Nifty Short Straddle',
-      instrument: 'BANKNIFTY 52000 CE',
-      action: 'SELL',
-      quantity: 15,
-      price: 245.50,
-      broker: 'DHAN',
-      latencyMs: 14,
-      orderId: 'PAPER-SIM-DHAN-17934311-CE',
-      status: 'FILLED',
-    ),
-    ExecutionLog(
-      id: 'LOG-8813',
-      timestamp: '09:20:04 AM',
-      strategyName: '9:20 AM Bank Nifty Short Straddle',
-      instrument: 'BANKNIFTY 52000 PE',
-      action: 'SELL',
-      quantity: 15,
-      price: 258.00,
-      broker: 'DHAN',
-      latencyMs: 12,
-      orderId: 'PAPER-SIM-DHAN-17934311-PE',
-      status: 'FILLED',
-    ),
-    ExecutionLog(
-      id: 'LOG-8814',
-      timestamp: '10:14:22 AM',
-      strategyName: 'Nifty 15m Momentum Breakout',
-      instrument: 'NIFTY50 24200 CE',
-      action: 'BUY',
-      quantity: 25,
-      price: 134.20,
-      broker: 'ZERODHA',
-      latencyMs: 16,
-      orderId: 'PAPER-SIM-ZERO-882910-CE',
-      status: 'FILLED',
-    ),
-    ExecutionLog(
-      id: 'LOG-8815',
-      timestamp: '11:05:48 AM',
-      strategyName: 'EMA 9/21 Dynamic Trend Scalper',
-      instrument: 'RELIANCE',
-      action: 'BUY',
-      quantity: 25,
-      price: 2952.00,
-      broker: 'UPSTOX',
-      latencyMs: 11,
-      orderId: 'PAPER-SIM-UPST-991204-EQ',
-      status: 'FILLED',
-    ),
-  ];
+  final List<ExecutionLog> _executionLogs = [];
 
   Timer? _livePnlTimer;
-  final Random _pnlRand = Random();
 
   @override
   void initState() {
@@ -377,12 +323,35 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     final realBrokers = engine.accounts
         .map((a) => '${a.broker} (${a.multiplier}x)')
         .toList();
-    final brokersToUse = realBrokers.isNotEmpty ? realBrokers : ['AngelOne (1x)'];
+    final brokersToUse = realBrokers.isNotEmpty ? realBrokers : ['Connect Demat'];
     for (final s in _strategies) {
       s.deployedBrokers = List<String>.from(brokersToUse);
+      s.todayPnl = 0.0;
+      s.signalsTriggered = 0;
     }
 
+    LiveMarketDataService().addListener(_onLiveMarketQuotesUpdated);
+    LiveMarketDataService().start();
+    LiveMarketDataService().fetchNow(force: true);
     _startLivePnlStream();
+  }
+
+  void _onLiveMarketQuotesUpdated() {
+    if (!mounted) return;
+    final svc = LiveMarketDataService();
+    final key = _terminalSymbol == 'NIFTY 50'
+        ? 'NIFTY'
+        : (_terminalSymbol == 'BANK NIFTY'
+            ? 'BANKNIFTY'
+            : (_terminalSymbol == 'FIN NIFTY'
+                ? 'FINNIFTY'
+                : (_terminalSymbol == 'MIDCAP NIFTY' ? 'MIDCPNIFTY' : _terminalSymbol)));
+    final q = svc.getQuote(key);
+    setState(() {
+      if (q != null && q.ltp > 0) {
+        _terminalPrice = q.ltp;
+      }
+    });
   }
 
   void _startLivePnlStream() {
@@ -391,28 +360,13 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       if (!mounted) return;
       final svc = LiveMarketDataService();
       svc.fetchNow();
-      setState(() {
-        for (int i = 0; i < _strategies.length; i++) {
-          final s = _strategies[i];
-          if (s.status == 'RUNNING') {
-            String symKey = 'NIFTY';
-            if (s.instrument.contains('BANKNIFTY')) symKey = 'BANKNIFTY';
-            if (s.instrument.contains('RELIANCE')) symKey = 'RELIANCE';
-            final q = svc.getQuote(symKey);
-            if (q != null && q.ltp > 0) {
-              // Real P&L tied to actual market movement & strategy delta
-              final mult = s.strategyType.contains('Selling') ? 1200.0 : 1800.0;
-              final basePnl = q.changePct * mult;
-              s.todayPnl = double.parse(basePnl.toStringAsFixed(2));
-            }
-          }
-        }
-      });
+      setState(() {});
     });
   }
 
   @override
   void dispose() {
+    LiveMarketDataService().removeListener(_onLiveMarketQuotesUpdated);
     _livePnlTimer?.cancel();
     _tabController.dispose();
     super.dispose();
@@ -611,8 +565,6 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     setState(() {
       _isExecutingSimulation = false;
       strategy.signalsTriggered += 1;
-      final gain = (Random().nextDouble() * 850.0) + 250.0;
-      strategy.todayPnl += gain;
       _executionLogs.insert(0, newLog);
     });
 
@@ -1954,10 +1906,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                   children: [
                     _buildMetricCard(
                       label: 'TODAY\'S AUTO P&L',
-                      value: '+₹${NumberFormat('#,##,##0.00').format(totalPnl)}',
-                      subtext: '+4.25% RoI Today',
-                      color: const Color(0xFF059669),
-                      icon: Icons.trending_up_rounded,
+                      value: '${totalPnl >= 0 ? '+' : '-'}₹${NumberFormat('#,##,##0.00').format(totalPnl.abs())}',
+                      subtext: '${_executionLogs.length} live session executions',
+                      color: totalPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                      icon: totalPnl >= 0 ? Icons.trending_up_rounded : Icons.trending_down_rounded,
                     ),
                     const SizedBox(width: 12),
                     _buildMetricCard(
@@ -2388,12 +2340,19 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               ElevatedButton.icon(
                 onPressed: _isExecutingSimulation
                     ? null
-                    : () => _executeAutoTradeOrder(
+                    : () {
+                        final match = symbols.firstWhere(
+                          (e) => e['name'] == _terminalSymbol,
+                          orElse: () => {'name': _terminalSymbol, 'price': _terminalPrice},
+                        );
+                        final liveLtp = (match['price'] as num?)?.toDouble() ?? _terminalPrice;
+                        _executeAutoTradeOrder(
                           symbol: _terminalSymbol,
                           side: 'BUY',
                           qty: _terminalQty,
-                          price: _terminalPrice,
-                        ),
+                          price: liveLtp,
+                        );
+                      },
                 icon: const Icon(Icons.arrow_upward_rounded, size: 16),
                 label: Text(
                   '🟢 AUTO BUY ($_terminalQty)',
@@ -2412,12 +2371,19 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               ElevatedButton.icon(
                 onPressed: _isExecutingSimulation
                     ? null
-                    : () => _executeAutoTradeOrder(
+                    : () {
+                        final match = symbols.firstWhere(
+                          (e) => e['name'] == _terminalSymbol,
+                          orElse: () => {'name': _terminalSymbol, 'price': _terminalPrice},
+                        );
+                        final liveLtp = (match['price'] as num?)?.toDouble() ?? _terminalPrice;
+                        _executeAutoTradeOrder(
                           symbol: _terminalSymbol,
                           side: 'SELL',
                           qty: _terminalQty,
-                          price: _terminalPrice,
-                        ),
+                          price: liveLtp,
+                        );
+                      },
                 icon: const Icon(Icons.arrow_downward_rounded, size: 16),
                 label: Text(
                   '🔴 AUTO SELL ($_terminalQty)',

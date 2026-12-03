@@ -47,9 +47,9 @@ public class MasterMobileCopyTradingService {
     @Autowired(required = false)
     private PyBrokerAccountService pyBrokerAccountService;
 
-    // Track processed order IDs so we never duplicate a copy trade
+    // Track processed order IDs and per-master initialization so mobile orders are never skipped
     private final Set<String> processedOrderIds = ConcurrentHashMap.newKeySet();
-    private boolean initialized = false;
+    private final Set<Long> initializedMasterIds = ConcurrentHashMap.newKeySet();
 
     /**
      * Polls the Master Demat account order history every 4 seconds.
@@ -102,21 +102,26 @@ public class MasterMobileCopyTradingService {
 
                 if (orderHistory == null) continue;
                 JSONArray data = orderHistory.optJSONArray("data");
-                if (data == null || data.length() == 0) continue;
 
-                // On first startup, seed all existing orders so past historical orders are never re-copied
-                if (!initialized) {
-                    for (int i = 0; i < data.length(); i++) {
-                        JSONObject o = data.optJSONObject(i);
-                        if (o != null) {
-                            String oid = o.optString("orderid");
-                            if (!oid.isBlank()) processedOrderIds.add(oid);
+                // On first poll for this master account, seed existing historical orders (even if 0 orders today!)
+                // so the very first live order placed on mobile later WILL be replicated!
+                if (!initializedMasterIds.contains(master.getId())) {
+                    if (data != null) {
+                        for (int i = 0; i < data.length(); i++) {
+                            JSONObject o = data.optJSONObject(i);
+                            if (o != null) {
+                                String oid = o.optString("orderid");
+                                if (!oid.isBlank()) processedOrderIds.add(oid);
+                            }
                         }
                     }
-                    initialized = true;
-                    log.info("MasterMobileCopyTradingService initialized. Seeded {} existing master orders.", processedOrderIds.size());
-                    return;
+                    initializedMasterIds.add(master.getId());
+                    log.info("MasterMobileCopyTradingService initialized for master {} ({}). Seeded {} historical orders.",
+                            master.getClientId(), master.getId(), data != null ? data.length() : 0);
+                    continue;
                 }
+
+                if (data == null || data.length() == 0) continue;
 
                 // Check for new filled orders placed on master (e.g. from mobile app)
                 for (int i = 0; i < data.length(); i++) {
@@ -124,14 +129,16 @@ public class MasterMobileCopyTradingService {
                     if (orderObj == null) continue;
 
                     String orderId = orderObj.optString("orderid", "");
-                    String orderStatus = orderObj.optString("orderstatus", orderObj.optString("status", "")).toUpperCase();
+                    String orderStatus = orderObj.optString("orderstatus", orderObj.optString("status", "")).trim().toUpperCase();
 
                     if (orderId.isBlank() || processedOrderIds.contains(orderId)) {
                         continue;
                     }
 
-                    // Only replicate FILLED / COMPLETE orders
-                    if (!"COMPLETE".equals(orderStatus) && !"FILLED".equals(orderStatus)) {
+                    // Only replicate FILLED / COMPLETE / EXECUTED orders
+                    if (!"COMPLETE".equals(orderStatus) && !"COMPLETED".equals(orderStatus)
+                            && !"FILLED".equals(orderStatus) && !"TRADED".equals(orderStatus)
+                            && !"EXECUTED".equals(orderStatus)) {
                         continue;
                     }
 
@@ -192,8 +199,8 @@ public class MasterMobileCopyTradingService {
                             log.info("🚀 [Master Mobile Copy] Replicating to Child [{}] ({}x multiplier) -> {} {} Qty {}",
                                     child.getClientId(), multiplier, childSide, childQty, tradingSymbol);
 
-                            // Find child demat account entity if registered in master accounts table
-                            Optional<PyBrokerAccountEntity> childAccOpt = pyBrokerAccountRepository.findByClientId(child.getClientId());
+                            // Find child demat account entity (case-insensitive) if registered in master accounts table
+                            Optional<PyBrokerAccountEntity> childAccOpt = pyBrokerAccountRepository.findByClientIdIgnoreCase(child.getClientId().trim());
                             if (childAccOpt.isPresent() && pyBrokerAccountService != null) {
                                 IndividualOrderRequest childReq = new IndividualOrderRequest();
                                 childReq.setAccId(childAccOpt.get().getId());

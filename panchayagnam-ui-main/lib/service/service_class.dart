@@ -376,14 +376,100 @@ class ServiceClass {
             .map((e) => Map<String, dynamic>.from(e as Map))
             .where((a) => CopyTradingEngine.isRealBrokerAccount(a['clientId'] ?? a['loginId']))
             .toList();
-        // Sync authoritative server accounts (with real PostgreSQL IDs) into browser storage
-        _savePermanentLocalAccounts(realRaw);
-        CopyTradingEngine().syncWithStorage();
-        return realRaw.map((e) => DematAccount.fromJson(e)).toList();
+
+        // Merge with existing local accounts so broker credentials and accounts survive H2 restarts
+        final existingLocal = <Map<String, dynamic>>[];
+        try {
+          final raw = html.window.localStorage[_permanentAccountsStorageKey];
+          if (raw != null && raw.isNotEmpty) {
+            for (final e in (jsonDecode(raw) as List)) {
+              if (e is Map) {
+                final m = Map<String, dynamic>.from(e);
+                if (CopyTradingEngine.isRealBrokerAccount(m['clientId'] ?? m['loginId'])) {
+                  existingLocal.add(m);
+                }
+              }
+            }
+          }
+        } catch (_) {}
+
+        final localByCid = <String, Map<String, dynamic>>{};
+        for (final loc in existingLocal) {
+          final cid = (loc['clientId'] ?? loc['loginId'] ?? '').toString().trim().toUpperCase();
+          if (cid.isNotEmpty) localByCid[cid] = loc;
+        }
+
+        final serverCids = <String>{};
+        for (int i = 0; i < realRaw.length; i++) {
+          final cid = (realRaw[i]['clientId'] ?? realRaw[i]['loginId'] ?? '').toString().trim().toUpperCase();
+          if (cid.isNotEmpty) serverCids.add(cid);
+          final loc = localByCid[cid];
+          if (loc != null) {
+            for (final k in ['mpin', 'apiKey', 'totpKey', 'password', 'apiSecretKey', 'vendorInfo', 'dob', 'multiplier', 'copyMode']) {
+              if ((realRaw[i][k] == null || realRaw[i][k].toString().isEmpty) &&
+                  loc[k] != null && loc[k].toString().isNotEmpty) {
+                realRaw[i][k] = loc[k];
+              }
+            }
+          }
+        }
+
+        // Preserve any local accounts with credentials missing from server (e.g. after ephemeral H2 restart)
+        // and silently re-sync them to backend so Parent & Child order placement works immediately.
+        for (final loc in existingLocal) {
+          final cid = (loc['clientId'] ?? loc['loginId'] ?? '').toString().trim().toUpperCase();
+          if (cid.isEmpty || serverCids.contains(cid)) continue;
+          realRaw.add(loc);
+          final apiKey = (loc['apiKey'] ?? '').toString().trim();
+          final mpin = (loc['mpin'] ?? loc['password'] ?? '').toString().trim();
+          final totpKey = (loc['totpKey'] ?? loc['totpReferenceKey'] ?? '').toString().trim();
+          if (pyUserId > 0 && apiKey.isNotEmpty && mpin.isNotEmpty && totpKey.isNotEmpty) {
+            unawaited(_resyncLocalAccountToBackend(loc, pyUserId));
+          }
+        }
+
+        if (realRaw.isNotEmpty) {
+          _savePermanentLocalAccounts(realRaw);
+          CopyTradingEngine().syncWithStorage();
+          return realRaw.map((e) => DematAccount.fromJson(e)).toList();
+        }
       }
     } catch (_) {}
 
     return _getPermanentLocalAccounts();
+  }
+
+  Future<void> _resyncLocalAccountToBackend(Map<String, dynamic> loc, int pyUserId) async {
+    try {
+      final cid = (loc['clientId'] ?? loc['loginId'] ?? '').toString().trim();
+      final broker = (loc['brokerType'] ?? loc['broker'] ?? 'ANGELONE').toString().toUpperCase().replaceAll(' ', '');
+      final req = AddDematAccountRequest(
+        clientId: cid,
+        apiKey: (loc['apiKey'] ?? '').toString().trim(),
+        mpin: (loc['mpin'] ?? '').toString().trim(),
+        password: (loc['password'] ?? loc['mpin'] ?? '').toString().trim(),
+        totpReferenceKey: (loc['totpKey'] ?? loc['totpReferenceKey'] ?? '').toString().trim(),
+        brokerType: broker == 'MOTILALOSWAL' ? 'MOTILAL' : (broker == 'ANGELONE' || broker == 'ANGEL' ? 'ANGELONE' : broker),
+        isAdmin: loc['isAdmin'] == true || loc['isOwnAccount'] == true || loc['isMaster'] == true,
+        mobileNumber: (loc['mobileNumber'] ?? '').toString(),
+        isActive: loc['active'] != false,
+        isOwn: loc['isOwnAccount'] == true || loc['isMaster'] == true,
+        childIds: const [],
+        nickName: (loc['userName'] ?? loc['nickName'] ?? loc['name'] ?? '$broker $cid').toString(),
+        ip: (loc['ip'] ?? '178.214.212.207').toString(),
+        pyUserId: pyUserId,
+        dob: loc['dob']?.toString(),
+        apiSecretKey: loc['apiSecretKey']?.toString(),
+        vendorInfo: loc['vendorInfo']?.toString(),
+      );
+      await _client
+          .post(
+            Uri.parse('$_baseUrl/pyBrokerApi/brokerAccOperations').replace(queryParameters: {'actionType': 'ADD'}),
+            headers: AuthHeaderHelper.getHeaders(),
+            body: jsonEncode(req.toJson()),
+          )
+          .timeout(const Duration(seconds: 20));
+    } catch (_) {}
   }
 
   Future<AddDematAccountResponse> addDematAccount(

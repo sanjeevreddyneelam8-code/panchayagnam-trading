@@ -65,11 +65,13 @@ public class LiveMarketDataController {
     private Environment environment;
 
     private static final Set<String> NSE_INDICES = Set.of(
-            "NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "INDIAVIX");
+            "NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "INDIAVIX",
+            "NIFTYIT", "NIFTYAUTO", "NIFTYPHARMA", "NIFTYMETAL", "NIFTYENERGY", "NIFTYFMCG");
     private static final Set<String> BSE_INDICES = Set.of("SENSEX", "BANKEX");
 
     private static final List<String> DEFAULT_SYMBOLS = List.of(
             "NIFTY", "BANKNIFTY", "SENSEX", "INDIAVIX", "FINNIFTY", "MIDCPNIFTY",
+            "NIFTYIT", "NIFTYAUTO", "NIFTYPHARMA", "NIFTYMETAL", "NIFTYENERGY", "NIFTYFMCG",
             "RELIANCE", "HDFCBANK", "INFY", "TCS", "SBIN", "ICICIBANK",
             "BHARTIARTL", "ITC", "LT", "KOTAKBANK", "AXISBANK", "BAJFINANCE",
             "TATAMOTORS", "MARUTI", "SUNPHARMA", "ADANIENT", "WIPRO",
@@ -424,66 +426,135 @@ public class LiveMarketDataController {
     @GetMapping("/commodities")
     public ResponseEntity<Map<String, Object>> getLiveCommodities() {
         long now = System.currentTimeMillis();
+        String commSource = "ANGELONE_LIVE_MCX";
         if (now - lastCommodityCacheMs > CACHE_TTL_MS || cachedCommodityQuotes.isEmpty()) {
             Map<String, Map<String, Object>> fresh = fetchMcxCommoditiesLive();
             if (!fresh.isEmpty()) {
                 cachedCommodityQuotes = fresh;
                 lastCommodityCacheMs = now;
-            } else if (cachedCommodityQuotes.isEmpty()) {
-                cachedCommodityQuotes = buildDefaultCommoditiesMap();
-                lastCommodityCacheMs = now;
+            } else {
+                Map<String, Map<String, Object>> liveGlobal = fetchLiveCommoditiesFromYahoo();
+                if (!liveGlobal.isEmpty()) {
+                    cachedCommodityQuotes = liveGlobal;
+                    lastCommodityCacheMs = now;
+                    commSource = "YAHOO_LIVE_COMMODITY_INR";
+                }
             }
         }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("status", "SUCCESS");
-        body.put("source", "ANGELONE_LIVE_MCX");
+        body.put("source", cachedCommodityQuotes.isEmpty() ? "UNAVAILABLE" : commSource);
         body.put("updatedAt", System.currentTimeMillis());
         body.put("count", cachedCommodityQuotes.size());
         body.put("data", cachedCommodityQuotes);
         return ResponseEntity.ok(body);
     }
 
-    private Map<String, Map<String, Object>> buildDefaultCommoditiesMap() {
+    private double[] fetchYahooCommodityMeta(String ticker) {
+        try {
+            String url = "https://query1.finance.yahoo.com/v8/finance/chart/"
+                    + URLEncoder.encode(ticker, StandardCharsets.UTF_8)
+                    + "?interval=1d&range=2d";
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                    .timeout(Duration.ofSeconds(4))
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() != 200 || resp.body() == null) return null;
+            JSONObject json = new JSONObject(resp.body());
+            JSONArray results = json.getJSONObject("chart").getJSONArray("result");
+            if (results.length() == 0) return null;
+            JSONObject meta = results.getJSONObject(0).getJSONObject("meta");
+            double price = meta.optDouble("regularMarketPrice", 0.0);
+            double prev = meta.optDouble("chartPreviousClose", meta.optDouble("previousClose", price));
+            double high = meta.optDouble("regularMarketDayHigh", Math.max(price, prev));
+            double low = meta.optDouble("regularMarketDayLow", Math.min(price, prev));
+            long vol = meta.optLong("regularMarketVolume", 0L);
+            if (price <= 0) return null;
+            return new double[]{price, prev, high, low, (double) vol};
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private Map<String, Map<String, Object>> fetchLiveCommoditiesFromYahoo() {
         Map<String, Map<String, Object>> map = new LinkedHashMap<>();
-        Map<String, double[]> bases = Map.ofEntries(
-                Map.entry("CRUDEOIL", new double[]{8229.0, 8180.5, 8268.0, 8135.0, 44200, 284000}),
-                Map.entry("CRUDEOILM", new double[]{8232.0, 8182.0, 8270.0, 8138.0, 18500, 92000}),
-                Map.entry("NATURALGAS", new double[]{248.4, 242.1, 252.8, 240.5, 89500, 418000}),
-                Map.entry("NATGASMINI", new double[]{248.6, 242.4, 253.1, 240.9, 51200, 194000}),
-                Map.entry("GOLD", new double[]{76410.0, 76090.0, 76640.0, 75950.0, 18400, 168000}),
-                Map.entry("GOLDM", new double[]{76415.0, 76095.0, 76645.0, 75955.0, 28300, 126000}),
-                Map.entry("GOLDPETAL", new double[]{7642.0, 7610.0, 7665.0, 7596.0, 14200, 84000}),
-                Map.entry("GOLDGUINEA", new double[]{61280.0, 61020.0, 61490.0, 60880.0, 15200, 64000}),
-                Map.entry("SILVER", new double[]{91250.0, 90840.0, 91680.0, 90420.0, 24500, 212000}),
-                Map.entry("SILVERM", new double[]{91260.0, 90850.0, 91690.0, 90430.0, 31200, 154000}),
-                Map.entry("SILVERMIC", new double[]{91255.0, 90845.0, 91685.0, 90425.0, 42100, 198000}),
-                Map.entry("COPPER", new double[]{835.4, 831.0, 841.2, 828.6, 32100, 142000}),
-                Map.entry("ZINC", new double[]{268.2, 265.8, 271.4, 264.2, 28400, 96000}),
-                Map.entry("ZINCMINI", new double[]{268.4, 266.0, 271.6, 264.4, 19200, 72000}),
-                Map.entry("ALUMINIUM", new double[]{238.4, 236.1, 240.8, 235.2, 22400, 88000}),
-                Map.entry("LEAD", new double[]{182.6, 181.2, 184.2, 180.5, 14500, 62000}),
-                Map.entry("NICKEL", new double[]{1420.5, 1405.0, 1438.0, 1398.0, 8400, 42000})
-        );
-        for (Map.Entry<String, double[]> e : bases.entrySet()) {
-            double[] v = e.getValue();
-            double ltp = v[0];
-            double prev = v[1];
-            double chg = ltp - prev;
-            double pct = prev > 0 ? (chg / prev) * 100.0 : 0.0;
-            Map<String, Object> q = new LinkedHashMap<>();
-            q.put("symbol", e.getKey());
-            q.put("tradingSymbol", e.getKey() + " 19NOV26");
-            q.put("ltp", round2(ltp));
-            q.put("prevClose", round2(prev));
-            q.put("change", round2(chg));
-            q.put("changePct", round2(pct));
-            q.put("high", round2(v[2]));
-            q.put("low", round2(v[3]));
-            q.put("volume", (long) v[4]);
-            q.put("oi", (long) v[5]);
-            map.put(e.getKey(), q);
+        try {
+            Map<String, CompletableFuture<double[]>> futures = new LinkedHashMap<>();
+            for (String t : List.of("INR=X", "CL=F", "NG=F", "GC=F", "SI=F", "HG=F", "ALI=F")) {
+                futures.put(t, CompletableFuture.supplyAsync(() -> fetchYahooCommodityMeta(t), executor));
+            }
+            Map<String, double[]> raw = new HashMap<>();
+            for (Map.Entry<String, CompletableFuture<double[]>> e : futures.entrySet()) {
+                try {
+                    double[] v = e.getValue().get(5, TimeUnit.SECONDS);
+                    if (v != null) raw.put(e.getKey(), v);
+                } catch (Exception ignored) {}
+            }
+
+            double usdInr = raw.containsKey("INR=X") ? raw.get("INR=X")[0] : 0.0;
+            if (usdInr <= 0) return map;
+
+            // Convert international commodity futures directly to live INR MCX-equivalent rates
+            if (raw.containsKey("CL=F")) {
+                double[] v = raw.get("CL=F");
+                putLiveCommEntry(map, "CRUDEOIL", "CRUDEOIL (LIVE)", v[0] * usdInr, v[1] * usdInr, v[2] * usdInr, v[3] * usdInr, (long) v[4]);
+                putLiveCommEntry(map, "CRUDEOILM", "CRUDEOILM (LIVE)", v[0] * usdInr, v[1] * usdInr, v[2] * usdInr, v[3] * usdInr, (long) v[4]);
+            }
+            if (raw.containsKey("NG=F")) {
+                double[] v = raw.get("NG=F");
+                putLiveCommEntry(map, "NATURALGAS", "NATURALGAS (LIVE)", v[0] * usdInr, v[1] * usdInr, v[2] * usdInr, v[3] * usdInr, (long) v[4]);
+                putLiveCommEntry(map, "NATGASMINI", "NATGASMINI (LIVE)", v[0] * usdInr, v[1] * usdInr, v[2] * usdInr, v[3] * usdInr, (long) v[4]);
+            }
+            if (raw.containsKey("GC=F")) {
+                double[] v = raw.get("GC=F");
+                double f10g = (10.0 / 31.1034768) * usdInr;
+                putLiveCommEntry(map, "GOLD", "GOLD (LIVE)", v[0] * f10g, v[1] * f10g, v[2] * f10g, v[3] * f10g, (long) v[4]);
+                putLiveCommEntry(map, "GOLDM", "GOLDM (LIVE)", v[0] * f10g, v[1] * f10g, v[2] * f10g, v[3] * f10g, (long) v[4]);
+                putLiveCommEntry(map, "GOLDPETAL", "GOLDPETAL (LIVE)", (v[0] * f10g) / 10.0, (v[1] * f10g) / 10.0, (v[2] * f10g) / 10.0, (v[3] * f10g) / 10.0, (long) v[4]);
+                putLiveCommEntry(map, "GOLDGUINEA", "GOLDGUINEA (LIVE)", (v[0] * f10g) * 0.8, (v[1] * f10g) * 0.8, (v[2] * f10g) * 0.8, (v[3] * f10g) * 0.8, (long) v[4]);
+            }
+            if (raw.containsKey("SI=F")) {
+                double[] v = raw.get("SI=F");
+                double f1kg = (1000.0 / 31.1034768) * usdInr;
+                putLiveCommEntry(map, "SILVER", "SILVER (LIVE)", v[0] * f1kg, v[1] * f1kg, v[2] * f1kg, v[3] * f1kg, (long) v[4]);
+                putLiveCommEntry(map, "SILVERM", "SILVERM (LIVE)", v[0] * f1kg, v[1] * f1kg, v[2] * f1kg, v[3] * f1kg, (long) v[4]);
+                putLiveCommEntry(map, "SILVERMIC", "SILVERMIC (LIVE)", v[0] * f1kg, v[1] * f1kg, v[2] * f1kg, v[3] * f1kg, (long) v[4]);
+            }
+            if (raw.containsKey("HG=F")) {
+                double[] v = raw.get("HG=F");
+                double f1kg = 2.20462 * usdInr;
+                putLiveCommEntry(map, "COPPER", "COPPER (LIVE)", v[0] * f1kg, v[1] * f1kg, v[2] * f1kg, v[3] * f1kg, (long) v[4]);
+            }
+            if (raw.containsKey("ALI=F")) {
+                double[] v = raw.get("ALI=F");
+                double f1kg = (usdInr / 1000.0);
+                putLiveCommEntry(map, "ALUMINIUM", "ALUMINIUM (LIVE)", v[0] * f1kg, v[1] * f1kg, v[2] * f1kg, v[3] * f1kg, (long) v[4]);
+            }
+        } catch (Exception e) {
+            log.debug("Yahoo commodity fallback skipped: {}", e.getMessage());
         }
         return map;
+    }
+
+    private void putLiveCommEntry(Map<String, Map<String, Object>> map, String key, String ts,
+                                  double ltp, double prev, double high, double low, long vol) {
+        double chg = ltp - prev;
+        double pct = prev > 0 ? (chg / prev) * 100.0 : 0.0;
+        Map<String, Object> q = new LinkedHashMap<>();
+        q.put("symbol", key);
+        q.put("tradingSymbol", ts);
+        q.put("ltp", round2(ltp));
+        q.put("prevClose", round2(prev));
+        q.put("change", round2(chg));
+        q.put("changePct", round2(pct));
+        q.put("high", round2(high));
+        q.put("low", round2(low));
+        q.put("volume", vol);
+        q.put("oi", 0L);
+        map.put(key, q);
     }
 
     @GetMapping("/option-chain")
@@ -659,23 +730,19 @@ public class LiveMarketDataController {
         Map<String, Object> out = new LinkedHashMap<>();
         PyBrokerAccountEntity angelAcc = findActiveAngelOneAccount(null);
         if (angelAcc == null || apiRequestHandler == null || routes == null) {
-            out.put("status", "UNAVAILABLE");
-            out.put("message", "Connect an Angel One account for live Option Chain quotes");
-            return out;
+            return fetchLiveOptionChainFromGroww(underlying);
         }
         String apiKey = angelAcc.getSecret().getApiKey();
         String accessToken = getFreshToken(angelAcc);
         if (accessToken == null || accessToken.isBlank()) {
-            out.put("status", "UNAVAILABLE");
-            return out;
+            return fetchLiveOptionChainFromGroww(underlying);
         }
 
         // 1. Get live spot price
         Map<String, Map<String, Object>> spotMap = fetchAllLiveQuotes(List.of(underlying));
         Map<String, Object> spotQuote = spotMap.get(underlying);
         if (spotQuote == null) {
-            out.put("status", "UNAVAILABLE");
-            return out;
+            return fetchLiveOptionChainFromGroww(underlying);
         }
         double spot = ((Number) spotQuote.get("ltp")).doubleValue();
         double spotChange = ((Number) spotQuote.getOrDefault("change", 0.0)).doubleValue();
@@ -723,8 +790,7 @@ public class LiveMarketDataController {
         }
 
         if (ceTokens.isEmpty() && peTokens.isEmpty()) {
-            out.put("status", "UNAVAILABLE");
-            return out;
+            return fetchLiveOptionChainFromGroww(underlying);
         }
 
         JSONArray allTokens = new JSONArray();
@@ -798,7 +864,11 @@ public class LiveMarketDataController {
             strikes.add(row);
         }
 
-        out.put("status", strikes.isEmpty() ? "UNAVAILABLE" : "SUCCESS");
+        if (strikes.isEmpty()) {
+            return fetchLiveOptionChainFromGroww(underlying);
+        }
+
+        out.put("status", "SUCCESS");
         out.put("source", "ANGELONE_LIVE_" + exchange);
         out.put("underlying", underlying);
         out.put("exchange", exchange);
@@ -811,6 +881,251 @@ public class LiveMarketDataController {
         out.put("strikes", strikes);
         out.put("updatedAt", System.currentTimeMillis());
         return out;
+    }
+
+    private Map<String, Object> fetchLiveOptionChainFromGroww(String underlying) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        try {
+            String slug = switch (underlying.toUpperCase().trim()) {
+                case "NIFTY", "NIFTY50", "NIFTY 50" -> "nifty";
+                case "BANKNIFTY", "BANK NIFTY" -> "nifty-bank";
+                case "FINNIFTY", "FIN NIFTY" -> "finnifty";
+                case "MIDCPNIFTY", "MIDCAP NIFTY" -> "nifty-midcap-select";
+                case "SENSEX" -> "sensex";
+                default -> underlying.toLowerCase().trim();
+            };
+
+            Map<String, Map<String, Object>> spotMap = fetchAllLiveQuotes(List.of(underlying));
+            Map<String, Object> spotQuote = spotMap.get(underlying);
+            double spot = spotQuote != null ? ((Number) spotQuote.get("ltp")).doubleValue() : 0.0;
+            double spotChange = spotQuote != null ? ((Number) spotQuote.getOrDefault("change", 0.0)).doubleValue() : 0.0;
+            double spotChangePct = spotQuote != null ? ((Number) spotQuote.getOrDefault("changePct", 0.0)).doubleValue() : 0.0;
+
+            String url = "https://groww.in/v1/api/option_chain_service/v1/option_chain/" + URLEncoder.encode(slug, StandardCharsets.UTF_8);
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                    .header("Accept", "application/json")
+                    .timeout(Duration.ofSeconds(6))
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() != 200 || resp.body() == null || resp.body().isBlank()) {
+                out.put("status", "UNAVAILABLE");
+                return out;
+            }
+
+            JSONObject root = new JSONObject(resp.body());
+            JSONObject oc = root.optJSONObject("optionChain");
+            if (oc == null) {
+                out.put("status", "UNAVAILABLE");
+                return out;
+            }
+            JSONArray chains = oc.optJSONArray("optionChains");
+            JSONObject expDto = oc.optJSONObject("expiryDetailsDto");
+            String expiry = expDto != null ? expDto.optString("currentExpiry", "") : "";
+            int lotSize = expDto != null ? expDto.optInt("expiryLotSize", 1) : 1;
+
+            if (chains == null || chains.length() == 0) {
+                out.put("status", "UNAVAILABLE");
+                return out;
+            }
+
+            String exchange = ("SENSEX".equals(underlying) || "BANKEX".equals(underlying)) ? "BFO" : "NFO";
+            double step = switch (underlying) {
+                case "BANKNIFTY", "SENSEX", "BANKEX" -> 100.0;
+                case "MIDCPNIFTY" -> 25.0;
+                case "NIFTY", "FINNIFTY" -> 50.0;
+                default -> spot > 3000 ? 50.0 : (spot > 1000 ? 20.0 : (spot > 500 ? 10.0 : 5.0));
+            };
+
+            if (spot <= 0) {
+                // Estimate spot from mid strike where CE ~= PE if quote was unavailable
+                double bestDiff = Double.MAX_VALUE;
+                for (int i = 0; i < chains.length(); i++) {
+                    JSONObject row = chains.optJSONObject(i);
+                    if (row == null) continue;
+                    JSONObject ce = row.optJSONObject("callOption");
+                    JSONObject pe = row.optJSONObject("putOption");
+                    if (ce != null && pe != null && ce.optDouble("ltp", 0) > 0 && pe.optDouble("ltp", 0) > 0) {
+                        double d = Math.abs(ce.optDouble("ltp", 0) - pe.optDouble("ltp", 0));
+                        if (d < bestDiff) {
+                            bestDiff = d;
+                            spot = row.optDouble("strikePrice", 0) / 100.0;
+                        }
+                    }
+                }
+            }
+
+            double atm = Math.round(spot / step) * step;
+
+            // Optional AngelOne scripMaster exact token mapping for order execution
+            Map<Integer, AngelOneScripMasterService.ScripEntry> angelCe = Map.of();
+            Map<Integer, AngelOneScripMasterService.ScripEntry> angelPe = Map.of();
+            if (scripMasterService != null && spot > 0) {
+                try {
+                    Map<String, Object> mc = scripMasterService.getNearestExpiryOptionChainEntries(underlying, spot, step, 9);
+                    if (mc != null && !mc.isEmpty()) {
+                        Object ceObj = mc.get("ceMap");
+                        Object peObj = mc.get("peMap");
+                        if (ceObj instanceof Map) angelCe = (Map<Integer, AngelOneScripMasterService.ScripEntry>) ceObj;
+                        if (peObj instanceof Map) angelPe = (Map<Integer, AngelOneScripMasterService.ScripEntry>) peObj;
+                    }
+                } catch (Exception ignored) {}
+            }
+
+            List<Map<String, Object>> strikes = new ArrayList<>();
+            for (int i = 0; i < chains.length(); i++) {
+                JSONObject item = chains.optJSONObject(i);
+                if (item == null) continue;
+                int strikeInt = (int) Math.round(item.optDouble("strikePrice", 0.0) / 100.0);
+                if (strikeInt <= 0) continue;
+                if (atm > 0 && Math.abs(strikeInt - atm) > (step * 9.5)) continue;
+
+                JSONObject ce = item.optJSONObject("callOption");
+                JSONObject pe = item.optJSONObject("putOption");
+                if (ce == null && pe == null) continue;
+
+                double ceLtp = ce != null ? ce.optDouble("ltp", 0.0) : 0.0;
+                double ceChg = ce != null ? ce.optDouble("dayChange", 0.0) : 0.0;
+                double ceChgPct = ce != null ? ce.optDouble("dayChangePerc", 0.0) : 0.0;
+                long ceOi = ce != null ? ce.optLong("openInterest", 0L) : 0L;
+                long ceVol = ce != null ? ce.optLong("volume", 0L) : 0L;
+                if (ce != null && lotSize <= 1 && ce.optInt("marketLot", 0) > 1) {
+                    lotSize = ce.optInt("marketLot", 1);
+                }
+
+                double peLtp = pe != null ? pe.optDouble("ltp", 0.0) : 0.0;
+                double peChg = pe != null ? pe.optDouble("dayChange", 0.0) : 0.0;
+                double peChgPct = pe != null ? pe.optDouble("dayChangePerc", 0.0) : 0.0;
+                long peOi = pe != null ? pe.optLong("openInterest", 0L) : 0L;
+                long peVol = pe != null ? pe.optLong("volume", 0L) : 0L;
+
+                AngelOneScripMasterService.ScripEntry ace = angelCe.get(strikeInt);
+                AngelOneScripMasterService.ScripEntry ape = angelPe.get(strikeInt);
+
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("strike", strikeInt);
+                row.put("isAtm", atm > 0 && Math.abs(strikeInt - atm) < (step * 0.5));
+                row.put("callLtp", round2(ceLtp));
+                row.put("callChange", round2(ceChg));
+                row.put("callChangePct", round2(ceChgPct));
+                row.put("callOi", round2(ceOi / 100000.0));
+                row.put("callVolume", ceVol);
+                row.put("callSymbol", ace != null ? ace.symbol : (underlying + " " + strikeInt + " CE"));
+                row.put("callToken", ace != null ? ace.token : (ce != null ? ce.optString("token", "") : ""));
+                row.put("putLtp", round2(peLtp));
+                row.put("putChange", round2(peChg));
+                row.put("putChangePct", round2(peChgPct));
+                row.put("putOi", round2(peOi / 100000.0));
+                row.put("putVolume", peVol);
+                row.put("putSymbol", ape != null ? ape.symbol : (underlying + " " + strikeInt + " PE"));
+                row.put("putToken", ape != null ? ape.token : (pe != null ? pe.optString("token", "") : ""));
+                strikes.add(row);
+            }
+
+            out.put("status", strikes.isEmpty() ? "UNAVAILABLE" : "SUCCESS");
+            out.put("source", "GROWW_LIVE_" + exchange);
+            out.put("underlying", underlying);
+            out.put("exchange", exchange);
+            out.put("expiry", expiry);
+            out.put("lotSize", lotSize);
+            out.put("spot", round2(spot));
+            out.put("spotChange", round2(spotChange));
+            out.put("spotChangePct", round2(spotChangePct));
+            out.put("atm", (int) atm);
+            out.put("strikes", strikes);
+            out.put("updatedAt", System.currentTimeMillis());
+            return out;
+        } catch (Exception e) {
+            log.debug("Groww option chain fallback skipped for {}: {}", underlying, e.getMessage());
+            out.put("status", "UNAVAILABLE");
+            return out;
+        }
+    }
+
+    @GetMapping("/candles")
+    public ResponseEntity<Map<String, Object>> getLiveCandles(
+            @RequestParam String symbol,
+            @RequestParam(defaultValue = "NSE") String exchange,
+            @RequestParam(defaultValue = "5m") String timeframe) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        try {
+            String clean = symbol.trim().toUpperCase()
+                    .replace("-EQ", "")
+                    .replace(" EQ", "")
+                    .replace("NIFTY 50", "NIFTY")
+                    .replace("NIFTY-50", "NIFTY")
+                    .replace("BANK NIFTY", "BANKNIFTY")
+                    .replace(" ", "");
+            String growwSym = switch (clean) {
+                case "REC" -> "RECLTD";
+                case "TATAMOTORS" -> "TMPV";
+                case "ZOMATO" -> "ETERNAL";
+                default -> clean;
+            };
+            String ex = "BSE".equalsIgnoreCase(exchange) || "SENSEX".equals(clean) || "BANKEX".equals(clean) ? "BSE" : "NSE";
+            int mins = switch (timeframe.trim()) {
+                case "1m" -> 1;
+                case "15m" -> 15;
+                case "1h", "60m" -> 60;
+                case "1D", "1d" -> 1440;
+                default -> 5;
+            };
+            long endMs = System.currentTimeMillis();
+            long lookbackDays = mins >= 1440 ? 90L : (mins >= 60 ? 20L : 5L);
+            long startMs = endMs - (lookbackDays * 86_400_000L);
+
+            String url = "https://groww.in/v1/api/charting_service/v2/chart/delayed/exchange/"
+                    + ex + "/segment/CASH/" + URLEncoder.encode(growwSym, StandardCharsets.UTF_8)
+                    + "?endTimeInMillis=" + endMs
+                    + "&intervalInMinutes=" + mins
+                    + "&startTimeInMillis=" + startMs;
+
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                    .header("Accept", "application/json")
+                    .timeout(Duration.ofSeconds(6))
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            List<Map<String, Object>> candles = new ArrayList<>();
+            if (resp.statusCode() == 200 && resp.body() != null) {
+                JSONObject json = new JSONObject(resp.body());
+                JSONArray arr = json.optJSONArray("candles");
+                if (arr != null) {
+                    int startIdx = Math.max(0, arr.length() - 90);
+                    for (int i = startIdx; i < arr.length(); i++) {
+                        JSONArray c = arr.optJSONArray(i);
+                        if (c == null || c.length() < 5) continue;
+                        long tsSec = c.optLong(0, 0L);
+                        double o = c.optDouble(1, 0.0);
+                        double h = c.optDouble(2, o);
+                        double l = c.optDouble(3, o);
+                        double cl = c.optDouble(4, o);
+                        long vol = (c.length() > 5 && !c.isNull(5)) ? c.optLong(5, 0L) : 0L;
+                        if (o <= 0 || cl <= 0) continue;
+                        Map<String, Object> item = new LinkedHashMap<>();
+                        item.put("ts", tsSec * 1000L);
+                        item.put("open", round2(o));
+                        item.put("high", round2(h));
+                        item.put("low", round2(l));
+                        item.put("close", round2(cl));
+                        item.put("volume", vol);
+                        candles.add(item);
+                    }
+                }
+            }
+            body.put("status", candles.isEmpty() ? "UNAVAILABLE" : "SUCCESS");
+            body.put("symbol", clean);
+            body.put("timeframe", timeframe);
+            body.put("candles", candles);
+        } catch (Exception e) {
+            body.put("status", "UNAVAILABLE");
+            body.put("candles", List.of());
+        }
+        return ResponseEntity.ok(body);
     }
 
     private Map<String, Map<String, Object>> fetchAllLiveQuotes(List<String> symbols) {
@@ -944,7 +1259,13 @@ public class LiveMarketDataController {
 
     private Map<String, Object> fetchGrowwSingle(String symbol) {
         try {
-            String encoded = URLEncoder.encode(symbol, StandardCharsets.UTF_8);
+            String growwSymbol = switch (symbol.toUpperCase().trim()) {
+                case "REC" -> "RECLTD";
+                case "TATAMOTORS" -> "TMPV";
+                case "ZOMATO" -> "ETERNAL";
+                default -> symbol;
+            };
+            String encoded = URLEncoder.encode(growwSymbol, StandardCharsets.UTF_8);
             String url;
             boolean isIndex = false;
             if (NSE_INDICES.contains(symbol)) {

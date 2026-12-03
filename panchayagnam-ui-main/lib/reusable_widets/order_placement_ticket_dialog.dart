@@ -309,6 +309,8 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
   void initState() {
     super.initState();
     final engine = CopyTradingEngine()..syncWithStorage();
+    final masterIdx = engine.accounts.indexWhere((a) => a.isMaster);
+    _selectedAccountIndex = masterIdx >= 0 ? masterIdx : 0;
     if (_selectedAccountIndex >= engine.accounts.length) {
       _selectedAccountIndex = 0;
     }
@@ -623,9 +625,14 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
         final orderStatus = (decoded['orderStatus'] ?? 'CONFIRMED').toString().toUpperCase();
 
         // ── Auto Copy-Replication across Child Accounts ─────────────────
-        final copyEngine = CopyTradingEngine();
-        if (copyEngine.isCopyTradingActive && copyEngine.activeChildAccounts.isNotEmpty) {
-          copyEngine.replicateTrade(
+        final copyEngine = CopyTradingEngine()..syncWithStorage(notify: false);
+        CopyExecutionReceipt? copyReceipt;
+        final shouldReplicate = (selectedAcc.isMaster || copyEngine.isCopyTradingActive) &&
+            copyEngine.activeChildAccounts.isNotEmpty &&
+            copyEngine.activeChildAccounts.any((c) => c.clientId.toUpperCase() != selectedAcc.clientId.toUpperCase());
+
+        if (shouldReplicate) {
+          copyReceipt = await copyEngine.replicateTrade(
             symbol: widget.symbol,
             side: _side,
             baseQty: _quantity,
@@ -633,17 +640,33 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
             orderType: _orderType,
             productType: _productType,
             lotSize: _effectiveLotSize,
+            skipMaster: true,
+            preExecutedMasterOrderId: orderId,
           );
         }
 
         if (mounted) {
           Navigator.pop(context);
         }
+
+        final childLegs = copyReceipt?.legs.where((l) => !l.isMaster).toList() ?? [];
+        final childFilled = childLegs.where((l) => l.status == 'FILLED').length;
+        final childFailed = childLegs.where((l) => l.status == 'REJECTED').toList();
+        final childSummary = childLegs.isEmpty
+            ? ''
+            : childFailed.isEmpty
+                ? ' • Copied to $childFilled/${childLegs.length} Child Demats'
+                : ' • Child Status: $childFilled/${childLegs.length} filled, ${childFailed.length} failed (${childFailed.first.clientId}: ${childFailed.first.message})';
+
         messenger.showSnackBar(
           SnackBar(
             content: Row(
               children: [
-                const Icon(Icons.check_circle_rounded, color: Colors.white, size: 22),
+                Icon(
+                  childFailed.isEmpty ? Icons.check_circle_rounded : Icons.warning_amber_rounded,
+                  color: Colors.white,
+                  size: 22,
+                ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -660,19 +683,19 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Confirmed on ${selectedAcc.broker} (${selectedAcc.clientId.isNotEmpty ? selectedAcc.clientId : selectedAcc.name}) @ ₹${effectivePrice.toStringAsFixed(2)} • Order ID: #$orderId',
-                        style: TextStyle(fontSize: 11, color: Colors.white.withOpacity(0.9)),
+                        'Confirmed on ${selectedAcc.broker} (${selectedAcc.clientId.isNotEmpty ? selectedAcc.clientId : selectedAcc.name}) @ ₹${effectivePrice.toStringAsFixed(2)} • Order ID: #$orderId$childSummary',
+                        style: TextStyle(fontSize: 11, color: Colors.white.withOpacity(0.95)),
                       ),
                     ],
                   ),
                 ),
               ],
             ),
-            backgroundColor: const Color(0xFF059669),
+            backgroundColor: childFailed.isEmpty ? const Color(0xFF059669) : const Color(0xFFD97706),
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
             margin: const EdgeInsets.all(16),
-            duration: const Duration(seconds: 5),
+            duration: Duration(seconds: childFailed.isEmpty ? 5 : 8),
           ),
         );
       } else {

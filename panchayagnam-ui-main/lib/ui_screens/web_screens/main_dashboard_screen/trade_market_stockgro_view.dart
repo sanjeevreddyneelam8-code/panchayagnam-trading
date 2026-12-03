@@ -112,6 +112,7 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
     _initAiChat();
     LiveMarketDataService().addListener(_syncLiveQuotes);
     LiveMarketDataService().start();
+    LiveMarketDataService().fetchNow(force: true);
     _syncLiveQuotes();
     _startLiveTickEngine();
   }

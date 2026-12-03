@@ -65,7 +65,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
     }
     LiveMarketDataService().addListener(_syncLiveCommodities);
     LiveMarketDataService().start();
-    LiveMarketDataService().fetchCommoditiesNow();
+    LiveMarketDataService().fetchCommoditiesNow(force: true);
     _syncLiveCommodities();
     _startLiveTicks();
 
@@ -759,7 +759,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
       final baseTimeVal = spot * 0.026 * ceDistFactor * (_selectedExpiry == 'Dec' ? 1.18 : (_selectedExpiry == 'Jan' ? 1.34 : 1.0));
       final cePreset = (_selectedExpiry == 'Nov' && _selectedExchange == 'MCX') ? presets[strike] : null;
       final ceLtp = cePreset != null
-          ? double.parse((cePreset + ((_rand.nextDouble() - 0.48) * 0.8)).toStringAsFixed(2))
+          ? double.parse(cePreset.toStringAsFixed(2))
           : double.parse((ceIntrinsic + baseTimeVal).toStringAsFixed(2));
       final ceChg = double.parse((ceLtp * 0.042 + (offset == 0 ? 1.5 : 0.4)).toStringAsFixed(2));
       final ceChgPct = double.parse(((ceChg / math.max(1.0, ceLtp - ceChg)) * 100).toStringAsFixed(2));

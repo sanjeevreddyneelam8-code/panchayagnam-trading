@@ -406,7 +406,7 @@ public class AngelOneApisService {
                             }
                         }
                     }
-                } catch (Exception ex) {
+                } catch (Exception | SmartAPIException ex) {
                     log.warn("AngelOne searchScrip auto-resolve failed for {}: {}", tradingSymbol, ex.getMessage());
                 }
             }

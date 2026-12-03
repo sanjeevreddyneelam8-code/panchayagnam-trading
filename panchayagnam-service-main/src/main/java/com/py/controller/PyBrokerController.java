@@ -298,6 +298,47 @@ public class PyBrokerController {
     // =========================================================================
     // ✅ ORDER OPERATIONS — unchanged (AngelOne only for now)
     // =========================================================================
+    /**
+     * Resolves and verifies the target broker account ID on an incoming order request,
+     * ensuring a specified clientId never collides with or falls back to another account.
+     */
+    private String resolveOrderAccountId(IndividualOrderRequest request) {
+        if (request == null || (request.getAccId() == null && (request.getClientId() == null || request.getClientId().isBlank()))) {
+            return "Account ID and order details are required";
+        }
+        if (request.getClientId() != null && !request.getClientId().isBlank()) {
+            String targetClientId = request.getClientId().trim();
+            boolean needClientLookup = (request.getAccId() == null);
+            if (!needClientLookup) {
+                Optional<PyBrokerAccountEntity> byId = pyBrokerAccountRepository.findById(request.getAccId());
+                if (byId.isEmpty() || byId.get().getClientId() == null
+                        || !byId.get().getClientId().trim().equalsIgnoreCase(targetClientId)) {
+                    needClientLookup = true;
+                    request.setAccId(null);
+                }
+            }
+            if (needClientLookup) {
+                pyBrokerAccountRepository.findByClientIdIgnoreCase(targetClientId)
+                        .ifPresent(acc -> request.setAccId(acc.getId()));
+            }
+            if (request.getAccId() == null) {
+                return "Demat account '" + targetClientId + "' is not connected with broker API credentials on server. Please connect it via Parent Children Trading -> Add Demat Account.";
+            }
+        } else if (request.getAccId() == null) {
+            Long authUser = resolveAuthenticatedUserId();
+            if (authUser != null && authUser > 0) {
+                List<PyBrokerAccountEntity> userAccounts = pyBrokerAccountRepository.findByPyUserIdAndActiveTrue(authUser);
+                if (!userAccounts.isEmpty()) {
+                    request.setAccId(userAccounts.get(0).getId());
+                }
+            }
+        }
+        if (request.getAccId() == null) {
+            return "Account ID and order details are required";
+        }
+        return null;
+    }
+
     @Operation(summary = "Place Individual Buy",
             description = "Place a buy order directly via broker API or simulated paper trading with idempotency protection")
     @PostMapping("/order/buy")
@@ -314,25 +355,9 @@ public class PyBrokerController {
         }
 
         try {
-            if (request == null || (request.getAccId() == null && (request.getClientId() == null || request.getClientId().isBlank()))) {
-                return responseBuilder.buildError(400, "Account ID and order details are required");
-            }
-            if (request.getClientId() != null && !request.getClientId().isBlank()
-                    && (request.getAccId() == null || pyBrokerAccountRepository.findById(request.getAccId()).isEmpty())) {
-                pyBrokerAccountRepository.findByClientIdIgnoreCase(request.getClientId().trim())
-                        .ifPresent(acc -> request.setAccId(acc.getId()));
-            }
-            if (request.getAccId() == null) {
-                Long authUser = resolveAuthenticatedUserId();
-                if (authUser != null && authUser > 0) {
-                    List<PyBrokerAccountEntity> userAccounts = pyBrokerAccountRepository.findByPyUserIdAndActiveTrue(authUser);
-                    if (!userAccounts.isEmpty()) {
-                        request.setAccId(userAccounts.get(0).getId());
-                    }
-                }
-            }
-            if (request.getAccId() == null) {
-                return responseBuilder.buildError(400, "Account ID and order details are required");
+            String resolveError = resolveOrderAccountId(request);
+            if (resolveError != null) {
+                return responseBuilder.buildError(400, resolveError);
             }
             validateAccountOwnership(request.getAccId());
             Long pyUserId = resolveAuthenticatedUserId();
@@ -376,25 +401,9 @@ public class PyBrokerController {
         }
 
         try {
-            if (request == null || (request.getAccId() == null && (request.getClientId() == null || request.getClientId().isBlank()))) {
-                return responseBuilder.buildError(400, "Account ID and order details are required");
-            }
-            if (request.getClientId() != null && !request.getClientId().isBlank()
-                    && (request.getAccId() == null || pyBrokerAccountRepository.findById(request.getAccId()).isEmpty())) {
-                pyBrokerAccountRepository.findByClientIdIgnoreCase(request.getClientId().trim())
-                        .ifPresent(acc -> request.setAccId(acc.getId()));
-            }
-            if (request.getAccId() == null) {
-                Long authUser = resolveAuthenticatedUserId();
-                if (authUser != null && authUser > 0) {
-                    List<PyBrokerAccountEntity> userAccounts = pyBrokerAccountRepository.findByPyUserIdAndActiveTrue(authUser);
-                    if (!userAccounts.isEmpty()) {
-                        request.setAccId(userAccounts.get(0).getId());
-                    }
-                }
-            }
-            if (request.getAccId() == null) {
-                return responseBuilder.buildError(400, "Account ID and order details are required");
+            String resolveError = resolveOrderAccountId(request);
+            if (resolveError != null) {
+                return responseBuilder.buildError(400, resolveError);
             }
             validateAccountOwnership(request.getAccId());
             Long pyUserId = resolveAuthenticatedUserId();
@@ -772,8 +781,8 @@ public class PyBrokerController {
     @Operation(summary = "Get Persistent Child Accounts", description = "Fetch configured child/follower accounts for copy trading across all devices")
     @GetMapping("/copy-trading/accounts")
     public ResponseEntity<?> getCopyTradingChildAccounts(@RequestParam(required = false) Long pyId) {
-        Long targetPyId = pyId != null && pyId > 0 ? pyId : resolveAuthenticatedUserId();
-        if (targetPyId == null || targetPyId <= 0) targetPyId = 1L;
+        Long resolvedPyId = pyId != null && pyId > 0 ? pyId : resolveAuthenticatedUserId();
+        final Long targetPyId = (resolvedPyId == null || resolvedPyId <= 0) ? 1L : resolvedPyId;
         if (childAccountRepository == null) {
             return ResponseEntity.ok(ApiResponse.success("Empty child accounts", List.of()));
         }

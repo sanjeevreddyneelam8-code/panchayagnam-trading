@@ -267,65 +267,106 @@ class _ChartsViewState extends State<ChartsView> {
       _isLoading = true;
     });
 
-    final base = _basePrices[_selectedInstrument.name] ?? 2000.0;
+    final svc = LiveMarketDataService();
+    final cleanSym = _selectedInstrument.tradingSymbol.replaceAll('-EQ', '').replaceAll(' ', '').toUpperCase();
+    final q = svc.getQuote(cleanSym) ?? svc.getQuote(_selectedInstrument.name);
+    final base = (q != null && q.ltp > 0)
+        ? q.ltp
+        : (_basePrices[_selectedInstrument.name] ?? 2000.0);
     _currentLtp = base;
-    _dayChange = base * 0.0045;
-    _dayChangePct = 0.45;
+    _dayChange = q != null ? q.change : 0.0;
+    _dayChangePct = q != null ? q.changePct : 0.0;
 
-    // Try fetching from backend /api/smart/market/candle if possible
+    // 1. Fetch real live OHLC candles from /api/v1/market/candles (Groww / NSE exchange feed)
     bool backendSuccess = false;
     try {
-      final now = DateTime.now();
-      final fromDate = now.subtract(const Duration(days: 7));
-      final dateFmt = DateFormat('yyyy-MM-dd HH:mm');
-      final uri = Uri.parse('${ApiUrls.baseUrl}/api/smart/market/candle');
-      final headers = AuthHeaderHelper.getHeaders();
-
-      final response = await http
-          .post(
-            uri,
-            headers: headers,
-            body: jsonEncode({
-              'exchange': _selectedInstrument.exchange,
-              'symboltoken': _selectedInstrument.symbolToken,
-              'interval': _mapTimeframeToInterval(_timeframe),
-              'fromdate': dateFmt.format(fromDate),
-              'todate': dateFmt.format(now),
-            }),
-          )
-          .timeout(const Duration(seconds: 4));
-
-      if (response.statusCode == 200) {
-        final decoded = jsonDecode(response.body);
-        if (decoded is List && decoded.isNotEmpty) {
-          final List<ChartCandle> parsed = [];
-          for (final item in decoded) {
-            if (item is List && item.length >= 6) {
-              DateTime ts = DateTime.tryParse(item[0].toString()) ?? DateTime.now();
-              parsed.add(
-                ChartCandle(
-                  timestamp: ts,
-                  open: (item[1] as num).toDouble(),
-                  high: (item[2] as num).toDouble(),
-                  low: (item[3] as num).toDouble(),
-                  close: (item[4] as num).toDouble(),
-                  volume: (item[5] as num).toInt(),
-                ),
-              );
-            }
-          }
-          if (parsed.length >= 10) {
-            _candles = parsed;
-            _currentLtp = parsed.last.close;
-            backendSuccess = true;
+      final liveCandles = await svc.fetchCandles(
+        symbol: cleanSym,
+        exchange: _selectedInstrument.exchange,
+        timeframe: _timeframe,
+      );
+      if (liveCandles.isNotEmpty) {
+        final List<ChartCandle> parsed = [];
+        for (final item in liveCandles) {
+          final tsMs = (item['ts'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch;
+          final o = (item['open'] as num?)?.toDouble() ?? 0.0;
+          final h = (item['high'] as num?)?.toDouble() ?? o;
+          final l = (item['low'] as num?)?.toDouble() ?? o;
+          final c = (item['close'] as num?)?.toDouble() ?? o;
+          final v = (item['volume'] as num?)?.toInt() ?? 0;
+          if (o > 0 && c > 0) {
+            parsed.add(ChartCandle(
+              timestamp: DateTime.fromMillisecondsSinceEpoch(tsMs),
+              open: o,
+              high: h,
+              low: l,
+              close: c,
+              volume: v,
+            ));
           }
         }
+        if (parsed.isNotEmpty) {
+          _candles = parsed;
+          _currentLtp = q != null && q.ltp > 0 ? q.ltp : parsed.last.close;
+          backendSuccess = true;
+        }
       }
-    } catch (_) {
-      backendSuccess = false;
+    } catch (_) {}
+
+    // 2. Fallback to SmartAPI candle endpoint if available
+    if (!backendSuccess) {
+      try {
+        final now = DateTime.now();
+        final fromDate = now.subtract(const Duration(days: 7));
+        final dateFmt = DateFormat('yyyy-MM-dd HH:mm');
+        final uri = Uri.parse('${ApiUrls.baseUrl}/api/smart/market/candle');
+        final headers = AuthHeaderHelper.getHeaders();
+
+        final response = await http
+            .post(
+              uri,
+              headers: headers,
+              body: jsonEncode({
+                'exchange': _selectedInstrument.exchange,
+                'symboltoken': _selectedInstrument.symbolToken,
+                'interval': _mapTimeframeToInterval(_timeframe),
+                'fromdate': dateFmt.format(fromDate),
+                'todate': dateFmt.format(now),
+              }),
+            )
+            .timeout(const Duration(seconds: 4));
+
+        if (response.statusCode == 200) {
+          final decoded = jsonDecode(response.body);
+          if (decoded is List && decoded.isNotEmpty) {
+            final List<ChartCandle> parsed = [];
+            for (final item in decoded) {
+              if (item is List && item.length >= 6) {
+                DateTime ts = DateTime.tryParse(item[0].toString()) ?? DateTime.now();
+                parsed.add(
+                  ChartCandle(
+                    timestamp: ts,
+                    open: (item[1] as num).toDouble(),
+                    high: (item[2] as num).toDouble(),
+                    low: (item[3] as num).toDouble(),
+                    close: (item[4] as num).toDouble(),
+                    volume: (item[5] as num).toInt(),
+                  ),
+                );
+              }
+            }
+            if (parsed.length >= 10) {
+              _candles = parsed;
+              _currentLtp = parsed.last.close;
+              backendSuccess = true;
+            }
+          }
+        }
+      } catch (_) {
+        backendSuccess = false;
+      }
     }
 
-    // If backend was standby/offline, generate high-fidelity continuous candlestick series
     if (!backendSuccess) {
       _candles = _generateRealisticCandles(base, _timeframe);
       _currentLtp = _candles.last.close;

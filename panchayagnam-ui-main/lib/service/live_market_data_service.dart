@@ -123,6 +123,10 @@ class LiveMarketDataService extends ChangeNotifier {
     if (clean == 'NIFTY50' && _quotes.containsKey('NIFTY')) return _quotes['NIFTY'];
     if (clean == 'BANKNIFTY' && _quotes.containsKey('BANKNIFTY')) return _quotes['BANKNIFTY'];
     if (clean == 'MIDCAPNIFTY' && _quotes.containsKey('MIDCPNIFTY')) return _quotes['MIDCPNIFTY'];
+    if (clean == 'RECLTD' && _quotes.containsKey('REC')) return _quotes['REC'];
+    if (clean == 'REC' && _quotes.containsKey('RECLTD')) return _quotes['RECLTD'];
+    if (clean == 'TMPV' && _quotes.containsKey('TATAMOTORS')) return _quotes['TATAMOTORS'];
+    if (clean == 'ETERNAL' && _quotes.containsKey('ZOMATO')) return _quotes['ZOMATO'];
     return null;
   }
 
@@ -309,6 +313,29 @@ class LiveMarketDataService extends ChangeNotifier {
       _inFlightOptionChains.remove(key);
     }
     return _optionChainCache[key];
+  }
+
+  Future<List<Map<String, dynamic>>> fetchCandles({
+    required String symbol,
+    String exchange = 'NSE',
+    String timeframe = '5m',
+  }) async {
+    try {
+      final uri = Uri.parse(
+        '${ApiUrls.baseUrl}/api/v1/market/candles?symbol=${Uri.encodeComponent(symbol)}&exchange=${Uri.encodeComponent(exchange)}&timeframe=${Uri.encodeComponent(timeframe)}',
+      );
+      final resp = await http.get(uri).timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200) {
+        final decoded = jsonDecode(resp.body);
+        if (decoded is Map && decoded['status'] == 'SUCCESS' && decoded['candles'] is List) {
+          return (decoded['candles'] as List)
+              .whereType<Map>()
+              .map((m) => Map<String, dynamic>.from(m))
+              .toList();
+        }
+      }
+    } catch (_) {}
+    return [];
   }
 
   Future<double?> fetchLiveFunds({String? clientId}) async {

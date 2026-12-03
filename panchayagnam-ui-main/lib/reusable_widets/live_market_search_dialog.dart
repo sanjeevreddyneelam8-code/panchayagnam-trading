@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../service/theme_mode_service.dart';
 import '../service/copy_trading_engine.dart';
+import '../service/live_market_data_service.dart';
 import 'order_placement_ticket_dialog.dart';
 
 /// LiveMarketSearchDialog
@@ -601,33 +602,37 @@ class _LiveMarketSearchDialogState extends State<LiveMarketSearchDialog> {
 
   void _startLiveStreamingTicks() {
     _liveTimer?.cancel();
-    _liveTimer = Timer.periodic(const Duration(milliseconds: 1100), (_) {
+    _syncLiveSearchQuotes();
+    LiveMarketDataService().addListener(_syncLiveSearchQuotes);
+    LiveMarketDataService().start();
+    _liveTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       if (!mounted) return;
-      setState(() {
-        _now = DateTime.now();
-        for (final item in _universe) {
-          final kind = item['kind'] as String;
-          if (kind == 'instrument') {
-            final oldPrice = (item['price'] as num).toDouble();
-            // Natural tick proportional to asset price
-            final stepScale = math.max(0.05, oldPrice * 0.00055);
-            final delta = (_rand.nextDouble() - 0.485) * stepScale * 2;
-            final newPrice = double.parse(math.max(0.5, oldPrice + delta).toStringAsFixed(2));
-            item['price'] = newPrice;
-            item['flash'] = delta > 0.01 ? 1 : (delta < -0.01 ? -1 : 0);
-          } else if (kind == 'algo') {
-            final oldMtm = (item['liveMtm'] as num).toDouble();
-            final delta = (_rand.nextDouble() - 0.42) * 140;
-            item['liveMtm'] = double.parse((oldMtm + delta).toStringAsFixed(0));
-            item['flash'] = delta > 0 ? 1 : -1;
+      _syncLiveSearchQuotes();
+    });
+  }
+
+  void _syncLiveSearchQuotes() {
+    if (!mounted) return;
+    final svc = LiveMarketDataService();
+    setState(() {
+      _now = DateTime.now();
+      for (final item in _universe) {
+        if (item['kind'] == 'instrument') {
+          final sym = (item['symbol'] ?? '').toString().split(' ').first.toUpperCase();
+          final q = svc.getQuote(sym) ?? svc.getCommodityQuote(sym);
+          if (q != null && q.ltp > 0) {
+            final oldPrice = (item['price'] as num?)?.toDouble() ?? q.ltp;
+            item['price'] = q.ltp;
+            item['flash'] = q.ltp > oldPrice ? 1 : (q.ltp < oldPrice ? -1 : 0);
           }
         }
-      });
+      }
     });
   }
 
   @override
   void dispose() {
+    LiveMarketDataService().removeListener(_syncLiveSearchQuotes);
     _liveTimer?.cancel();
     _searchCtrl.dispose();
     super.dispose();

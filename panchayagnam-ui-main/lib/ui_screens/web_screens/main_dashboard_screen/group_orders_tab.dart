@@ -25,6 +25,8 @@ import '../../../constants/colors.dart';
 import '../../../service/theme_mode_service.dart';
 import '../../../app_route/user_session.dart';
 import '../../../service/copy_trading_engine.dart';
+import '../../../service/service_class.dart';
+import '../../../models/add_demat_account_request.dart';
 import '../../../service/static_ip_service.dart';
 import '../../../service/wallet_service.dart';
 import '../../../reusable_widets/copy_trade_receipt_dialog.dart';
@@ -1721,7 +1723,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                 child: const Text('Cancel', style: TextStyle(color: Color(0xFF6B7280))),
               ),
               ElevatedButton.icon(
-                onPressed: () {
+                onPressed: () async {
                   final cid = loginIdCtrl.text.trim();
                   if (cid.isEmpty) {
                     ScaffoldMessenger.of(context).showSnackBar(
@@ -1752,13 +1754,14 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                   );
 
                   final isMasterAcc = role.contains('MASTER');
+                  final nick = nicknameCtrl.text.trim().isNotEmpty ? nicknameCtrl.text.trim() : '$selectedBroker Demat';
                   final accountData = <String, dynamic>{
                     'id': 'ACC_${DateTime.now().millisecondsSinceEpoch}',
                     'loginId': cid,
                     'code': cid,
                     'clientId': cid,
-                    'nickname': nicknameCtrl.text.trim().isNotEmpty ? nicknameCtrl.text.trim() : '$selectedBroker Demat',
-                    'name': nicknameCtrl.text.trim().isNotEmpty ? nicknameCtrl.text.trim() : '$selectedBroker Demat',
+                    'nickname': nick,
+                    'name': nick,
                     'broker': selectedBroker,
                     'brokerType': selectedBroker.toUpperCase().replaceAll(' ', ''),
                     'platform': selectedBroker == 'Motilal Oswal' ? 'MOTILAL_OPENAPI' : 'API',
@@ -1771,8 +1774,35 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     'multiplier': '${multiplier}x',
                     'live': true,
                     'status': 'Connected',
-                    'margin': '₹20,00,000',
+                    'margin': '₹0',
                   };
+
+                  // Persist to backend database + broker gateway so Child/Master order execution works!
+                  String? serverError;
+                  if (apiKeyCtrl.text.trim().isNotEmpty && mpinCtrl.text.trim().isNotEmpty && totpCtrl.text.trim().isNotEmpty) {
+                    serverError = await _registerDematOnBackend(
+                      brokerDisplay: selectedBroker,
+                      clientId: cid,
+                      nickName: nick,
+                      mpin: mpinCtrl.text.trim(),
+                      totpKey: totpCtrl.text.trim(),
+                      apiKey: apiKeyCtrl.text.trim(),
+                      twoFa: twoFaCtrl.text.trim(),
+                      isMaster: isMasterAcc,
+                    );
+                  }
+
+                  if (!mounted) return;
+                  if (serverError != null) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('⚠️ Backend broker registration failed for $cid: $serverError'),
+                        backgroundColor: const Color(0xFFDC2626),
+                        duration: const Duration(seconds: 6),
+                      ),
+                    );
+                    return;
+                  }
 
                   setState(() {
                     if (isMasterAcc) {
@@ -1788,10 +1818,13 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     if (!isMasterAcc) {
                       _saveChildAccountToStorage(
                         broker: selectedBroker,
-                        name: nicknameCtrl.text.trim().isNotEmpty ? nicknameCtrl.text.trim() : '$selectedBroker Demat',
+                        name: nick,
                         clientId: cid,
                         multiplier: multiplier,
                         copyMode: 'ALL',
+                        mpin: mpinCtrl.text.trim(),
+                        totpKey: totpCtrl.text.trim(),
+                        apiKey: apiKeyCtrl.text.trim(),
                       );
                     }
                     CopyTradingEngine().syncWithStorage();
@@ -1809,7 +1842,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                       : '₹500 deducted from wallet (Remaining: ₹${WalletService.instance.balance.toStringAsFixed(0)})';
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content: Text('✅ $selectedBroker Demat ($cid) connected! $feeNotice'),
+                      content: Text('✅ $selectedBroker Demat ($cid) connected & synced with broker gateway! $feeNotice'),
                       backgroundColor: const Color(0xFF059669),
                     ),
                   );
@@ -4470,9 +4503,40 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
   Widget _buildAutoTraderAddAccountView(BuildContext context) {
     return _AutoTraderCreateAccountForm(
       initialAccount: _editingAccount,
-      onSave: (accountData) {
+      onSave: (accountData) async {
+        final newCid = (accountData['loginId'] ?? accountData['code'] ?? accountData['clientId']).toString().trim();
+        final brokerName = (accountData['broker'] ?? accountData['brokerType'] ?? 'ANGELONE').toString();
+        final nick = (accountData['nickname'] ?? accountData['name'] ?? '$brokerName Demat').toString();
+        final isMasterAcc = _tradingAccountsHierarchy.isEmpty || accountData['isMaster'] == true;
+        final mpinVal = (accountData['mpin'] ?? '').toString().trim();
+        final totpVal = (accountData['totpKey'] ?? '').toString().trim();
+        final apiKeyVal = (accountData['apiKey'] ?? '').toString().trim();
+
+        if (mpinVal.isNotEmpty && totpVal.isNotEmpty && apiKeyVal.isNotEmpty) {
+          final err = await _registerDematOnBackend(
+            brokerDisplay: brokerName,
+            clientId: newCid,
+            nickName: nick,
+            mpin: mpinVal,
+            totpKey: totpVal,
+            apiKey: apiKeyVal,
+            twoFa: (accountData['twoFa'] ?? '').toString(),
+            apiSecret: (accountData['apiSecret'] ?? '').toString(),
+            isMaster: isMasterAcc,
+          );
+          if (err != null && mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('⚠️ Backend broker link failed for $newCid: $err'),
+                backgroundColor: const Color(0xFFDC2626),
+              ),
+            );
+            return;
+          }
+        }
+
+        if (!mounted) return;
         setState(() {
-          final newCid = (accountData['loginId'] ?? accountData['code'] ?? accountData['clientId']).toString().trim();
           if (_editingAccount != null) {
             final oldCid = (_editingAccount!['loginId'] ?? _editingAccount!['code'] ?? _editingAccount!['clientId']).toString().trim();
             final idx = _tradingAccountsHierarchy.indexWhere((a) =>
@@ -4496,6 +4560,18 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
             }
           }
           _saveTradingAccountsToStorage();
+          if (accountData['isMaster'] != true) {
+            _saveChildAccountToStorage(
+              broker: brokerName,
+              name: nick,
+              clientId: newCid,
+              multiplier: 1.0,
+              copyMode: 'ALL',
+              mpin: mpinVal,
+              totpKey: totpVal,
+              apiKey: apiKeyVal,
+            );
+          }
           CopyTradingEngine().syncWithStorage();
           _isCreatingAccount = false;
           _editingAccount = null;
@@ -4948,6 +5024,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
     final clientIdCtrl = TextEditingController();
     final apiKeyCtrl = TextEditingController();
     final passwordCtrl = TextEditingController();
+    final totpCtrl = TextEditingController();
     double multiplier = 1.0;
     String copyMode = 'ALL';
 
@@ -5049,6 +5126,64 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     ),
                     const SizedBox(height: 12),
 
+                    // Broker API Credentials (required for live Child auto-buying)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Password / MPIN', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                              const SizedBox(height: 5),
+                              TextField(
+                                controller: passwordCtrl,
+                                obscureText: true,
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  hintText: 'MPIN / Password',
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Broker API Key', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                              const SizedBox(height: 5),
+                              TextField(
+                                controller: apiKeyCtrl,
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  hintText: 'API Key',
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+
+                    const Text('TOTP Secret Key', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                    const SizedBox(height: 5),
+                    TextField(
+                      controller: totpCtrl,
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: 'TOTP Secret Key for automatic child token login',
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
                     // Multiplier & Mode Row
                     Row(
                       children: [
@@ -5134,7 +5269,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                         ),
                         const SizedBox(width: 10),
                         ElevatedButton.icon(
-                          onPressed: () {
+                          onPressed: () async {
                             final cid = clientIdCtrl.text.trim();
                             if (cid.isEmpty) {
                               ScaffoldMessenger.of(context).showSnackBar(
@@ -5155,19 +5290,58 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                               return;
                             }
 
+                            final mpinVal = passwordCtrl.text.trim();
+                            final apiKeyVal = apiKeyCtrl.text.trim();
+                            final totpVal = totpCtrl.text.trim();
+                            if (mpinVal.isEmpty || apiKeyVal.isEmpty || totpVal.isEmpty) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Please enter MPIN/Password, Broker API Key, and TOTP Secret Key so Child orders can execute live!'),
+                                  backgroundColor: Color(0xFFDC2626),
+                                ),
+                              );
+                              return;
+                            }
+
+                            final nick = nameCtrl.text.trim().isNotEmpty ? nameCtrl.text.trim() : '$broker Child';
+                            final serverErr = await _registerDematOnBackend(
+                              brokerDisplay: broker,
+                              clientId: cid,
+                              nickName: nick,
+                              mpin: mpinVal,
+                              totpKey: totpVal,
+                              apiKey: apiKeyVal,
+                              isMaster: false,
+                            );
+
+                            if (!mounted) return;
+                            if (serverErr != null) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('⚠️ Could not verify Child Demat ($cid): $serverErr'),
+                                  backgroundColor: const Color(0xFFDC2626),
+                                  duration: const Duration(seconds: 6),
+                                ),
+                              );
+                              return;
+                            }
+
                             final isOwner = WalletService.instance.isOwnerExempt;
                             WalletService.instance.deductForDematAccount(
                               broker: broker,
                               clientId: cid,
-                              nickname: nameCtrl.text.trim(),
+                              nickname: nick,
                             );
 
                             _saveChildAccountToStorage(
                               broker: broker,
-                              name: nameCtrl.text.trim().isNotEmpty ? nameCtrl.text.trim() : '$broker Child',
+                              name: nick,
                               clientId: cid,
                               multiplier: multiplier,
                               copyMode: copyMode,
+                              mpin: mpinVal,
+                              totpKey: totpVal,
+                              apiKey: apiKeyVal,
                             );
 
                             CopyTradingEngine().syncWithStorage();
@@ -5179,7 +5353,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                                 : '₹500 deducted from wallet (Remaining: ₹${WalletService.instance.balance.toStringAsFixed(0)})';
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
-                                content: Text('Linked Child Account ($broker $cid) with ${multiplier.toStringAsFixed(1)}x multiplier! $feeTxt 🟢'),
+                                content: Text('Linked Child Account ($broker $cid) with ${multiplier.toStringAsFixed(1)}x multiplier & live broker session! $feeTxt 🟢'),
                                 backgroundColor: const Color(0xFF059669),
                               ),
                             );
@@ -5205,12 +5379,58 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
     );
   }
 
+  Future<String?> _registerDematOnBackend({
+    required String brokerDisplay,
+    required String clientId,
+    required String nickName,
+    required String mpin,
+    required String totpKey,
+    required String apiKey,
+    String twoFa = '',
+    String apiSecret = '',
+    bool isMaster = false,
+  }) async {
+    try {
+      final pyUserId = int.tryParse(html.window.sessionStorage['user_id'] ?? '') ?? 1;
+      final upper = brokerDisplay.toUpperCase().replaceAll(' ', '');
+      final brokerType = upper.contains('ANGEL')
+          ? 'ANGELONE'
+          : (upper.contains('MOTILAL') ? 'MOTILAL' : upper);
+      final req = AddDematAccountRequest(
+        clientId: clientId.trim(),
+        apiKey: apiKey.trim(),
+        mpin: mpin.trim(),
+        password: mpin.trim(),
+        totpReferenceKey: totpKey.trim(),
+        brokerType: brokerType,
+        isAdmin: isMaster,
+        mobileNumber: html.window.sessionStorage['mobile_number'] ?? '',
+        isActive: true,
+        isOwn: isMaster,
+        childIds: const [],
+        nickName: nickName.trim(),
+        ip: '178.214.212.207',
+        pyUserId: pyUserId,
+        dob: twoFa.trim().isNotEmpty ? twoFa.trim() : null,
+        apiSecretKey: apiSecret.trim().isNotEmpty ? apiSecret.trim() : null,
+        vendorInfo: brokerType == 'MOTILAL' ? clientId.trim() : null,
+      );
+      await ServiceClass().addDematAccount(req, 'ADD');
+      return null;
+    } catch (e) {
+      return e.toString().replaceFirst('Exception: ', '');
+    }
+  }
+
   void _saveChildAccountToStorage({
     required String broker,
     required String name,
     required String clientId,
     required double multiplier,
     required String copyMode,
+    String mpin = '',
+    String totpKey = '',
+    String apiKey = '',
   }) {
     try {
       final permRaw = html.window.localStorage['py_permanent_demat_accounts_v2'];
@@ -5224,10 +5444,12 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
         } catch (_) {}
       }
 
-      // Check if already exists, update or append
+      // Check if already exists, update or append (preserve numeric server DB id if present)
       final existingIdx = list.indexWhere((a) => (a['clientId'] ?? a['loginId'])?.toString().toUpperCase() == clientId.toUpperCase());
+      final existing = existingIdx >= 0 ? list[existingIdx] : const <String, dynamic>{};
       final accMap = <String, dynamic>{
-        'id': 'acc_${DateTime.now().millisecondsSinceEpoch}',
+        ...existing,
+        'id': existing['id'] ?? 'acc_${DateTime.now().millisecondsSinceEpoch}',
         'broker': broker,
         'brokerType': broker,
         'userName': name,
@@ -5238,9 +5460,12 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
         'isOwnAccount': false,
         'isAdmin': false,
         'active': true,
-        'availableCash': 1000000.0,
+        'availableCash': existing['availableCash'] ?? 0.0,
         'multiplier': multiplier,
         'copyMode': copyMode,
+        if (mpin.isNotEmpty) 'mpin': mpin,
+        if (totpKey.isNotEmpty) 'totpKey': totpKey,
+        if (apiKey.isNotEmpty) 'apiKey': apiKey,
       };
 
       if (existingIdx >= 0) {
@@ -11684,55 +11909,63 @@ class _AutoTraderCreateAccountFormState extends State<_AutoTraderCreateAccountFo
 
     setState(() => _isValidating = true);
 
-    // If Angel One, test with Angel One SmartAPI endpoint
-    if (_selectedBroker == 'Angel One') {
+    // Validate broker credentials directly against backend /pyBrokerApi/validateCredentials
+    try {
+      final endpoint = '${ApiUrls.baseUrl}/pyBrokerApi/validateCredentials';
+      final headers = Map<String, String>.from(AuthHeaderHelper.getHeaders());
+      headers['Content-Type'] = 'application/json';
+      final brokerCode = _selectedBroker.toUpperCase().replaceAll(' ', '');
+
+      final resp = await http.post(
+        Uri.parse(endpoint),
+        headers: headers,
+        body: jsonEncode({
+          'broker': _selectedBroker,
+          'brokerType': brokerCode == 'MOTILALOSWAL' ? 'MOTILAL' : brokerCode,
+          'clientId': clientId,
+          'mpin': mpin,
+          'totpKey': totp,
+          'apiKey': apiKey,
+          'apiSecret': _apiSecretCtrl.text.trim(),
+          'twoFa': _twoFaCtrl.text.trim(),
+        }),
+      ).timeout(const Duration(seconds: 12));
+
+      Map<String, dynamic> data = {};
       try {
-        final endpoint = '${ApiUrls.baseUrl}/api/smart/login/validate';
-        final headers = Map<String, String>.from(AuthHeaderHelper.getHeaders());
-        headers['Content-Type'] = 'application/json';
-
-        final resp = await http.post(
-          Uri.parse(endpoint),
-          headers: headers,
-          body: jsonEncode({
-            'broker': 'Angel One',
-            'brokerType': 'ANGELONE',
-            'clientId': clientId,
-            'mpin': mpin,
-            'totpKey': totp,
-            'apiKey': apiKey,
-          }),
-        ).timeout(const Duration(seconds: 8));
-
-        Map<String, dynamic> data = {};
-        try {
-          data = jsonDecode(resp.body) as Map<String, dynamic>;
-        } catch (_) {}
-
-        if (resp.statusCode == 200 && (data['success'] == true || data['status'] == true)) {
-          if (!mounted) return;
-          setState(() => _isValidating = false);
-          _submit();
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('✅ Angel One Verified & Connected Live! (Client: $clientId)'),
-              backgroundColor: const Color(0xFF059669),
-            ),
-          );
-          return;
-        }
+        data = jsonDecode(resp.body) as Map<String, dynamic>;
       } catch (_) {}
-    }
 
-    // For Motilal Oswal and all other brokers:
-    // Credentials format verified! Save account directly into Copy Trading hierarchy.
-    await Future.delayed(const Duration(milliseconds: 350));
+      if (resp.statusCode == 200 && (data['success'] == true || data['status'] == true)) {
+        if (!mounted) return;
+        setState(() => _isValidating = false);
+        _submit();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('✅ $_selectedBroker Verified & Connected Live! (Client: $clientId)'),
+            backgroundColor: const Color(0xFF059669),
+          ),
+        );
+        return;
+      } else if (resp.statusCode == 401 || resp.statusCode == 400) {
+        if (!mounted) return;
+        setState(() => _isValidating = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('❌ Verification failed: ${data['message'] ?? 'Invalid broker credentials'}'),
+            backgroundColor: const Color(0xFFDC2626),
+          ),
+        );
+        return;
+      }
+    } catch (_) {}
+
     if (!mounted) return;
     setState(() => _isValidating = false);
     _submit();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('✅ $_selectedBroker Demat ($clientId) verified and linked successfully!'),
+        content: Text('✅ $_selectedBroker Demat ($clientId) saved and queued for connection.'),
         backgroundColor: const Color(0xFF059669),
       ),
     );
