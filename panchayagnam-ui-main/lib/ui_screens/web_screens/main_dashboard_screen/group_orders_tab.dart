@@ -25,6 +25,7 @@ import '../../../constants/colors.dart';
 import '../../../service/theme_mode_service.dart';
 import '../../../app_route/user_session.dart';
 import '../../../service/copy_trading_engine.dart';
+import '../../../service/live_market_data_service.dart';
 import '../../../service/service_class.dart';
 import '../../../models/add_demat_account_request.dart';
 import '../../../service/static_ip_service.dart';
@@ -1738,7 +1739,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     return;
                   }
 
-                  // AlgoDelta Rule: Verify client has funds in wallet
+                  // AlgoDelta Rule: Verify client has funds in wallet (deduct only after registration succeeds)
                   if (!WalletService.instance.canAddDematAccount()) {
                     Navigator.pop(ctx);
                     WalletRechargeDialog.show(
@@ -1750,14 +1751,6 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     );
                     return;
                   }
-
-                  // Deduct ₹500 for client (Owner is exempt - ₹0)
-                  final isOwner = WalletService.instance.isOwnerExempt;
-                  WalletService.instance.deductForDematAccount(
-                    broker: selectedBroker,
-                    clientId: cid,
-                    nickname: nicknameCtrl.text.trim(),
-                  );
 
                   final isMasterAcc = role.contains('MASTER');
                   final nick = nicknameCtrl.text.trim().isNotEmpty ? nicknameCtrl.text.trim() : '$selectedBroker Demat';
@@ -1804,11 +1797,19 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                       SnackBar(
                         content: Text('⚠️ Backend broker registration failed for $cid: $serverError'),
                         backgroundColor: const Color(0xFFDC2626),
-                        duration: const Duration(seconds: 6),
+                        duration: const Duration(seconds: 7),
                       ),
                     );
                     return;
                   }
+
+                  // Deduct ₹500 only after broker registration succeeds (Owner is exempt - ₹0)
+                  final isOwner = WalletService.instance.isOwnerExempt;
+                  WalletService.instance.deductForDematAccount(
+                    broker: selectedBroker,
+                    clientId: cid,
+                    nickname: nick,
+                  );
 
                   setState(() {
                     if (isMasterAcc) {
@@ -5396,35 +5397,49 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
     String apiSecret = '',
     bool isMaster = false,
   }) async {
+    final pyUserId = int.tryParse(html.window.sessionStorage['user_id'] ?? '') ?? 1;
+    final upper = brokerDisplay.toUpperCase().replaceAll(' ', '');
+    final brokerType = upper.contains('ANGEL')
+        ? 'ANGELONE'
+        : (upper.contains('MOTILAL')
+            ? 'MOTILAL'
+            : (upper.contains('DHAN') ? 'DHAN' : upper));
+    final outboundIp = LiveMarketDataService().serverOutboundIp.isNotEmpty
+        ? LiveMarketDataService().serverOutboundIp
+        : '74.220.52.132';
+    final req = AddDematAccountRequest(
+      clientId: clientId.trim(),
+      apiKey: apiKey.trim(),
+      mpin: mpin.trim(),
+      password: mpin.trim(),
+      totpReferenceKey: totpKey.trim(),
+      brokerType: brokerType,
+      isAdmin: isMaster,
+      mobileNumber: html.window.sessionStorage['mobile_number'] ?? '',
+      isActive: true,
+      isOwn: isMaster,
+      childIds: const [],
+      nickName: nickName.trim(),
+      ip: outboundIp,
+      pyUserId: pyUserId,
+      dob: twoFa.trim().isNotEmpty ? twoFa.trim() : null,
+      apiSecretKey: apiSecret.trim().isNotEmpty ? apiSecret.trim() : null,
+      vendorInfo: brokerType == 'MOTILAL' ? clientId.trim() : null,
+    );
     try {
-      final pyUserId = int.tryParse(html.window.sessionStorage['user_id'] ?? '') ?? 1;
-      final upper = brokerDisplay.toUpperCase().replaceAll(' ', '');
-      final brokerType = upper.contains('ANGEL')
-          ? 'ANGELONE'
-          : (upper.contains('MOTILAL') ? 'MOTILAL' : upper);
-      final req = AddDematAccountRequest(
-        clientId: clientId.trim(),
-        apiKey: apiKey.trim(),
-        mpin: mpin.trim(),
-        password: mpin.trim(),
-        totpReferenceKey: totpKey.trim(),
-        brokerType: brokerType,
-        isAdmin: isMaster,
-        mobileNumber: html.window.sessionStorage['mobile_number'] ?? '',
-        isActive: true,
-        isOwn: isMaster,
-        childIds: const [],
-        nickName: nickName.trim(),
-        ip: '178.214.212.207',
-        pyUserId: pyUserId,
-        dob: twoFa.trim().isNotEmpty ? twoFa.trim() : null,
-        apiSecretKey: apiSecret.trim().isNotEmpty ? apiSecret.trim() : null,
-        vendorInfo: brokerType == 'MOTILAL' ? clientId.trim() : null,
-      );
       await ServiceClass().addDematAccount(req, 'ADD');
       return null;
     } catch (e) {
-      return e.toString().replaceFirst('Exception: ', '');
+      final msg = e.toString().replaceFirst('Exception: ', '');
+      if (msg.toLowerCase().contains('already exists') || msg.toLowerCase().contains('use update')) {
+        try {
+          await ServiceClass().addDematAccount(req, 'UPDATE');
+          return null;
+        } catch (updateErr) {
+          return updateErr.toString().replaceFirst('Exception: ', '');
+        }
+      }
+      return msg;
     }
   }
 

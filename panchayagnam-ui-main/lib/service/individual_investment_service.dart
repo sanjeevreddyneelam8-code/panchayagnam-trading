@@ -422,38 +422,50 @@ class TradingRemoteDataSourceImpl implements TradingRemoteDataSource {
 
   AddDematAccountResponse _handleDematResponse(http.Response response) {
     final body = _decodeBody(response.body);
+    final serverMsg = (body['message'] ?? body['error'] ?? '').toString().trim();
     switch (response.statusCode) {
       case 200:
       case 201:
         return AddDematAccountResponse.fromJson(body);
       case 400:
         throw TradingServiceException(
-          body['message'] as String? ??
-              'Invalid request. Please check your inputs.',
+          serverMsg.isNotEmpty
+              ? serverMsg
+              : 'Invalid request. Please check your inputs.',
         );
       case 401:
-        throw const TradingServiceException(
-          'Unauthorized. Please verify your credentials.',
+        throw TradingServiceException(
+          serverMsg.isNotEmpty
+              ? serverMsg
+              : 'Unauthorized. Please verify your credentials.',
         );
       case 403:
-        throw const TradingServiceException(
-          'Access denied. You do not have permission for this action.',
+        throw TradingServiceException(
+          serverMsg.isNotEmpty
+              ? serverMsg
+              : 'Access denied. You do not have permission for this action.',
         );
       case 404:
-        throw const TradingServiceException('Service endpoint not found.');
+        throw TradingServiceException(
+          serverMsg.isNotEmpty ? serverMsg : 'Service endpoint not found.',
+        );
       case 409:
         throw TradingServiceException(
-          body['message'] as String? ?? 'Account already exists.',
+          serverMsg.isNotEmpty ? serverMsg : 'Account already exists.',
         );
       case 500:
       case 502:
       case 503:
-        throw const TradingServiceException(
-          'Server error. Please try again later.',
+        throw TradingServiceException(
+          serverMsg.isNotEmpty
+              ? serverMsg
+              : 'Server error. Please try again later.',
         );
       default:
         throw TradingServiceException(
-          'Request failed with status ${response.statusCode}.',
+          serverMsg.isNotEmpty
+              ? serverMsg
+              : 'Request failed with status ${response.statusCode}.',
         );
     }
   }

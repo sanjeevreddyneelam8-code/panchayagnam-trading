@@ -633,12 +633,36 @@ class CopyTradingEngine extends ChangeNotifier {
   }
 
   void deleteAccount(String clientId) {
-    _accounts.removeWhere((a) => a.clientId.trim().toUpperCase() == clientId.trim().toUpperCase());
+    final target = clientId.trim().toUpperCase();
+    final matched = _accounts.where((a) => a.clientId.trim().toUpperCase() == target).toList();
+    final brokerType = matched.isNotEmpty ? matched.first.broker : 'ANGELONE';
+
+    _accounts.removeWhere((a) => a.clientId.trim().toUpperCase() == target);
     if (!_accounts.any((a) => a.isMaster) && _accounts.isNotEmpty) {
       _accounts.first.isMaster = true;
     }
     _syncMergedToStorage();
     notifyListeners();
+
+    // Remove from both copy-trading storage and broker account DB on server
+    try {
+      final pyUserId = int.tryParse(html.window.sessionStorage['user_id'] ?? '') ?? 1;
+      unawaited(http.delete(
+        Uri.parse('${ApiUrls.baseUrl}/pyBrokerApi/copy-trading/accounts/${Uri.encodeComponent(clientId.trim())}?pyId=$pyUserId'),
+        headers: AuthHeaderHelper.getHeaders(),
+      ).timeout(const Duration(seconds: 8)).catchError((_) => http.Response('', 500)));
+
+      unawaited(http.post(
+        Uri.parse('${ApiUrls.baseUrl}/pyBrokerApi/brokerAccOperations?actionType=DELETE'),
+        headers: AuthHeaderHelper.getHeaders(),
+        body: jsonEncode({
+          'clientId': clientId.trim(),
+          'brokerType': brokerType.toUpperCase().replaceAll(' ', ''),
+          'pyUserId': pyUserId,
+          'isActive': false,
+        }),
+      ).timeout(const Duration(seconds: 8)).catchError((_) => http.Response('', 500)));
+    } catch (_) {}
   }
 
   void updateChildMultiplier(String clientId, double multiplier) {

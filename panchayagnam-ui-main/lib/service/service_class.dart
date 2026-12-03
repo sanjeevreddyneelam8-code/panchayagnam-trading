@@ -835,6 +835,7 @@ class ServiceClass {
 
   AddDematAccountResponse _handleResponse(http.Response response) {
     final body = _decodeBody(response.body);
+    final serverMsg = (body['message'] ?? body['error'] ?? '').toString().trim();
 
     switch (response.statusCode) {
       case 200:
@@ -843,36 +844,49 @@ class ServiceClass {
 
       case 400:
         throw ServiceException(
-          body['message'] as String? ??
-              'Invalid request. Please check your inputs.',
+          serverMsg.isNotEmpty
+              ? serverMsg
+              : 'Invalid request. Please check your inputs.',
         );
 
       case 401:
-        throw const ServiceException(
-          'Unauthorized. Please verify your credentials.',
+        throw ServiceException(
+          serverMsg.isNotEmpty
+              ? serverMsg
+              : 'Unauthorized. Please verify your credentials.',
         );
 
       case 403:
-        throw const ServiceException(
-          'Access denied. You do not have permission for this action.',
+        throw ServiceException(
+          serverMsg.isNotEmpty
+              ? serverMsg
+              : 'Access denied. You do not have permission for this action.',
         );
 
       case 404:
-        throw const ServiceException('Service endpoint not found.');
+        throw ServiceException(
+          serverMsg.isNotEmpty ? serverMsg : 'Service endpoint not found.',
+        );
 
       case 409:
         throw ServiceException(
-          body['message'] as String? ?? 'Account already exists.',
+          serverMsg.isNotEmpty ? serverMsg : 'Account already exists.',
         );
 
       case 500:
       case 502:
       case 503:
-        throw const ServiceException('Server error. Please try again later.');
+        throw ServiceException(
+          serverMsg.isNotEmpty
+              ? serverMsg
+              : 'Server error. Please try again later.',
+        );
 
       default:
         throw ServiceException(
-          'Request failed with status ${response.statusCode}.',
+          serverMsg.isNotEmpty
+              ? serverMsg
+              : 'Request failed with status ${response.statusCode}.',
         );
     }
   }
