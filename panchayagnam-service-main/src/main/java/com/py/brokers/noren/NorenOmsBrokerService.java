@@ -276,9 +276,9 @@ public class NorenOmsBrokerService {
     private String sendForm(String url, JSONObject jData, String jKey) {
         try {
             StringBuilder form = new StringBuilder();
-            form.append("jData=").append(URLEncoder.encode(jData.toString(), StandardCharsets.UTF_8));
+            form.append("jData=").append(jData.toString());
             if (jKey != null && !jKey.isBlank()) {
-                form.append("&jKey=").append(URLEncoder.encode(jKey, StandardCharsets.UTF_8));
+                form.append("&jKey=").append(jKey);
             }
 
             HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()
