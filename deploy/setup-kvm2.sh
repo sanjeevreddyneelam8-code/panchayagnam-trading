@@ -41,7 +41,7 @@ if [ ! -f "$ENV_FILE" ]; then
   DB_ROOT_PW="$(openssl rand -hex 20)"
   DB_PW="$(openssl rand -hex 20)"
   JWT_HEX="$(openssl rand -hex 48)"
-  ENC_HEX="$(openssl rand -hex 32)"
+  ENC_B64="$(openssl rand -base64 32)"
   cat > "$ENV_FILE" <<EOF
 DB_NAME=panchayagnam
 DB_USER=py_user
@@ -49,7 +49,7 @@ DB_ROOT_PASSWORD=$DB_ROOT_PW
 DB_PASSWORD=$DB_PW
 JWT_SECRET=$JWT_HEX
 JWT_EXPIRATION_MS=86400000
-BROKER_ENCRYPTION_KEY=$ENC_HEX
+BROKER_ENCRYPTION_KEY=$ENC_B64
 ALLOW_LEGACY_PLAINTEXT=true
 PAPER_TRADING_ENABLED=false
 LIVE_TRADING_ENABLED=true
@@ -67,24 +67,37 @@ EOF
   chmod 600 "$ENV_FILE"
 else
   echo "==> [4/6] Keeping existing $ENV_FILE (updating TRADING_STATIC_IP=$SERVER_IP)."
-  sed -i "s/^TRADING_STATIC_IP=.*/TRADING_STATIC_IP=$SERVER_IP/" "$ENV_FILE"
+  sed -i "s|^TRADING_STATIC_IP=.*|TRADING_STATIC_IP=$SERVER_IP|" "$ENV_FILE"
+  CUR_ENC="$(grep '^BROKER_ENCRYPTION_KEY=' "$ENV_FILE" | cut -d= -f2- || true)"
+  if echo "$CUR_ENC" | grep -Eq '^[0-9a-fA-F]{64}$'; then
+    NEW_B64="$(openssl rand -base64 32)"
+    sed -i "s|^BROKER_ENCRYPTION_KEY=.*|BROKER_ENCRYPTION_KEY=$NEW_B64|" "$ENV_FILE"
+    echo "==> Upgraded BROKER_ENCRYPTION_KEY to valid 32-byte Base64."
+  fi
 fi
 
 echo "==> [5/6] Building & starting MySQL 8.0 + Spring Boot backend..."
 docker compose -f "$APP_DIR/deploy/docker-compose.kvm2.yml" --env-file "$ENV_FILE" up -d --build
 
 echo "==> Waiting for Spring Boot on 127.0.0.1:8083..."
+BACKEND_UP=0
 for i in $(seq 1 40); do
   if curl -fsS http://127.0.0.1:8083/api/v1/market/mode >/dev/null 2>&1; then
     echo ""
     echo "==> Backend UP! /api/v1/market/mode:"
     curl -fsS http://127.0.0.1:8083/api/v1/market/mode
     echo ""
+    BACKEND_UP=1
     break
   fi
   printf "."
   sleep 3
 done
+if [ "$BACKEND_UP" -ne 1 ]; then
+  echo ""
+  echo "==> Backend did not respond yet; recent container logs:"
+  docker logs --tail 40 panchayagnam-core || true
+fi
 
 echo "==> [6/6] Configuring Nginx reverse proxy for $DOMAIN..."
 cat > "/etc/nginx/sites-available/$DOMAIN" <<EOF
