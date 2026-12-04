@@ -1423,6 +1423,25 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
       builder: (ctx) => StatefulBuilder(
         builder: (context, setDlgState) {
           final isMotilal = selectedBroker == 'Motilal Oswal';
+          final isAngel = selectedBroker == 'Angel One';
+          final isDhan = selectedBroker == 'Dhan';
+          final isNoren = selectedBroker == 'Profit Mart' ||
+              selectedBroker == 'Shoonya (Finvasia)' ||
+              selectedBroker == 'Flattrade';
+          final needsSecret = isMotilal ||
+              isNoren ||
+              selectedBroker == 'Zerodha' ||
+              selectedBroker == 'Upstox' ||
+              selectedBroker == 'Fyers' ||
+              selectedBroker == 'Kotak Neo' ||
+              selectedBroker == 'Alice Blue' ||
+              selectedBroker == '5Paisa' ||
+              selectedBroker == 'Goodwill' ||
+              selectedBroker == 'ICICI Direct' ||
+              selectedBroker == 'HDFC Sky' ||
+              selectedBroker == 'Sharekhan' ||
+              selectedBroker == 'IIFL Securities' ||
+              selectedBroker == 'Paytm Money';
 
           return AlertDialog(
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -1508,16 +1527,34 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                           value: selectedBroker,
                           isExpanded: true,
                           style: const TextStyle(fontSize: 13, color: Color(0xFF1F2937), fontWeight: FontWeight.w600),
-                          items: [
+                          items: const [
                             'Motilal Oswal',
                             'Angel One',
-                            'Zerodha',
+                            'Profit Mart',
                             'Dhan',
+                            'Zerodha',
                             'Upstox',
-                            'Groww',
-                            '5Paisa',
                             'Fyers',
                             'Kotak Neo',
+                            'Alice Blue',
+                            '5Paisa',
+                            'Shoonya (Finvasia)',
+                            'Flattrade',
+                            'Goodwill',
+                            'ICICI Direct',
+                            'HDFC Sky',
+                            'Sharekhan',
+                            'IIFL Securities',
+                            'Paytm Money',
+                            'Axis Direct',
+                            'SBI Securities',
+                            'Choice Broking',
+                            'Samco',
+                            'Nuvama',
+                            'Anand Rathi',
+                            'Firstock',
+                            'Tradejini',
+                            'Groww',
                           ].map((b) => DropdownMenuItem(value: b, child: Text(b))).toList(),
                           onChanged: (val) {
                             if (val != null) {
@@ -1679,13 +1716,45 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                       ),
                     ],
 
+                    if (isNoren) ...[
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF5F3FF),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFFC4B5FD)),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(Icons.bolt_rounded, color: Color(0xFF6D28D9), size: 18),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                selectedBroker == 'Flattrade'
+                                    ? 'Flattrade PiConnect Noren API: Enter your Client ID, API Key, API Secret, and click Connect via OAuth (or enter today\'s Request Code in 2FA).'
+                                    : '$selectedBroker NorenOMS Direct API: Enter Client ID, Password, TOTP Secret Key (or DOB/PAN in 2FA), Vendor Code (API Key), and API Secret Key for live auto-login & order mirroring.',
+                                style: const TextStyle(fontSize: 11, color: Color(0xFF4C1D95), height: 1.35),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+
                     // API Key
-                    const Text('Broker API Key', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF374151))),
+                    Text(
+                      isNoren ? 'Broker API Key / Vendor Code' : 'Broker API Key${isDhan ? " (Optional)" : ""}',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF374151)),
+                    ),
                     const SizedBox(height: 5),
                     TextField(
                       controller: apiKeyCtrl,
                       decoration: InputDecoration(
-                        hintText: 'API Key from developer portal',
+                        hintText: isNoren
+                            ? 'Vendor Code / App Key (or leave blank to default ClientID_U)'
+                            : 'API Key from developer portal',
                         hintStyle: TextStyle(fontSize: 12, color: Colors.grey.shade400),
                         isDense: true,
                         contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
@@ -1694,15 +1763,20 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     ),
                     const SizedBox(height: 12),
 
-                    if (isMotilal || selectedBroker == 'Zerodha' || selectedBroker == 'Upstox') ...[
-                      const Text('Broker API Secret Key (Optional if 1 Key)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF374151))),
+                    if (needsSecret) ...[
+                      Text(
+                        isMotilal ? 'Broker API Secret Key (Optional if 1 Key)' : 'Broker API Secret Key',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF374151)),
+                      ),
                       const SizedBox(height: 5),
                       TextField(
                         controller: apiSecretCtrl,
                         decoration: InputDecoration(
                           hintText: isMotilal
                               ? 'Leave blank if Motilal gave you only 1 API Key'
-                              : 'API Secret Key from broker developer portal',
+                              : (isNoren
+                                  ? 'Noren API Secret Key (used for SHA-256 appkey signature)'
+                                  : 'API Secret Key from broker developer portal'),
                           hintStyle: TextStyle(fontSize: 12, color: Colors.grey.shade400),
                           isDense: true,
                           contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
@@ -1712,13 +1786,18 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                       const SizedBox(height: 12),
                     ],
 
-                    if (isMotilal) ...[
-                      const Text('2FA (Date of Birth / PAN)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF374151))),
+                    if (isMotilal || isNoren) ...[
+                      Text(
+                        isMotilal ? '2FA (Date of Birth / PAN)' : '2FA (DOB / PAN / OAuth Code — Optional if TOTP entered)',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF374151)),
+                      ),
                       const SizedBox(height: 5),
                       TextField(
                         controller: twoFaCtrl,
                         decoration: InputDecoration(
-                          hintText: 'DOB (DD/MM/YYYY or YYYY-MM-DD per Motilal) or PAN',
+                          hintText: isMotilal
+                              ? 'DOB (DD/MM/YYYY or YYYY-MM-DD per Motilal) or PAN'
+                              : 'DOB / PAN (or Flattrade request code)',
                           hintStyle: TextStyle(fontSize: 12, color: Colors.grey.shade400),
                           isDense: true,
                           contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
@@ -1726,12 +1805,15 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                         ),
                       ),
                       const SizedBox(height: 12),
-                      const Text('Vendor Code (Optional)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF374151))),
+                      Text(isMotilal ? 'Vendor Code (Optional)' : 'Custom Vendor Info (Optional)',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF374151))),
                       const SizedBox(height: 5),
                       TextField(
                         controller: vendorCtrl,
                         decoration: InputDecoration(
-                          hintText: 'Leave blank to use Client ID (or enter Motilal Vendor ID)',
+                          hintText: isMotilal
+                              ? 'Leave blank to use Client ID (or enter Motilal Vendor ID)'
+                              : 'Optional Vendor Code (vc)',
                           hintStyle: TextStyle(fontSize: 12, color: Colors.grey.shade400),
                           isDense: true,
                           contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
@@ -1786,12 +1868,28 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     setDlgState(() => dialogError = 'Please enter Client ID / User Code.');
                     return;
                   }
-                  if (apiKeyCtrl.text.trim().isEmpty || mpinCtrl.text.trim().isEmpty || totpCtrl.text.trim().isEmpty) {
-                    setDlgState(() => dialogError = 'Please enter Password/MPIN, Broker API Key, and TOTP Secret Key.');
+                  if (isAngel && (apiKeyCtrl.text.trim().isEmpty || mpinCtrl.text.trim().isEmpty || totpCtrl.text.trim().isEmpty)) {
+                    setDlgState(() => dialogError = 'Angel One requires MPIN, Broker API Key, and TOTP Secret Key.');
                     return;
                   }
-                  if (isMotilal && twoFaCtrl.text.trim().isEmpty) {
-                    setDlgState(() => dialogError = 'Motilal Oswal requires 2FA (Date of Birth or PAN).');
+                  if (isMotilal && (apiKeyCtrl.text.trim().isEmpty || mpinCtrl.text.trim().isEmpty || totpCtrl.text.trim().isEmpty || twoFaCtrl.text.trim().isEmpty)) {
+                    setDlgState(() => dialogError = 'Motilal Oswal requires Password, Broker API Key, TOTP Secret Key, and 2FA (DOB/PAN).');
+                    return;
+                  }
+                  if (isDhan && (mpinCtrl.text.trim().isEmpty || totpCtrl.text.trim().isEmpty)) {
+                    setDlgState(() => dialogError = 'Dhan requires PIN/MPIN and TOTP Secret Key.');
+                    return;
+                  }
+                  if ((selectedBroker == 'Profit Mart' || selectedBroker == 'Shoonya (Finvasia)') &&
+                      mpinCtrl.text.trim().isEmpty &&
+                      apiKeyCtrl.text.trim().isEmpty) {
+                    setDlgState(() => dialogError = 'Enter Password + TOTP (or API Key for OAuth) for $selectedBroker.');
+                    return;
+                  }
+                  if (!isAngel && !isMotilal && !isDhan && selectedBroker != 'Profit Mart' && selectedBroker != 'Shoonya (Finvasia)' &&
+                      apiKeyCtrl.text.trim().isEmpty &&
+                      mpinCtrl.text.trim().isEmpty) {
+                    setDlgState(() => dialogError = 'Please enter Broker API Key or Password/MPIN for $selectedBroker.');
                     return;
                   }
                   setDlgState(() => dialogError = null);
@@ -1819,8 +1917,8 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     'nickname': nick,
                     'name': nick,
                     'broker': selectedBroker,
-                    'brokerType': selectedBroker.toUpperCase().replaceAll(' ', ''),
-                    'platform': selectedBroker == 'Motilal Oswal' ? 'MOTILAL_OPENAPI' : 'API',
+                    'brokerType': _canonicalBrokerType(selectedBroker),
+                    'platform': isMotilal ? 'MOTILAL_OPENAPI' : (isNoren ? 'NOREN_OMS' : (isAngel ? 'SMARTAPI' : (isDhan ? 'DHAN_HQ' : 'API'))),
                     'mpin': mpinCtrl.text.trim(),
                     'totpKey': totpCtrl.text.trim(),
                     'apiKey': apiKeyCtrl.text.trim(),
@@ -4335,7 +4433,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     children: [
                       const Text('BROKER', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF6B7280))),
                       const SizedBox(height: 4),
-                      _buildMiniFilterSelect(_filterBroker, ['All', '5Paisa', 'Dhan', 'Angel One', 'Zerodha', 'Upstox', 'Motilal Oswal', 'Profitmart', 'Goodwill'], onChanged: (v) => setState(() => _filterBroker = v)),
+                      _buildMiniFilterSelect(_filterBroker, const ['All', 'Motilal Oswal', 'Angel One', 'Profit Mart', 'Dhan', 'Zerodha', 'Upstox', 'Fyers', 'Kotak Neo', 'Alice Blue', '5Paisa', 'Shoonya (Finvasia)', 'Flattrade', 'Goodwill', 'ICICI Direct', 'HDFC Sky', 'Sharekhan', 'IIFL Securities', 'Paytm Money'], onChanged: (v) => setState(() => _filterBroker = v)),
                     ],
                   ),
                 ),
@@ -5542,6 +5640,38 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
     );
   }
 
+  String _canonicalBrokerType(String brokerDisplay) {
+    final upper = brokerDisplay.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    if (upper.contains('ANGEL')) return 'ANGELONE';
+    if (upper.contains('MOTILAL')) return 'MOTILAL';
+    if (upper.contains('DHAN')) return 'DHAN';
+    if (upper.contains('UPSTOX')) return 'UPSTOX';
+    if (upper.contains('PROFIT')) return 'PROFITMART';
+    if (upper.contains('GOODW')) return 'GOODWILL';
+    if (upper.contains('ZERODHA') || upper.contains('KITE')) return 'ZERODHA';
+    if (upper.contains('FYERS')) return 'FYERS';
+    if (upper.contains('KOTAK')) return 'KOTAKNEO';
+    if (upper.contains('5PAISA') || upper.contains('FIVEPAISA') || upper.contains('PAISA5')) return 'FIVEPAISA';
+    if (upper.contains('ALICE')) return 'ALICEBLUE';
+    if (upper.contains('SHOONYA') || upper.contains('FINVASIA')) return 'SHOONYA';
+    if (upper.contains('FLATTRADE')) return 'FLATTRADE';
+    if (upper.contains('ICICI')) return 'ICICIDIRECT';
+    if (upper.contains('HDFC')) return 'HDFCSKY';
+    if (upper.contains('AXIS')) return 'AXISDIRECT';
+    if (upper.contains('SBI')) return 'SBISEC';
+    if (upper.contains('SHAREKHAN')) return 'SHAREKHAN';
+    if (upper.contains('IIFL')) return 'IIFL';
+    if (upper.contains('PAYTM')) return 'PAYTMMONEY';
+    if (upper.contains('CHOICE')) return 'CHOICE';
+    if (upper.contains('SAMCO')) return 'SAMCO';
+    if (upper.contains('NUVAMA')) return 'NUVAMA';
+    if (upper.contains('ANAND')) return 'ANANDRATHI';
+    if (upper.contains('FIRSTOCK')) return 'FIRSTOCK';
+    if (upper.contains('TRADEJINI')) return 'TRADEJINI';
+    if (upper.contains('GROWW')) return 'GROWW';
+    return upper;
+  }
+
   Future<String?> _registerDematOnBackend({
     required String brokerDisplay,
     required String clientId,
@@ -5555,12 +5685,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
     bool isMaster = false,
   }) async {
     final pyUserId = int.tryParse(html.window.sessionStorage['user_id'] ?? '') ?? 1;
-    final upper = brokerDisplay.toUpperCase().replaceAll(' ', '');
-    final brokerType = upper.contains('ANGEL')
-        ? 'ANGELONE'
-        : (upper.contains('MOTILAL')
-            ? 'MOTILAL'
-            : (upper.contains('DHAN') ? 'DHAN' : upper));
+    final brokerType = _canonicalBrokerType(brokerDisplay);
     final outboundIp = LiveMarketDataService().serverOutboundIp.isNotEmpty
         ? LiveMarketDataService().serverOutboundIp
         : '74.220.52.132';
@@ -11880,18 +12005,33 @@ class _AutoTraderCreateAccountFormState extends State<_AutoTraderCreateAccountFo
   bool _isGuideExpanded = true;
   bool _isValidating = false;
 
-  final List<String> _brokers = [
-    '5Paisa',
+  final List<String> _brokers = const [
+    'Motilal Oswal',
     'Angel One',
+    'Profit Mart',
     'Dhan',
     'Zerodha',
     'Upstox',
-    'Motilal Oswal',
-    'Profitmart',
-    'Goodwill',
-    'Alice Blue',
-    'Kotak Neo',
     'Fyers',
+    'Kotak Neo',
+    'Alice Blue',
+    '5Paisa',
+    'Shoonya (Finvasia)',
+    'Flattrade',
+    'Goodwill',
+    'ICICI Direct',
+    'HDFC Sky',
+    'Sharekhan',
+    'IIFL Securities',
+    'Paytm Money',
+    'Axis Direct',
+    'SBI Securities',
+    'Choice Broking',
+    'Samco',
+    'Nuvama',
+    'Anand Rathi',
+    'Firstock',
+    'Tradejini',
   ];
 
   @override
@@ -11929,6 +12069,25 @@ class _AutoTraderCreateAccountFormState extends State<_AutoTraderCreateAccountFo
         return 'UPSTOX_V2';
       case 'Motilal Oswal':
         return 'MOTILAL_OPENAPI';
+      case 'Profit Mart':
+      case 'Profitmart':
+        return 'PROFITMART_NOREN';
+      case 'Fyers':
+        return 'FYERS_API_V3';
+      case 'Kotak Neo':
+        return 'KOTAK_NEO_API';
+      case 'Alice Blue':
+        return 'ALICE_ANT_API';
+      case 'Shoonya (Finvasia)':
+        return 'SHOONYA_NOREN';
+      case 'Flattrade':
+        return 'FLATTRADE_PI';
+      case 'Goodwill':
+        return 'GOODWILL_API';
+      case 'ICICI Direct':
+        return 'BREEZE_API';
+      case 'HDFC Sky':
+        return 'HDFC_SKY_API';
       default:
         return 'API';
     }
@@ -12000,7 +12159,7 @@ class _AutoTraderCreateAccountFormState extends State<_AutoTraderCreateAccountFo
       nickname: nickname,
     );
 
-    final brokerCode = _selectedBroker.toUpperCase().replaceAll(' ', '');
+    final brokerCode = _resolveBrokerEnum(_selectedBroker);
 
     final accData = <String, dynamic>{
       'id': widget.initialAccount?['id'] ?? 'ACC_${DateTime.now().millisecondsSinceEpoch}',
@@ -12032,6 +12191,38 @@ class _AutoTraderCreateAccountFormState extends State<_AutoTraderCreateAccountFo
     };
 
     widget.onSave(accData);
+  }
+
+  String _resolveBrokerEnum(String brokerDisplay) {
+    final upper = brokerDisplay.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    if (upper.contains('ANGEL')) return 'ANGELONE';
+    if (upper.contains('MOTILAL')) return 'MOTILAL';
+    if (upper.contains('DHAN')) return 'DHAN';
+    if (upper.contains('UPSTOX')) return 'UPSTOX';
+    if (upper.contains('PROFIT')) return 'PROFITMART';
+    if (upper.contains('GOODW')) return 'GOODWILL';
+    if (upper.contains('ZERODHA') || upper.contains('KITE')) return 'ZERODHA';
+    if (upper.contains('FYERS')) return 'FYERS';
+    if (upper.contains('KOTAK')) return 'KOTAKNEO';
+    if (upper.contains('5PAISA') || upper.contains('FIVEPAISA') || upper.contains('PAISA5')) return 'FIVEPAISA';
+    if (upper.contains('ALICE')) return 'ALICEBLUE';
+    if (upper.contains('SHOONYA') || upper.contains('FINVASIA')) return 'SHOONYA';
+    if (upper.contains('FLATTRADE')) return 'FLATTRADE';
+    if (upper.contains('ICICI')) return 'ICICIDIRECT';
+    if (upper.contains('HDFC')) return 'HDFCSKY';
+    if (upper.contains('AXIS')) return 'AXISDIRECT';
+    if (upper.contains('SBI')) return 'SBISEC';
+    if (upper.contains('SHAREKHAN')) return 'SHAREKHAN';
+    if (upper.contains('IIFL')) return 'IIFL';
+    if (upper.contains('PAYTM')) return 'PAYTMMONEY';
+    if (upper.contains('CHOICE')) return 'CHOICE';
+    if (upper.contains('SAMCO')) return 'SAMCO';
+    if (upper.contains('NUVAMA')) return 'NUVAMA';
+    if (upper.contains('ANAND')) return 'ANANDRATHI';
+    if (upper.contains('FIRSTOCK')) return 'FIRSTOCK';
+    if (upper.contains('TRADEJINI')) return 'TRADEJINI';
+    if (upper.contains('GROWW')) return 'GROWW';
+    return upper;
   }
 
   Future<void> _validateAccount() async {
@@ -12101,14 +12292,14 @@ class _AutoTraderCreateAccountFormState extends State<_AutoTraderCreateAccountFo
       final endpoint = '${ApiUrls.baseUrl}/pyBrokerApi/validateCredentials';
       final headers = Map<String, String>.from(AuthHeaderHelper.getHeaders());
       headers['Content-Type'] = 'application/json';
-      final brokerCode = _selectedBroker.toUpperCase().replaceAll(' ', '');
+      final brokerCode = _resolveBrokerEnum(_selectedBroker);
 
       final resp = await http.post(
         Uri.parse(endpoint),
         headers: headers,
         body: jsonEncode({
           'broker': _selectedBroker,
-          'brokerType': brokerCode == 'MOTILALOSWAL' ? 'MOTILAL' : brokerCode,
+          'brokerType': brokerCode,
           'clientId': clientId,
           'mpin': mpin,
           'totpKey': totp,

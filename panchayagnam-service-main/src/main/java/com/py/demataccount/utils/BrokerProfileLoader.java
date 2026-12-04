@@ -59,8 +59,8 @@ public class BrokerProfileLoader {
                 buildDhanUserProfile(request, loginData);
             case UPSTOX ->
                 buildUpstoxUserProfile(request, loginData);
-            case PROFITMART ->
-                buildProfitMartUserProfile(request);
+            case PROFITMART, SHOONYA, FLATTRADE ->
+                buildNorenUserProfile(brokerType, request, loginData);
             case ZERODHA ->
                 buildZerodhaUserProfile(request, loginData);
             case GOODWILL ->
@@ -106,12 +106,14 @@ public class BrokerProfileLoader {
         return user;
     }
 
-    private User buildProfitMartUserProfile(DematAccountAddRequest request) {
+    private User buildNorenUserProfile(BrokerType brokerType, DematAccountAddRequest request, JSONObject loginData) {
         User user = new User();
-        user.setBrokerName("PROFITMART");
+        user.setBrokerName(brokerType.name());
         user.setUserId(request.getClientId());
-        user.setUserName(request.getClientId());
-        log.debug("Profit user profile built | userId={}", user.getUserId());
+        String uname = loginData != null ? loginData.optString("uname", "") : "";
+        String nick = request.getNickName();
+        user.setUserName(!uname.isBlank() ? uname : (nick != null && !nick.isBlank() ? nick : request.getClientId()));
+        log.debug("{} user profile built | userId={}", brokerType, user.getUserId());
         return user;
     }
 
@@ -144,12 +146,17 @@ public class BrokerProfileLoader {
             PyBrokerSecret secret) throws SmartAPIException, IOException {
         return switch (request.getBrokerType()) {
             case ANGELONE ->
-                fetchAngelOneProfile(request.getApiKey(), loginData.getString("jwtToken"));
+                fetchAngelOneProfile(request.getApiKey(), loginData.optString("jwtToken", ""));
             case MOTILAL ->
                 fetchMotilalProfile(secret, loginData);
-            default ->
-                throw new IllegalArgumentException(
-                        "Unsupported broker: " + request.getBrokerType());
+            default -> {
+                User user = new User();
+                user.setBrokerName(request.getBrokerType().name());
+                user.setUserId(request.getClientId());
+                String nick = request.getNickName();
+                user.setUserName(nick != null && !nick.isBlank() ? nick : request.getClientId());
+                yield user;
+            }
         };
     }
 

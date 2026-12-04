@@ -58,6 +58,9 @@ public class PyTokenValidationService {
     private AngelOneMicroserviceClient angelOneClient;
 
     @Autowired
+    private com.py.utils.ProfitmartMicroserviceClient profitmartClient;
+
+    @Autowired
     private MotilalMicroserviceClient motilalClient;
 
     @Autowired
@@ -178,6 +181,8 @@ public class PyTokenValidationService {
                 refreshMotilalToken(account);
             case DHAN ->
                 refreshDhanToken(account);
+            case PROFITMART, SHOONYA ->
+                refreshNorenToken(account);
             default -> {
                 log.error("Unsupported broker type: {} for clientId={}",
                         account.getBrokerType(), account.getClientId());
@@ -383,6 +388,75 @@ public class PyTokenValidationService {
             log.error("Dhan token refresh failed for clientId={}. Reason: {}",
                     account.getClientId(), e.getMessage());
             recordAccountLoginFailure(account, "Dhan token refresh failed: " + e.getMessage());
+            return null;
+        }
+    }
+
+    // ── NOREN OMS (PROFITMART / SHOONYA) REFRESH ─────────────────────────────
+    private String refreshNorenToken(PyBrokerAccountEntity account) {
+        try {
+            log.info("Refreshing {} token for clientId={}", account.getBrokerType(), account.getClientId());
+            PyBrokerSecret secret = account.getSecret();
+            if (secret == null || secret.getPassword() == null || secret.getPassword().isBlank()) {
+                recordAccountLoginFailure(account, account.getBrokerType() + " password missing — please reconnect.");
+                return null;
+            }
+            String factor2 = "";
+            if (secret.getTotpSecret() != null && !secret.getTotpSecret().isBlank()) {
+                try {
+                    factor2 = totpUtil.generate(secret.getTotpSecret().trim());
+                } catch (Exception ignored) {
+                    factor2 = secret.getTotpSecret().trim();
+                }
+            } else if (secret.getTwoFa() != null && !secret.getTwoFa().isBlank()) {
+                factor2 = secret.getTwoFa().trim();
+            }
+            if (factor2.isBlank()) {
+                recordAccountLoginFailure(account, account.getBrokerType() + " TOTP/2FA missing — please click Connect.");
+                return null;
+            }
+            String vendorCode = (secret.getVenderInfo() != null && !secret.getVenderInfo().isBlank())
+                    ? secret.getVenderInfo()
+                    : secret.getApiKey();
+            String apiSecret = (secret.getApiSecret() != null && !secret.getApiSecret().isBlank())
+                    ? secret.getApiSecret()
+                    : secret.getApiKey();
+
+            JSONObject loginResp = profitmartClient.loginWithCredentials(
+                    account.getBrokerType(),
+                    account.getClientId(),
+                    secret.getPassword(),
+                    factor2,
+                    vendorCode,
+                    apiSecret,
+                    "EasyTrade");
+
+            String accessToken = loginResp.optString("susertoken",
+                    loginResp.optString("accessToken", loginResp.optString("access_token", "")));
+            if (accessToken.isBlank()) {
+                recordAccountLoginFailure(account, account.getBrokerType() + " token refresh returned empty token.");
+                return null;
+            }
+
+            PyBrokerToken token = pyBrokerTokenRepository.findByBrokerAccount(account)
+                    .orElse(new PyBrokerToken());
+            token.setBrokerAccount(account);
+            token.setAccessToken(accessToken);
+            token.setExpiresAt(getTokenExpiry(account.getBrokerType()));
+            token.setIsActive(true);
+            PyBrokerToken saved = pyBrokerTokenRepository.save(token);
+
+            account.setActive(true);
+            account.setLastLoginStatus("SUCCESS");
+            account.setLastLoginError(null);
+            account.setLastLoginAttempt(LocalDateTime.now());
+            pyBrokerAccountRepository.save(account);
+
+            return saved.getAccessToken();
+        } catch (Exception e) {
+            log.error("{} token refresh failed for clientId={}: {}",
+                    account.getBrokerType(), account.getClientId(), e.getMessage());
+            recordAccountLoginFailure(account, account.getBrokerType() + " token refresh failed: " + e.getMessage());
             return null;
         }
     }

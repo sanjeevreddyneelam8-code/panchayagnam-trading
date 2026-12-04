@@ -89,27 +89,75 @@ public class BrokerLoginService {
             case UPSTOX     -> loginUpstox(request);
             case ZERODHA    -> loginZerodha(request);
             case GOODWILL   -> loginGoodwill(request);
-            case PROFITMART -> loginProfitmart(request);
+            case PROFITMART -> loginNorenQuickAuth(com.py.common.enums.BrokerType.PROFITMART, request);
+            case SHOONYA    -> loginNorenQuickAuth(com.py.common.enums.BrokerType.SHOONYA, request);
+            case FLATTRADE  -> loginFlattrade(request);
             case GROWW      -> throw new IllegalArgumentException(
                     "Groww does not provide an official trading API for third-party automated execution.");
+            default         -> loginOAuthDeferred(request);
         };
     }
 
-    private JSONObject loginProfitmart(DematAccountAddRequest request) {
-        log.info("Profitmart login attempt | clientId={}", request.getClientId());
-        String password = request.getMpin() != null ? request.getMpin() : request.getPin();
-        if (password != null && !password.isBlank()) {
-            PyBrokerIpConfigEntity ipConfig = getIpConfig(request.getIp());
-            String baseUrl = PyCommonUtil.getBaseUrl(ipConfig);
+    private String resolveFactor2(DematAccountAddRequest request) {
+        String totpSecret = request.getTotpReferenceKey();
+        if (totpSecret != null && !totpSecret.isBlank()) {
+            try {
+                return totpUtil.generate(totpSecret.trim());
+            } catch (Exception ignored) {
+                return totpSecret.trim();
+            }
+        }
+        if (request.getTwoFa() != null && !request.getTwoFa().isBlank()) {
+            return request.getTwoFa().trim();
+        }
+        return request.getDob() != null ? request.getDob().trim() : "";
+    }
+
+    private JSONObject loginNorenQuickAuth(com.py.common.enums.BrokerType brokerType, DematAccountAddRequest request) {
+        log.info("{} login attempt | clientId={}", brokerType, request.getClientId());
+        String password = (request.getMpin() != null && !request.getMpin().isBlank())
+                ? request.getMpin().trim()
+                : (request.getPin() != null ? request.getPin().trim() : "");
+        String factor2 = resolveFactor2(request);
+
+        if (!password.isBlank() && !factor2.isBlank()) {
+            String vendorCode = (request.getVendorInfo() != null && !request.getVendorInfo().isBlank())
+                    ? request.getVendorInfo().trim()
+                    : request.getApiKey();
+            String apiSecret = (request.getApiSecretKey() != null && !request.getApiSecretKey().isBlank())
+                    ? request.getApiSecretKey().trim()
+                    : request.getApiKey();
             return profitmartClient.loginWithCredentials(
-                    baseUrl,
+                    brokerType,
                     request.getClientId(),
                     password,
-                    request.getTwoFa() != null ? request.getTwoFa() : request.getTotpReferenceKey(),
-                    request.getApiKey(),
-                    request.getApiSecretKey(),
+                    factor2,
+                    vendorCode,
+                    apiSecret,
                     "EasyTrade");
         }
+        JSONObject json = new JSONObject();
+        json.put("status", true);
+        json.put("accessToken", "");
+        return json;
+    }
+
+    private JSONObject loginFlattrade(DematAccountAddRequest request) {
+        log.info("Flattrade login attempt | clientId={}", request.getClientId());
+        if (request.getTwoFa() != null && !request.getTwoFa().isBlank()
+                && request.getApiKey() != null && !request.getApiKey().isBlank()
+                && request.getApiSecretKey() != null && !request.getApiSecretKey().isBlank()) {
+            return profitmartClient.flattradeExchangeToken(
+                    request.getApiKey(),
+                    request.getApiSecretKey(),
+                    request.getTwoFa());
+        }
+        return loginOAuthDeferred(request);
+    }
+
+    private JSONObject loginOAuthDeferred(DematAccountAddRequest request) {
+        log.info("{} credentials saved for OAuth session connection | clientId={}",
+                request.getBrokerType(), request.getClientId());
         JSONObject json = new JSONObject();
         json.put("status", true);
         json.put("accessToken", "");

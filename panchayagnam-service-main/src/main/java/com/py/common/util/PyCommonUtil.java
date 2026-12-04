@@ -50,7 +50,7 @@ public class PyCommonUtil {
             return ApiResponse.error(400, "Groww does not provide an official trading API for third-party automated execution.");
         }
 
-        // Validate API Key for brokers that require it
+        // Validate API Key for brokers that strictly require it during credential setup
         if (request.getBrokerType() == BrokerType.ANGELONE
                 || request.getBrokerType() == BrokerType.MOTILAL
                 || request.getBrokerType() == BrokerType.ZERODHA
@@ -61,7 +61,7 @@ public class PyCommonUtil {
             }
         }
 
-        // Validate PIN / MPIN for brokers that authenticate with PIN
+        // Validate PIN / MPIN for brokers that authenticate directly with PIN
         if (request.getBrokerType() == BrokerType.ANGELONE
                 || request.getBrokerType() == BrokerType.MOTILAL
                 || request.getBrokerType() == BrokerType.DHAN) {
@@ -79,8 +79,8 @@ public class PyCommonUtil {
             }
         }
 
-        // Validate IP for brokers that require registered gateway IP
-        if (request.getBrokerType() != BrokerType.UPSTOX && request.getBrokerType() != BrokerType.ZERODHA) {
+        // Validate IP for direct non-OAuth brokers
+        if (!request.getBrokerType().isOAuthBroker() && request.getBrokerType() != BrokerType.PROFITMART) {
             if (request.getIp() == null || request.getIp().isEmpty()) {
                 return ApiResponse.error(400, "IP address is required for " + request.getBrokerType());
             }

@@ -104,14 +104,17 @@ public class ProfitmartOAuthService {
                 .orElseThrow(() -> new RuntimeException(
                 "Broker account not found for userId: " + dto.getUserId()));
 
-        // 2. Build baseUrl and checksum
-        String baseUrl = "http://" + brokerAccount.getBrokerRegisteredIp();
+        // 2. Call login directly against Profitmart Noren gateway
         String checkSum = sha256(dto.getUserId() + dto.getSeceretKey() + dto.getCode());
 
-        log.info("Profitmart login call | userId={} baseUrl={}", dto.getUserId(), baseUrl);
+        log.info("Profitmart login call | userId={}", dto.getUserId());
 
-        // 3. Call login via microservice client
-        JSONObject loginResponse = profitmartMicroserviceClient.login(baseUrl, dto.getUserId(), dto.getCode(), checkSum);
+        // 3. Call login via Noren OMS client
+        JSONObject loginResponse = profitmartMicroserviceClient.login(
+                com.py.common.enums.BrokerType.PROFITMART,
+                dto.getUserId(),
+                dto.getCode(),
+                checkSum);
 
         String stat = loginResponse.optString("stat", "");
         if (!"Ok".equals(stat)) {

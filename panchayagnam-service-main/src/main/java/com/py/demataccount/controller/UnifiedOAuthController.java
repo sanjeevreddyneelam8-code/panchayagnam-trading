@@ -127,10 +127,19 @@ public class UnifiedOAuthController {
         return switch (broker) {
             case "ZERODHA" -> "https://kite.zerodha.com/connect/login?v=3&api_key=" + apiKey + "&redirect_params=clientId%3D" + clientId;
             case "UPSTOX" -> "https://api.upstox.com/v2/login/authorization/dialog?response_type=code&client_id=" + apiKey + "&redirect_uri=" + callbackBase + "&state=" + clientId;
-            case "PROFITMART" -> "https://profitmart.in/web/NorenWClient/QuickAuth";
+            case "PROFITMART" -> "https://profitmax.profitmart.in/OAuthlogin/authorize/oauth?client_id=" + apiKey + "&response_type=code&redirect_uri=" + callbackBase + "&state=" + clientId;
+            case "FLATTRADE" -> "https://auth.flattrade.in/?app_key=" + apiKey;
+            case "FYERS" -> "https://api-t1.fyers.in/api/v3/generate-authcode?client_id=" + apiKey + "&redirect_uri=" + callbackBase + "&response_type=code&state=" + clientId;
+            case "ALICEBLUE" -> "https://ant.aliceblueonline.com/?appcode=" + apiKey;
+            case "FIVEPAISA", "5PAISA" -> "https://dev-openapi.5paisa.com/WebVendorLogin/VLogin/Index?VendorKey=" + apiKey + "&ResponseURL=" + callbackBase + "&State=" + clientId;
+            case "KOTAKNEO" -> "https://napi.kotaksecurities.com/login/1.0/tradeApiLogin";
+            case "SHOONYA" -> "https://trade.shoonya.com/";
             case "GOODWILL" -> "https://giga.gwcindia.in/interactive/user/session";
             case "ANGELONE" -> "https://smartapi.angelbroking.com";
             case "MOTILAL" -> "https://openapi.motilaloswal.com";
+            case "ICICIDIRECT" -> "https://api.icicidirect.com/apiuser/login?api_key=" + apiKey;
+            case "HDFCSKY" -> "https://developer.hdfcsky.com/oapi/v1/login?apiKey=" + apiKey;
+            case "PAYTMMONEY" -> "https://login.paytmmoney.com/merchant/login?apiKey=" + apiKey + "&state=" + clientId;
             default -> callbackBase + "?clientId=" + clientId;
         };
     }
@@ -201,20 +210,33 @@ public class UnifiedOAuthController {
                     String mpin = secret != null ? secret.getPassword() : "";
                     loginResult = goodwillClient.login(baseUrl, effectiveClientId, apiKey, apiSecret, mpin);
                 }
-            } else if ("PROFITMART".equals(broker)) {
+            } else if ("PROFITMART".equals(broker) || "SHOONYA".equals(broker) || "FLATTRADE".equals(broker)) {
+                BrokerType norenType = BrokerType.fromString(broker);
                 if (paperTradingEnabled && isSimulated) {
                     loginResult = new JSONObject().put("stat", "Ok").put("status", true)
-                            .put("susertoken", "PAPER-SIM-PM-" + System.currentTimeMillis())
-                            .put("accessToken", "PAPER-SIM-PM-" + System.currentTimeMillis())
-                            .put("access_token", "PAPER-SIM-PM-" + System.currentTimeMillis());
+                            .put("susertoken", "PAPER-SIM-" + broker + "-" + System.currentTimeMillis())
+                            .put("accessToken", "PAPER-SIM-" + broker + "-" + System.currentTimeMillis())
+                            .put("access_token", "PAPER-SIM-" + broker + "-" + System.currentTimeMillis());
+                } else if ("FLATTRADE".equals(broker)) {
+                    String authCode = code != null ? code : requestToken;
+                    if (authCode == null || authCode.isBlank()) {
+                        return ResponseEntity.badRequest().body(renderErrorHtml(broker, effectiveClientId, "Flattrade callback did not provide request code."));
+                    }
+                    loginResult = profitmartClient.flattradeExchangeToken(apiKey, apiSecret, authCode);
                 } else {
                     String authCode = code != null ? code : requestToken;
                     String password = secret != null ? secret.getPassword() : "";
                     if (authCode != null && !authCode.isBlank()) {
-                        loginResult = profitmartClient.login(baseUrl, effectiveClientId, authCode, apiKey);
+                        loginResult = profitmartClient.login(norenType, effectiveClientId, authCode, apiKey);
                     } else {
-                        String twoFa = secret != null ? (secret.getTwoFa() != null ? secret.getTwoFa() : secret.getTotpSecret()) : "";
-                        loginResult = profitmartClient.loginWithCredentials(baseUrl, effectiveClientId, password, twoFa, apiKey, apiSecret, "EasyTrade");
+                        String totpSecret = secret != null ? secret.getTotpSecret() : "";
+                        String factor2 = (totpSecret != null && !totpSecret.isBlank())
+                                ? totpUtil.generate(totpSecret.trim())
+                                : (secret != null && secret.getTwoFa() != null ? secret.getTwoFa() : "");
+                        String vendorCode = (secret != null && secret.getVenderInfo() != null && !secret.getVenderInfo().isBlank())
+                                ? secret.getVenderInfo() : apiKey;
+                        loginResult = profitmartClient.loginWithCredentials(
+                                norenType, effectiveClientId, password, factor2, vendorCode, apiSecret, "EasyTrade");
                     }
                 }
             } else if ("ANGELONE".equals(broker)) {

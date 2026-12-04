@@ -139,8 +139,11 @@ public class BrokerTokenSecretManager {
                 token.setFeedToken("");
                 break;
 
-            case PROFITMART:
-                token.setAccessToken(loginData != null ? loginData.optString("susertoken", loginData.optString("accessToken", loginData.optString("access_token", ""))) : "");
+            case PROFITMART, SHOONYA, FLATTRADE:
+                token.setAccessToken(loginData != null ? loginData.optString("susertoken",
+                        loginData.optString("token",
+                                loginData.optString("accessToken",
+                                        loginData.optString("access_token", "")))) : "");
                 token.setRefreshToken(loginData != null ? loginData.optString("refreshToken", loginData.optString("refresh_token", "")) : "");
                 token.setFeedToken("");
                 break;
@@ -164,7 +167,12 @@ public class BrokerTokenSecretManager {
                 break;
 
             default:
-                throw new IllegalArgumentException("Unsupported broker type: " + brokerType);
+                token.setAccessToken(loginData != null ? loginData.optString("accessToken",
+                        loginData.optString("token",
+                                loginData.optString("access_token", ""))) : "");
+                token.setRefreshToken(loginData != null ? loginData.optString("refreshToken", loginData.optString("refresh_token", "")) : "");
+                token.setFeedToken("");
+                break;
         }
     }
 

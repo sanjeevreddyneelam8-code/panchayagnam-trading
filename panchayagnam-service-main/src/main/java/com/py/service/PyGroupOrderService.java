@@ -1,6 +1,8 @@
 package com.py.service;
 
 import com.py.brokers.angel.dto.AngelOnePlaceOrderRequest;
+import com.py.brokers.dhan.DhanAccountService;
+import com.py.brokers.dhan.dto.DhanPlaceOrderRequest;
 import com.py.brokers.motilal.MotilalAccountService;
 import com.py.brokers.motilal.dto.MotilalPlaceOrderRequest;
 import com.py.brokers.motilal.dto.MotilolOrderParams;
@@ -18,6 +20,7 @@ import com.py.tokensValidation.PyTokenValidationService;
 import com.py.tradegroup.entity.PyGroupPositionEntity;
 import com.py.tradegroup.repository.PyGroupPositionRepository;
 import com.py.utils.AngelOneMicroserviceClient;
+import com.py.utils.DhanMicroserviceClient;
 import com.py.utils.MotilalMicroserviceClient;
 import com.py.utils.ProfitmartMicroserviceClient;          // ✅ NEW
 import org.slf4j.Logger;
@@ -60,6 +63,12 @@ public class PyGroupOrderService {
 
     @Autowired
     private ProfitmartMicroserviceClient profitmartMicroserviceClient;   // ✅ NEW
+
+    @Autowired
+    private DhanMicroserviceClient dhanMicroserviceClient;
+
+    @Autowired
+    private DhanAccountService dhanAccountService;
 
     @Autowired
     private com.py.trading.service.PaperTradingService paperTradingService;
@@ -169,13 +178,19 @@ public class PyGroupOrderService {
                                             placeMotilalOrder(
                                             account, request, stock,
                                             brokerQty.getQuantity());
-                                        case PROFITMART ->                      // ✅ NEW
+                                        case DHAN ->
+                                            placeDhanOrder(
+                                            account,
+                                            pyTokenValidationService.getValidAccessToken(account.getId()),
+                                            request, stock,
+                                            brokerQty.getQuantity());
+                                        case PROFITMART, SHOONYA, FLATTRADE ->
                                             placeProfitmartOrder(
                                             account, request, stock,
                                             brokerQty.getQuantity());
                                         default ->
                                             throw new RuntimeException(
-                                                    "Unsupported broker: " + account.getBrokerType());
+                                                    "Live copy order routing not configured yet for broker: " + account.getBrokerType());
                                     };
 
                                     result.setStatus("SUCCESS");
@@ -434,13 +449,19 @@ public class PyGroupOrderService {
                                         placeMotilalOrder(
                                         account, sellRequest, stock,
                                         position.getBuyQuantity());
-                                    case PROFITMART ->                          // ✅ NEW
+                                    case DHAN ->
+                                        placeDhanOrder(
+                                        account,
+                                        pyTokenValidationService.getValidAccessToken(account.getId()),
+                                        sellRequest, stock,
+                                        position.getBuyQuantity());
+                                    case PROFITMART, SHOONYA, FLATTRADE ->
                                         placeProfitmartOrder(
                                         account, sellRequest, stock,
                                         position.getBuyQuantity());
                                     default ->
                                         throw new RuntimeException(
-                                                "Unsupported broker: " + account.getBrokerType());
+                                                "Live copy order routing not configured yet for broker: " + account.getBrokerType());
                                 };
 
                                 result.setStatus("SUCCESS");
@@ -612,13 +633,19 @@ public class PyGroupOrderService {
                                         placeMotilalOrder(
                                         account, buyRequest, stock,
                                         position.getBuyQuantity());
-                                    case PROFITMART ->                          // ✅ NEW
+                                    case DHAN ->
+                                        placeDhanOrder(
+                                        account,
+                                        pyTokenValidationService.getValidAccessToken(account.getId()),
+                                        buyRequest, stock,
+                                        position.getBuyQuantity());
+                                    case PROFITMART, SHOONYA, FLATTRADE ->
                                         placeProfitmartOrder(
                                         account, buyRequest, stock,
                                         position.getBuyQuantity());
                                     default ->
                                         throw new RuntimeException(
-                                                "Unsupported broker: " + account.getBrokerType());
+                                                "Live copy order routing not configured yet for broker: " + account.getBrokerType());
                                 };
 
                                 // ✅ Update FAILED → OPEN on success
@@ -923,49 +950,50 @@ public class PyGroupOrderService {
             PyStockOrderDto stock,
             Integer quantity) throws Exception {
 
-        String baseUrl    = "http://" + account.getBrokerRegisteredIp();
         String userId     = account.getClientId();          // uid + actid
-        String susertoken = account.getToken().getAccessToken(); // session token
+        String susertoken = pyTokenValidationService.getValidAccessToken(account.getId());
+        if (susertoken == null || susertoken.isBlank()) {
+            susertoken = account.getToken() != null ? account.getToken().getAccessToken() : "";
+        }
 
         // ── trantype: API requires "B" or "S" ────────────────────────────────
         String tranType = request.getTransactionType().equalsIgnoreCase("BUY") ? "B" : "S";
 
         // ── prctyp mapping per API spec ───────────────────────────────────────
-        String priceType = switch (request.getOrderType()) {
+        String priceType = switch (request.getOrderType() != null ? request.getOrderType().toUpperCase() : "MARKET") {
             case "LIMIT"        -> "LMT";
-            case "STOPLOSS"     -> "SL-LMT";
-            case "STOPLOSS_MKT" -> "SL-MKT";
+            case "STOPLOSS", "STOPLOSS_LIMIT" -> "SL-LMT";
+            case "STOPLOSS_MKT", "STOPLOSS_MARKET" -> "SL-MKT";
             default             -> "MKT";
         };
 
         // ── prd mapping per API spec ──────────────────────────────────────────
-        String productType = switch (request.getProductType()) {
-            case "DELIVERY"     -> "C";   // CNC / Delivery
-            case "INTRADAY"     -> "I";   // MIS / Intraday
-            case "CARRYFORWARD" -> "M";   // CF  / Carry Forward
-            case "MARGIN"       -> "M";   // Normal margin → M
-            case "COVER"        -> "H";   // Cover Order
-            case "BRACKET"      -> "B";   // Bracket Order
-            default             -> "I";
+        String productType = switch (request.getProductType() != null ? request.getProductType().toUpperCase() : "INTRADAY") {
+            case "DELIVERY", "CNC" -> "C";   // CNC / Delivery
+            case "INTRADAY", "MIS" -> "I";   // MIS / Intraday
+            case "CARRYFORWARD", "NRML", "MARGIN" -> "M";   // CF / Normal margin
+            case "COVER"           -> "H";   // Cover Order
+            case "BRACKET"         -> "B";   // Bracket Order
+            default                -> "I";
         };
 
         double price        = stock.getPrice() != null ? stock.getPrice() : 0.0;
-        double triggerPrice = 0.0;    // set non-zero only for SL orders if needed
+        double triggerPrice = 0.0;
         int    discloseQty  = 0;
         String retention    = "DAY";
         String remarks      = "";
-        String amo          = null;   // null = don't send amo field (only "Yes" is valid)
+        String amo          = null;
 
-        log.info("Profitmart group order | baseUrl={} symbol={} qty={} "
-                + "tranType={} priceType={} prd={}",
-                baseUrl, stock.getTradingSymbol(), quantity,
+        log.info("{} group order | symbol={} qty={} tranType={} priceType={} prd={}",
+                account.getBrokerType(), stock.getTradingSymbol(), quantity,
                 tranType, priceType, productType);
 
         JSONObject response = profitmartMicroserviceClient.placeOrder(
-                baseUrl, userId, susertoken,
+                account.getBrokerType(),
+                userId, susertoken,
                 stock.getExchange(),
-                stock.getTradingSymbol(),    // tsym — NOT symbolToken
-                tranType,                   // ✅ "B" or "S"
+                stock.getTradingSymbol(),
+                tranType,
                 quantity,
                 discloseQty,
                 priceType,
@@ -974,24 +1002,61 @@ public class PyGroupOrderService {
                 productType,
                 retention,
                 remarks,
-                amo                         // ✅ null → field omitted in request body
+                amo
         ).get();
 
         if (response == null) {
-            throw new RuntimeException("Null response from Profitmart microservice");
+            throw new RuntimeException("Null response from " + account.getBrokerType());
         }
 
-        // ── Profitmart returns stat="Ok" and orderId in "norenordno" ─────────
         String stat    = response.optString("stat", "");
         String orderId = response.optString("norenordno", "");
 
         if (!"Ok".equalsIgnoreCase(stat) || orderId.isEmpty()) {
             String errMsg = response.optString("emsg", response.toString());
-            throw new RuntimeException("Profitmart order rejected: " + errMsg);
+            throw new RuntimeException(account.getBrokerType() + " order rejected: " + errMsg);
         }
 
-        log.info("Profitmart group order SUCCESS | symbol={} tranType={} orderId={}",
-                stock.getTradingSymbol(), tranType, orderId);
+        log.info("{} group order SUCCESS | symbol={} tranType={} orderId={}",
+                account.getBrokerType(), stock.getTradingSymbol(), tranType, orderId);
+        return orderId;
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // DHAN ORDER
+    // ═══════════════════════════════════════════════════════════════════════════
+    private String placeDhanOrder(PyBrokerAccountEntity account,
+            String accessToken,
+            PyGroupOrderRequestDto request,
+            PyStockOrderDto stock,
+            Integer quantity) throws Exception {
+
+        if (accessToken == null || accessToken.isBlank()) {
+            throw new RuntimeException("Dhan session expired or unavailable for clientId: " + account.getClientId());
+        }
+
+        DhanPlaceOrderRequest placeRequest = new DhanPlaceOrderRequest();
+        placeRequest.setClientId(account.getClientId());
+        placeRequest.setDhanClientId(account.getClientId());
+        placeRequest.setAccessToken(accessToken);
+        placeRequest.setCorrelationId("PY_GRP_" + System.currentTimeMillis());
+        placeRequest.setTransactionType(request.getTransactionType().toUpperCase());
+        placeRequest.setExchangeSegment(dhanAccountService.toDhanExchange(stock.getExchange()));
+        placeRequest.setProductType(dhanAccountService.toDhanProductType(request.getProductType()));
+        placeRequest.setOrderType(dhanAccountService.toDhanOrderType(request.getOrderType()));
+        placeRequest.setValidity("DAY");
+        placeRequest.setSecurityId(stock.getSymbolToken());
+        placeRequest.setQuantity(quantity);
+        placeRequest.setDisclosedQuantity(0);
+        placeRequest.setPrice(stock.getPrice() != null ? stock.getPrice() : 0.0);
+        placeRequest.setTriggerPrice(0.0);
+        placeRequest.setAfterMarketOrder(false);
+
+        JSONObject response = dhanMicroserviceClient.placeOrder("direct", placeRequest).get();
+        String orderId = response != null ? response.optString("orderId", "") : "";
+        if (orderId == null || orderId.isBlank()) {
+            throw new RuntimeException("Dhan order failed: " + (response != null ? response.toString() : "null"));
+        }
         return orderId;
     }
 

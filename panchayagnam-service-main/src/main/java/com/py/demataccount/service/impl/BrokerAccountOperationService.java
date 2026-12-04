@@ -90,9 +90,7 @@ public class BrokerAccountOperationService {
         // ── Login BEFORE any DB write — invalid credentials are caught here ───
         JSONObject loginData = null;
         try {
-            if (!request.getBrokerType().equals(BrokerType.PROFITMART)) {
-                loginData = brokerLoginService.login(request);
-            }
+            loginData = brokerLoginService.login(request);
         } catch (RuntimeException e) {
             log.error("Broker login rejected on addAccount for clientId={}: {}",
                     request.getClientId(), e.getMessage());
@@ -135,9 +133,7 @@ public class BrokerAccountOperationService {
         // ── Login BEFORE any further DB write ─────────────────────────────────
         JSONObject loginData = null;
         try {
-            if (!request.getBrokerType().equals(BrokerType.PROFITMART)) {
-                loginData = brokerLoginService.login(request);
-            }
+            loginData = brokerLoginService.login(request);
         } catch (RuntimeException e) {
             log.error("Broker login failed on update for clientId={}: {}",
                     request.getClientId(), e.getMessage());
@@ -344,9 +340,14 @@ public class BrokerAccountOperationService {
         return switch (brokerType) {
             case ANGELONE -> loginData.optString("jwtToken", "").trim().length() > 0;
             case MOTILAL -> loginData.optString("AccessToken", "").trim().length() > 0;
-            case DHAN, ZERODHA, UPSTOX, GOODWILL -> loginData.optString("accessToken", "").trim().length() > 0;
-            case PROFITMART -> loginData.optString("susertoken", loginData.optString("access_token", "")).trim().length() > 0;
+            case PROFITMART, SHOONYA, FLATTRADE -> loginData.optString("susertoken",
+                    loginData.optString("token",
+                            loginData.optString("accessToken",
+                                    loginData.optString("access_token", "")))).trim().length() > 0;
             case GROWW -> false;
+            default -> loginData.optString("accessToken",
+                    loginData.optString("token",
+                            loginData.optString("access_token", ""))).trim().length() > 0;
         };
     }
 }

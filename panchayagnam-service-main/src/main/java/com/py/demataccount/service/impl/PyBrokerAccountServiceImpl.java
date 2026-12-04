@@ -382,7 +382,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 case ANGELONE   -> getAngelOneRMS(account);
                 case MOTILAL    -> getMotilalRMS(account);
                 case DHAN       -> getDhanRMS(account);
-                case PROFITMART -> getProfitmartRMS(account);
+                case PROFITMART, SHOONYA, FLATTRADE -> getProfitmartRMS(account);
                 case UPSTOX     -> getUpstoxRMS(account);
                 case ZERODHA    -> getZerodhaRMS(account);
                 case GOODWILL   -> getGoodwillRMS(account);
@@ -529,7 +529,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 return new JSONObject();
             }
             JSONObject result = profitmartClient.getLimits(
-                    getBaseUrl(account),
+                    account.getBrokerType(),
                     account.getClientId(),
                     accessToken).get();
             return result != null ? result : new JSONObject();
@@ -549,9 +549,8 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
             case UPSTOX     -> loginUpstox(request);
             case ZERODHA    -> loginZerodha(request);
             case GOODWILL   -> loginGoodwill(request);
-            case PROFITMART -> new JSONObject();
-            default         -> throw new IllegalArgumentException(
-                    "Unsupported broker: " + request.getBrokerType());
+            case PROFITMART, SHOONYA, FLATTRADE -> new JSONObject();
+            default         -> new JSONObject();
         };
     }
 
@@ -969,37 +968,53 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 order.uniqueOrderId = moResponse.optString("uniqueorderid", "");
             }
 
-            // ── PROFITMART ────────────────────────────────────────────────────
-            if (dematAccount.getBrokerType().equals(BrokerType.PROFITMART)) {
-                log.info("Placing Profitmart order | clientId={} tsym={} qty={} side={}",
-                        dematAccount.getClientId(), request.getTradingSymbol(),
+            // ── PROFITMART / SHOONYA / FLATTRADE (NOREN OMS) ──────────────────
+            if (dematAccount.getBrokerType().isNorenBroker()) {
+                log.info("Placing {} order | clientId={} tsym={} qty={} side={}",
+                        dematAccount.getBrokerType(), dematAccount.getClientId(), request.getTradingSymbol(),
                         request.getQuantity(), transactionType);
 
+                String tranType = "BUY".equalsIgnoreCase(transactionType) ? "B" : "S";
+                String priceType = switch (request.getOrderType() != null ? request.getOrderType().toUpperCase() : "MARKET") {
+                    case "LIMIT" -> "LMT";
+                    case "STOPLOSS", "STOPLOSS_LIMIT" -> "SL-LMT";
+                    case "STOPLOSS_MKT", "STOPLOSS_MARKET" -> "SL-MKT";
+                    default -> "MKT";
+                };
+                String productType = switch (request.getProductType() != null ? request.getProductType().toUpperCase() : "INTRADAY") {
+                    case "DELIVERY", "CNC" -> "C";
+                    case "CARRYFORWARD", "NRML", "MARGIN" -> "M";
+                    case "COVER" -> "H";
+                    case "BRACKET" -> "B";
+                    default -> "I";
+                };
+
                 JSONObject response = profitmartClient.placeOrder(
-                        getBaseUrl(dematAccount),
+                        dematAccount.getBrokerType(),
                         dematAccount.getClientId(),
                         accessToken,
                         request.getExchange(),
                         request.getTradingSymbol(),
-                        transactionType,
+                        tranType,
                         request.getQuantity(),
                         0,
-                        request.getOrderType(),
-                        request.getPrice(),
+                        priceType,
+                        request.getPrice() != null ? request.getPrice() : 0.0,
                         null,
-                        request.getProductType(),
+                        productType,
                         "DAY",
                         "",
-                        "No").get();
+                        "Y".equalsIgnoreCase(request.getAmo()) ? "Yes" : null).get();
 
                 order.orderId      = response.optString("norenordno", "");
                 order.uniqueOrderId = response.optString("norenordno", "");
 
                 if (order.orderId == null || order.orderId.isEmpty()) {
+                    String emsg = response.optString("emsg", "Null response from " + dematAccount.getBrokerType());
                     audit.setStatus("FAILED");
-                    audit.setRemarks("Null response from Profitmart");
+                    audit.setRemarks(emsg);
                     individualOrderAuditRepository.save(audit);
-                    throw new RuntimeException("Order failed — null response from Profitmart");
+                    throw new RuntimeException("Order failed — " + emsg);
                 }
             }
 
@@ -1181,18 +1196,18 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 }
             }
 
-            case PROFITMART -> {
+            case PROFITMART, SHOONYA, FLATTRADE -> {
                 try {
                     String accessToken = pyTokenValidationService.getValidAccessToken(accId);
                     if (accessToken == null) throw new RuntimeException(
                             "Token unavailable for clientId: " + dematAccount.getClientId());
                     JSONArray result = profitmartClient.getOrderBook(
-                            getBaseUrl(dematAccount),
+                            dematAccount.getBrokerType(),
                             dematAccount.getClientId(),
                             accessToken).get();
                     yield normalizeProfitmartOrders(result);
                 } catch (Exception e) {
-                    throw new RuntimeException("Failed to fetch Profitmart order history: " + e.getMessage(), e);
+                    throw new RuntimeException("Failed to fetch " + dematAccount.getBrokerType() + " order history: " + e.getMessage(), e);
                 }
             }
 
@@ -1702,10 +1717,10 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 yield smartConnect.getPosition();
             }
 
-            case PROFITMART -> {
+            case PROFITMART, SHOONYA, FLATTRADE -> {
                 try {
                     JSONArray result = profitmartClient.getPositions(
-                            getBaseUrl(account),
+                            account.getBrokerType(),
                             account.getClientId(),
                             accessToken).get();
                     JSONObject response = new JSONObject();
@@ -1714,7 +1729,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                     response.put("data",    result != null ? result : new JSONArray());
                     yield response;
                 } catch (Exception e) {
-                    throw new RuntimeException("Failed to fetch Profitmart positions: " + e.getMessage(), e);
+                    throw new RuntimeException("Failed to fetch " + account.getBrokerType() + " positions: " + e.getMessage(), e);
                 }
             }
 
@@ -1809,10 +1824,10 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                     throw new RuntimeException("Failed to fetch Dhan holdings: " + e.getMessage(), e);
                 }
             }
-            case PROFITMART -> {
+            case PROFITMART, SHOONYA, FLATTRADE -> {
                 try {
                     JSONArray result = profitmartClient.getHoldings(
-                            getBaseUrl(account),
+                            account.getBrokerType(),
                             account.getClientId(),
                             accessToken).get();
                     JSONObject response = new JSONObject();
@@ -1821,7 +1836,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                     response.put("data", result != null ? result : new JSONArray());
                     yield response;
                 } catch (Exception e) {
-                    throw new RuntimeException("Failed to fetch Profitmart holdings: " + e.getMessage(), e);
+                    throw new RuntimeException("Failed to fetch " + account.getBrokerType() + " holdings: " + e.getMessage(), e);
                 }
             }
             case ZERODHA -> {
@@ -2140,10 +2155,10 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                     yield o3;
                 }
 
-                case PROFITMART -> {
-                    log.info("Modifying Profitmart order | clientId={} orderNo={}", dematAccount.getClientId(), request.getOrderId());
+                case PROFITMART, SHOONYA, FLATTRADE -> {
+                    log.info("Modifying {} order | clientId={} orderNo={}", dematAccount.getBrokerType(), dematAccount.getClientId(), request.getOrderId());
                     JSONObject response = profitmartClient.modifyOrder(
-                            getBaseUrl(dematAccount),
+                            dematAccount.getBrokerType(),
                             dematAccount.getClientId(),
                             accessToken,
                             request.getOrderId(),
@@ -2438,10 +2453,10 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                     yield o3;
                 }
 
-                case PROFITMART -> {
-                    log.info("Cancelling Profitmart order | clientId={} orderNo={}", dematAccount.getClientId(), request.getOrderId());
+                case PROFITMART, SHOONYA, FLATTRADE -> {
+                    log.info("Cancelling {} order | clientId={} orderNo={}", dematAccount.getBrokerType(), dematAccount.getClientId(), request.getOrderId());
                     JSONObject response = profitmartClient.cancelOrder(
-                            getBaseUrl(dematAccount),
+                            dematAccount.getBrokerType(),
                             dematAccount.getClientId(),
                             accessToken,
                             request.getOrderId()).get();
@@ -2635,16 +2650,16 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 yield data;
             }
 
-            case PROFITMART -> {
+            case PROFITMART, SHOONYA, FLATTRADE -> {
                 JSONObject result = profitmartClient.getQuotes(
-                        getBaseUrl(account),
+                        account.getBrokerType(),
                         account.getClientId(),
                         accessToken, exchange, symbolToken).get();
                 JSONObject data = new JSONObject();
                 data.put("exchange",      exchange);
                 data.put("tradingsymbol", tradingSymbol);
                 data.put("ltp",           result.optDouble("lp", 0));
-                data.put("brokerUsed",    "PROFITMART");
+                data.put("brokerUsed",    account.getBrokerType().name());
                 yield data;
             }
 
@@ -2694,7 +2709,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 rms.setWithdrawableBalance(rmsData.optDouble("withdrawableBalance", 0));
             }
 
-            case PROFITMART -> {
+            case PROFITMART, SHOONYA, FLATTRADE -> {
                 rms.setAvailableCash(      parseDouble(rmsData.optString("cash",        "0")));
                 rms.setCollateral(         parseDouble(rmsData.optString("brkcollamt",  "0")));
                 rms.setUtilizedAmount(     parseDouble(rmsData.optString("blk_amt",     "0")));
