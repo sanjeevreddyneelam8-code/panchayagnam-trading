@@ -13,7 +13,7 @@ jobs:
     steps:
       - name: Wake and verify backend health endpoint
         run: |
-          HEALTH_URL="${{ vars.API_BASE_URL || secrets.API_BASE_URL || 'https://panchayagnam-api.onrender.com' }}/api/v1/pyauth/health"
+          HEALTH_URL="${{ vars.API_BASE_URL || secrets.API_BASE_URL || 'https://api.panchayagnam.com' }}/api/v1/market/mode"
           for attempt in 1 2 3 4; do
             code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 60 "$HEALTH_URL" || echo "000")
             echo "Attempt $attempt -> HTTP $code"

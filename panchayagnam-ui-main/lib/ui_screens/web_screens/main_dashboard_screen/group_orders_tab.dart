@@ -5688,7 +5688,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
     final brokerType = _canonicalBrokerType(brokerDisplay);
     final outboundIp = LiveMarketDataService().serverOutboundIp.isNotEmpty
         ? LiveMarketDataService().serverOutboundIp
-        : '74.220.52.132';
+        : '200.97.177.140';
     final req = AddDematAccountRequest(
       clientId: clientId.trim(),
       apiKey: apiKey.trim(),
@@ -6011,14 +6011,14 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                   children: [
                     const Expanded(
                       child: SelectableText(
-                        'https://panchayagnam-api.onrender.com/api/v1/webhook/tradingview',
+                        'https://api.panchayagnam.com/api/v1/webhook/tradingview',
                         style: TextStyle(color: Color(0xFF38BDF8), fontFamily: 'monospace', fontSize: 13, fontWeight: FontWeight.bold),
                       ),
                     ),
                     IconButton(
                       icon: const Icon(Icons.copy_rounded, color: Colors.white70, size: 16),
                       onPressed: () {
-                        Clipboard.setData(const ClipboardData(text: 'https://panchayagnam-api.onrender.com/api/v1/webhook/tradingview'));
+                        Clipboard.setData(const ClipboardData(text: 'https://api.panchayagnam.com/api/v1/webhook/tradingview'));
                         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Webhook URL copied to clipboard!')));
                       },
                     ),

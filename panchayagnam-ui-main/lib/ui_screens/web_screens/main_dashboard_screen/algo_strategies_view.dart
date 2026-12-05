@@ -1511,7 +1511,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                   children: [
                     Expanded(
                       child: Text(
-                        'https://panchayagnam-api.onrender.com/webhook/tradingview/bridge',
+                        'https://api.panchayagnam.com/webhook/tradingview/bridge',
                         style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF047857)),
                       ),
                     ),

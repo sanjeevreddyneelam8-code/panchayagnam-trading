@@ -46,7 +46,7 @@ class SignalBridgeDialog extends StatefulWidget {
 
 class _SignalBridgeDialogState extends State<SignalBridgeDialog> with SingleTickerProviderStateMixin {
   late TabController _tabCtrl;
-  final String _webhookUrl = 'https://panchayagnam-api.onrender.com/api/v1/webhook/py-bridge-live-8821';
+  final String _webhookUrl = 'https://api.panchayagnam.com/api/v1/webhook/py-bridge-live-8821';
   final String _secretKey = 'PY_LIVE_SEC_8829';
 
   // Test Console Fields

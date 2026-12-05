@@ -12,7 +12,7 @@ public class MotilalLoginService {
 
     private static final Logger log = LoggerFactory.getLogger(MotilalLoginService.class);
 
-    @Value("${trading.static-ip:74.220.52.132}")
+    @Value("${trading.static-ip:200.97.177.140}")
     private String clientPublicIp;
 
     public HttpHeaders buildHeaders(String apiKey, String apiSecret,
@@ -30,7 +30,7 @@ public class MotilalLoginService {
         headers.set("SourceId", "WEB");
         headers.set("macAddress", "00:00:00:00:00:00");
         headers.set("clientlocalIp", "192.168.1.1");
-        headers.set("ClientPublicIp", clientPublicIp != null && !clientPublicIp.isBlank() ? clientPublicIp.trim() : "74.220.52.132");
+        headers.set("ClientPublicIp", clientPublicIp != null && !clientPublicIp.isBlank() ? clientPublicIp.trim() : "200.97.177.140");
         headers.set("osname", "Windows 10");
         headers.set("osversion", "10.0");
         headers.set("devicemodel", "PC");
@@ -68,7 +68,7 @@ public class MotilalLoginService {
         headers.set("SourceId", "WEB");
         headers.set("macAddress", "00:00:00:00:00:00");
         headers.set("clientlocalIp", "192.168.1.1");
-        headers.set("ClientPublicIp", clientPublicIp != null && !clientPublicIp.isBlank() ? clientPublicIp.trim() : "74.220.52.132");
+        headers.set("ClientPublicIp", clientPublicIp != null && !clientPublicIp.isBlank() ? clientPublicIp.trim() : "200.97.177.140");
         headers.set("osname", "Windows 10");
         headers.set("osversion", "10.0");
         headers.set("devicemodel", "PC");
