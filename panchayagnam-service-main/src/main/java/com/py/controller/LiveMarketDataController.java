@@ -212,11 +212,12 @@ public class LiveMarketDataController {
             .connectTimeout(Duration.ofSeconds(4))
             .build();
 
-    private final ExecutorService executor = Executors.newFixedThreadPool(12);
+    private final ExecutorService executor = Executors.newFixedThreadPool(24);
 
     private volatile Map<String, Map<String, Object>> cachedDefaultQuotes = new ConcurrentHashMap<>();
     private volatile long lastCacheEpochMs = 0L;
     private volatile String lastSource = "LIVE_NSE";
+    private volatile long growwBlockedUntilMs = 0L;
     private static final long CACHE_TTL_MS = 3500L;
 
     // MCX commodity active future token cache (refreshed every 6 hours)
@@ -293,7 +294,7 @@ public class LiveMarketDataController {
             }
         } catch (Exception ignored) {
         }
-        return cachedOutboundIp != null ? cachedOutboundIp : "178.214.212.207";
+        return cachedOutboundIp != null ? cachedOutboundIp : "200.97.177.140";
     }
 
     private PyBrokerAccountEntity findActiveAngelOneAccount(String preferredClientId) {
@@ -1076,46 +1077,52 @@ public class LiveMarketDataController {
             long lookbackDays = mins >= 1440 ? 90L : (mins >= 60 ? 20L : 5L);
             long startMs = endMs - (lookbackDays * 86_400_000L);
 
-            String url = "https://groww.in/v1/api/charting_service/v2/chart/delayed/exchange/"
-                    + ex + "/segment/CASH/" + URLEncoder.encode(growwSym, StandardCharsets.UTF_8)
-                    + "?endTimeInMillis=" + endMs
-                    + "&intervalInMinutes=" + mins
-                    + "&startTimeInMillis=" + startMs;
-
-            HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create(url))
-                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-                    .header("Accept", "application/json")
-                    .timeout(Duration.ofSeconds(6))
-                    .GET()
-                    .build();
-            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
             List<Map<String, Object>> candles = new ArrayList<>();
-            if (resp.statusCode() == 200 && resp.body() != null) {
-                JSONObject json = new JSONObject(resp.body());
-                JSONArray arr = json.optJSONArray("candles");
-                if (arr != null) {
-                    int startIdx = Math.max(0, arr.length() - 90);
-                    for (int i = startIdx; i < arr.length(); i++) {
-                        JSONArray c = arr.optJSONArray(i);
-                        if (c == null || c.length() < 5) continue;
-                        long tsSec = c.optLong(0, 0L);
-                        double o = c.optDouble(1, 0.0);
-                        double h = c.optDouble(2, o);
-                        double l = c.optDouble(3, o);
-                        double cl = c.optDouble(4, o);
-                        long vol = (c.length() > 5 && !c.isNull(5)) ? c.optLong(5, 0L) : 0L;
-                        if (o <= 0 || cl <= 0) continue;
-                        Map<String, Object> item = new LinkedHashMap<>();
-                        item.put("ts", tsSec * 1000L);
-                        item.put("open", round2(o));
-                        item.put("high", round2(h));
-                        item.put("low", round2(l));
-                        item.put("close", round2(cl));
-                        item.put("volume", vol);
-                        candles.add(item);
+            long nowMs = System.currentTimeMillis();
+            if (nowMs >= growwBlockedUntilMs) {
+                String url = "https://groww.in/v1/api/charting_service/v2/chart/delayed/exchange/"
+                        + ex + "/segment/CASH/" + URLEncoder.encode(growwSym, StandardCharsets.UTF_8)
+                        + "?endTimeInMillis=" + endMs
+                        + "&intervalInMinutes=" + mins
+                        + "&startTimeInMillis=" + startMs;
+
+                HttpRequest req = HttpRequest.newBuilder()
+                        .uri(URI.create(url))
+                        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                        .header("Accept", "application/json")
+                        .timeout(Duration.ofSeconds(4))
+                        .GET()
+                        .build();
+                HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+                if (resp.statusCode() == 200 && resp.body() != null) {
+                    JSONObject json = new JSONObject(resp.body());
+                    JSONArray arr = json.optJSONArray("candles");
+                    if (arr != null) {
+                        int startIdx = Math.max(0, arr.length() - 90);
+                        for (int i = startIdx; i < arr.length(); i++) {
+                            JSONArray c = arr.optJSONArray(i);
+                            if (c == null || c.length() < 5) continue;
+                            long tsSec = c.optLong(0, 0L);
+                            double o = c.optDouble(1, 0.0);
+                            double h = c.optDouble(2, o);
+                            double l = c.optDouble(3, o);
+                            double cl = c.optDouble(4, o);
+                            long vol = (c.length() > 5 && !c.isNull(5)) ? c.optLong(5, 0L) : 0L;
+                            if (o <= 0 || cl <= 0) continue;
+                            Map<String, Object> item = new LinkedHashMap<>();
+                            item.put("ts", tsSec * 1000L);
+                            item.put("open", round2(o));
+                            item.put("high", round2(h));
+                            item.put("low", round2(l));
+                            item.put("close", round2(cl));
+                            item.put("volume", vol);
+                            candles.add(item);
+                        }
                     }
                 }
+            }
+            if (candles.isEmpty()) {
+                candles = fetchYahooCandles(clean, ex, timeframe);
             }
             body.put("status", candles.isEmpty() ? "UNAVAILABLE" : "SUCCESS");
             body.put("symbol", clean);
@@ -1126,6 +1133,108 @@ public class LiveMarketDataController {
             body.put("candles", List.of());
         }
         return ResponseEntity.ok(body);
+    }
+
+    private List<Map<String, Object>> fetchYahooCandles(String clean, String exchange, String timeframe) {
+        List<Map<String, Object>> candles = new ArrayList<>();
+        try {
+            String yfTicker = toYahooTicker(clean, exchange);
+            String tf = timeframe.trim().toLowerCase();
+            String yfInterval = switch (tf) {
+                case "1m" -> "1m";
+                case "15m" -> "15m";
+                case "1h", "60m" -> "60m";
+                case "1d" -> "1d";
+                default -> "5m";
+            };
+            String yfRange = switch (yfInterval) {
+                case "1d" -> "6mo";
+                case "60m" -> "1mo";
+                default -> "5d";
+            };
+            String url = "https://query1.finance.yahoo.com/v8/finance/chart/"
+                    + URLEncoder.encode(yfTicker, StandardCharsets.UTF_8)
+                    + "?interval=" + yfInterval + "&range=" + yfRange;
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                    .header("Accept", "application/json")
+                    .timeout(Duration.ofSeconds(5))
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() != 200 || resp.body() == null) return candles;
+            JSONObject json = new JSONObject(resp.body());
+            JSONArray results = json.optJSONObject("chart") != null
+                    ? json.getJSONObject("chart").optJSONArray("result") : null;
+            if (results == null || results.length() == 0) return candles;
+            JSONObject res0 = results.getJSONObject(0);
+            JSONArray timestamps = res0.optJSONArray("timestamp");
+            JSONObject indicators = res0.optJSONObject("indicators");
+            JSONArray quoteArr = indicators != null ? indicators.optJSONArray("quote") : null;
+            if (timestamps == null || quoteArr == null || quoteArr.length() == 0) return candles;
+            JSONObject q = quoteArr.getJSONObject(0);
+            JSONArray opens = q.optJSONArray("open");
+            JSONArray highs = q.optJSONArray("high");
+            JSONArray lows = q.optJSONArray("low");
+            JSONArray closes = q.optJSONArray("close");
+            JSONArray vols = q.optJSONArray("volume");
+            if (opens == null || closes == null) return candles;
+
+            int len = timestamps.length();
+            int startIdx = Math.max(0, len - 90);
+            for (int i = startIdx; i < len; i++) {
+                if (opens.isNull(i) || closes.isNull(i)) continue;
+                double o = opens.optDouble(i, 0.0);
+                double cl = closes.optDouble(i, 0.0);
+                if (o <= 0 || cl <= 0) continue;
+                double h = (highs != null && !highs.isNull(i)) ? highs.optDouble(i, Math.max(o, cl)) : Math.max(o, cl);
+                double l = (lows != null && !lows.isNull(i)) ? lows.optDouble(i, Math.min(o, cl)) : Math.min(o, cl);
+                long vol = (vols != null && !vols.isNull(i)) ? vols.optLong(i, 0L) : 0L;
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("ts", timestamps.optLong(i, 0L) * 1000L);
+                item.put("open", round2(o));
+                item.put("high", round2(h));
+                item.put("low", round2(l));
+                item.put("close", round2(cl));
+                item.put("volume", vol);
+                candles.add(item);
+            }
+        } catch (Exception e) {
+            log.debug("Yahoo candles skipped for {}: {}", clean, e.getMessage());
+        }
+        return candles;
+    }
+
+    private String toYahooTicker(String sym, String exchange) {
+        String s = sym.toUpperCase().trim()
+                .replace("-EQ", "")
+                .replace(" EQ", "")
+                .replaceAll("\\s+", "");
+        return switch (s) {
+            case "NIFTY", "NIFTY50", "NIFTY_50" -> "^NSEI";
+            case "BANKNIFTY", "NIFTYBANK" -> "^NSEBANK";
+            case "SENSEX" -> "^BSESN";
+            case "INDIAVIX" -> "^INDIAVIX";
+            case "FINNIFTY" -> "NIFTY_FIN_SERVICE.NS";
+            case "MIDCPNIFTY" -> "^NSEMDCP50";
+            case "NIFTYIT" -> "^CNXIT";
+            case "NIFTYAUTO" -> "^CNXAUTO";
+            case "NIFTYPHARMA" -> "^CNXPHARMA";
+            case "NIFTYMETAL" -> "^CNXMETAL";
+            case "NIFTYENERGY" -> "^CNXENERGY";
+            case "NIFTYFMCG" -> "^CNXFMCG";
+            case "BANKEX" -> "BSE-BANK.BO";
+            case "REC" -> "RECLTD.NS";
+            case "TATAMOTORS" -> "TMPV.NS";
+            case "ZOMATO" -> "ETERNAL.NS";
+            default -> {
+                if (s.startsWith("^") || s.endsWith(".NS") || s.endsWith(".BO")) {
+                    yield s;
+                }
+                yield s + ("BSE".equalsIgnoreCase(exchange) ? ".BO" : ".NS");
+            }
+        };
     }
 
     private Map<String, Map<String, Object>> fetchAllLiveQuotes(List<String> symbols) {
@@ -1140,17 +1249,106 @@ public class LiveMarketDataController {
                 missing.add(sym);
             }
         }
-        if (!missing.isEmpty()) {
+        if (!missing.isEmpty() && System.currentTimeMillis() >= growwBlockedUntilMs) {
             Map<String, Map<String, Object>> growwQuotes = fetchFromGrowwBatch(missing);
             if (!growwQuotes.isEmpty()) {
                 quotes.putAll(growwQuotes);
                 if (quotes.size() == growwQuotes.size()) {
                     lastSource = "GROWW_LIVE_NSE";
                 }
+            } else if (missing.size() >= 2) {
+                growwBlockedUntilMs = System.currentTimeMillis() + 300_000L;
+            }
+        }
+
+        List<String> stillMissing = new ArrayList<>();
+        for (String sym : symbols) {
+            if (!quotes.containsKey(sym)) {
+                stillMissing.add(sym);
+            }
+        }
+        if (!stillMissing.isEmpty()) {
+            Map<String, Map<String, Object>> yahooQuotes = fetchFromYahooBatch(stillMissing);
+            if (!yahooQuotes.isEmpty()) {
+                boolean hadPrior = !quotes.isEmpty();
+                quotes.putAll(yahooQuotes);
+                if (!hadPrior) {
+                    lastSource = "YAHOO_LIVE_NSE";
+                }
             }
         }
 
         return quotes;
+    }
+
+    private Map<String, Map<String, Object>> fetchFromYahooBatch(List<String> symbols) {
+        Map<String, CompletableFuture<Map<String, Object>>> futures = new LinkedHashMap<>();
+        for (String sym : symbols) {
+            futures.put(sym, CompletableFuture.supplyAsync(() -> fetchYahooQuoteSingle(sym), executor));
+        }
+        Map<String, Map<String, Object>> quotes = new LinkedHashMap<>();
+        for (Map.Entry<String, CompletableFuture<Map<String, Object>>> entry : futures.entrySet()) {
+            try {
+                Map<String, Object> q = entry.getValue().get(6, TimeUnit.SECONDS);
+                if (q != null && !q.isEmpty()) {
+                    quotes.put(entry.getKey(), q);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return quotes;
+    }
+
+    private Map<String, Object> fetchYahooQuoteSingle(String symbol) {
+        try {
+            String yfTicker = toYahooTicker(symbol, BSE_INDICES.contains(symbol) ? "BSE" : "NSE");
+            String url = "https://query1.finance.yahoo.com/v8/finance/chart/"
+                    + URLEncoder.encode(yfTicker, StandardCharsets.UTF_8)
+                    + "?interval=1d&range=2d";
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                    .header("Accept", "application/json")
+                    .timeout(Duration.ofSeconds(4))
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() != 200 || resp.body() == null || resp.body().isBlank()) {
+                return null;
+            }
+            JSONObject json = new JSONObject(resp.body());
+            JSONArray results = json.optJSONObject("chart") != null
+                    ? json.getJSONObject("chart").optJSONArray("result") : null;
+            if (results == null || results.length() == 0) return null;
+            JSONObject meta = results.getJSONObject(0).optJSONObject("meta");
+            if (meta == null) return null;
+
+            double ltp = meta.optDouble("regularMarketPrice", 0.0);
+            if (ltp <= 0.0) return null;
+            double prevClose = meta.optDouble("chartPreviousClose", meta.optDouble("previousClose", ltp));
+            double change = meta.has("fulldayChange")
+                    ? meta.optDouble("fulldayChange", ltp - prevClose) : (ltp - prevClose);
+            double changePct = meta.has("fulldayChangePercent")
+                    ? meta.optDouble("fulldayChangePercent", prevClose > 0 ? (change / prevClose) * 100.0 : 0.0)
+                    : (prevClose > 0 ? (change / prevClose) * 100.0 : 0.0);
+            double high = meta.optDouble("regularMarketDayHigh", Math.max(ltp, prevClose));
+            double low = meta.optDouble("regularMarketDayLow", Math.min(ltp, prevClose));
+            long volume = meta.optLong("regularMarketVolume", 0L);
+
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("symbol", symbol);
+            out.put("ltp", round2(ltp));
+            out.put("prevClose", round2(prevClose));
+            out.put("change", round2(change));
+            out.put("changePct", round2(changePct));
+            out.put("high", round2(high));
+            out.put("low", round2(low));
+            out.put("volume", volume);
+            return out;
+        } catch (Exception e) {
+            log.debug("Yahoo quote fetch skipped for {}: {}", symbol, e.getMessage());
+            return null;
+        }
     }
 
     private Map<String, Map<String, Object>> fetchFromAngelOneBatch(List<String> symbols) {

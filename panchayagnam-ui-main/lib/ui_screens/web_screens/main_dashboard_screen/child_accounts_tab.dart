@@ -13,6 +13,7 @@ import '../../../bloc/broker_o_auth_dilogue_bloc/broker_o_auth_bloc.dart';
 import '../../../bloc/broker_o_auth_dilogue_bloc/broker_o_auth_event.dart';
 import '../../../bloc/broker_o_auth_dilogue_bloc/broker_o_auth_state.dart';
 import '../../../bloc/fetch_user_demat_bloc/fetch_user_demat_bloc.dart';
+import '../../../constants/api_url_constants.dart';
 import '../../../constants/colors.dart';
 import '../../../reusable_widets/add_child_account_dialog.dart';
 import '../../../reusable_widets/filter_sort_dialog.dart';
@@ -409,7 +410,7 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
   }
 
   void _openOAuthPopup(String broker, String clientId) {
-    const backendUrl = String.fromEnvironment('API_BASE_URL', defaultValue: 'http://localhost:8081');
+    final backendUrl = ApiUrls.baseUrl;
     final connectUrl = '$backendUrl/api/v1/oauth/connect/$broker?clientId=${Uri.encodeComponent(clientId)}';
 
     // Open popup window

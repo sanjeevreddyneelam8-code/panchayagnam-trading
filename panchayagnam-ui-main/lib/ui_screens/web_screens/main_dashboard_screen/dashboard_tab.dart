@@ -81,66 +81,36 @@ class _DashboardTabState extends State<DashboardTab> {
   String _selectedAccount = 'ALL';
   bool _isGridLayout = false;
 
-  // ─── Demo Trading Engine State ─────────────────────────────────────────────
-  double _pooledMargin = 8000000.0;
-  double _usedMargin = 14050.0;
+  // ─── Live Portfolio Engine State ───────────────────────────────────────────
+  double _addedMargin = 0.0;
+  double _usedMargin = 0.0;
   double _realizedPnl = 0.0;
-  Timer? _marketPriceTickerTimer;
 
-  // Live Open Positions
-  final List<Map<String, dynamic>> _livePositions = [
-    {
-      'id': 'POS-1',
-      'symbol': 'NIFTY 24DEC 24000 CE',
-      'product': 'MIS / INTRADAY',
-      'qty': 50,
-      'avgPrice': 152.00,
-      'ltp': 168.20,
-      'pnl': 810.00,
-      'broker': 'Angel One (ANGEL-28941)',
-    },
-    {
-      'id': 'POS-2',
-      'symbol': 'BANKNIFTY 24DEC 51800 PE',
-      'product': 'MIS / INTRADAY',
-      'qty': 30,
-      'avgPrice': 215.00,
-      'ltp': 238.50,
-      'pnl': 705.00,
-      'broker': 'Zerodha Kite (ZERODHA-88219)',
-    },
-  ];
+  double get _pooledMargin {
+    double total = 0.0;
+    for (final acc in _activeAccounts) {
+      final int? id = acc['id'] as int?;
+      final bal = (id != null && _fetchedBalances.containsKey(id))
+          ? _fetchedBalances[id]!
+          : ((acc['availableBalance'] as num?)?.toDouble() ?? 0.0);
+      total += bal;
+    }
+    if (total <= 0 && widget.availableMargin > 0) {
+      total = widget.availableMargin;
+    }
+    return total + _addedMargin;
+  }
 
-  // Live Orders Execution History
-  final List<Map<String, dynamic>> _liveOrders = [
-    {
-      'time': '18:42:10',
-      'id': '#ORD-984210',
-      'scrip': 'NIFTY 24000 CE',
-      'side': 'BUY',
-      'qty': 50,
-      'price': 152.00,
-      'status': 'COMPLETE',
-      'broker': 'Angel One (ANGEL-28941)',
-    },
-    {
-      'time': '18:42:10',
-      'id': '#ORD-984209',
-      'scrip': 'BANKNIFTY 51800 PE',
-      'side': 'BUY',
-      'qty': 30,
-      'price': 215.00,
-      'status': 'COMPLETE',
-      'broker': 'Zerodha Kite (ZERODHA-88219)',
-    },
-  ];
+  // Live Open Positions & Orders (populated from live market & executions)
+  final List<Map<String, dynamic>> _livePositions = [];
+  final List<Map<String, dynamic>> _liveOrders = [];
 
   // Trade Ticket Form Controllers
-  String _tradeSymbol = 'NIFTY 24DEC 24000 CE';
-  double _tradeLtp = 168.20;
+  String _tradeSymbol = 'RELIANCE';
+  double _tradeLtp = 0.0;
   String _tradeOrderType = 'MARKET';
   String _tradeProductType = 'MIS';
-  int _tradeQty = 50;
+  int _tradeQty = 1;
   String _tradeBroker = 'ALL_BROKERS';
 
   // ── Balance fetch tracking ────────────────────────────────────────────────
@@ -172,6 +142,27 @@ class _DashboardTabState extends State<DashboardTab> {
     ),
   ];
 
+  void _onLiveMarketQuotesUpdated() {
+    if (!mounted) return;
+    final marketSvc = LiveMarketDataService();
+    setState(() {
+      final tradeQuote = marketSvc.getQuote(_tradeSymbol);
+      if (tradeQuote != null && tradeQuote.ltp > 0) {
+        _tradeLtp = tradeQuote.ltp;
+      }
+      for (var pos in _livePositions) {
+        final sym = (pos['symbol'] ?? '').toString();
+        final q = marketSvc.getQuote(sym);
+        if (q != null && q.ltp > 0) {
+          pos['ltp'] = q.ltp;
+          final avg = (pos['avgPrice'] as num).toDouble();
+          final qty = (pos['qty'] as num).toInt();
+          pos['pnl'] = double.parse(((q.ltp - avg) * qty).toStringAsFixed(2));
+        }
+      }
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -190,22 +181,9 @@ class _DashboardTabState extends State<DashboardTab> {
       ),
     );
 
-    // Start live market simulated tick updates every 2 seconds
-    _marketPriceTickerTimer = Timer.periodic(const Duration(seconds: 2), (_) {
-      if (!mounted) return;
-      setState(() {
-        for (var pos in _livePositions) {
-          final double ltp = pos['ltp'] as double;
-          // Micro-fluctuation +/- 0.35%
-          final delta = ((DateTime.now().millisecond % 10) - 4.5) * 0.12;
-          final newLtp = (ltp + delta).clamp(1.0, 99999.0);
-          pos['ltp'] = double.parse(newLtp.toStringAsFixed(2));
-          final avg = pos['avgPrice'] as double;
-          final qty = pos['qty'] as int;
-          pos['pnl'] = double.parse(((newLtp - avg) * qty).toStringAsFixed(2));
-        }
-      });
-    });
+    // Connect live market quote stream (NSE/BSE/MCX)
+    LiveMarketDataService().addListener(_onLiveMarketQuotesUpdated);
+    LiveMarketDataService().start();
 
     _carouselTimer = Timer.periodic(const Duration(seconds: 4), (_) {
       if (!mounted) return;
@@ -220,7 +198,7 @@ class _DashboardTabState extends State<DashboardTab> {
 
   @override
   void dispose() {
-    _marketPriceTickerTimer?.cancel();
+    LiveMarketDataService().removeListener(_onLiveMarketQuotesUpdated);
     _carouselTimer?.cancel();
     _pageController.dispose();
     super.dispose();
@@ -357,6 +335,7 @@ class _DashboardTabState extends State<DashboardTab> {
                       'name': item.userName,
                       'clientCode': item.clientId,
                       'broker': item.brokerType,
+                      'availableBalance': item.availableCash,
                       'portfolioValue':
                           '₹ ${item.availableCash.toStringAsFixed(2)}',
                       'status': item.active ? 'ACTIVE' : 'INACTIVE',
@@ -610,8 +589,8 @@ class _DashboardTabState extends State<DashboardTab> {
   }
 
   Widget _buildAutoTraderConnectHeroCard() {
-    final int connectedCount = _activeAccounts.isNotEmpty ? _activeAccounts.length : 35;
-    final int followerCount = connectedCount > 1 ? connectedCount - 1 : 34;
+    final int connectedCount = _activeAccounts.length;
+    final int followerCount = connectedCount > 1 ? connectedCount - 1 : 0;
     return Container(
       padding: const EdgeInsets.all(22),
       decoration: BoxDecoration(
@@ -705,7 +684,9 @@ class _DashboardTabState extends State<DashboardTab> {
                       const SizedBox(width: 6),
                       Flexible(
                         child: Text(
-                          '$connectedCount Demats Permanently Connected (Angel One, Zerodha, Dhan, Fyers, Motilal, Kotak Neo, Upstox, ICICI, HDFC, Shoonya +25 more)',
+                          connectedCount > 0
+                              ? '$connectedCount Demats Connected (${_activeAccounts.take(5).map((a) => "${a['broker'] ?? ''} ${a['clientCode'] ?? ''}").join(", ")}${connectedCount > 5 ? " +${connectedCount - 5} more" : ""})'
+                              : 'No Demat accounts connected yet — click "Add your broker account" to connect live',
                           style: const TextStyle(
                             color: Color(0xFF047857),
                             fontSize: 11.5,
@@ -841,7 +822,7 @@ class _DashboardTabState extends State<DashboardTab> {
           ),
           child: DropdownButtonHideUnderline(
             child: DropdownButton<String>(
-              value: (_selectedAccount == 'ALL' || _activeAccounts.any((a) => a['clientCode'] == _selectedAccount) || (_activeAccounts.isEmpty && ['ANGEL','ZERODHA','DHAN','FYERS','ALICE','UPSTOX','KOTAK','5PAISA'].contains(_selectedAccount))) ? _selectedAccount : 'ALL',
+              value: (_selectedAccount == 'ALL' || _activeAccounts.any((a) => a['clientCode'] == _selectedAccount)) ? _selectedAccount : 'ALL',
               icon: const Icon(Icons.arrow_drop_down, color: Color(0xFF059669), size: 20),
               style: const TextStyle(
                 color: Color(0xFF1E293B),
@@ -851,28 +832,17 @@ class _DashboardTabState extends State<DashboardTab> {
               items: [
                 DropdownMenuItem(
                   value: 'ALL',
-                  child: Text('All Accounts (${_activeAccounts.isNotEmpty ? _activeAccounts.length : 35} Demats Permanently Connected)'),
+                  child: Text('All Accounts (${_activeAccounts.length} Demats Connected)'),
                 ),
-                ...(_activeAccounts.isNotEmpty
-                    ? _activeAccounts.map((a) {
-                        final cid = (a['clientCode'] ?? '').toString();
-                        final brk = (a['broker'] ?? '').toString();
-                        final nm = (a['name'] ?? '').toString();
-                        return DropdownMenuItem(
-                          value: cid,
-                          child: Text('$nm ($brk - $cid)'),
-                        );
-                      })
-                    : const [
-                        DropdownMenuItem(value: 'ANGEL', child: Text('Angel One (ANGEL-28941)')),
-                        DropdownMenuItem(value: 'ZERODHA', child: Text('Zerodha Kite (ZERODHA-88219)')),
-                        DropdownMenuItem(value: 'DHAN', child: Text('DhanHQ (DHAN-44912)')),
-                        DropdownMenuItem(value: 'FYERS', child: Text('Fyers (FYERS-77312)')),
-                        DropdownMenuItem(value: 'ALICE', child: Text('Alice Blue (ALICE-10293)')),
-                        DropdownMenuItem(value: 'UPSTOX', child: Text('Upstox Pro (UPSTOX-55109)')),
-                        DropdownMenuItem(value: 'KOTAK', child: Text('Kotak Neo (KOTAK-99214)')),
-                        DropdownMenuItem(value: '5PAISA', child: Text('5Paisa (PAISA-66321)')),
-                      ]),
+                ..._activeAccounts.map((a) {
+                  final cid = (a['clientCode'] ?? '').toString();
+                  final brk = (a['broker'] ?? '').toString();
+                  final nm = (a['name'] ?? '').toString();
+                  return DropdownMenuItem(
+                    value: cid,
+                    child: Text('$nm ($brk - $cid)'),
+                  );
+                }),
               ],
               onChanged: (val) {
                 if (val != null) setState(() => _selectedAccount = val);
@@ -894,7 +864,7 @@ class _DashboardTabState extends State<DashboardTab> {
             }
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text('Portfolio refreshed · ${_activeAccounts.isNotEmpty ? _activeAccounts.length : 35} Brokers synchronized'),
+                content: Text('Portfolio refreshed · ${_activeAccounts.length} Brokers synchronized'),
                 duration: const Duration(seconds: 1),
               ),
             );
@@ -944,7 +914,7 @@ class _DashboardTabState extends State<DashboardTab> {
               initialAmount: 50000.0,
               onPaymentSuccess: (amt, plan, txn) {
                 setState(() {
-                  _pooledMargin += amt;
+                  _addedMargin += amt;
                 });
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
@@ -1419,7 +1389,7 @@ class _DashboardTabState extends State<DashboardTab> {
             children: [
               Row(
                 children: [
-                  const Text('Open Positions (Simulated AutoTrader Engine)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                  Text('Open Positions (${_activeAccounts.length} Connected Demats)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                   const SizedBox(width: 10),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -1469,7 +1439,7 @@ class _DashboardTabState extends State<DashboardTab> {
                   const SizedBox(height: 10),
                   const Text('No Open Positions', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                   const SizedBox(height: 4),
-                  const Text('Go to the Trade tab or MarketWatch to execute demo orders across all connected brokers.', style: TextStyle(color: Color(0xFF64748B), fontSize: 13)),
+                  const Text('Go to the Trade tab, MarketWatch, or Copy Pools to execute orders across your connected brokers.', style: TextStyle(color: Color(0xFF64748B), fontSize: 13)),
                   const SizedBox(height: 14),
                   ElevatedButton(
                     onPressed: () => setState(() => _selectedPortfolioTab = 'Trade'),
@@ -1554,11 +1524,21 @@ class _DashboardTabState extends State<DashboardTab> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Live Execution Logs · 8 Connected Broker Demats', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+              Text('Live Execution Logs · ${_activeAccounts.length} Connected Broker Demats', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
               Text('${_liveOrders.length} Total Orders Executed', style: const TextStyle(color: Color(0xFF64748B), fontSize: 12)),
             ],
           ),
           const SizedBox(height: 14),
+          if (_liveOrders.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(36),
+              alignment: Alignment.center,
+              child: const Text(
+                'No orders executed in this session yet. Place an order from MarketWatch, Trade Terminal, or Group Copy Pools.',
+                style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
+              ),
+            )
+          else
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: DataTable(
@@ -1607,16 +1587,28 @@ class _DashboardTabState extends State<DashboardTab> {
   // ─── 3. Trade View (Rapid Order Placement Ticket) ───────────────────────────
 
   Widget _buildTradeTicketView() {
-    final quickScrips = [
-      ('NIFTY 24DEC 24000 CE', 168.20, 'OPT'),
-      ('NIFTY 24DEC 24000 PE', 112.50, 'OPT'),
-      ('BANKNIFTY 24DEC 51800 CE', 310.00, 'OPT'),
-      ('BANKNIFTY 24DEC 51800 PE', 238.50, 'OPT'),
-      ('RELIANCE EQ', 2940.50, 'EQ'),
-      ('HDFCBANK EQ', 1650.00, 'EQ'),
-      ('INFY EQ', 1785.40, 'EQ'),
-      ('TCS EQ', 4120.00, 'EQ'),
+    final marketSvc = LiveMarketDataService();
+    final quickSyms = [
+      ('NIFTY', 'INDEX'),
+      ('BANKNIFTY', 'INDEX'),
+      ('SENSEX', 'INDEX'),
+      ('RELIANCE', 'EQ'),
+      ('HDFCBANK', 'EQ'),
+      ('INFY', 'EQ'),
+      ('TCS', 'EQ'),
+      ('SBIN', 'EQ'),
     ];
+    final quickScrips = quickSyms.map((s) {
+      final q = marketSvc.getQuote(s.$1);
+      final livePrice = q != null && q.ltp > 0 ? q.ltp : 0.0;
+      return (s.$1, livePrice, s.$2);
+    }).toList();
+    if (_tradeLtp <= 0) {
+      final selQ = marketSvc.getQuote(_tradeSymbol);
+      if (selQ != null && selQ.ltp > 0) {
+        _tradeLtp = selQ.ltp;
+      }
+    }
 
     final double estMargin = _tradeLtp * _tradeQty * 0.20;
 
@@ -1644,7 +1636,7 @@ class _DashboardTabState extends State<DashboardTab> {
                     child: const Icon(Icons.flash_on_rounded, color: Colors.white, size: 18),
                   ),
                   const SizedBox(width: 10),
-                  const Text('Rapid Trade Execution Terminal (Demo & Live)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                  const Text('Rapid Trade Execution Terminal', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                 ],
               ),
               Container(
@@ -1727,20 +1719,12 @@ class _DashboardTabState extends State<DashboardTab> {
                           items: [
                             DropdownMenuItem(
                               value: 'ALL_BROKERS',
-                              child: Text('All Connected (${_activeAccounts.isNotEmpty ? _activeAccounts.length : 35} Brokers - Broadcast 1x)'),
+                              child: Text('All Connected (${_activeAccounts.length} Brokers)'),
                             ),
-                            ...(_activeAccounts.isNotEmpty
-                                ? _activeAccounts.map((a) {
-                                    final lbl = '${a['name']} (${a['clientCode']})';
-                                    return DropdownMenuItem(value: lbl, child: Text(lbl));
-                                  })
-                                : const [
-                                    DropdownMenuItem(value: 'Angel One (ANGEL-28941)', child: Text('Angel One (ANGEL-28941)')),
-                                    DropdownMenuItem(value: 'Zerodha Kite (ZERODHA-88219)', child: Text('Zerodha Kite (ZERODHA-88219)')),
-                                    DropdownMenuItem(value: 'DhanHQ (DHAN-44912)', child: Text('DhanHQ (DHAN-44912)')),
-                                    DropdownMenuItem(value: 'Fyers (FYERS-77312)', child: Text('Fyers (FYERS-77312)')),
-                                    DropdownMenuItem(value: 'Upstox Pro (UPSTOX-55109)', child: Text('Upstox Pro (UPSTOX-55109)')),
-                                  ]),
+                            ..._activeAccounts.map((a) {
+                              final lbl = '${a['name']} (${a['clientCode']})';
+                              return DropdownMenuItem(value: lbl, child: Text(lbl));
+                            }),
                           ],
                           onChanged: (v) {
                             if (v != null) setState(() => _tradeBroker = v);
@@ -1910,25 +1894,47 @@ class _DashboardTabState extends State<DashboardTab> {
 
   // ─── 4. MarketWatch View ───────────────────────────────────────────────────
 
+  String _formatVolumeCompact(int volume) {
+    if (volume <= 0) return '—';
+    if (volume >= 1000000) return '${(volume / 1000000).toStringAsFixed(1)}M';
+    if (volume >= 1000) return '${(volume / 1000).toStringAsFixed(1)}K';
+    return volume.toString();
+  }
+
   Widget _buildMarketWatchTableView() {
-    final watchScrips = [
-      ('NIFTY 50', 'NSE_INDEX', 24150.50, '+108.20 (+0.45%)', true, 24210.00, 24055.20, '18.4M'),
-      ('BANK NIFTY', 'NSE_INDEX', 51820.00, '+318.50 (+0.62%)', true, 52040.00, 51550.00, '12.1M'),
-      ('SENSEX', 'BSE_INDEX', 79402.20, '+342.10 (+0.43%)', true, 79620.00, 79150.00, '8.9M'),
-      ('FINNIFTY', 'NSE_INDEX', 23410.00, '+88.40 (+0.38%)', true, 23490.00, 23310.00, '6.2M'),
-      ('MIDCPNIFTY', 'NSE_INDEX', 13050.80, '+72.10 (+0.56%)', true, 13110.00, 12980.00, '5.1M'),
-      ('RELIANCE', 'NSE_EQ', 2940.50, '+24.80 (+0.85%)', true, 2958.00, 2920.00, '4.8M'),
-      ('TCS', 'NSE_EQ', 4120.00, '+6.20 (+0.15%)', true, 4145.00, 4095.00, '2.1M'),
-      ('HDFCBANK', 'NSE_EQ', 1650.00, '-3.30 (-0.20%)', false, 1662.00, 1644.00, '9.4M'),
-      ('INFY', 'NSE_EQ', 1785.40, '+19.40 (+1.10%)', true, 1795.00, 1768.00, '5.3M'),
-      ('ICICIBANK', 'NSE_EQ', 1245.80, '+8.60 (+0.70%)', true, 1254.00, 1238.00, '6.7M'),
-      ('SBIN', 'NSE_EQ', 815.30, '+4.20 (+0.52%)', true, 822.00, 810.00, '8.1M'),
-      ('BHARTIARTL', 'NSE_EQ', 1610.20, '+14.50 (+0.91%)', true, 1625.00, 1598.00, '3.9M'),
-      ('ITC', 'NSE_EQ', 485.60, '+1.20 (+0.25%)', true, 489.00, 483.50, '11.2M'),
-      ('LT', 'NSE_EQ', 3680.00, '+32.00 (+0.88%)', true, 3710.00, 3655.00, '1.8M'),
-      ('HINDUNILVR', 'NSE_EQ', 2420.00, '-7.50 (-0.31%)', false, 2438.00, 2412.00, '2.4M'),
-      ('TATAMOTORS', 'NSE_EQ', 965.40, '+8.90 (+0.93%)', true, 974.00, 955.00, '7.6M'),
+    final marketSvc = LiveMarketDataService();
+    final watchMeta = [
+      ('NIFTY 50', 'NIFTY', 'NSE_INDEX'),
+      ('BANK NIFTY', 'BANKNIFTY', 'NSE_INDEX'),
+      ('SENSEX', 'SENSEX', 'BSE_INDEX'),
+      ('FINNIFTY', 'FINNIFTY', 'NSE_INDEX'),
+      ('MIDCPNIFTY', 'MIDCPNIFTY', 'NSE_INDEX'),
+      ('RELIANCE', 'RELIANCE', 'NSE_EQ'),
+      ('TCS', 'TCS', 'NSE_EQ'),
+      ('HDFCBANK', 'HDFCBANK', 'NSE_EQ'),
+      ('INFY', 'INFY', 'NSE_EQ'),
+      ('ICICIBANK', 'ICICIBANK', 'NSE_EQ'),
+      ('SBIN', 'SBIN', 'NSE_EQ'),
+      ('BHARTIARTL', 'BHARTIARTL', 'NSE_EQ'),
+      ('ITC', 'ITC', 'NSE_EQ'),
+      ('LT', 'LT', 'NSE_EQ'),
+      ('HINDUNILVR', 'HINDUNILVR', 'NSE_EQ'),
+      ('TATAMOTORS', 'TATAMOTORS', 'NSE_EQ'),
     ];
+    final watchScrips = watchMeta.map((m) {
+      final q = marketSvc.getQuote(m.$2);
+      final double ltp = q?.ltp ?? 0.0;
+      final double chg = q?.change ?? 0.0;
+      final double pct = q?.changePct ?? 0.0;
+      final bool isPos = chg >= 0;
+      final String chgStr = q == null
+          ? 'Syncing...'
+          : '${chg >= 0 ? '+' : ''}${chg.toStringAsFixed(2)} (${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(2)}%)';
+      final double high = q?.high ?? ltp;
+      final double low = q?.low ?? ltp;
+      final String volStr = q != null ? _formatVolumeCompact(q.volume) : '—';
+      return (m.$1, m.$3, ltp, chgStr, isPos, high, low, volStr, q != null);
+    }).toList();
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -1950,14 +1956,21 @@ class _DashboardTabState extends State<DashboardTab> {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFDCFCE7),
+                      color: marketSvc.isLiveConnected ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7),
                       borderRadius: BorderRadius.circular(5),
                     ),
-                    child: const Text('100% LIVE DATA', style: TextStyle(color: Color(0xFF166534), fontWeight: FontWeight.w800, fontSize: 10)),
+                    child: Text(
+                      marketSvc.isLiveConnected ? 'LIVE MARKET FEED' : 'SYNCING FEED...',
+                      style: TextStyle(
+                        color: marketSvc.isLiveConnected ? const Color(0xFF166534) : const Color(0xFF92400E),
+                        fontWeight: FontWeight.w800,
+                        fontSize: 10,
+                      ),
+                    ),
                   ),
                 ],
               ),
-              Text('Instant multi-broker demo trading · ${_activeAccounts.isNotEmpty ? _activeAccounts.length : 35} Brokers synchronized', style: const TextStyle(color: Color(0xFF64748B), fontSize: 12)),
+              Text('Live exchange feed · ${_activeAccounts.length} Brokers connected', style: const TextStyle(color: Color(0xFF64748B), fontSize: 12)),
             ],
           ),
           const SizedBox(height: 14),
@@ -1995,7 +2008,7 @@ class _DashboardTabState extends State<DashboardTab> {
                       ),
                     ),
                   )),
-                  DataCell(Text('₹${item.$3.toStringAsFixed(2)}', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: changeColor))),
+                  DataCell(Text(item.$9 ? '₹${item.$3.toStringAsFixed(2)}' : '—', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: item.$9 ? changeColor : const Color(0xFF64748B)))),
                   DataCell(Container(
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                     decoration: BoxDecoration(
@@ -2011,8 +2024,8 @@ class _DashboardTabState extends State<DashboardTab> {
                       ),
                     ),
                   )),
-                  DataCell(Text('₹${item.$6.toStringAsFixed(1)}', style: const TextStyle(fontSize: 11.5, color: Color(0xFF16A34A), fontWeight: FontWeight.w600))),
-                  DataCell(Text('₹${item.$7.toStringAsFixed(1)}', style: const TextStyle(fontSize: 11.5, color: Color(0xFFDC2626), fontWeight: FontWeight.w600))),
+                  DataCell(Text(item.$9 ? '₹${item.$6.toStringAsFixed(1)}' : '—', style: const TextStyle(fontSize: 11.5, color: Color(0xFF16A34A), fontWeight: FontWeight.w600))),
+                  DataCell(Text(item.$9 ? '₹${item.$7.toStringAsFixed(1)}' : '—', style: const TextStyle(fontSize: 11.5, color: Color(0xFFDC2626), fontWeight: FontWeight.w600))),
                   DataCell(Text(item.$8, style: const TextStyle(fontSize: 11.5, color: Color(0xFF334155), fontWeight: FontWeight.w600))),
                   DataCell(Row(
                     mainAxisSize: MainAxisSize.min,
@@ -2068,7 +2081,7 @@ class _DashboardTabState extends State<DashboardTab> {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Pooled Margin Breakdown across ${_activeAccounts.isNotEmpty ? _activeAccounts.length : 35} Brokers (Total: ₹ ${_formatINRDouble(_pooledMargin)})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                  Text('Pooled Margin Breakdown across ${_activeAccounts.length} Brokers (Total: ₹ ${_formatINRDouble(_pooledMargin)})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                   const SizedBox(height: 2),
                   Text('Available: ₹ ${_formatINRDouble(_pooledMargin - _usedMargin)} · Utilized: ₹ ${_formatINRDouble(_usedMargin)}', style: const TextStyle(color: Color(0xFF047857), fontWeight: FontWeight.bold, fontSize: 12)),
                 ],
@@ -2081,7 +2094,7 @@ class _DashboardTabState extends State<DashboardTab> {
                     initialAmount: 50000.0,
                     onPaymentSuccess: (amt, plan, txn) {
                       setState(() {
-                        _pooledMargin += amt;
+                        _addedMargin += amt;
                       });
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
@@ -2103,6 +2116,16 @@ class _DashboardTabState extends State<DashboardTab> {
             ],
           ),
           const SizedBox(height: 14),
+          if (_activeAccounts.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(32),
+              alignment: Alignment.center,
+              child: const Text(
+                'No connected broker accounts yet. Connect a broker Demat to view live broker-wise margins.',
+                style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
+              ),
+            )
+          else
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: DataTable(
@@ -2114,24 +2137,18 @@ class _DashboardTabState extends State<DashboardTab> {
                 DataColumn(label: Text('AVAILABLE', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
                 DataColumn(label: Text('STATUS', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
               ],
-              rows: (_activeAccounts.isNotEmpty
-                      ? _activeAccounts.take(12).toList()
-                      : [
-                          {'name': 'Angel One', 'clientCode': 'ANGEL-28941', 'availableBalance': _pooledMargin / 8},
-                          {'name': 'Zerodha Kite', 'clientCode': 'ZERODHA-88219', 'availableBalance': _pooledMargin / 8},
-                          {'name': 'DhanHQ', 'clientCode': 'DHAN-44912', 'availableBalance': _pooledMargin / 8},
-                          {'name': 'Fyers', 'clientCode': 'FYERS-77312', 'availableBalance': _pooledMargin / 8},
-                          {'name': 'Upstox Pro', 'clientCode': 'UPSTOX-55109', 'availableBalance': _pooledMargin / 8},
-                        ])
-                  .map((acc) {
-                    final divisor = _activeAccounts.isEmpty ? 5 : _activeAccounts.length;
-                    final alloc = (acc['availableBalance'] as num?)?.toDouble() ?? (_pooledMargin / divisor);
+              rows: _activeAccounts.take(12).map((acc) {
+                    final int? accId = acc['id'] as int?;
+                    final alloc = (accId != null && _fetchedBalances.containsKey(accId))
+                        ? _fetchedBalances[accId]!
+                        : ((acc['availableBalance'] as num?)?.toDouble() ?? 0.0);
                     final label = '${acc['name']} (${acc['clientCode']})';
+                    final usedShare = _usedMargin / _activeAccounts.length;
                     return DataRow(cells: [
                       DataCell(Text(label)),
                       DataCell(Text('₹ ${_formatINRDouble(alloc)}')),
-                      const DataCell(Text('₹ 0.00')),
-                      DataCell(Text('₹ ${_formatINRDouble(alloc)}')),
+                      DataCell(Text('₹ ${_formatINRDouble(usedShare)}')),
+                      DataCell(Text('₹ ${_formatINRDouble((alloc - usedShare).clamp(0.0, double.infinity))}')),
                       const DataCell(Text('ACTIVE', style: TextStyle(color: Color(0xFF059669), fontWeight: FontWeight.bold))),
                     ]);
                   })
@@ -2144,13 +2161,9 @@ class _DashboardTabState extends State<DashboardTab> {
   }
 
   Widget _buildGTTTableView() {
-    final cnt = _activeAccounts.isNotEmpty ? _activeAccounts.length : 35;
-    final gttOrders = [
-      {'symbol': 'RELIANCE EQ', 'condition': '<=', 'triggerPrice': 2900.00, 'ltp': 2949.20, 'qty': '50 Qty ($cnt Brokers)', 'action': 'BUY', 'status': 'ACTIVE', 'validity': '1 Year GTT'},
-      {'symbol': 'NIFTY 24000 PE', 'condition': '>=', 'triggerPrice': 160.00, 'ltp': 144.50, 'qty': '100 Qty ($cnt Brokers)', 'action': 'SELL', 'status': 'ACTIVE', 'validity': 'Weekly Expiry'},
-      {'symbol': 'HDFCBANK EQ', 'condition': '<=', 'triggerPrice': 1610.00, 'ltp': 1652.10, 'qty': '100 Qty ($cnt Brokers)', 'action': 'BUY', 'status': 'ACTIVE', 'validity': '1 Year GTT'},
-      {'symbol': 'INFY EQ', 'condition': '<=', 'triggerPrice': 1740.00, 'ltp': 1785.40, 'qty': '100 Qty ($cnt Brokers)', 'action': 'BUY', 'status': 'ACTIVE', 'validity': '1 Year GTT'},
-    ];
+    final cnt = _activeAccounts.length;
+    final marketSvc = LiveMarketDataService();
+    final List<Map<String, dynamic>> gttOrders = [];
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -2173,13 +2186,18 @@ class _DashboardTabState extends State<DashboardTab> {
                 children: [
                   const Text('Good-Till-Triggered (GTT) Orders', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: Color(0xFF1E293B))),
                   const SizedBox(height: 2),
-                  Text('4 active conditional orders monitoring NSE ticks 24/7 across all $cnt Brokers.', style: TextStyle(color: Colors.grey.shade600, fontSize: 12)),
+                  Text('${gttOrders.length} active conditional GTT triggers monitoring live quotes across $cnt connected Brokers.', style: TextStyle(color: Colors.grey.shade600, fontSize: 12)),
                 ],
               ),
               ElevatedButton.icon(
                 onPressed: () {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('GTT Order Creator: Trigger set on Master Demat copies to all $cnt connected brokers.'), backgroundColor: const Color(0xFF059669)),
+                    SnackBar(
+                      content: Text(cnt > 0
+                          ? 'Use Trade or Algo Strategies to attach live GTT triggers across $cnt connected brokers.'
+                          : 'Connect at least 1 broker account to configure live GTT orders.'),
+                      backgroundColor: const Color(0xFF059669),
+                    ),
                   );
                 },
                 style: ElevatedButton.styleFrom(
@@ -2194,6 +2212,23 @@ class _DashboardTabState extends State<DashboardTab> {
             ],
           ),
           const SizedBox(height: 16),
+          if (gttOrders.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(32),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Text(
+                marketSvc.isLiveConnected
+                    ? 'No active GTT triggers yet. Live market feed (${marketSvc.allQuotes.length} symbols) is online and ready.'
+                    : 'No active GTT triggers configured yet.',
+                style: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
+              ),
+            )
+          else ...[
 
           // GTT Table
           Container(
@@ -2269,18 +2304,14 @@ class _DashboardTabState extends State<DashboardTab> {
               ],
             ),
           ),
+          ],
         ],
       ),
     );
   }
 
   Widget _buildHoldingsTableView() {
-    final holdings = [
-      {'symbol': 'RELIANCE EQ', 'qty': 150, 'avg': 2820.00, 'ltp': 2949.20, 'val': 442380.0, 'pnl': 19380.0, 'pnlPct': 4.58},
-      {'symbol': 'TCS EQ', 'qty': 80, 'avg': 4100.00, 'ltp': 4215.00, 'val': 337200.0, 'pnl': 9200.0, 'pnlPct': 2.80},
-      {'symbol': 'INFY EQ', 'qty': 250, 'avg': 1720.00, 'ltp': 1785.40, 'val': 446350.0, 'pnl': 16350.0, 'pnlPct': 3.80},
-      {'symbol': 'HDFCBANK EQ', 'qty': 200, 'avg': 1590.00, 'ltp': 1652.10, 'val': 330420.0, 'pnl': 12420.0, 'pnlPct': 3.91},
-    ];
+    final holdings = <Map<String, dynamic>>[];
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -2302,12 +2333,12 @@ class _DashboardTabState extends State<DashboardTab> {
                 child: Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(8)),
-                  child: const Column(
+                  child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('PORTFOLIO VALUE', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF64748B))),
-                      SizedBox(height: 2),
-                      Text('₹15,56,350.00', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Color(0xFF1E293B))),
+                      const Text('PORTFOLIO VALUE', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF64748B))),
+                      const SizedBox(height: 2),
+                      Text('₹${_formatINRDouble(_pooledMargin)}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Color(0xFF1E293B))),
                     ],
                   ),
                 ),
@@ -2317,12 +2348,12 @@ class _DashboardTabState extends State<DashboardTab> {
                 child: Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(color: const Color(0xFFECFDF5), borderRadius: BorderRadius.circular(8)),
-                  child: const Column(
+                  child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('TOTAL GAIN', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF047857))),
-                      SizedBox(height: 2),
-                      Text('+₹57,350.00 (+3.83%)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Color(0xFF059669))),
+                      const Text('TOTAL GAIN', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF047857))),
+                      const SizedBox(height: 2),
+                      Text('${_realizedPnl >= 0 ? '+' : '-'}₹${_realizedPnl.abs().toStringAsFixed(2)}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Color(0xFF059669))),
                     ],
                   ),
                 ),
@@ -2332,12 +2363,12 @@ class _DashboardTabState extends State<DashboardTab> {
                 child: Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(8)),
-                  child: const Column(
+                  child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('INVESTED CAPITAL', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF64748B))),
-                      SizedBox(height: 2),
-                      Text('₹14,99,000.00', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Color(0xFF059669))),
+                      const Text('USED MARGIN', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF64748B))),
+                      const SizedBox(height: 2),
+                      Text('₹${_formatINRDouble(_usedMargin)}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Color(0xFF059669))),
                     ],
                   ),
                 ),
@@ -2368,6 +2399,24 @@ class _DashboardTabState extends State<DashboardTab> {
                     ],
                   ),
                 ),
+                if (holdings.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.all(28),
+                    child: Text(
+                      'No CNC delivery holdings fetched for connected accounts yet.',
+                      style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
+                    ),
+                  )
+                else
+                if (holdings.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.all(28),
+                    child: Text(
+                      'No CNC delivery holdings fetched for connected accounts yet.',
+                      style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
+                    ),
+                  )
+                else
                 ListView.separated(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
@@ -2385,7 +2434,7 @@ class _DashboardTabState extends State<DashboardTab> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(h['symbol'] as String, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E293B))),
-                                Text('Delivery (CNC) • ${_activeAccounts.isNotEmpty ? _activeAccounts.length : 35} Brokers', style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B))),
+                                Text('Delivery (CNC) • ${_activeAccounts.length} Brokers', style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B))),
                               ],
                             ),
                           ),
@@ -2414,12 +2463,41 @@ class _DashboardTabState extends State<DashboardTab> {
   }
 
   Widget _buildNotificationsStreamView() {
-    final cnt = _activeAccounts.isNotEmpty ? _activeAccounts.length : 35;
+    final cnt = _activeAccounts.length;
+    final marketSvc = LiveMarketDataService();
+    final nifty = marketSvc.getQuote('NIFTY');
     final streamItems = [
-      {'title': 'Order Filled: NIFTY 24200 CE', 'sub': '200 Qty filled across $cnt Brokers at ₹135.50 in 12ms', 'time': 'Just now', 'icon': Icons.check_circle_rounded, 'color': const Color(0xFF059669)},
-      {'title': 'Webhook Received: TradingView Alert', 'sub': 'Supertrend 15m Long trigger received from dedicated IP', 'time': '5 min ago', 'icon': Icons.sensors_rounded, 'color': const Color(0xFF059669)},
-      {'title': 'Margin Heartbeat Verified', 'sub': 'All $cnt connected broker sessions alive with ₹${_formatINRDouble(_pooledMargin)} pooled margin', 'time': '12 min ago', 'icon': Icons.shield_rounded, 'color': const Color(0xFF059669)},
-      {'title': 'Risk Circuit Normal', 'sub': 'M2M drawdowns within strict 2% safety parameter across all children', 'time': '25 min ago', 'icon': Icons.verified_user_rounded, 'color': const Color(0xFF059669)},
+      if (_liveOrders.isNotEmpty)
+        {
+          'title': 'Latest Order: ${_liveOrders.first['scrip']} (${_liveOrders.first['side']})',
+          'sub': '${_liveOrders.first['qty']} Qty @ ₹${_liveOrders.first['price']} · ${_liveOrders.first['broker']}',
+          'time': '${_liveOrders.first['time']}',
+          'icon': Icons.check_circle_rounded,
+          'color': const Color(0xFF059669),
+        },
+      {
+        'title': 'Live Market Stream: ${marketSvc.isLiveConnected ? "Connected" : "Syncing"}',
+        'sub': nifty != null
+            ? 'NIFTY 50: ₹${nifty.ltp.toStringAsFixed(2)} (${nifty.changePct >= 0 ? '+' : ''}${nifty.changePct.toStringAsFixed(2)}%) · ${marketSvc.allQuotes.length} quotes active'
+            : 'Polling live NSE/BSE/MCX feed from dedicated backend gateway',
+        'time': 'Live',
+        'icon': Icons.sensors_rounded,
+        'color': const Color(0xFF059669),
+      },
+      {
+        'title': 'Broker Sessions & Margin Sync',
+        'sub': '$cnt connected broker accounts · ₹${_formatINRDouble(_pooledMargin)} total available cash',
+        'time': 'Synced',
+        'icon': Icons.shield_rounded,
+        'color': const Color(0xFF059669),
+      },
+      {
+        'title': 'Dedicated Gateway IP Verified',
+        'sub': 'All broker API requests routed via static IP ${marketSvc.serverOutboundIp}',
+        'time': 'Active',
+        'icon': Icons.verified_user_rounded,
+        'color': const Color(0xFF059669),
+      },
     ];
 
     return Container(

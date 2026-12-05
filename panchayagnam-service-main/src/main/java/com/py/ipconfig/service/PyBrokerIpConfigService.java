@@ -114,10 +114,12 @@ public class PyBrokerIpConfigService {
         }
 
         // Allow shared platform cloud IPs across accounts
-        boolean isSharedCloudIp = "13.235.14.89".equals(ipAddress)
+        boolean isSharedCloudIp = "200.97.177.140".equals(ipAddress)
+                || "13.235.14.89".equals(ipAddress)
                 || "178.214.212.207".equals(ipAddress)
                 || "74.220.52.132".equals(ipAddress)
                 || "127.0.0.1".equals(ipAddress)
+                || ipAddress.startsWith("200.97.177.")
                 || ipAddress.startsWith("74.220.")
                 || ipAddress.startsWith("178.214.");
         if (!isSharedCloudIp) {

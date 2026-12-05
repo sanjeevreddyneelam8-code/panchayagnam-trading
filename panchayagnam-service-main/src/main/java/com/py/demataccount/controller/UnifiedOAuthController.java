@@ -12,6 +12,7 @@ import com.py.demataccount.utils.BrokerTokenSecretManager;
 import com.py.ipconfig.entity.PyBrokerIpConfigEntity;
 import com.py.ipconfig.repository.PyBrokerIpConfigRepository;
 import com.py.utils.*;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.json.JSONObject;
 import org.slf4j.Logger;
@@ -51,6 +52,30 @@ public class UnifiedOAuthController {
     @Value("${server.port:8081}")
     private String serverPort;
 
+    @Value("${app.public-api-url:https://api.panchayagnam.com}")
+    private String publicApiUrl;
+
+    @Value("${app.public-ui-url:https://www.panchayagnam.com}")
+    private String publicUiUrl;
+
+    private String resolvePublicApiBase(HttpServletRequest request) {
+        if (request != null) {
+            String forwardedHost = request.getHeader("X-Forwarded-Host");
+            String host = (forwardedHost != null && !forwardedHost.isBlank())
+                    ? forwardedHost.split(",")[0].trim()
+                    : request.getHeader("Host");
+            if (host != null && !host.isBlank() && !host.startsWith("localhost") && !host.startsWith("127.0.0.1")) {
+                String proto = request.getHeader("X-Forwarded-Proto");
+                if (proto == null || proto.isBlank()) {
+                    proto = request.getScheme();
+                }
+                return proto + "://" + host;
+            }
+        }
+        String clean = publicApiUrl != null ? publicApiUrl.trim() : "https://api.panchayagnam.com";
+        return clean.endsWith("/") ? clean.substring(0, clean.length() - 1) : clean;
+    }
+
     @Autowired
     private PyBrokerAccountRepository pyBrokerAccountRepository;
 
@@ -89,6 +114,7 @@ public class UnifiedOAuthController {
     public void initiateConnect(
             @PathVariable("broker") String brokerName,
             @RequestParam("clientId") String clientId,
+            HttpServletRequest request,
             HttpServletResponse response) throws IOException {
 
         log.info("Initiating OAuth connect | broker={} clientId={}", brokerName, clientId);
@@ -106,7 +132,7 @@ public class UnifiedOAuthController {
         pendingConnects.put(brokerName.toUpperCase() + "_" + clientId, clientId);
         pendingConnects.put(brokerName.toUpperCase(), clientId);
 
-        String callbackBase = "http://localhost:" + serverPort + "/api/v1/oauth/callback/" + brokerName.toUpperCase();
+        String callbackBase = resolvePublicApiBase(request) + "/api/v1/oauth/callback/" + brokerName.toUpperCase();
 
         // 1. If paper trading is active, provide immediate test simulation alongside live broker login option
         if (paperTradingEnabled) {
@@ -153,7 +179,8 @@ public class UnifiedOAuthController {
             @RequestParam(value = "state", required = false) String state,
             @RequestParam(value = "clientId", required = false) String clientIdParam,
             @RequestParam(value = "status", required = false) String status,
-            @RequestParam(value = "action", required = false) String action) {
+            @RequestParam(value = "action", required = false) String action,
+            HttpServletRequest request) {
 
         String broker = brokerName.toUpperCase();
         log.info("OAuth callback received | broker={} code={} requestToken={} state={} clientIdParam={}",
@@ -200,7 +227,7 @@ public class UnifiedOAuthController {
                 if (authCode == null || authCode.isBlank()) {
                     return ResponseEntity.badRequest().body(renderErrorHtml(broker, effectiveClientId, "Upstox callback did not provide authorization code."));
                 }
-                String redirectUri = "http://localhost:" + serverPort + "/api/v1/oauth/callback/UPSTOX";
+                String redirectUri = resolvePublicApiBase(request) + "/api/v1/oauth/callback/UPSTOX";
                 loginResult = upstoxClient.login(baseUrl, effectiveClientId, apiKey, apiSecret, authCode, redirectUri);
             } else if ("GOODWILL".equals(broker) || "GOODWELL".equals(broker)) {
                 if (paperTradingEnabled && isSimulated) {
@@ -367,7 +394,7 @@ public class UnifiedOAuthController {
                 "        window.opener.postMessage({ type: 'BROKER_CONNECTED', broker: '" + broker + "', clientId: '" + clientId + "' }, '*');\n" +
                 "        setTimeout(function() { window.close(); }, 1000);\n" +
                 "      } else {\n" +
-                "        setTimeout(function() { window.location.href = 'http://localhost:8080/#/accounts'; }, 1500);\n" +
+                "        setTimeout(function() { window.location.href = '" + (publicUiUrl != null ? publicUiUrl.replaceAll("/+$", "") : "https://www.panchayagnam.com") + "/#/accounts'; }, 1500);\n" +
                 "      }\n" +
                 "    } catch (e) {\n" +
                 "      window.close();\n" +

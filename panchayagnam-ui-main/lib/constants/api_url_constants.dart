@@ -1,12 +1,12 @@
 class ApiUrls {
-  // Configurable at compile time via --dart-define=API_BASE_URL=http://...
+  // Configurable at compile time via --dart-define=API_BASE_URL=https://...
   static const String baseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'http://localhost:8081',
+    defaultValue: 'https://api.panchayagnam.com',
   );
 
   static const String webSocketbaseUrl = String.fromEnvironment(
     'WS_BASE_URL',
-    defaultValue: 'ws://localhost:8081',
+    defaultValue: 'wss://api.panchayagnam.com',
   );
 }

@@ -65,7 +65,7 @@ class LiveMarketDataService extends ChangeNotifier {
   DateTime? _lastCommoditiesFetch;
   DateTime? _backoffUntil;
   int _backoffSeconds = 4;
-  String _serverOutboundIp = '178.214.212.207';
+  String _serverOutboundIp = '200.97.177.140';
 
   static const Duration _quotesPollInterval = Duration(seconds: 4);
   static const Duration _minQuotesCooldown = Duration(seconds: 2);

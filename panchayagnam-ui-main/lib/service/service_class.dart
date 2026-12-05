@@ -456,7 +456,7 @@ class ServiceClass {
         isOwn: loc['isOwnAccount'] == true || loc['isMaster'] == true,
         childIds: const [],
         nickName: (loc['userName'] ?? loc['nickName'] ?? loc['name'] ?? '$broker $cid').toString(),
-        ip: (loc['ip'] ?? '178.214.212.207').toString(),
+        ip: (loc['ip'] ?? '200.97.177.140').toString(),
         pyUserId: pyUserId,
         dob: (loc['twoFa'] ?? loc['dob'])?.toString(),
         apiSecretKey: (loc['apiSecretKey'] ?? loc['apiSecret'])?.toString(),
@@ -521,7 +521,7 @@ class ServiceClass {
             isOwn: localCreds['isOwnAccount'] == true || localCreds['isMaster'] == true,
             childIds: const [],
             nickName: (localCreds['userName'] ?? localCreds['nickName'] ?? localCreds['name'] ?? '$broker $cleanCid').toString(),
-            ip: (localCreds['ip'] ?? '74.220.52.132').toString(),
+            ip: (localCreds['ip'] ?? '200.97.177.140').toString(),
             pyUserId: pyUserId,
             dob: (localCreds['twoFa'] ?? localCreds['dob'])?.toString(),
             apiSecretKey: (localCreds['apiSecretKey'] ?? localCreds['apiSecret'])?.toString(),
@@ -676,7 +676,7 @@ class ServiceClass {
           'password': request.password,
           'mobileNumber': request.mobileNumber,
           'assignedTo': (request.isOwn == true) ? 'Master Trading Desk' : 'Connected Demat Account',
-          'ip': request.ip.isNotEmpty ? request.ip : '178.214.212.207',
+          'ip': request.ip.isNotEmpty ? request.ip : '200.97.177.140',
           'apiSecretKey': request.apiSecretKey,
           'vendorInfo': request.vendorInfo,
           'tokenUpdated': true,
@@ -717,7 +717,7 @@ class ServiceClass {
     }
     return {
       'status': 400,
-      'message': 'Please enter a valid IPv4 address (e.g. 178.214.212.207 or 103.159.214.88).',
+      'message': 'Please enter a valid IPv4 address (e.g. 200.97.177.140 or 103.159.214.88).',
     };
   }
 

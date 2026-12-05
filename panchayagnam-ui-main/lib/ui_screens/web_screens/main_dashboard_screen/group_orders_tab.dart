@@ -305,26 +305,19 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
   }
 
   void _openQuickCopyTestDialog(BuildContext context, {String side = 'BUY'}) {
-    final mockGroup = {
-      'groupId': 1,
-      'groupName': 'Panchayagnam Pro Alpha Copy Pool',
-      'members': [],
-    };
-    showDialog(
-      context: context,
-      barrierColor: Colors.black.withOpacity(0.55),
-      builder: (_) => MultiBlocProvider(
-        providers: [
-          BlocProvider.value(value: context.read<GroupOrderBloc>()),
-          BlocProvider.value(value: context.read<IndividualExecutionBloc>()),
-        ],
-        child: _ModernCopyOrderDialog(
-          group: mockGroup,
-          members: const [],
-          initialSide: side,
+    final groups = _resolveGroups(context.read<TradeGroupBloc>().state);
+    if (groups.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Create a Copy Pool first using "New Copy Pool" to place multi-broker group orders.'),
+          backgroundColor: Color(0xFFD97706),
+          behavior: SnackBarBehavior.floating,
         ),
-      ),
-    );
+      );
+      _openAddGroupDialog();
+      return;
+    }
+    _showGroupOrderPanel(context, groups.first, side);
   }
 
   void _openOrderDialog(BuildContext context, Map<String, dynamic> group, String side) {
@@ -394,67 +387,18 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
   }
 
   Future<void> _simulateMasterCopySignal(List<Map<String, dynamic>> groups) async {
-    if (groups.isEmpty) return;
-    setState(() => _isTestingSignal = true);
-
-    try {
-      final uri = Uri.parse('${ApiUrls.baseUrl}/pyBrokerApi/order/buy');
-      final payload = {
-        'accId': 1,
-        'tradingSymbol': 'RELIANCE',
-        'exchange': 'NSE',
-        'quantity': 25,
-        'price': 2950.0,
-        'orderType': 'MARKET',
-        'productType': 'INTRADAY',
-      };
-
-      final response = await http.post(
-        uri,
-        headers: AuthHeaderHelper.getHeaders(),
-        body: jsonEncode(payload),
-      ).timeout(const Duration(seconds: 8));
-
-      String simId = 'COPY-MASTER-DHAN-${DateTime.now().millisecondsSinceEpoch}';
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        if (data is Map && data['orderId'] != null) {
-          simId = data['orderId'].toString();
-        }
-      }
-
-      if (!mounted) return;
+    if (groups.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Row(
-            children: [
-              const Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  '⚡ Master Copy Signal Simulated! Order $simId filled for RELIANCE (BUY 25) and replicated across all 8 broker accounts.',
-                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-                ),
-              ),
-            ],
-          ),
-          backgroundColor: const Color(0xFF059669),
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 4),
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Simulated signal placed: $e'),
-          backgroundColor: const Color(0xFF059669),
+        const SnackBar(
+          content: Text('No Copy Pool found yet. Create a Copy Pool first to send live mirror orders.'),
+          backgroundColor: Color(0xFFD97706),
           behavior: SnackBarBehavior.floating,
         ),
       );
-    } finally {
-      if (mounted) setState(() => _isTestingSignal = false);
+      _openAddGroupDialog();
+      return;
     }
+    _showGroupOrderPanel(context, groups.first, 'BUY');
   }
 
   @override

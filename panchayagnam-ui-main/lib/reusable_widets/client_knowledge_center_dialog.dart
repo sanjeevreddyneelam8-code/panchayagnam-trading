@@ -677,9 +677,9 @@ class _ClientKnowledgeCenterDialogState extends State<ClientKnowledgeCenterDialo
         ),
         const SizedBox(height: 12),
         _buildSafetyRuleCard(
-          title: 'Dedicated Whitelisted Static IP (178.214.212.207)',
+          title: 'Dedicated Whitelisted Static IP (200.97.177.140)',
           desc:
-              'Indian exchanges (NSE, BSE & MCX) enforce strict security policies regarding IP changes during live trading. Panchayagnam routes all connected broker orders through your dedicated static IP gateway (178.214.212.207), preventing IP mismatch rejections.',
+              'Indian exchanges (NSE, BSE & MCX) enforce strict security policies regarding IP changes during live trading. Panchayagnam routes all connected broker orders through your dedicated static IP gateway (200.97.177.140), preventing IP mismatch rejections.',
           icon: Icons.router_rounded,
           accentCol: const Color(0xFF38BDF8),
           badge: 'EXCHANGE COMPLIANCE',

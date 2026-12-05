@@ -2415,7 +2415,7 @@ class _MainDashboardState extends State<MainDashboard> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('Dedicated Gateway IP: 164.52.203.189', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                          const Text('Dedicated Gateway IP: 200.97.177.140', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                           SizedBox(height: 2),
                           Text('Status: ACTIVE & WHITELISTED · Latency: 12 ms', style: TextStyle(color: Color(0xFF047857), fontSize: 11)),
                         ],
