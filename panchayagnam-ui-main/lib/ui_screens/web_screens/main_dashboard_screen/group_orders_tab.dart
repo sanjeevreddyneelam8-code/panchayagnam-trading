@@ -8828,38 +8828,42 @@ class _ModernCopyOrderDialogState extends State<_ModernCopyOrderDialog> {
   bool _isExecuting = false;
   Map<String, dynamic>? _executionReceipt;
 
-  final Map<String, double> _symbolPrices = {
-    'RELIANCE': 2940.50,
-    'TATAMOTORS': 980.20,
-    'HDFCBANK': 1650.00,
-    'INFY': 1785.40,
-    'NIFTY 50': 24500.00,
-    'BANK NIFTY': 52200.00,
-  };
+  Map<String, double> get _symbolPrices {
+    final svc = LiveMarketDataService();
+    double lp(String key) => svc.getQuote(key)?.ltp ?? 0.0;
+    return {
+      'RELIANCE': lp('RELIANCE'),
+      'TATAMOTORS': lp('TATAMOTORS'),
+      'HDFCBANK': lp('HDFCBANK'),
+      'INFY': lp('INFY'),
+      'SBIN': lp('SBIN'),
+      'TCS': lp('TCS'),
+    };
+  }
 
   List<Map<String, dynamic>> get _targetBrokers {
-    final raw = CopyTradingEngine().accounts;
-    if (raw.isNotEmpty) {
-      return raw.map((a) {
-        return {
-          'name': a.name,
-          'clientId': a.clientId,
-          'broker': a.broker,
-          'role': a.isMaster ? 'Master Demat' : 'Child Demat',
-          'capital': NumberFormat.currency(locale: 'en_IN', symbol: '₹').format(a.balance),
-          'isMaster': a.isMaster,
-        };
-      }).toList();
-    }
-    return const [
-      {'name': 'AngelOne Demat', 'clientId': 'S559395', 'broker': 'ANGELONE', 'role': 'Master Demat', 'capital': '₹5,00,000.00', 'isMaster': true},
-    ];
+    final raw = CopyTradingEngine().accounts.where((a) => a.isActive).toList();
+    return raw.map((a) {
+      return {
+        'name': a.name,
+        'clientId': a.clientId,
+        'broker': a.broker,
+        'role': a.isMaster ? 'Parent / Master' : 'Child (${a.multiplier}x)',
+        'capital': NumberFormat.currency(locale: 'en_IN', symbol: '₹').format(a.balance),
+        'isMaster': a.isMaster,
+      };
+    }).toList();
   }
 
   @override
   void initState() {
     super.initState();
     _side = widget.initialSide.toUpperCase() == 'SELL' ? 'SELL' : 'BUY';
+    LiveMarketDataService().start();
+    final initPrice = _symbolPrices[_selectedSymbol] ?? 0.0;
+    if (initPrice > 0) {
+      _priceCtrl.text = initPrice.toStringAsFixed(2);
+    }
   }
 
   @override
@@ -8883,58 +8887,37 @@ class _ModernCopyOrderDialogState extends State<_ModernCopyOrderDialog> {
     setState(() => _isExecuting = true);
 
     final baseQty = int.tryParse(_baseQtyCtrl.text) ?? 25;
-    final price = double.tryParse(_priceCtrl.text) ?? (_symbolPrices[_selectedSymbol] ?? 2940.50);
-    final qtyPerAccount = (baseQty * _multiplier).round();
-    final totalQty = qtyPerAccount * _targetBrokers.length;
-    final totalCapital = totalQty * price;
+    final price = double.tryParse(_priceCtrl.text) ?? (_symbolPrices[_selectedSymbol] ?? 0.0);
 
-    // Record in CopyTradingEngine
-    try {
-      final engine = CopyTradingEngine();
-      await engine.replicateTrade(
-        symbol: _selectedSymbol,
-        side: _side,
-        baseQty: baseQty,
-        price: price,
-        orderType: _orderType,
-        productType: _productType,
-        lotSize: 25,
-      );
-    } catch (_) {}
-
-    try {
-      final endpoint = _side == 'BUY' ? '/pyBrokerApi/order/buy' : '/pyBrokerApi/order/sell';
-      final url = Uri.parse('${ApiUrls.baseUrl}$endpoint');
-
-      await http.post(
-        url,
-        headers: AuthHeaderHelper.getHeaders(),
-        body: jsonEncode({
-          'tradingSymbol': _selectedSymbol,
-          'exchange': 'NSE',
-          'transactionType': _side,
-          'orderType': _orderType,
-          'quantity': totalQty,
-          'product': _productType.contains('MIS') ? 'INTRADAY' : 'CNC',
-          'price': price,
-        }),
-      ).timeout(const Duration(seconds: 4));
-    } catch (_) {
-      // Handled gracefully
+    final engine = CopyTradingEngine()..syncWithStorage();
+    if (engine.accounts.length <= 1) {
+      await engine.fetchServerChildAccountsAndBalances();
     }
+
+    final receipt = await engine.replicateTrade(
+      symbol: _selectedSymbol,
+      side: _side,
+      baseQty: baseQty,
+      price: price,
+      orderType: _orderType,
+      productType: _productType,
+      lotSize: _selectedSymbol.contains('BANK') ? 15 : (_selectedSymbol.contains('NIFTY') ? 25 : 1),
+      replicateToChildren: true,
+    );
 
     if (!mounted) return;
 
-    final receiptBrokers = [
-      {'name': 'Dhan Pro Master', 'broker': 'DHAN', 'qty': qtyPerAccount, 'orderId': 'DHAN-${DateTime.now().millisecondsSinceEpoch % 100000}', 'latency': '10ms', 'status': 'FILLED'},
-      {'name': 'Zerodha Kite', 'broker': 'ZERODHA', 'qty': qtyPerAccount, 'orderId': 'ZD-${DateTime.now().millisecondsSinceEpoch % 100000}', 'latency': '12ms', 'status': 'FILLED'},
-      {'name': 'Upstox Pro', 'broker': 'UPSTOX', 'qty': qtyPerAccount, 'orderId': 'UP-${DateTime.now().millisecondsSinceEpoch % 100000}', 'latency': '11ms', 'status': 'FILLED'},
-      {'name': 'AngelOne Demat', 'broker': 'ANGELONE', 'qty': qtyPerAccount, 'orderId': 'AG-${DateTime.now().millisecondsSinceEpoch % 100000}', 'latency': '9ms', 'status': 'FILLED'},
-      {'name': 'Motilal Oswal', 'broker': 'MOTILAL', 'qty': qtyPerAccount, 'orderId': 'MO-${DateTime.now().millisecondsSinceEpoch % 100000}', 'latency': '14ms', 'status': 'FILLED'},
-      {'name': 'Profitmart Demat', 'broker': 'PROFITMART', 'qty': qtyPerAccount, 'orderId': 'PM-${DateTime.now().millisecondsSinceEpoch % 100000}', 'latency': '13ms', 'status': 'FILLED'},
-      {'name': 'Goodwill Giga', 'broker': 'GOODWILL', 'qty': qtyPerAccount, 'orderId': 'GW-${DateTime.now().millisecondsSinceEpoch % 100000}', 'latency': '12ms', 'status': 'FILLED'},
-      {'name': 'Groww Account', 'broker': 'GROWW', 'qty': qtyPerAccount, 'orderId': 'GR-${DateTime.now().millisecondsSinceEpoch % 100000}', 'latency': '15ms', 'status': 'FILLED'},
-    ];
+    final receiptBrokers = receipt.legs.map((leg) {
+      return {
+        'name': '${leg.accountName} (${leg.clientId})${leg.isMaster ? " [PARENT]" : " [CHILD]"}',
+        'broker': leg.broker,
+        'qty': leg.qty,
+        'orderId': leg.orderId.isNotEmpty ? leg.orderId : 'REJECTED',
+        'latency': '${leg.latencyMs}ms',
+        'status': leg.status,
+        'message': leg.message,
+      };
+    }).toList();
 
     setState(() {
       _isExecuting = false;
@@ -8942,11 +8925,13 @@ class _ModernCopyOrderDialogState extends State<_ModernCopyOrderDialog> {
         'side': _side,
         'symbol': _selectedSymbol,
         'price': price,
-        'qtyPerAccount': qtyPerAccount,
-        'totalQty': totalQty,
-        'totalCapital': totalCapital,
-        'avgLatency': '11.8ms',
+        'qtyPerAccount': (baseQty * _multiplier).round(),
+        'totalQty': receipt.aggregateQty,
+        'totalCapital': receipt.aggregateCapital,
+        'avgLatency': '${receipt.avgLatencyMs.toStringAsFixed(0)}ms',
         'brokers': receiptBrokers,
+        'filledCount': receipt.totalAccountsFilled,
+        'targetedCount': receipt.totalAccountsTargeted,
         'timestamp': DateFormat('dd MMM yyyy, HH:mm:ss').format(DateTime.now()),
       };
     });
@@ -9523,18 +9508,26 @@ class _ModernCopyOrderDialogState extends State<_ModernCopyOrderDialog> {
 
   Widget _buildExecutionReceiptView() {
     final receipt = _executionReceipt!;
-    final isBuy = receipt['side'] == 'BUY';
     final brokers = receipt['brokers'] as List<Map<String, dynamic>>;
+    final int filledCount = (receipt['filledCount'] as num?)?.toInt() ??
+        brokers.where((b) => b['status'] == 'FILLED').length;
+    final int targetedCount = (receipt['targetedCount'] as num?)?.toInt() ?? brokers.length;
+    final bool allOk = targetedCount > 0 && filledCount == targetedCount;
+    final bool anyOk = filledCount > 0;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // Success Header
+        // Execution Status Header
         Container(
           padding: const EdgeInsets.all(22),
-          decoration: const BoxDecoration(
+          decoration: BoxDecoration(
             gradient: LinearGradient(
-              colors: [Color(0xFF064E3B), Color(0xFF047857)],
+              colors: allOk
+                  ? const [Color(0xFF064E3B), Color(0xFF047857)]
+                  : anyOk
+                      ? const [Color(0xFF92400E), Color(0xFFD97706)]
+                      : const [Color(0xFF7F1D1D), Color(0xFFDC2626)],
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
             ),
@@ -9544,17 +9537,32 @@ class _ModernCopyOrderDialogState extends State<_ModernCopyOrderDialog> {
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-                child: const Icon(Icons.check_rounded, color: Color(0xFF059669), size: 26),
+                child: Icon(
+                  allOk
+                      ? Icons.check_rounded
+                      : (anyOk ? Icons.warning_amber_rounded : Icons.error_outline_rounded),
+                  color: allOk
+                      ? const Color(0xFF059669)
+                      : (anyOk ? const Color(0xFFD97706) : const Color(0xFFDC2626)),
+                  size: 26,
+                ),
               ),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Multi-Broker Copy Order Filled!', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800)),
+                    Text(
+                      allOk
+                          ? 'Parent & Child Copy Order Filled!'
+                          : anyOk
+                              ? 'Partial Copy Execution ($filledCount/$targetedCount Filled)'
+                              : 'Order Rejected by Broker (0/$targetedCount Filled)',
+                      style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800),
+                    ),
                     const SizedBox(height: 3),
                     Text(
-                      'Replicated ${receipt['totalQty']} shares across ${_targetBrokers.length} Broker accounts in ${receipt['avgLatency']} avg latency.',
+                      'Dispatched ${receipt['totalQty']} shares across $filledCount/$targetedCount Broker accounts (${receipt['avgLatency']} avg latency).',
                       style: TextStyle(color: Colors.white.withOpacity(0.9), fontSize: 12),
                     ),
                   ],
@@ -9587,22 +9595,22 @@ class _ModernCopyOrderDialogState extends State<_ModernCopyOrderDialog> {
                   separatorBuilder: (_, __) => const SizedBox(height: 6),
                   itemBuilder: (ctx, idx) {
                     final b = brokers[idx];
+                    final isFilled = b['status'] == 'FILLED';
+                    final badgeBg = isFilled ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2);
+                    final badgeFg = isFilled ? const Color(0xFF047857) : const Color(0xFFDC2626);
                     return Container(
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFF8FAFC),
+                        color: isFilled ? const Color(0xFFF8FAFC) : const Color(0xFFFEF2F2),
                         borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                        border: Border.all(color: isFilled ? const Color(0xFFE2E8F0) : const Color(0xFFFECACA)),
                       ),
                       child: Row(
                         children: [
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFECFDF5),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(b['broker'] as String, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF047857))),
+                            decoration: BoxDecoration(color: badgeBg, borderRadius: BorderRadius.circular(6)),
+                            child: Text(b['broker'] as String, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: badgeFg)),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
@@ -9610,7 +9618,12 @@ class _ModernCopyOrderDialogState extends State<_ModernCopyOrderDialog> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(b['name'] as String, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF1E293B))),
-                                Text('ID: ${b['orderId']}', style: TextStyle(fontSize: 10, color: Colors.grey.shade500)),
+                                Text(
+                                  isFilled
+                                      ? 'Order ID: ${b['orderId']}'
+                                      : 'Rejected: ${(b['message'] ?? 'Broker error').toString()}',
+                                  style: TextStyle(fontSize: 10, color: isFilled ? Colors.grey.shade600 : const Color(0xFF991B1B)),
+                                ),
                               ],
                             ),
                           ),
@@ -9618,14 +9631,12 @@ class _ModernCopyOrderDialogState extends State<_ModernCopyOrderDialog> {
                           const SizedBox(width: 14),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFECFDF5),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
+                            decoration: BoxDecoration(color: badgeBg, borderRadius: BorderRadius.circular(6)),
                             child: Row(
                               children: [
-                                const Icon(Icons.bolt_rounded, size: 12, color: Color(0xFF059669)),
-                                Text(b['latency'] as String, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF059669))),
+                                Icon(isFilled ? Icons.bolt_rounded : Icons.close_rounded, size: 12, color: badgeFg),
+                                const SizedBox(width: 2),
+                                Text(isFilled ? '${b['latency']}' : 'FAILED', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: badgeFg)),
                               ],
                             ),
                           ),

@@ -814,33 +814,56 @@ public class PyBrokerController {
             return ResponseEntity.ok(ApiResponse.success("Empty child accounts", List.of()));
         }
         try {
-            var rawAccounts = childAccountRepository.findByPyUserIdOrderByCreatedAtAsc(targetPyId);
-            var accounts = rawAccounts.stream()
+            var existing = childAccountRepository.findByPyUserIdOrderByCreatedAtAsc(targetPyId).stream()
                     .filter(a -> !isPlaceholderClientId(a.getClientId()))
-                    .toList();
-            if (accounts.isEmpty() && pyBrokerAccountRepository != null) {
-                var brokerAccounts = pyBrokerAccountRepository.findByPyUserIdOrderByIsOwnDesc(targetPyId).stream()
-                        .filter(a -> !Boolean.TRUE.equals(a.getIsOwn()) && !isPlaceholderClientId(a.getClientId()))
-                        .map(a -> {
-                            com.py.demataccount.entity.PyCopyTradingChildAccountEntity entity = new com.py.demataccount.entity.PyCopyTradingChildAccountEntity();
-                            entity.setPyUserId(targetPyId);
-                            entity.setClientId(a.getClientId());
-                            entity.setBroker(a.getBrokerType() != null ? a.getBrokerType().name() : "ANGELONE");
-                            entity.setName(a.getUserName() != null ? a.getUserName() : a.getClientId());
-                            entity.setMultiplier(1.0);
-                            entity.setCopyMode("ALL");
-                            entity.setActive(Boolean.TRUE.equals(a.getActive()));
-                            entity.setBalance(0.0);
-                            entity.setMaxDailyLoss(15000.0);
-                            return entity;
-                        })
+                    .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+
+            if (pyBrokerAccountRepository != null) {
+                java.util.Set<String> tracked = existing.stream()
+                        .map(c -> c.getClientId().trim().toUpperCase())
+                        .collect(java.util.stream.Collectors.toSet());
+
+                var ownedBrokers = pyBrokerAccountRepository.findByPyUserIdOrderByIsOwnDesc(targetPyId).stream()
+                        .filter(a -> !isPlaceholderClientId(a.getClientId()))
                         .toList();
-                if (!brokerAccounts.isEmpty()) {
-                    childAccountRepository.saveAll(brokerAccounts);
-                    return ResponseEntity.ok(ApiResponse.success("Fetched child accounts from broker accounts", brokerAccounts));
+
+                // Identify the single primary master (first isOwn=true, or first account overall)
+                String primaryMasterCid = null;
+                for (var b : ownedBrokers) {
+                    if (Boolean.TRUE.equals(b.getIsOwn())) {
+                        primaryMasterCid = b.getClientId().trim().toUpperCase();
+                        break;
+                    }
+                }
+                if (primaryMasterCid == null && !ownedBrokers.isEmpty()) {
+                    primaryMasterCid = ownedBrokers.get(0).getClientId().trim().toUpperCase();
+                }
+
+                List<com.py.demataccount.entity.PyCopyTradingChildAccountEntity> toInsert = new ArrayList<>();
+                for (var a : ownedBrokers) {
+                    String cidUpper = a.getClientId().trim().toUpperCase();
+                    if (cidUpper.equals(primaryMasterCid) || tracked.contains(cidUpper)) {
+                        continue;
+                    }
+                    com.py.demataccount.entity.PyCopyTradingChildAccountEntity entity = new com.py.demataccount.entity.PyCopyTradingChildAccountEntity();
+                    entity.setPyUserId(targetPyId);
+                    entity.setClientId(a.getClientId().trim());
+                    entity.setBroker(a.getBrokerType() != null ? a.getBrokerType().name() : "ANGELONE");
+                    entity.setName(a.getUserName() != null ? a.getUserName() : a.getClientId());
+                    entity.setMultiplier(1.0);
+                    entity.setCopyMode("ALL");
+                    entity.setActive(Boolean.TRUE.equals(a.getActive()));
+                    entity.setBalance(0.0);
+                    entity.setMaxDailyLoss(15000.0);
+                    toInsert.add(entity);
+                    tracked.add(cidUpper);
+                }
+                if (!toInsert.isEmpty()) {
+                    childAccountRepository.saveAll(toInsert);
+                    existing.addAll(toInsert);
                 }
             }
-            return ResponseEntity.ok(ApiResponse.success("Fetched child accounts", accounts));
+            return ResponseEntity.ok(ApiResponse.success("Fetched child accounts", existing));
         } catch (Exception e) {
             log.error("Failed to fetch copy trading child accounts for pyId={}: {}", targetPyId, e.getMessage());
             return ResponseEntity.ok(ApiResponse.success("Empty child accounts", List.of()));

@@ -310,6 +310,11 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
   void initState() {
     super.initState();
     final engine = CopyTradingEngine()..syncWithStorage();
+    if (engine.accounts.length <= 1) {
+      engine.fetchServerChildAccountsAndBalances().then((_) {
+        if (mounted) setState(() {});
+      });
+    }
     final masterIdx = engine.accounts.indexWhere((a) => a.isMaster);
     _selectedAccountIndex = masterIdx >= 0 ? masterIdx : 0;
     if (_selectedAccountIndex >= engine.accounts.length) {
@@ -628,9 +633,10 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
         // ── Auto Copy-Replication across Child Accounts ─────────────────
         final copyEngine = CopyTradingEngine()..syncWithStorage(notify: false);
         CopyExecutionReceipt? copyReceipt;
-        final shouldReplicate = (selectedAcc.isMaster || copyEngine.isCopyTradingActive) &&
-            copyEngine.activeChildAccounts.isNotEmpty &&
-            copyEngine.activeChildAccounts.any((c) => c.clientId.toUpperCase() != selectedAcc.clientId.toUpperCase());
+        final childTargets = copyEngine.activeChildAccounts
+            .where((c) => c.clientId.trim().toUpperCase() != selectedAcc.clientId.trim().toUpperCase())
+            .toList();
+        final shouldReplicate = (selectedAcc.isMaster || copyEngine.isCopyTradingActive) && childTargets.isNotEmpty;
 
         if (shouldReplicate) {
           copyReceipt = await copyEngine.replicateTrade(
@@ -641,6 +647,10 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
             orderType: _orderType,
             productType: _productType,
             lotSize: _effectiveLotSize,
+            exchange: resolvedExchange,
+            symbolToken: resolvedToken,
+            specificAccount: selectedAcc,
+            replicateToChildren: true,
             skipMaster: true,
             preExecutedMasterOrderId: orderId,
           );
@@ -985,7 +995,7 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
                                             return DropdownMenuItem<int>(
                                               value: idx,
                                               child: Text(
-                                                '${acc.broker} (${acc.clientId.isNotEmpty ? acc.clientId : acc.name})',
+                                                '${acc.broker} (${acc.clientId.isNotEmpty ? acc.clientId : acc.name}) • ${acc.isMaster ? "PARENT" : "CHILD"}',
                                                 overflow: TextOverflow.ellipsis,
                                               ),
                                             );

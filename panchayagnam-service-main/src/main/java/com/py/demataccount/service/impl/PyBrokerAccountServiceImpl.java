@@ -163,6 +163,53 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
     @Autowired
     private com.py.trading.service.PaperTradingService paperTradingService;
 
+    @Autowired(required = false)
+    private com.py.brokers.angel.client.service.AngelOneScripMasterService scripMasterService;
+
+    private void resolveSymbolAndTokenIfMissing(IndividualOrderRequest request) {
+        if (request == null || request.getTradingSymbol() == null || request.getTradingSymbol().isBlank()) {
+            return;
+        }
+        String rawSym = request.getTradingSymbol().trim().toUpperCase();
+        String ex = request.getExchange() != null ? request.getExchange().trim().toUpperCase() : "NSE";
+
+        if (request.getSymbolToken() != null && !request.getSymbolToken().isBlank()) {
+            return;
+        }
+
+        // 1. Check built-in NSE equity token map
+        String quickTok = com.py.controller.LiveMarketDataController.getTokenForSymbol(rawSym);
+        if (quickTok != null && !quickTok.isBlank()) {
+            request.setSymbolToken(quickTok);
+            return;
+        }
+
+        // 2. Check AngelOne OpenAPIScripMaster (covers all NSE/BSE equities, NFO/BFO options/futures, MCX)
+        if (scripMasterService != null) {
+            try {
+                com.py.brokers.angel.client.service.AngelOneScripMasterService.ScripEntry entry =
+                        scripMasterService.findBySymbol(rawSym);
+                if (entry == null && (rawSym.endsWith("-EQ") || !rawSym.contains(" "))) {
+                    entry = scripMasterService.findEquity(ex, rawSym);
+                }
+                if (entry == null && (rawSym.endsWith("FUT") || "MCX".equals(ex))) {
+                    String base = rawSym.replace("FUT", "").replaceAll("\\d{2}[A-Z]{3}\\d{2}$", "").trim();
+                    if (!base.isEmpty()) {
+                        entry = scripMasterService.findNearestFuture(ex, base);
+                    }
+                }
+                if (entry != null && entry.token != null && !entry.token.isBlank()) {
+                    request.setSymbolToken(entry.token);
+                    if (entry.symbol != null && !entry.symbol.isBlank() && request.getTradingSymbol().indexOf('-') < 0) {
+                        request.setTradingSymbol(entry.symbol);
+                    }
+                }
+            } catch (Exception e) {
+                log.debug("ScripMaster auto-resolve skipped for {}: {}", rawSym, e.getMessage());
+            }
+        }
+    }
+
     @Autowired
     private com.py.trading.service.PaperTradingEngine paperTradingEngine;
 
@@ -793,6 +840,10 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
             }
 
             audit.setSymbolToken(request.getSymbolToken());
+            resolveSymbolAndTokenIfMissing(request);
+            if (request.getSymbolToken() != null && !request.getSymbolToken().isBlank()) {
+                audit.setSymbolToken(request.getSymbolToken());
+            }
 
             log.info("Placing {} order — clientId={} symbol={} token={}",
                     transactionType, dematAccount.getClientId(),
@@ -848,8 +899,14 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 String orderTypeToUse = request.getOrderType() != null ? request.getOrderType().trim().toUpperCase() : "LIMIT";
                 Double priceToUse = "MARKET".equalsIgnoreCase(orderTypeToUse) ? 0.0 : request.getPrice();
 
+                String angelSymbol = tradingSymbol;
+                if (!isOptSym && !isFutSym && !isCommSym && "NSE".equalsIgnoreCase(exchange)
+                        && !angelSymbol.endsWith("-EQ") && !angelSymbol.endsWith("-BE")) {
+                    angelSymbol = angelSymbol + "-EQ";
+                }
+
                 orderRequest.setExchange(exchange);
-                orderRequest.setTradingsymbol(request.getTradingSymbol());
+                orderRequest.setTradingsymbol(angelSymbol);
                 orderRequest.setSymboltoken(tokenToUse != null ? tokenToUse : "");
                 orderRequest.setOrdertype(orderTypeToUse);
                 orderRequest.setProducttype(productType);
@@ -919,6 +976,10 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
 
             // ── MOTILAL ───────────────────────────────────────────────────────
             if (dematAccount.getBrokerType().equals(BrokerType.MOTILAL)) {
+                if (request.getSymbolToken() == null || !request.getSymbolToken().trim().matches("\\d+")) {
+                    throw new RuntimeException("Symbol token unavailable for " + request.getTradingSymbol()
+                            + ". Select an exact exchange scrip/contract from Market Search.");
+                }
                 MotilolOrderParams orderParams = getMotiolOrderParams(request);
                 orderParams.setBuyOrSell(transactionType);
 
@@ -1046,7 +1107,11 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 orderPayload.put("clientId", dematAccount.getClientId());
                 orderPayload.put("apiKey", secret.getApiKey());
                 orderPayload.put("accessToken", accessToken);
-                orderPayload.put("tradingsymbol", request.getTradingSymbol());
+                String kiteSym = request.getTradingSymbol() != null ? request.getTradingSymbol().trim().toUpperCase() : "";
+                if ("NSE".equalsIgnoreCase(request.getExchange()) && kiteSym.endsWith("-EQ")) {
+                    kiteSym = kiteSym.substring(0, kiteSym.length() - 3);
+                }
+                orderPayload.put("tradingsymbol", kiteSym);
                 orderPayload.put("exchange", request.getExchange());
                 orderPayload.put("transactionType", transactionType);
                 orderPayload.put("orderType", request.getOrderType() != null ? request.getOrderType() : "MARKET");

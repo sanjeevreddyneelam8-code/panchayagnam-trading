@@ -488,7 +488,7 @@ class CopyTradingEngine extends ChangeNotifier {
       try {
         final serverAccounts = await ServiceClass().fetchDematAccountsApi(pyUserId);
         if (serverAccounts.isNotEmpty) {
-          syncWithStorage(notify: false);
+          syncWithStorage(notify: true);
         }
       } catch (_) {}
 
@@ -712,7 +712,10 @@ class CopyTradingEngine extends ChangeNotifier {
     String orderType = 'MARKET',
     String productType = 'INTRADAY (MIS)',
     int lotSize = 1,
+    String? exchange,
+    String? symbolToken,
     ChildAccountConfig? specificAccount,
+    bool replicateToChildren = true,
     bool skipMaster = false,
     String? preExecutedMasterOrderId,
   }) async {
@@ -737,15 +740,11 @@ class CopyTradingEngine extends ChangeNotifier {
     }
 
     final List<ReplicationLegResult> legs = [];
-    final rand = math.Random();
 
     // 1. Execute Selected Account Leg (Master first, unless Master was already executed by caller)
     final master = specificAccount ?? masterAccount;
-    final bName = master.broker.replaceAll(RegExp(r'[^a-zA-Z]'), '').toUpperCase();
-    final pfx = bName.length >= 3 ? bName.substring(0, 3) : (bName.isNotEmpty ? bName : 'ORD');
-    final defaultMasterOrderId = '$pfx-${DateTime.now().millisecondsSinceEpoch % 100000}';
-    final masterLatency = 8 + rand.nextInt(5);
     final masterAmount = baseQty * price;
+    final masterSw = Stopwatch()..start();
 
     final LiveOrderResult masterResult;
     if (skipMaster) {
@@ -753,7 +752,7 @@ class CopyTradingEngine extends ChangeNotifier {
         success: true,
         orderId: (preExecutedMasterOrderId != null && preExecutedMasterOrderId.isNotEmpty)
             ? preExecutedMasterOrderId
-            : defaultMasterOrderId,
+            : 'EXECUTED',
         message: 'Executed on Master (${master.broker})',
       );
     } else {
@@ -765,12 +764,13 @@ class CopyTradingEngine extends ChangeNotifier {
         price: price,
         orderType: orderType,
         productType: productType,
+        exchangeOverride: exchange,
+        symbolTokenOverride: symbolToken,
       );
     }
-
-    final masterOrderId = masterResult.success && masterResult.orderId.isNotEmpty
-        ? masterResult.orderId
-        : (masterResult.orderId.isNotEmpty ? masterResult.orderId : defaultMasterOrderId);
+    masterSw.stop();
+    final masterLatency = masterSw.elapsedMilliseconds;
+    final masterOrderId = masterResult.success ? masterResult.orderId : '';
 
     legs.add(ReplicationLegResult(
       accountName: master.name,
@@ -787,18 +787,22 @@ class CopyTradingEngine extends ChangeNotifier {
       message: masterResult.message,
     ));
 
-    master.lastOrderId = masterOrderId;
+    master.lastOrderId = masterOrderId.isNotEmpty ? masterOrderId : null;
     master.lastLatencyMs = masterLatency;
-    master.totalCopiedOrders++;
+    if (masterResult.success) {
+      master.totalCopiedOrders++;
+    }
     final formattedTime = DateFormat('hh:mm:ss a').format(DateTime.now());
     final isBuy = side.toUpperCase() == 'BUY' || symbol.toUpperCase().contains('CE');
-    if (isBuy) {
-      master.buyCallsTaken++;
-    } else {
-      master.sellPutsExecuted++;
+    if (masterResult.success) {
+      if (isBuy) {
+        master.buyCallsTaken++;
+      } else {
+        master.sellPutsExecuted++;
+      }
     }
     master.orderHistory.insert(0, ChildAccountOrderRecord(
-      orderId: masterOrderId,
+      orderId: masterOrderId.isNotEmpty ? masterOrderId : 'FAILED',
       timestamp: formattedTime,
       symbol: symbol,
       side: side,
@@ -811,14 +815,17 @@ class CopyTradingEngine extends ChangeNotifier {
       broker: master.broker,
     ));
 
-    // 2. Execute Active Child Legs (if Copy Trading Active and no specific account was pinned)
-    int totalQty = baseQty;
-    double totalCapital = masterAmount;
+    // 2. Execute Active Child Legs in parallel (when Copy Trading Active & enabled)
+    int totalQty = masterResult.success ? baseQty : 0;
+    double totalCapital = masterResult.success ? masterAmount : 0.0;
     int latencySum = masterLatency;
 
-    if (_isCopyTradingActive && specificAccount == null) {
-      for (final child in activeChildAccounts) {
-        // Mode filter: If mode is INVERSE, flip side
+    final childrenToCopy = activeChildAccounts
+        .where((c) => c.clientId.trim().toUpperCase() != master.clientId.trim().toUpperCase())
+        .toList();
+
+    if (_isCopyTradingActive && replicateToChildren && childrenToCopy.isNotEmpty) {
+      final childFutures = childrenToCopy.map((child) async {
         String childSide = side;
         if (child.copyMode == 'INVERSE') {
           childSide = (side == 'BUY') ? 'SELL' : 'BUY';
@@ -826,10 +833,8 @@ class CopyTradingEngine extends ChangeNotifier {
 
         final childQty = calculateLotSnappedQty(baseQty, child.multiplier, lotSize);
         final childAmount = childQty * price;
-        final childOrderId = '${child.broker.substring(0, 2)}-C-${DateTime.now().millisecondsSinceEpoch % 100000 + rand.nextInt(900)}';
-        final childLatency = 9 + rand.nextInt(18); // Sub-25ms realistic async fan-out
+        final childSw = Stopwatch()..start();
 
-        // Automatically dispatch real buy/sell order to broker for this child account!
         final childResult = await _dispatchLiveOrder(
           account: child,
           symbol: symbol,
@@ -838,9 +843,25 @@ class CopyTradingEngine extends ChangeNotifier {
           price: price,
           orderType: orderType,
           productType: productType,
+          exchangeOverride: exchange,
+          symbolTokenOverride: symbolToken,
         );
+        childSw.stop();
+        final childLatency = childSw.elapsedMilliseconds;
+        final resolvedChildOrderId = childResult.success ? childResult.orderId : '';
 
-        final resolvedChildOrderId = childResult.orderId.isNotEmpty ? childResult.orderId : childOrderId;
+        return (child, childSide, childQty, childAmount, childLatency, childResult, resolvedChildOrderId);
+      }).toList();
+
+      final childOutcomes = await Future.wait(childFutures);
+      for (final o in childOutcomes) {
+        final child = o.$1;
+        final childSide = o.$2;
+        final childQty = o.$3;
+        final childAmount = o.$4;
+        final childLatency = o.$5;
+        final childResult = o.$6;
+        final resolvedChildOrderId = o.$7;
 
         legs.add(ReplicationLegResult(
           accountName: child.name,
@@ -857,21 +878,25 @@ class CopyTradingEngine extends ChangeNotifier {
           message: childResult.message,
         ));
 
-        child.lastOrderId = resolvedChildOrderId;
+        child.lastOrderId = resolvedChildOrderId.isNotEmpty ? resolvedChildOrderId : null;
         child.lastLatencyMs = childLatency;
-        child.totalCopiedOrders++;
-        final isChildBuy = childSide.toUpperCase() == 'BUY' || symbol.toUpperCase().contains('CE');
-        if (isChildBuy) {
-          child.buyCallsTaken++;
-        } else {
-          child.sellPutsExecuted++;
+        if (childResult.success) {
+          child.totalCopiedOrders++;
+          final isChildBuy = childSide.toUpperCase() == 'BUY' || symbol.toUpperCase().contains('CE');
+          if (isChildBuy) {
+            child.buyCallsTaken++;
+          } else {
+            child.sellPutsExecuted++;
+          }
+          totalQty += childQty;
+          totalCapital += childAmount;
         }
         child.orderHistory.insert(0, ChildAccountOrderRecord(
-          orderId: resolvedChildOrderId,
+          orderId: resolvedChildOrderId.isNotEmpty ? resolvedChildOrderId : 'FAILED',
           timestamp: formattedTime,
           symbol: symbol,
           side: childSide,
-          callPutType: isChildBuy ? 'CALL / BUY' : 'PUT / SELL',
+          callPutType: (childSide.toUpperCase() == 'BUY' || symbol.toUpperCase().contains('CE')) ? 'CALL / BUY' : 'PUT / SELL',
           qty: childQty,
           price: price,
           totalAmount: childAmount,
@@ -879,13 +904,11 @@ class CopyTradingEngine extends ChangeNotifier {
           latencyMs: childLatency,
           broker: child.broker,
         ));
-        totalQty += childQty;
-        totalCapital += childAmount;
         latencySum += childLatency;
       }
     }
 
-    final avgLatency = latencySum / legs.length;
+    final avgLatency = legs.isEmpty ? 0.0 : latencySum / legs.length;
 
     final receipt = CopyExecutionReceipt(
       tradeId: tradeId,
@@ -896,7 +919,7 @@ class CopyTradingEngine extends ChangeNotifier {
       orderType: orderType,
       productType: productType,
       timestamp: DateTime.now(),
-      totalAccountsTargeted: (specificAccount != null || !_isCopyTradingActive) ? 1 : _accounts.length,
+      totalAccountsTargeted: legs.length,
       totalAccountsFilled: legs.where((l) => l.status == 'FILLED').length,
       aggregateQty: totalQty,
       aggregateCapital: totalCapital,
@@ -921,6 +944,8 @@ class CopyTradingEngine extends ChangeNotifier {
     required double price,
     required String orderType,
     required String productType,
+    String? exchangeOverride,
+    String? symbolTokenOverride,
     bool allowRetry = true,
   }) async {
     try {
@@ -962,25 +987,36 @@ class CopyTradingEngine extends ChangeNotifier {
 
       // Clean and map symbol
       String resolvedSymbol = symbol.trim().toUpperCase();
-      String resolvedExchange = 'NSE';
+      String resolvedExchange = (exchangeOverride != null && exchangeOverride.trim().isNotEmpty)
+          ? exchangeOverride.trim().toUpperCase()
+          : 'NSE';
 
       if (resolvedSymbol.contains('CE') || resolvedSymbol.contains('PE') || resolvedSymbol.contains('FUT')) {
-        resolvedExchange = (resolvedSymbol.startsWith('SENSEX') || resolvedSymbol.startsWith('BANKEX')) ? 'BFO' : 'NFO';
+        if (exchangeOverride == null || exchangeOverride.trim().isEmpty) {
+          resolvedExchange = (resolvedSymbol.startsWith('SENSEX') || resolvedSymbol.startsWith('BANKEX'))
+              ? 'BFO'
+              : (resolvedSymbol.startsWith('CRUDE') ||
+                      resolvedSymbol.startsWith('GOLD') ||
+                      resolvedSymbol.startsWith('SILVER') ||
+                      resolvedSymbol.startsWith('NATURALGAS') ||
+                      resolvedSymbol.startsWith('COPPER') ||
+                      resolvedSymbol.startsWith('ZINC')
+                  ? 'MCX'
+                  : 'NFO');
+        }
       } else if (resolvedSymbol == 'NIFTY 50' || resolvedSymbol == 'NIFTY') {
-        resolvedSymbol = cleanProd == 'INTRADAY' || cleanProd == 'DELIVERY' ? 'NIFTYBEES-EQ' : 'NIFTY';
-        resolvedExchange = resolvedSymbol.endsWith('-EQ') ? 'NSE' : 'NFO';
+        resolvedSymbol = 'NIFTYBEES-EQ';
+        resolvedExchange = 'NSE';
       } else if (resolvedSymbol == 'BANK NIFTY' || resolvedSymbol == 'BANKNIFTY') {
-        resolvedSymbol = cleanProd == 'INTRADAY' || cleanProd == 'DELIVERY' ? 'BANKBEES-EQ' : 'BANKNIFTY';
-        resolvedExchange = resolvedSymbol.endsWith('-EQ') ? 'NSE' : 'NFO';
+        resolvedSymbol = 'BANKBEES-EQ';
+        resolvedExchange = 'NSE';
       } else if (resolvedSymbol == 'FIN NIFTY' || resolvedSymbol == 'FINNIFTY') {
-        resolvedSymbol = cleanProd == 'INTRADAY' || cleanProd == 'DELIVERY' ? 'FINNIFTYBEES-EQ' : 'FINNIFTY';
-        resolvedExchange = resolvedSymbol.endsWith('-EQ') ? 'NSE' : 'NFO';
-      } else {
-        // Plain Cash stock: append -EQ for NSE
-        if (!resolvedSymbol.endsWith('-EQ')) {
+        resolvedSymbol = 'FINIETF-EQ';
+        resolvedExchange = 'NSE';
+      } else if (resolvedExchange == 'NSE' || resolvedExchange == 'BSE') {
+        if (!resolvedSymbol.endsWith('-EQ') && !resolvedSymbol.endsWith('-BE')) {
           resolvedSymbol = '$resolvedSymbol-EQ';
         }
-        resolvedExchange = 'NSE';
       }
 
       final isOpt = resolvedSymbol.contains('CE') || resolvedSymbol.contains('PE');
@@ -994,6 +1030,7 @@ class CopyTradingEngine extends ChangeNotifier {
           if (accId != null && accId > 0) 'accId': accId,
           'clientId': account.clientId.trim().toUpperCase(),
           'tradingSymbol': resolvedSymbol,
+          if (symbolTokenOverride != null && symbolTokenOverride.isNotEmpty) 'symbolToken': symbolTokenOverride,
           'exchange': resolvedExchange,
           'quantity': qty,
           'orderType': resolvedOrderType,
@@ -1001,9 +1038,12 @@ class CopyTradingEngine extends ChangeNotifier {
           'productType': cleanProd,
           'variety': 'NORMAL',
         }),
-      ).timeout(const Duration(seconds: 15));
+      ).timeout(const Duration(seconds: 20));
 
-      final dec = jsonDecode(resp.body);
+      dynamic dec;
+      try {
+        dec = jsonDecode(resp.body);
+      } catch (_) {}
       if (resp.statusCode == 200 || resp.statusCode == 201) {
         if (dec is Map) {
           final isErr = dec['status'] == false ||
@@ -1023,7 +1063,7 @@ class CopyTradingEngine extends ChangeNotifier {
           message: 'Broker did not return an Order ID for ${account.clientId}',
         );
       } else {
-        String errMsg = 'Broker rejected order';
+        String errMsg = 'Broker rejected order (HTTP ${resp.statusCode})';
         if (dec is Map && dec['message'] != null) {
           errMsg = dec['message'].toString();
         }
@@ -1049,6 +1089,8 @@ class CopyTradingEngine extends ChangeNotifier {
               price: price,
               orderType: orderType,
               productType: productType,
+              exchangeOverride: exchangeOverride,
+              symbolTokenOverride: symbolTokenOverride,
               allowRetry: false,
             );
           }
@@ -1065,15 +1107,50 @@ class CopyTradingEngine extends ChangeNotifier {
   }
 
   Future<int> emergencySquareOffAll() async {
-    final rand = math.Random();
-    int count = 0;
-    for (var acc in _accounts) {
-      acc.currentPnl = 0.0;
-      acc.lastOrderId = '${acc.broker.substring(0, 2)}-SQ-${DateTime.now().millisecondsSinceEpoch % 100000 + rand.nextInt(500)}';
-      acc.lastLatencyMs = 8 + rand.nextInt(12);
-      count++;
+    int squaredCount = 0;
+    final headers = Map<String, String>.from(AuthHeaderHelper.getHeaders());
+    for (final acc in _accounts.where((a) => a.isActive && a.clientId.isNotEmpty)) {
+      final int? accId = int.tryParse(acc.id);
+      if (accId == null || accId <= 0) continue;
+      try {
+        final posResp = await http
+            .get(Uri.parse('${ApiUrls.baseUrl}/pyBrokerApi/order/positions?accId=$accId'), headers: headers)
+            .timeout(const Duration(seconds: 8));
+        if (posResp.statusCode == 200) {
+          final decoded = jsonDecode(posResp.body);
+          final List<dynamic> list = decoded is Map && decoded['data'] is List
+              ? decoded['data'] as List
+              : (decoded is List ? decoded : const []);
+          for (final item in list) {
+            if (item is! Map) continue;
+            final netQty = int.tryParse((item['netqty'] ?? item['netQty'] ?? '0').toString()) ?? 0;
+            if (netQty == 0) continue;
+            final tsym = (item['tradingsymbol'] ?? item['tradingSymbol'] ?? '').toString();
+            final ex = (item['exchange'] ?? 'NSE').toString();
+            final prod = (item['producttype'] ?? item['productType'] ?? 'INTRADAY').toString();
+            final symTok = (item['symboltoken'] ?? item['symbolToken'] ?? '').toString();
+            if (tsym.isEmpty) continue;
+            final exitSide = netQty > 0 ? 'SELL' : 'BUY';
+            final res = await _dispatchLiveOrder(
+              account: acc,
+              symbol: tsym,
+              side: exitSide,
+              qty: netQty.abs(),
+              price: 0.0,
+              orderType: 'MARKET',
+              productType: prod,
+              exchangeOverride: ex,
+              symbolTokenOverride: symTok,
+            );
+            if (res.success) {
+              acc.lastOrderId = res.orderId;
+              squaredCount++;
+            }
+          }
+        }
+      } catch (_) {}
     }
     notifyListeners();
-    return count;
+    return squaredCount;
   }
 }

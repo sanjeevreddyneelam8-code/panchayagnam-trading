@@ -34,14 +34,64 @@ class CopyTradeReceiptDialog extends StatelessWidget {
       return;
     }
 
+    final isMasterFilled = leg.status == 'FILLED' && leg.orderId.isNotEmpty;
+    final childLegs = receipt.legs.where((l) => !l.isMaster).toList();
+    final childFilled = childLegs.where((l) => l.status == 'FILLED').length;
+    final childFailed = childLegs.where((l) => l.status == 'REJECTED').toList();
+
+    if (!isMasterFilled || receipt.totalAccountsFilled == 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Row(
+            children: [
+              const Icon(Icons.error_outline_rounded, color: Colors.white, size: 22),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Order Rejected: ${receipt.masterSide} ${receipt.masterQty} Qty ${receipt.symbol}',
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.white),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${leg.broker} (${leg.clientId}): ${leg.message}',
+                      style: TextStyle(fontSize: 11, color: Colors.white.withOpacity(0.95)),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          backgroundColor: const Color(0xFFDC2626),
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          margin: const EdgeInsets.all(16),
+          duration: const Duration(seconds: 6),
+        ),
+      );
+      return;
+    }
+
     final brokerInfo = ' via ${leg.broker} (${leg.clientId})';
     final orderIdInfo = ' • Order ID: #${leg.orderId}';
+    final childInfo = childLegs.isEmpty
+        ? ''
+        : childFailed.isEmpty
+            ? ' • Copied to $childFilled/${childLegs.length} Child Demats'
+            : ' • Child Status: $childFilled/${childLegs.length} filled, ${childFailed.length} failed (${childFailed.first.clientId}: ${childFailed.first.message})';
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Row(
           children: [
-            const Icon(Icons.check_circle_rounded, color: Colors.white, size: 22),
+            Icon(
+              childFailed.isEmpty ? Icons.check_circle_rounded : Icons.warning_amber_rounded,
+              color: Colors.white,
+              size: 22,
+            ),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -54,7 +104,7 @@ class CopyTradeReceiptDialog extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    'Filled @ ₹${receipt.executionPrice.toStringAsFixed(2)}$brokerInfo$orderIdInfo',
+                    'Filled @ ₹${receipt.executionPrice.toStringAsFixed(2)}$brokerInfo$orderIdInfo$childInfo',
                     style: TextStyle(fontSize: 11, color: Colors.white.withOpacity(0.9)),
                   ),
                 ],
@@ -62,11 +112,11 @@ class CopyTradeReceiptDialog extends StatelessWidget {
             ),
           ],
         ),
-        backgroundColor: const Color(0xFF059669),
+        backgroundColor: childFailed.isEmpty ? const Color(0xFF059669) : const Color(0xFFD97706),
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         margin: const EdgeInsets.all(16),
-        duration: const Duration(seconds: 4),
+        duration: Duration(seconds: childFailed.isEmpty ? 4 : 7),
       ),
     );
   }
