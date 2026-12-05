@@ -32,6 +32,7 @@ class _GroupAdminsTabState extends State<GroupAdminsTab> {
 
   /// Tracks which account ids are currently loading their balance.
   final Set<int> _loadingBalanceIds = {};
+  final Set<int> _silentBalanceIds = {};
 
   // ── For smooth animated removal ────────────────────────────────────────────
   int? _removingPyId;
@@ -86,10 +87,23 @@ class _GroupAdminsTabState extends State<GroupAdminsTab> {
   }
 
   // ── Eye button: trigger balance refresh for one demat account ──────────────
-  void _onRefreshBalance(int accountId) {
+  void _onRefreshBalance(int accountId, {bool silent = false}) {
     if (_loadingBalanceIds.contains(accountId)) return;
+    if (silent) {
+      _silentBalanceIds.add(accountId);
+    } else {
+      _silentBalanceIds.remove(accountId);
+    }
     setState(() => _loadingBalanceIds.add(accountId));
     context.read<FetchAccountBalanceBloc>().add(LoadAccountBalance(accountId));
+  }
+
+  void _autoRefreshAdminBalances(List<DematAccount> accounts) {
+    for (final acc in accounts) {
+      if (acc.active && !_refreshedBalances.containsKey(acc.id)) {
+        _onRefreshBalance(acc.id, silent: true);
+      }
+    }
   }
 
   // ─── Demote Confirmation Dialog ───────────────────────────────────────────
@@ -289,6 +303,7 @@ class _GroupAdminsTabState extends State<GroupAdminsTab> {
                 _dematLoading[state.pyUserId] = false;
                 _dematError.remove(state.pyUserId);
               });
+              _autoRefreshAdminBalances(state.accounts);
             } else if (state is FetchUserDematError) {
               setState(() {
                 _dematLoading[state.pyUserId] = false;
@@ -301,19 +316,23 @@ class _GroupAdminsTabState extends State<GroupAdminsTab> {
         BlocListener<FetchAccountBalanceBloc, FetchAccountBalanceState>(
           listener: (context, state) {
             if (state is FetchAccountBalanceLoaded) {
+              _silentBalanceIds.remove(state.pyBrokerId);
               setState(() {
                 _loadingBalanceIds.remove(state.pyBrokerId);
                 _refreshedBalances[state.pyBrokerId] = state.availableCash;
               });
             } else if (state is FetchAccountBalanceError) {
+              final wasSilent = _silentBalanceIds.remove(state.pyBrokerId);
               setState(() => _loadingBalanceIds.remove(state.pyBrokerId));
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('Balance refresh failed: ${state.message}'),
-                  backgroundColor: const Color(0xFFDC2626),
-                  behavior: SnackBarBehavior.floating,
-                ),
-              );
+              if (!wasSilent) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Balance refresh failed: ${state.message}'),
+                    backgroundColor: const Color(0xFFDC2626),
+                    behavior: SnackBarBehavior.floating,
+                  ),
+                );
+              }
             }
           },
         ),

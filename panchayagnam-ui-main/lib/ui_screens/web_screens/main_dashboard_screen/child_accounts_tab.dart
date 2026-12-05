@@ -87,6 +87,10 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
   final Set<String> _pendingStatusUpdate = {};
   final Map<int, double> _refreshedBalances = {};
   final Set<int> _loadingBalanceIds = {};
+  final Set<int> _silentBalanceIds = {};
+  final List<int> _activeAccountIds = [];
+  Timer? _liveBalanceTimer;
+  static final NumberFormat _inrFormat = NumberFormat('#,##,##0.00', 'en_IN');
 
   bool get _isExpired =>
       (html.window.sessionStorage['expiredFlag'] ?? '') == 'true';
@@ -98,6 +102,25 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
   void initState() {
     super.initState();
     _load();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final state = context.read<FetchUserDematBloc>().state;
+      if (state is FetchUserDematLoaded) {
+        _triggerAutoBalanceRefresh(state.accounts);
+      }
+    });
+    _liveBalanceTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (!mounted || _activeAccountIds.isEmpty) return;
+      for (final accountId in List<int>.from(_activeAccountIds)) {
+        _onRefreshBalance(accountId, silent: true);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _liveBalanceTimer?.cancel();
+    super.dispose();
   }
 
   void _load() {
@@ -504,11 +527,47 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
     );
   }
 
-  // ── Eye button: trigger balance refresh ─────────────────────────────────────
-  void _onRefreshBalance(int accountId) {
+  // ── Eye / sync button: trigger live balance refresh ─────────────────────────
+  void _onRefreshBalance(int accountId, {bool silent = false}) {
     if (_loadingBalanceIds.contains(accountId)) return;
+    if (silent) {
+      _silentBalanceIds.add(accountId);
+    } else {
+      _silentBalanceIds.remove(accountId);
+    }
     setState(() => _loadingBalanceIds.add(accountId));
     context.read<FetchAccountBalanceBloc>().add(LoadAccountBalance(accountId));
+  }
+
+  void _triggerAutoBalanceRefresh(List<dynamic> accounts, {bool force = false}) {
+    final activeIds = <int>[];
+    for (final item in accounts) {
+      if (item.active == true) {
+        activeIds.add(item.id as int);
+      }
+    }
+    _activeAccountIds
+      ..clear()
+      ..addAll(activeIds);
+
+    for (final accountId in activeIds) {
+      if (force || !_refreshedBalances.containsKey(accountId)) {
+        _onRefreshBalance(accountId, silent: !force);
+      }
+    }
+  }
+
+  void _syncAllLiveBalances(List<Map<String, dynamic>> accounts) {
+    final activeIds = accounts
+        .where((a) => a['status'].toString().toUpperCase() == 'ACTIVE')
+        .map((a) => a['id'] as int)
+        .toList();
+    _activeAccountIds
+      ..clear()
+      ..addAll(activeIds);
+    for (final accountId in activeIds) {
+      _onRefreshBalance(accountId, silent: false);
+    }
   }
 
   // ── Status toggle ───────────────────────────────────────────────────────────
@@ -623,22 +682,33 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
             }
           },
         ),
+        BlocListener<FetchUserDematBloc, FetchUserDematState>(
+          listener: (context, state) {
+            if (state is FetchUserDematLoaded) {
+              _triggerAutoBalanceRefresh(state.accounts);
+            }
+          },
+        ),
         BlocListener<FetchAccountBalanceBloc, FetchAccountBalanceState>(
           listener: (context, state) {
             if (state is FetchAccountBalanceLoaded) {
+              _silentBalanceIds.remove(state.pyBrokerId);
               setState(() {
                 _loadingBalanceIds.remove(state.pyBrokerId);
                 _refreshedBalances[state.pyBrokerId] = state.availableCash;
               });
             } else if (state is FetchAccountBalanceError) {
+              final wasSilent = _silentBalanceIds.remove(state.pyBrokerId);
               setState(() => _loadingBalanceIds.remove(state.pyBrokerId));
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('Balance refresh failed: ${state.message}'),
-                  backgroundColor: const Color(0xFFDC2626),
-                  behavior: SnackBarBehavior.floating,
-                ),
-              );
+              if (!wasSilent) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Balance refresh failed: ${state.message}'),
+                    backgroundColor: const Color(0xFFDC2626),
+                    behavior: SnackBarBehavior.floating,
+                  ),
+                );
+              }
             }
           },
         ),
@@ -1010,6 +1080,35 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
         Row(
           children: [
             OutlinedButton.icon(
+              onPressed: () => _syncAllLiveBalances(allAccounts),
+              icon: _loadingBalanceIds.isNotEmpty
+                  ? SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: const Color(0xFF059669),
+                      ),
+                    )
+                  : const Icon(Icons.sync_rounded, size: 16),
+              label: const Text(
+                'Sync Live Balances',
+                style: TextStyle(fontSize: 12),
+              ),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFF059669),
+                side: const BorderSide(color: Color(0xFF10B981)),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            OutlinedButton.icon(
               onPressed: _showFilterDialog,
               icon: const Icon(Icons.filter_list, size: 16),
               label: Text(
@@ -1156,7 +1255,7 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
                     ? _refreshedBalances[accountId]!
                     : (account['availableCash'] as double? ?? 0.0);
                 final String portfolioDisplay =
-                    '₹ ${displayCash.toStringAsFixed(2)}';
+                    '₹ ${_inrFormat.format(displayCash)}';
 
                 // ── Row color: token-expired overrides other states ────────
                 final Color rowColor;
@@ -1332,11 +1431,36 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
                               : Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
+                              if (hasRefreshedBalance) ...[
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 5,
+                                    vertical: 1.5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFDCFCE7),
+                                    borderRadius: BorderRadius.circular(4),
+                                    border: Border.all(
+                                      color: const Color(0xFF86EFAC),
+                                    ),
+                                  ),
+                                  child: const Text(
+                                    'LIVE',
+                                    style: TextStyle(
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF059669),
+                                      letterSpacing: 0.4,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                              ],
                               Text(
                                 portfolioDisplay,
                                 style: TextStyle(
                                   fontSize: 13,
-                                  fontWeight: FontWeight.w600,
+                                  fontWeight: FontWeight.w700,
                                   color: hasRefreshedBalance
                                       ? const Color(0xFF059669)
                                       : const Color(0xFF111827),
@@ -1345,7 +1469,7 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
                               ),
                               const SizedBox(width: 6),
                               Tooltip(
-                                message: 'Refresh balance',
+                                message: 'Refresh live balance',
                                 child: InkWell(
                                   onTap: () =>
                                       _onRefreshBalance(accountId),
@@ -1354,13 +1478,11 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
                                   child: Padding(
                                     padding: const EdgeInsets.all(2),
                                     child: Icon(
-                                      hasRefreshedBalance
-                                          ? Icons.visibility_rounded
-                                          : Icons.visibility_off,
+                                      Icons.sync_rounded,
                                       size: 15,
                                       color: hasRefreshedBalance
                                           ? const Color(0xFF059669)
-                                          : const Color(0xFF9CA3AF),
+                                          : const Color(0xFF6B7280),
                                     ),
                                   ),
                                 ),

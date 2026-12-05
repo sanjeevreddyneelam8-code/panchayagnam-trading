@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 
@@ -160,7 +161,21 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   bool _isExecutingSimulation = false;
   String _terminalSymbol = 'RELIANCE';
   int _terminalQty = 1;
+  final TextEditingController _terminalQtyCtrl = TextEditingController(text: '1');
   String _terminalProduct = 'MIS (Intraday)';
+
+  void _setTerminalQty(int qty) {
+    final safeQty = qty.clamp(1, 99999);
+    setState(() {
+      _terminalQty = safeQty;
+      if (_terminalQtyCtrl.text != '$safeQty') {
+        _terminalQtyCtrl.value = TextEditingValue(
+          text: '$safeQty',
+          selection: TextSelection.collapsed(offset: '$safeQty'.length),
+        );
+      }
+    });
+  }
   double _terminalPrice = 0.0;
   String _activeFilter = 'ALL';
   bool _isPaperMode = false;
@@ -597,6 +612,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     CopyTradingEngine().removeListener(_onCopyEngineChanged);
     LiveMarketDataService().removeListener(_onLiveMarketQuotesUpdated);
     _livePnlTimer?.cancel();
+    _terminalQtyCtrl.dispose();
     _tabController.dispose();
     super.dispose();
   }
@@ -2409,6 +2425,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                         final match = symbols.firstWhere((e) => e['name'] == val);
                         _terminalPrice = match['price'] as double;
                         _terminalQty = 1;
+                        _terminalQtyCtrl.value = const TextEditingValue(
+                          text: '1',
+                          selection: TextSelection.collapsed(offset: 1),
+                        );
                       });
                     }
                   },
@@ -2427,23 +2447,99 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text('Qty: ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: textSub)),
-                    ...[1, 5, 10, 25, 50].map((q) {
+                    const SizedBox(width: 4),
+                    InkWell(
+                      onTap: _terminalQty > 1 ? () => _setTerminalQty(_terminalQty - 1) : null,
+                      borderRadius: BorderRadius.circular(6),
+                      child: Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: _terminalQty > 1
+                              ? (isDark ? const Color(0xFF0F172A) : Colors.white)
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color: _terminalQty > 1 ? borderCol : borderCol.withOpacity(0.4),
+                          ),
+                        ),
+                        child: Icon(
+                          Icons.remove_rounded,
+                          size: 16,
+                          color: _terminalQty > 1 ? textMain : textSub.withOpacity(0.4),
+                        ),
+                      ),
+                    ),
+                    Container(
+                      width: 52,
+                      height: 28,
+                      margin: const EdgeInsets.symmetric(horizontal: 6),
+                      decoration: BoxDecoration(
+                        color: isDark ? const Color(0xFF0F172A) : Colors.white,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: const Color(0xFF059669).withOpacity(0.5)),
+                      ),
+                      child: TextField(
+                        controller: _terminalQtyCtrl,
+                        textAlign: TextAlign.center,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: textMain,
+                        ),
+                        decoration: const InputDecoration(
+                          border: InputBorder.none,
+                          isDense: true,
+                          contentPadding: EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+                        ),
+                        onChanged: (val) {
+                          final parsed = int.tryParse(val);
+                          if (parsed != null && parsed >= 1) {
+                            setState(() => _terminalQty = parsed.clamp(1, 99999));
+                          }
+                        },
+                        onSubmitted: (_) => _setTerminalQty(int.tryParse(_terminalQtyCtrl.text) ?? 1),
+                      ),
+                    ),
+                    InkWell(
+                      onTap: () => _setTerminalQty(_terminalQty + 1),
+                      borderRadius: BorderRadius.circular(6),
+                      child: Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF059669),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: const Icon(
+                          Icons.add_rounded,
+                          size: 16,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ...[1, 5, 10, 25].map((q) {
                       final isSel = _terminalQty == q;
                       return InkWell(
-                        onTap: () => setState(() => _terminalQty = q),
+                        onTap: () => _setTerminalQty(q),
+                        borderRadius: BorderRadius.circular(4),
                         child: Container(
-                          margin: const EdgeInsets.symmetric(horizontal: 3),
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          margin: const EdgeInsets.symmetric(horizontal: 2),
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
                           decoration: BoxDecoration(
-                            color: isSel ? const Color(0xFF059669) : Colors.transparent,
+                            color: isSel ? const Color(0xFF059669).withOpacity(0.16) : Colors.transparent,
                             borderRadius: BorderRadius.circular(4),
+                            border: isSel ? Border.all(color: const Color(0xFF059669), width: 0.8) : null,
                           ),
                           child: Text(
                             '$q',
                             style: TextStyle(
-                              fontSize: 11.5,
+                              fontSize: 11,
                               fontWeight: FontWeight.w800,
-                              color: isSel ? Colors.white : textSub,
+                              color: isSel ? const Color(0xFF059669) : textSub,
                             ),
                           ),
                         ),

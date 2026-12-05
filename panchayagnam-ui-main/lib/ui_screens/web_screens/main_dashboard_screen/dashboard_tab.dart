@@ -384,21 +384,19 @@ class _DashboardTabState extends State<DashboardTab> {
               setState(() => _loadingBalanceIds.remove(accountId));
 
               final pending = _pendingTrades.remove(accountId);
-
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    'Could not fetch balance: ${state.message}. Opening panel with ₹0.',
-                  ),
-                  backgroundColor: const Color(0xFFEF4444),
-                  behavior: SnackBarBehavior.floating,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
-              );
-
               if (pending != null) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      'Could not fetch balance: ${state.message}. Opening panel with ₹0.',
+                    ),
+                    backgroundColor: const Color(0xFFEF4444),
+                    behavior: SnackBarBehavior.floating,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                );
                 _openOrderPanelWithBalance(
                   stock: pending.stock,
                   side: pending.side,
