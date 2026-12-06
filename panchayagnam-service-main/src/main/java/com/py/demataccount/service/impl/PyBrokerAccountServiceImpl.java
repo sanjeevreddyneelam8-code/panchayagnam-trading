@@ -881,7 +881,12 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 orderRequest.setApiKey(secret.getApiKey());
                 orderRequest.setAccessToken(accessToken);
                 String varietyToUse = audit.getVariety();
-                if (varietyToUse == null || (!"STOPLOSS".equalsIgnoreCase(varietyToUse) && !"ROBO".equalsIgnoreCase(varietyToUse))) {
+                if ("Y".equalsIgnoreCase(request.getAmo())) {
+                    varietyToUse = "AMO";
+                } else if (varietyToUse == null
+                        || (!"STOPLOSS".equalsIgnoreCase(varietyToUse)
+                        && !"ROBO".equalsIgnoreCase(varietyToUse)
+                        && !"AMO".equalsIgnoreCase(varietyToUse))) {
                     varietyToUse = "NORMAL";
                 }
                 orderRequest.setVariety(varietyToUse);
@@ -1006,21 +1011,32 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 }
                 MotilolOrderParams orderParams = getMotiolOrderParams(request);
                 orderParams.setBuyOrSell(transactionType);
+                String moVendor = (secret.getVenderInfo() != null && !secret.getVenderInfo().isBlank())
+                        ? secret.getVenderInfo().trim()
+                        : dematAccount.getClientId().trim().toUpperCase();
+                String moAuthToken = dematAccount.getToken() != null ? dematAccount.getToken().getRefreshToken() : "";
 
                 if ("MARKET".equals(orderParams.getOrderType())) {
-                    JSONObject ltpData = motilalClient.getLtp(
-                            getBaseUrl(dematAccount),
-                            secret.getApiKey(),
-                            secret.getApiSecret(),
-                            secret.getVenderInfo(),
-                            dematAccount.getToken().getRefreshToken(),
-                            accessToken,
-                            request.getExchange(),
-                            Long.parseLong(request.getSymbolToken()));
-
-                    double ltp = ltpData.optDouble("ltp", 0.0) / 100.0;
+                    double ltp = 0.0;
+                    try {
+                        JSONObject ltpData = motilalClient.getLtp(
+                                getBaseUrl(dematAccount),
+                                secret.getApiKey(),
+                                secret.getApiSecret(),
+                                moVendor,
+                                moAuthToken,
+                                accessToken,
+                                request.getExchange(),
+                                Long.parseLong(request.getSymbolToken().trim()));
+                        ltp = ltpData != null ? ltpData.optDouble("ltp", 0.0) / 100.0 : 0.0;
+                    } catch (Exception ltpErr) {
+                        log.warn("Motilal LTP lookup failed for {}: {}", request.getTradingSymbol(), ltpErr.getMessage());
+                    }
+                    if (ltp <= 0 && request.getPrice() != null && request.getPrice() > 0) {
+                        ltp = request.getPrice();
+                    }
                     if (ltp <= 0) {
-                        throw new RuntimeException("Could not fetch live LTP for: " + request.getTradingSymbol());
+                        throw new RuntimeException("Could not fetch live LTP for: " + request.getTradingSymbol() + ". Please place a LIMIT order with a valid price.");
                     }
                     orderParams.setOrderType("LIMIT");
                     orderParams.setPrice(ltp);
@@ -1030,8 +1046,8 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 MotilalPlaceOrderRequest placeRequest = new MotilalPlaceOrderRequest();
                 placeRequest.setApiKey(secret.getApiKey());
                 placeRequest.setApiSecret(secret.getApiSecret());
-                placeRequest.setVendorInfo(secret.getVenderInfo());
-                placeRequest.setAuthToken(dematAccount.getToken().getRefreshToken());
+                placeRequest.setVendorInfo(moVendor);
+                placeRequest.setAuthToken(moAuthToken);
                 placeRequest.setAccessToken(accessToken);
                 placeRequest.setExchange(orderParams.getExchange());
                 placeRequest.setSymbolToken(orderParams.getSymbolToken());
@@ -1043,12 +1059,41 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 placeRequest.setTriggerPrice(orderParams.getTriggerPrice());
                 placeRequest.setQuantityInLot(orderParams.getQuantityInLot());
                 placeRequest.setDisclosedQuantity(orderParams.getDisclosedQuantity());
-                placeRequest.setAmoOrder("Y".equals(request.getAmo()) ? "Y" : "N");
+                placeRequest.setAmoOrder(orderParams.getAmoOrder());
                 placeRequest.setGoodTillDate(orderParams.getGoodTillDate());
                 placeRequest.setAlgoId(orderParams.getAlgoId());
                 placeRequest.setParticipantCode(orderParams.getParticipantCode());
 
-                JSONObject moResponse = motilalClient.placeOrder(getBaseUrl(dematAccount), placeRequest).get();
+                JSONObject moResponse;
+                try {
+                    moResponse = motilalClient.placeOrder(getBaseUrl(dematAccount), placeRequest).get();
+                } catch (Exception moErr) {
+                    String errMsg = moErr.getCause() != null && moErr.getCause().getMessage() != null
+                            ? moErr.getCause().getMessage()
+                            : (moErr.getMessage() != null ? moErr.getMessage() : "");
+                    String lower = errMsg.toLowerCase();
+                    if (lower.contains("token") || lower.contains("unauthorized")
+                            || lower.contains("expired") || lower.contains("mo800")
+                            || lower.contains("invalid auth")) {
+                        log.warn("Motilal session expired for clientId={}; refreshing token via TOTP and retrying...", dematAccount.getClientId());
+                        String freshAccess = pyTokenValidationService.refreshTokenInNewTransaction(dematAccount);
+                        if (freshAccess != null && !freshAccess.isBlank()) {
+                            PyBrokerAccountEntity refreshedAcc = pyBrokerAccountRepository.findById(dematAccount.getId()).orElse(dematAccount);
+                            placeRequest.setAccessToken(freshAccess);
+                            if (refreshedAcc.getToken() != null && refreshedAcc.getToken().getRefreshToken() != null) {
+                                placeRequest.setAuthToken(refreshedAcc.getToken().getRefreshToken());
+                            }
+                            if (refreshedAcc.getSecret() != null && refreshedAcc.getSecret().getVenderInfo() != null) {
+                                placeRequest.setVendorInfo(refreshedAcc.getSecret().getVenderInfo());
+                            }
+                            moResponse = motilalClient.placeOrder(getBaseUrl(dematAccount), placeRequest).get();
+                        } else {
+                            throw moErr;
+                        }
+                    } else {
+                        throw moErr;
+                    }
+                }
                 order.orderId      = moResponse.optString("uniqueorderid", "");
                 order.uniqueOrderId = moResponse.optString("uniqueorderid", "");
             }
@@ -1189,12 +1234,19 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
         } catch (RuntimeException e) {
             throw e;
         } catch (Exception e) {
+            Throwable root = (e instanceof java.util.concurrent.ExecutionException && e.getCause() != null)
+                    ? e.getCause()
+                    : e;
+            String cleanMsg = root.getMessage() != null ? root.getMessage() : "Order execution failed";
+            cleanMsg = cleanMsg.replaceFirst("^(Order failed:\\s*)+", "")
+                    .replaceFirst("^(Place order failed:\\s*)+", "")
+                    .trim();
             audit.setStatus("FAILED");
-            audit.setRemarks(e.getMessage());
+            audit.setRemarks(cleanMsg);
             individualOrderAuditRepository.save(audit);
             log.error("Order failed — clientId={} symbol={} error={}",
-                    dematAccount.getClientId(), request.getTradingSymbol(), e.getMessage());
-            throw new RuntimeException("Order failed: " + e.getMessage());
+                    dematAccount.getClientId(), request.getTradingSymbol(), cleanMsg);
+            throw new RuntimeException(cleanMsg);
         }
     }
 
@@ -1701,7 +1753,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
     public MotilolOrderParams getMotiolOrderParams(IndividualOrderRequest request) {
         MotilolOrderParams orderParams = new MotilolOrderParams();
         orderParams.setExchange(request.getExchange());
-        orderParams.setSymbolToken(Integer.parseInt(request.getSymbolToken()));
+        orderParams.setSymbolToken(Integer.parseInt(request.getSymbolToken().trim()));
         String orderType = switch (request.getOrderType()) {
             case "STOPLOSS_LIMIT", "STOPLOSS_MARKET" -> "STOPLOSS";
             case "MARKET"                            -> "MARKET";
@@ -1721,7 +1773,8 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
         orderParams.setTriggerPrice(0.0);
         orderParams.setQuantityInLot(request.getQuantity());
         orderParams.setDisclosedQuantity(0);
-        orderParams.setAmoOrder("N");
+        boolean isAmo = "Y".equalsIgnoreCase(request.getAmo()) || "AMO".equalsIgnoreCase(request.getVariety());
+        orderParams.setAmoOrder(isAmo ? "Y" : "N");
         orderParams.setGoodTillDate("");
         orderParams.setAlgoId("");
         orderParams.setTag("PANCHAYAGM");

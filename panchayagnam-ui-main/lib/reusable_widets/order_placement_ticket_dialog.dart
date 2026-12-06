@@ -610,7 +610,7 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
               'orderType': apiOrderType,
               'price': apiPrice,
               'productType': apiProductType,
-              'variety': (selectedAcc.broker.toUpperCase().contains('ANGEL') || !_isAmo) ? 'NORMAL' : 'AMO',
+              'variety': _isAmo ? 'AMO' : 'NORMAL',
               'amo': _isAmo ? 'Y' : 'N',
               'idempotencyKey': idempotencyKey,
             }),
@@ -654,6 +654,7 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
             replicateToChildren: true,
             skipMaster: true,
             preExecutedMasterOrderId: orderId,
+            isAmo: _isAmo,
           );
         }
 

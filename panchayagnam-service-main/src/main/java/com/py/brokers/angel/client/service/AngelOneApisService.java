@@ -417,12 +417,13 @@ public class AngelOneApisService {
             }
 
             // ── Variety sanitization for Angel One SmartAPI ───────────────────
-            // Angel One SmartAPI v2 strictly requires variety to be NORMAL, STOPLOSS, or ROBO (Code: AB1007)
-            // Even after market closure, SmartAPI orders must use NORMAL variety with DAY duration
+            // Angel One SmartAPI supports NORMAL, STOPLOSS, AMO, or ROBO.
             String variety = (request.getVariety() != null && !request.getVariety().isBlank())
                     ? request.getVariety().trim().toUpperCase()
                     : "NORMAL";
-            if (!"STOPLOSS".equalsIgnoreCase(variety) && !"ROBO".equalsIgnoreCase(variety)) {
+            if (!"STOPLOSS".equalsIgnoreCase(variety)
+                    && !"ROBO".equalsIgnoreCase(variety)
+                    && !"AMO".equalsIgnoreCase(variety)) {
                 variety = "NORMAL";
             }
 
@@ -512,7 +513,37 @@ public class AngelOneApisService {
             orderParams.setTriggerprice(request.getTriggerprice() != null ? request.getTriggerprice().toString() : "0");
             orderParams.setTransactiontype(request.getTransactiontype());
 
-            Order order = smartConnect.placeOrder(orderParams, variety);
+            Order order;
+            try {
+                order = smartConnect.placeOrder(orderParams, variety);
+            } catch (RuntimeException primaryErr) {
+                String msg = primaryErr.getMessage() != null ? primaryErr.getMessage() : "";
+                String lowerMsg = msg.toLowerCase();
+                if ("NORMAL".equalsIgnoreCase(variety)
+                        && (msg.contains("AB2001") || lowerMsg.contains("after market"))) {
+                    log.warn("AngelOne NORMAL order rejected ({}); retrying with AMO variety for {}", msg, tradingSymbol);
+                    try {
+                        order = smartConnect.placeOrder(orderParams, "AMO");
+                    } catch (RuntimeException amoErr) {
+                        String amoMsg = amoErr.getMessage() != null ? amoErr.getMessage() : msg;
+                        if (amoMsg.contains("AB2001")) {
+                            throw new RuntimeException(
+                                    "Angel One Gateway Internal Error (AB2001): Angel One's order server is temporarily unavailable (common during Sunday evening maintenance / market closure). Your credentials are verified — please retry shortly or during market hours (9:15 AM – 3:30 PM).",
+                                    amoErr);
+                        }
+                        throw amoErr;
+                    }
+                } else if ("AMO".equalsIgnoreCase(variety) && msg.contains("AB1007")) {
+                    log.warn("AngelOne AMO order returned AB1007; retrying with NORMAL variety for {}", tradingSymbol);
+                    order = smartConnect.placeOrder(orderParams, "NORMAL");
+                } else if (msg.contains("AB2001")) {
+                    throw new RuntimeException(
+                            "Angel One Gateway Internal Error (AB2001): Angel One's order server is temporarily unavailable (common during Sunday evening maintenance / market closure). Your credentials are verified — please retry shortly or during market hours (9:15 AM – 3:30 PM).",
+                            primaryErr);
+                } else {
+                    throw primaryErr;
+                }
+            }
 
             if (order == null || order.orderId == null) {
                 throw new RuntimeException("Order failed — null response from broker");
@@ -572,7 +603,10 @@ public class AngelOneApisService {
 
         } catch (Exception e) {
             log.error("AngelOne place order error: {}", e.getMessage(), e);
-            throw new RuntimeException("Place order failed: " + e.getMessage(), e);
+            if (e instanceof RuntimeException re) {
+                throw re;
+            }
+            throw new RuntimeException(e.getMessage(), e);
         }
     }
 

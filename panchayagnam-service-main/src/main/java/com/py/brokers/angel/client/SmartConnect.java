@@ -282,7 +282,7 @@ public class SmartConnect {
                 params.put("triggerprice", orderParams.getTriggerprice());
             }
             String safeVariety = (variety != null && !variety.isBlank()) ? variety.trim().toUpperCase() : "NORMAL";
-            if (!"STOPLOSS".equals(safeVariety) && !"ROBO".equals(safeVariety)) {
+            if (!"STOPLOSS".equals(safeVariety) && !"ROBO".equals(safeVariety) && !"AMO".equals(safeVariety)) {
                 safeVariety = "NORMAL";
             }
             params.put("variety", safeVariety);
@@ -358,7 +358,7 @@ public class SmartConnect {
                 params.put("duration", orderParams.getDuration());
             }
             String safeVariety = (variety != null && !variety.isBlank()) ? variety.trim().toUpperCase() : "NORMAL";
-            if (!"STOPLOSS".equals(safeVariety) && !"ROBO".equals(safeVariety)) {
+            if (!"STOPLOSS".equals(safeVariety) && !"ROBO".equals(safeVariety) && !"AMO".equals(safeVariety)) {
                 safeVariety = "NORMAL";
             }
             params.put("variety", safeVariety);
@@ -395,7 +395,7 @@ public class SmartConnect {
             String url = routes.get("api.order.cancel");
             JSONObject params = new JSONObject();
             String safeVariety = (variety != null && !variety.isBlank()) ? variety.trim().toUpperCase() : "NORMAL";
-            if (!"STOPLOSS".equals(safeVariety) && !"ROBO".equals(safeVariety)) {
+            if (!"STOPLOSS".equals(safeVariety) && !"ROBO".equals(safeVariety) && !"AMO".equals(safeVariety)) {
                 safeVariety = "NORMAL";
             }
             params.put("variety", safeVariety);

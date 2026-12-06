@@ -835,6 +835,7 @@ class CopyTradingEngine extends ChangeNotifier {
     bool replicateToChildren = true,
     bool skipMaster = false,
     String? preExecutedMasterOrderId,
+    bool isAmo = false,
   }) async {
     final tradeId = 'ORD-${DateTime.now().millisecondsSinceEpoch % 1000000}';
     if (!hasConnectedAccount && specificAccount == null) {
@@ -883,6 +884,7 @@ class CopyTradingEngine extends ChangeNotifier {
         productType: productType,
         exchangeOverride: exchange,
         symbolTokenOverride: symbolToken,
+        isAmo: isAmo,
       );
     }
     masterSw.stop();
@@ -962,6 +964,7 @@ class CopyTradingEngine extends ChangeNotifier {
           productType: productType,
           exchangeOverride: exchange,
           symbolTokenOverride: symbolToken,
+          isAmo: isAmo,
         );
         childSw.stop();
         final childLatency = childSw.elapsedMilliseconds;
@@ -1064,6 +1067,7 @@ class CopyTradingEngine extends ChangeNotifier {
     String? exchangeOverride,
     String? symbolTokenOverride,
     bool allowRetry = true,
+    bool isAmo = false,
   }) async {
     try {
       final endpoint = side.toUpperCase() == 'BUY'
@@ -1155,7 +1159,8 @@ class CopyTradingEngine extends ChangeNotifier {
           'orderType': resolvedOrderType,
           'price': resolvedPrice,
           'productType': cleanProd,
-          'variety': 'NORMAL',
+          'variety': isAmo ? 'AMO' : 'NORMAL',
+          'amo': isAmo ? 'Y' : 'N',
         }),
       ).timeout(const Duration(seconds: 20));
 
