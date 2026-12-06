@@ -92,43 +92,71 @@ class _WalletRechargeDialogState extends State<WalletRechargeDialog> {
       return;
     }
 
+    final utr = _utrCtrl.text.trim();
+    if (!WalletService.instance.isOwnerExempt && utr.length < 8) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please scan the UPI QR code, complete payment, and enter your valid UPI UTR Reference Number (minimum 8 characters).'),
+          backgroundColor: Color(0xFFDC2626),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
     setState(() => _isProcessing = true);
-    await Future.delayed(const Duration(milliseconds: 600));
 
-    final utr = _utrCtrl.text.trim().isNotEmpty
-        ? _utrCtrl.text.trim()
-        : 'UTR${DateTime.now().millisecondsSinceEpoch}';
-
-    await WalletService.instance.addFunds(
+    final res = await WalletService.instance.addFunds(
       _selectedAmount,
       method: 'PhonePe UPI QR',
-      utr: utr,
+      utr: utr.isNotEmpty ? utr : 'OWNER_TOPUP',
     );
 
     if (!mounted) return;
     setState(() => _isProcessing = false);
 
-    Navigator.pop(context, true);
-    widget.onRechargeSuccess?.call();
+    if (res['success'] != true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res['message']?.toString() ?? 'Unable to verify payment request'),
+          backgroundColor: const Color(0xFFDC2626),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 5),
+        ),
+      );
+      return;
+    }
+
+    final bool pendingApproval = res['pendingApproval'] == true;
+    Navigator.pop(context, !pendingApproval);
+    if (!pendingApproval) {
+      widget.onRechargeSuccess?.call();
+    }
 
     final dematSlots = (_selectedAmount / WalletService.costPerDematSlot).floor();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Row(
           children: [
-            const Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
+            Icon(
+              pendingApproval ? Icons.hourglass_top_rounded : Icons.check_circle_rounded,
+              color: Colors.white,
+              size: 20,
+            ),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                '✅ ₹${NumberFormat('#,##,##0').format(_selectedAmount)} added to wallet! You can now connect $dematSlots Demat account(s).',
+                pendingApproval
+                    ? '⏳ UPI UTR ($utr) submitted for ₹${NumberFormat('#,##,##0').format(_selectedAmount)}! Awaiting Owner confirmation on PhonePe before wallet credit is added.'
+                    : '✅ ₹${NumberFormat('#,##,##0').format(_selectedAmount)} added to wallet! You can now connect $dematSlots Demat account(s).',
                 style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
               ),
             ),
           ],
         ),
-        backgroundColor: const Color(0xFF059669),
+        backgroundColor: pendingApproval ? const Color(0xFFD97706) : const Color(0xFF059669),
         behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 4),
+        duration: const Duration(seconds: 5),
       ),
     );
   }
@@ -419,22 +447,34 @@ class _WalletRechargeDialogState extends State<WalletRechargeDialog> {
                         ),
                         const SizedBox(height: 14),
 
-                        // UTR Input
-                        const Text('12-Digit UPI UTR Reference Number (Optional):', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF475569))),
+                        // UTR Input (Required for Owner PhonePe verification unless Owner)
+                        Text(
+                          WalletService.instance.isOwnerExempt
+                              ? '12-Digit UPI UTR Reference Number (Optional for Owner):'
+                              : '12-Digit UPI UTR / Reference Number (Required after QR Payment):',
+                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF475569)),
+                        ),
                         const SizedBox(height: 5),
                         TextField(
                           controller: _utrCtrl,
-                          maxLength: 12,
+                          maxLength: 24,
                           decoration: InputDecoration(
                             counterText: '',
-                            hintText: 'e.g. 431829019284',
+                            hintText: 'e.g. 431829019284 (after paying via PhonePe / GPay)',
                             hintStyle: TextStyle(fontSize: 12, color: Colors.grey.shade400),
                             isDense: true,
                             contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                             border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
                           ),
                         ),
-                        const SizedBox(height: 18),
+                        if (!WalletService.instance.isOwnerExempt) ...[
+                          const SizedBox(height: 6),
+                          const Text(
+                            'Note: Your wallet balance updates only after Owner confirms receipt of your payment on PhonePe.',
+                            style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: Color(0xFFB45309)),
+                          ),
+                        ],
+                        const SizedBox(height: 16),
 
                         // Action Buttons
                         Row(
@@ -444,9 +484,18 @@ class _WalletRechargeDialogState extends State<WalletRechargeDialog> {
                                 onPressed: _isProcessing ? null : _processRecharge,
                                 icon: _isProcessing
                                     ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                                    : const Icon(Icons.check_circle_rounded, size: 16),
+                                    : Icon(
+                                        WalletService.instance.isOwnerExempt
+                                            ? Icons.check_circle_rounded
+                                            : Icons.verified_user_rounded,
+                                        size: 16,
+                                      ),
                                 label: Text(
-                                  _isProcessing ? 'Processing...' : 'Add ₹${NumberFormat('#,##,##0').format(_selectedAmount)} to Wallet',
+                                  _isProcessing
+                                      ? 'Submitting...'
+                                      : (WalletService.instance.isOwnerExempt
+                                          ? 'Add ₹${NumberFormat('#,##,##0').format(_selectedAmount)} to Wallet'
+                                          : 'Submit UTR for ₹${NumberFormat('#,##,##0').format(_selectedAmount)} Approval'),
                                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
                                 ),
                                 style: ElevatedButton.styleFrom(

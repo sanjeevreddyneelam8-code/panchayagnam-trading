@@ -231,8 +231,10 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
         return CopyTradingEngine.isRealBrokerAccount(cid);
       }).toList();
       final encoded = jsonEncode(filteredHierarchy);
-      html.window.localStorage['panchayagnam_trading_accounts'] = encoded;
-      html.window.sessionStorage['custom_trading_accounts'] = encoded;
+      final tradeKey = CopyTradingEngine.tradingAccountsKey();
+      final customKey = CopyTradingEngine.customTradingAccountsSessionKey();
+      if (tradeKey.isNotEmpty) html.window.localStorage[tradeKey] = encoded;
+      if (customKey.isNotEmpty) html.window.sessionStorage[customKey] = encoded;
 
       final permList = filteredHierarchy.map((a) {
         final cid = (a['loginId'] ?? a['code'] ?? a['clientId'] ?? '').toString();
@@ -258,7 +260,10 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
           'copyMode': 'ALL',
         };
       }).toList();
-      html.window.localStorage['py_permanent_demat_accounts_v2'] = jsonEncode(permList);
+      final permKey = CopyTradingEngine.permanentAccountsKey();
+      if (permKey.isNotEmpty) {
+        html.window.localStorage[permKey] = jsonEncode(permList);
+      }
     } catch (_) {}
   }
 
@@ -1844,13 +1849,15 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                                 const SizedBox(width: 6),
                                 Expanded(
                                   child: Text(
-                                    assignedIpPreview == 'AUTO'
-                                        ? 'Resolving next available pool IP...'
-                                        : 'Assigned IP: $assignedIpPreview${poolIndexPreview != null ? ' (Slot #$poolIndexPreview/${poolSizePreview ?? 1})' : ''}',
+                                    StaticIpService.isSuperAdminOwner
+                                        ? (assignedIpPreview == 'AUTO'
+                                            ? 'Resolving next available pool IP...'
+                                            : 'Assigned IP: $assignedIpPreview${poolIndexPreview != null ? ' (Slot #$poolIndexPreview/${poolSizePreview ?? 1})' : ''}')
+                                        : 'Protected Pool IP Auto-Bound${poolIndexPreview != null ? ' (Slot #$poolIndexPreview/${poolSizePreview ?? 1})' : ''} • Hidden for Security',
                                     style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, fontFamily: 'monospace', color: Color(0xFF065F46)),
                                   ),
                                 ),
-                                if (assignedIpPreview != 'AUTO')
+                                if (StaticIpService.isSuperAdminOwner && assignedIpPreview != 'AUTO')
                                   InkWell(
                                     onTap: () {
                                       Clipboard.setData(ClipboardData(text: assignedIpPreview));
@@ -1860,6 +1867,20 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                                     },
                                     child: const Icon(Icons.copy_rounded, size: 14, color: Color(0xFF2563EB)),
                                   ),
+                              ],
+                            ),
+                          ] else ...[
+                            const Divider(height: 10),
+                            const Row(
+                              children: [
+                                Icon(Icons.public_off_rounded, size: 14, color: Color(0xFF64748B)),
+                                SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    'Without Static IP (Direct broker API route selected)',
+                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
+                                  ),
+                                ),
                               ],
                             ),
                           ],
@@ -1975,7 +1996,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     apiSecret: apiSecretCtrl.text.trim(),
                     vendorInfo: vendorCtrl.text.trim(),
                     isMaster: isMasterAcc,
-                    ip: connectWithIp ? assignedIpPreview : 'AUTO',
+                    ip: connectWithIp ? (StaticIpService.isSuperAdminOwner ? assignedIpPreview : 'AUTO') : 'WITHOUT_IP',
                   );
 
                   if (!mounted) return;
@@ -3966,7 +3987,12 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
           children: [
             const Text('Dedicated Low-Latency Mumbai Gateway IP:', style: TextStyle(fontSize: 12, color: Colors.grey)),
             const SizedBox(height: 4),
-            Text('${StaticIpService.staticIp} (Active)', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF1E40AF))),
+            Text(
+              StaticIpService.isSuperAdminOwner
+                  ? '${StaticIpService.staticIp} (Active)'
+                  : 'Protected Server IP (Hidden for Security · Active)',
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF1E40AF)),
+            ),
             const SizedBox(height: 12),
             const Text('Status: Whitelisted for 5Paisa, Dhan, Zerodha, AngelOne & Motilal Oswal developer portals.\nEstimated routing latency: 11ms.', style: TextStyle(fontSize: 12.5, color: Color(0xFF374151), height: 1.4)),
           ],
@@ -4582,11 +4608,15 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                                 border: Border.all(color: const Color(0xFFA7F3D0)),
                               ),
                               child: Text(
-                                (acc['ip']?.toString().isNotEmpty == true)
-                                    ? acc['ip'].toString().split(':').first
-                                    : (acc['staticIp']?.toString().isNotEmpty == true
-                                        ? acc['staticIp'].toString().split(':').first
-                                        : (acc['ipType'] ?? 'Pool Auto')),
+                                !StaticIpService.isSuperAdminOwner
+                                    ? (((acc['ip']?.toString().toUpperCase() ?? '') == 'WITHOUT_IP' || (acc['ip']?.toString().toUpperCase() ?? '') == 'NONE')
+                                        ? 'Without IP'
+                                        : 'Protected Pool IP')
+                                    : ((acc['ip']?.toString().isNotEmpty == true)
+                                        ? acc['ip'].toString().split(':').first
+                                        : (acc['staticIp']?.toString().isNotEmpty == true
+                                            ? acc['staticIp'].toString().split(':').first
+                                            : (acc['ipType'] ?? 'Pool Auto'))),
                                 style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, fontFamily: 'monospace', color: Color(0xFF065F46)),
                               ),
                             ),
@@ -5569,13 +5599,15 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                                 const SizedBox(width: 6),
                                 Expanded(
                                   child: Text(
-                                    childIpPreview == 'AUTO'
-                                        ? 'Resolving next available pool IP for $broker...'
-                                        : 'Static IP: $childIpPreview${childPoolIdx != null ? ' (Slot #$childPoolIdx/${childPoolSize ?? 1})' : ''}',
+                                    StaticIpService.isSuperAdminOwner
+                                        ? (childIpPreview == 'AUTO'
+                                            ? 'Resolving next available pool IP for $broker...'
+                                            : 'Static IP: $childIpPreview${childPoolIdx != null ? ' (Slot #$childPoolIdx/${childPoolSize ?? 1})' : ''}')
+                                        : 'Protected Pool IP Auto-Bound${childPoolIdx != null ? ' (Slot #$childPoolIdx/${childPoolSize ?? 1})' : ''} • Hidden for Security',
                                     style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, fontFamily: 'monospace', color: Color(0xFF065F46)),
                                   ),
                                 ),
-                                if (childIpPreview != 'AUTO')
+                                if (StaticIpService.isSuperAdminOwner && childIpPreview != 'AUTO')
                                   InkWell(
                                     onTap: () {
                                       Clipboard.setData(ClipboardData(text: childIpPreview));
@@ -5585,6 +5617,20 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                                     },
                                     child: const Icon(Icons.copy_rounded, size: 14, color: Color(0xFF2563EB)),
                                   ),
+                              ],
+                            ),
+                          ] else ...[
+                            const Divider(height: 10),
+                            const Row(
+                              children: [
+                                Icon(Icons.public_off_rounded, size: 14, color: Color(0xFF64748B)),
+                                SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    'Without Static IP (Direct broker API route selected)',
+                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
+                                  ),
+                                ),
                               ],
                             ),
                           ],
@@ -5652,7 +5698,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                               apiSecret: apiSecretVal,
                               vendorInfo: vendorVal,
                               isMaster: false,
-                              ip: childConnectWithIp ? childIpPreview : 'AUTO',
+                              ip: childConnectWithIp ? (StaticIpService.isSuperAdminOwner ? childIpPreview : 'AUTO') : 'WITHOUT_IP',
                             );
 
                             if (!mounted) return;
@@ -5781,7 +5827,10 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
     bool isMaster = false,
     String? ip,
   }) async {
-    final pyUserId = int.tryParse(html.window.sessionStorage['user_id'] ?? '') ?? 1;
+    final pyUserId = CopyTradingEngine.currentPyUserId();
+    if (pyUserId <= 0) {
+      return 'Session expired. Please log in again.';
+    }
     final brokerType = _canonicalBrokerType(brokerDisplay);
     final outboundIp = (ip != null && ip.trim().isNotEmpty) ? ip.trim() : 'AUTO';
     final req = AddDematAccountRequest(
@@ -5836,7 +5885,9 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
     String vendorInfo = '',
   }) {
     try {
-      final permRaw = html.window.localStorage['py_permanent_demat_accounts_v2'];
+      final permKey = CopyTradingEngine.permanentAccountsKey();
+      if (permKey.isEmpty) return;
+      final permRaw = html.window.localStorage[permKey];
       List<Map<String, dynamic>> list = [];
       if (permRaw != null && permRaw.isNotEmpty) {
         try {
@@ -5881,7 +5932,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
         list.add(accMap);
       }
 
-      html.window.localStorage['py_permanent_demat_accounts_v2'] = jsonEncode(list);
+      html.window.localStorage[permKey] = jsonEncode(list);
       CopyTradingEngine().syncWithStorage();
     } catch (e) {
       debugPrint('Error saving child account: $e');
@@ -5890,22 +5941,27 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
 
   void _deleteAccountFromStorage(String clientId) {
     try {
-      final permRaw = html.window.localStorage['py_permanent_demat_accounts_v2'];
-      if (permRaw != null && permRaw.isNotEmpty) {
-        final decoded = jsonDecode(permRaw);
-        if (decoded is List) {
-          final list = decoded.map((x) => Map<String, dynamic>.from(x as Map)).toList();
-          list.removeWhere((a) => (a['clientId'] ?? a['loginId'])?.toString().toUpperCase() == clientId.toUpperCase());
-          html.window.localStorage['py_permanent_demat_accounts_v2'] = jsonEncode(list);
+      final permKey = CopyTradingEngine.permanentAccountsKey();
+      if (permKey.isNotEmpty) {
+        final permRaw = html.window.localStorage[permKey];
+        if (permRaw != null && permRaw.isNotEmpty) {
+          final decoded = jsonDecode(permRaw);
+          if (decoded is List) {
+            final list = decoded.map((x) => Map<String, dynamic>.from(x as Map)).toList();
+            list.removeWhere((a) => (a['clientId'] ?? a['loginId'])?.toString().toUpperCase() == clientId.toUpperCase());
+            html.window.localStorage[permKey] = jsonEncode(list);
+          }
         }
       }
       CopyTradingEngine().deleteAccount(clientId);
       try {
-        final pyUserId = int.tryParse(html.window.sessionStorage['user_id'] ?? '') ?? 1;
-        http.delete(
-          Uri.parse('${ApiUrls.baseUrl}/pyBrokerApi/copy-trading/accounts/$clientId?pyId=$pyUserId'),
-          headers: AuthHeaderHelper.getHeaders(),
-        );
+        final pyUserId = CopyTradingEngine.currentPyUserId();
+        if (pyUserId > 0) {
+          http.delete(
+            Uri.parse('${ApiUrls.baseUrl}/pyBrokerApi/copy-trading/accounts/$clientId?pyId=$pyUserId'),
+            headers: AuthHeaderHelper.getHeaders(),
+          );
+        }
       } catch (_) {}
     } catch (e) {
       debugPrint('Error deleting account from storage: $e');
@@ -11013,9 +11069,7 @@ class _ModernGroupDetailDialog extends StatelessWidget {
               'isMaster': a.isMaster,
             };
           }).toList()
-        : const [
-            {'name': 'AngelOne Demat', 'clientId': 'S559395', 'broker': 'ANGELONE', 'role': 'Master Demat Broadcaster', 'balance': '₹5,00,000.00', 'multiplier': '1.0x Parity', 'isMaster': true},
-          ];
+        : const [];
 
     return Dialog(
       backgroundColor: Colors.transparent,
@@ -12599,10 +12653,16 @@ class _AutoTraderCreateAccountFormState extends State<_AutoTraderCreateAccountFo
                     builder: (context, isUnlocked, _) {
                       return _buildGuideStep(
                         2,
-                        isUnlocked ? 'Get your static IP (Active: ${StaticIpService.staticIp})' : 'Get your static IP (🔒 Locked · Separate purchase)',
+                        isUnlocked
+                            ? (StaticIpService.isSuperAdminOwner
+                                ? 'Get your static IP (Active: ${StaticIpService.staticIp})'
+                                : 'Protected Static IP (Active • Hidden for Security)')
+                            : 'Get your static IP (🔒 Locked · Separate purchase)',
                         isDone: isUnlocked,
                         desc: isUnlocked
-                            ? 'Dedicated AWS Mumbai Static IP ${StaticIpService.staticIp} is active and whitelisted for this demat.'
+                            ? (StaticIpService.isSuperAdminOwner
+                                ? 'Dedicated AWS Mumbai Static IP ${StaticIpService.staticIp} is active and whitelisted for this demat.'
+                                : 'Protected server Static IP is automatically routed in background and masked from client view.')
                             : 'Buy one from us or bring your own. Either way it costs money and is separate from your free trial. Pay via UPI QR or Add money to wallet to activate.',
                         trailingAction: !isUnlocked
                             ? InkWell(

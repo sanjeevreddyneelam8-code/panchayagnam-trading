@@ -61,7 +61,11 @@ class WalletService {
   static const String _storageKeySimClient = 'py_wallet_sim_client_mode';
 
   final ValueNotifier<double> balanceNotifier = ValueNotifier<double>(0.0);
+  final ValueNotifier<double> pendingAmountNotifier = ValueNotifier<double>(0.0);
   final List<WalletTransaction> _transactions = [];
+  final List<Map<String, dynamic>> _pendingRequests = [];
+
+  List<Map<String, dynamic>> get pendingRequests => List.unmodifiable(_pendingRequests);
 
   bool _isSimulatedClientMode = false;
   bool _isSyncing = false;
@@ -177,7 +181,9 @@ class WalletService {
   Future<void> syncForCurrentUser() async {
     _purgeLegacySharedStorage();
     _transactions.clear();
+    _pendingRequests.clear();
     balanceNotifier.value = 0.0;
+    pendingAmountNotifier.value = 0.0;
     _loadFromStorage();
     await syncFromBackend();
   }
@@ -186,7 +192,9 @@ class WalletService {
   void resetForLogout() {
     _purgeLegacySharedStorage();
     _transactions.clear();
+    _pendingRequests.clear();
     balanceNotifier.value = 0.0;
+    pendingAmountNotifier.value = 0.0;
   }
 
   Future<void> syncFromBackend() async {
@@ -206,6 +214,13 @@ class WalletService {
           final data = Map<String, dynamic>.from(decoded['data'] as Map);
           final serverBal = (data['balance'] as num?)?.toDouble() ?? 0.0;
           balanceNotifier.value = serverBal;
+          pendingAmountNotifier.value = (data['pendingAmount'] as num?)?.toDouble() ?? 0.0;
+          final rawPending = data['pendingRequests'];
+          if (rawPending is List) {
+            _pendingRequests
+              ..clear()
+              ..addAll(rawPending.whereType<Map>().map((e) => Map<String, dynamic>.from(e)));
+          }
           final rawTxns = data['transactions'];
           if (rawTxns is List) {
             _transactions.clear();
@@ -270,61 +285,141 @@ class WalletService {
     return false;
   }
 
-  /// Adds funds to wallet and persists to backend PostgreSQL DB when authenticated.
-  Future<void> addFunds(
+  /// Submits wallet recharge UTR for Owner verification (or direct-credits ONLY if Owner).
+  /// Never increases client balance locally without backend Owner approval.
+  Future<Map<String, dynamic>> addFunds(
     double amount, {
     String method = 'PhonePe UPI QR',
     String? utr,
   }) async {
     final token = (html.window.sessionStorage['auth_token'] ?? '').trim();
-    if (token.isNotEmpty) {
-      try {
-        final uri = Uri.parse('${ApiUrls.baseUrl}/api/v1/wallet/recharge');
-        final resp = await http
-            .post(
-              uri,
-              headers: AuthHeaderHelper.getHeaders(),
-              body: jsonEncode({
-                'amount': amount,
-                'method': method,
-                if (utr != null && utr.isNotEmpty) 'utr': utr,
-              }),
-            )
-            .timeout(const Duration(seconds: 8));
-        if (resp.statusCode == 200) {
-          final decoded = jsonDecode(resp.body);
-          if (decoded is Map && decoded['data'] is Map) {
-            final data = Map<String, dynamic>.from(decoded['data'] as Map);
-            balanceNotifier.value = (data['balance'] as num?)?.toDouble() ?? (balanceNotifier.value + amount);
-            final rawTxns = data['transactions'];
-            if (rawTxns is List) {
-              _transactions.clear();
-              for (final item in rawTxns) {
-                if (item is Map) {
-                  _transactions.add(WalletTransaction.fromJson(Map<String, dynamic>.from(item)));
-                }
-              }
-            }
-            _saveToStorage();
-            return;
-          }
-        }
-      } catch (_) {}
+    if (token.isEmpty) {
+      return {
+        'success': false,
+        'pendingApproval': false,
+        'message': 'Please log in again before submitting a wallet recharge.',
+      };
     }
 
-    // Fallback when offline
-    balanceNotifier.value += amount;
-    final txn = WalletTransaction(
-      id: 'CREDIT_${DateTime.now().millisecondsSinceEpoch}',
-      title: 'Panchayagnam Wallet Deposit via $method',
-      type: 'CREDIT',
-      amount: amount,
-      date: _formatCurrentDate(),
-      status: 'CONFIRMED',
-      utr: utr,
-    );
-    _transactions.insert(0, txn);
-    _saveToStorage();
+    try {
+      final uri = Uri.parse('${ApiUrls.baseUrl}/api/v1/wallet/recharge');
+      final resp = await http
+          .post(
+            uri,
+            headers: AuthHeaderHelper.getHeaders(),
+            body: jsonEncode({
+              'amount': amount,
+              'method': method,
+              if (utr != null && utr.trim().isNotEmpty) 'utr': utr.trim(),
+            }),
+          )
+          .timeout(const Duration(seconds: 12));
+
+      Map<String, dynamic> decoded = {};
+      try {
+        final raw = jsonDecode(resp.body);
+        if (raw is Map<String, dynamic>) decoded = raw;
+      } catch (_) {}
+
+      if (resp.statusCode == 200 && decoded['data'] is Map) {
+        final data = Map<String, dynamic>.from(decoded['data'] as Map);
+        balanceNotifier.value = (data['balance'] as num?)?.toDouble() ?? balanceNotifier.value;
+        pendingAmountNotifier.value = (data['pendingAmount'] as num?)?.toDouble() ?? 0.0;
+        final rawPending = data['pendingRequests'];
+        if (rawPending is List) {
+          _pendingRequests
+            ..clear()
+            ..addAll(rawPending.whereType<Map>().map((e) => Map<String, dynamic>.from(e)));
+        }
+        final rawTxns = data['transactions'];
+        if (rawTxns is List) {
+          _transactions.clear();
+          for (final item in rawTxns) {
+            if (item is Map) {
+              _transactions.add(WalletTransaction.fromJson(Map<String, dynamic>.from(item)));
+            }
+          }
+        }
+        _saveToStorage();
+        final isPending = (data['approvalStatus']?.toString().toUpperCase() ?? '') == 'PENDING_APPROVAL';
+        return {
+          'success': true,
+          'pendingApproval': isPending,
+          'message': (decoded['message'] ?? (isPending ? 'UTR submitted! Awaiting Owner approval.' : 'Wallet credited successfully')).toString(),
+        };
+      }
+
+      return {
+        'success': false,
+        'pendingApproval': false,
+        'message': (decoded['message'] ?? decoded['error'] ?? 'Payment verification request rejected (HTTP ${resp.statusCode})').toString(),
+      };
+    } catch (e) {
+      return {
+        'success': false,
+        'pendingApproval': false,
+        'message': 'Unable to contact wallet server: $e',
+      };
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> fetchAdminWalletRequests() async {
+    try {
+      final resp = await http
+          .get(
+            Uri.parse('${ApiUrls.baseUrl}/api/v1/wallet/admin/requests'),
+            headers: AuthHeaderHelper.getHeaders(),
+          )
+          .timeout(const Duration(seconds: 12));
+      if (resp.statusCode == 200) {
+        final decoded = jsonDecode(resp.body);
+        if (decoded is Map && decoded['data'] is List) {
+          return (decoded['data'] as List)
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        }
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  Future<Map<String, dynamic>> approveWalletRequest(int requestId, {String? remarks}) async {
+    try {
+      final resp = await http
+          .post(
+            Uri.parse('${ApiUrls.baseUrl}/api/v1/wallet/admin/requests/$requestId/approve'),
+            headers: AuthHeaderHelper.getHeaders(),
+            body: jsonEncode({if (remarks != null && remarks.isNotEmpty) 'remarks': remarks}),
+          )
+          .timeout(const Duration(seconds: 12));
+      final decoded = jsonDecode(resp.body);
+      return {
+        'success': resp.statusCode == 200,
+        'message': (decoded is Map ? (decoded['message'] ?? decoded['error']) : null)?.toString() ?? 'Request processed',
+      };
+    } catch (e) {
+      return {'success': false, 'message': 'Approval error: $e'};
+    }
+  }
+
+  Future<Map<String, dynamic>> rejectWalletRequest(int requestId, {String? remarks}) async {
+    try {
+      final resp = await http
+          .post(
+            Uri.parse('${ApiUrls.baseUrl}/api/v1/wallet/admin/requests/$requestId/reject'),
+            headers: AuthHeaderHelper.getHeaders(),
+            body: jsonEncode({if (remarks != null && remarks.isNotEmpty) 'remarks': remarks}),
+          )
+          .timeout(const Duration(seconds: 12));
+      final decoded = jsonDecode(resp.body);
+      return {
+        'success': resp.statusCode == 200,
+        'message': (decoded is Map ? (decoded['message'] ?? decoded['error']) : null)?.toString() ?? 'Request rejected',
+      };
+    } catch (e) {
+      return {'success': false, 'message': 'Rejection error: $e'};
+    }
   }
 
   static String _formatCurrentDate() {

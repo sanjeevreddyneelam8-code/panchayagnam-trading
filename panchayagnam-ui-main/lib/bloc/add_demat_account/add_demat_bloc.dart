@@ -22,7 +22,11 @@ class AddDematBloc extends Bloc<AddDematEvent, AddDematAccountState> {
   ) async {
     emit(AddDematAccountLoading());
     try {
-      final int pyId = int.tryParse(html.window.sessionStorage['user_id'] ?? '') ?? 10821;
+      final int pyId = int.tryParse((html.window.sessionStorage['user_id'] ?? '').trim()) ?? 0;
+      if (pyId <= 0) {
+        emit(AddDematAccountFailure(error: 'Session expired. Please log in again.'));
+        return;
+      }
 
       final bool isMotilal = event.broker.toUpperCase().contains('MOTILAL');
 

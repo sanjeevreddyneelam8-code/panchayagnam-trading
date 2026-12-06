@@ -231,8 +231,15 @@ class CopyTradingEngine extends ChangeNotifier {
     try {
       final Map<String, ChildAccountConfig> merged = {};
 
-      // 1. Read from py_permanent_demat_accounts_v2 (Primary storage used by ChildAccountsTab & ServiceClass)
-      final permRaw = html.window.localStorage['py_permanent_demat_accounts_v2'];
+      purgeLegacyUnscopedAccountStorage();
+      final permKey = permanentAccountsKey();
+      if (permKey.isEmpty) {
+        _accounts.clear();
+        if (notify) notifyListeners();
+        return;
+      }
+      // 1. Read from per-user py_permanent_demat_accounts_v3_<userId>
+      final permRaw = html.window.localStorage[permKey];
       if (permRaw != null && permRaw.isNotEmpty) {
         try {
           final decoded = List<Map<String, dynamic>>.from(
@@ -271,9 +278,11 @@ class CopyTradingEngine extends ChangeNotifier {
         }
       }
 
-      // 2. Read from panchayagnam_trading_accounts & custom_trading_accounts
-      final saved = html.window.localStorage['panchayagnam_trading_accounts'] ??
-          html.window.sessionStorage['custom_trading_accounts'];
+      // 2. Read from per-user trading accounts & sessionStorage
+      final tradeKey = tradingAccountsKey();
+      final customKey = customTradingAccountsSessionKey();
+      final saved = (tradeKey.isNotEmpty ? html.window.localStorage[tradeKey] : null) ??
+          (customKey.isNotEmpty ? html.window.sessionStorage[customKey] : null);
       if (saved != null && saved.isNotEmpty) {
         try {
           final decoded = List<Map<String, dynamic>>.from(
@@ -336,9 +345,16 @@ class CopyTradingEngine extends ChangeNotifier {
       _accounts.clear();
       _accounts.addAll(merged.values);
 
-      // Ensure exactly one master account
+      // Ensure exactly one master account per login (honor user's saved Master choice first)
       if (_accounts.isNotEmpty) {
-        if (!_accounts.any((a) => a.isMaster)) {
+        final mKey = masterClientIdKey();
+        final savedMasterCid = (mKey.isNotEmpty ? html.window.localStorage[mKey] : null)?.trim().toUpperCase() ?? '';
+        if (savedMasterCid.isNotEmpty &&
+            _accounts.any((a) => a.clientId.trim().toUpperCase() == savedMasterCid)) {
+          for (final acc in _accounts) {
+            acc.isMaster = (acc.clientId.trim().toUpperCase() == savedMasterCid);
+          }
+        } else if (!_accounts.any((a) => a.isMaster)) {
           _accounts.first.isMaster = true;
         } else {
           // If multiple accounts are marked master, keep only the first one
@@ -375,8 +391,8 @@ class CopyTradingEngine extends ChangeNotifier {
       // Preserve any existing sensitive credentials stored in localStorage by clientId
       final existingCreds = <String, Map<String, dynamic>>{};
       for (final rawKey in [
-        html.window.localStorage['py_permanent_demat_accounts_v2'],
-        html.window.localStorage['panchayagnam_trading_accounts'],
+        html.window.localStorage[permanentAccountsKey()],
+        html.window.localStorage[tradingAccountsKey()],
       ]) {
         if (rawKey != null && rawKey.isNotEmpty) {
           try {
@@ -397,7 +413,14 @@ class CopyTradingEngine extends ChangeNotifier {
         }
       }
 
-      // 1. Save to py_permanent_demat_accounts_v2
+      final permKey = permanentAccountsKey();
+      final tradeKey = tradingAccountsKey();
+      final customKey = customTradingAccountsSessionKey();
+      if (permKey.isEmpty || tradeKey.isEmpty || customKey.isEmpty) {
+        return;
+      }
+
+      // 1. Save to per-user py_permanent_demat_accounts_v3_<userId>
       final permList = _accounts.map((a) {
         final creds = existingCreds[a.clientId.trim().toUpperCase()] ?? const <String, dynamic>{};
         return {
@@ -419,9 +442,20 @@ class CopyTradingEngine extends ChangeNotifier {
           ...creds,
         };
       }).toList();
-      html.window.localStorage['py_permanent_demat_accounts_v2'] = jsonEncode(permList);
+      html.window.localStorage[permKey] = jsonEncode(permList);
 
-      // 2. Save to panchayagnam_trading_accounts & sessionStorage
+      // Persist the user-chosen master clientId scoped to this login
+      final masterCidKey = masterClientIdKey();
+      final chosenMaster = _accounts.where((a) => a.isMaster).toList();
+      if (masterCidKey.isNotEmpty) {
+        if (chosenMaster.isNotEmpty) {
+          html.window.localStorage[masterCidKey] = chosenMaster.first.clientId.trim().toUpperCase();
+        } else {
+          html.window.localStorage.remove(masterCidKey);
+        }
+      }
+
+      // 2. Save to per-user trading accounts & sessionStorage
       final customList = _accounts.map((a) {
         final creds = existingCreds[a.clientId.trim().toUpperCase()] ?? const <String, dynamic>{};
         return {
@@ -444,19 +478,76 @@ class CopyTradingEngine extends ChangeNotifier {
         };
       }).toList();
       final customEncoded = jsonEncode(customList);
-      html.window.localStorage['panchayagnam_trading_accounts'] = customEncoded;
-      html.window.sessionStorage['custom_trading_accounts'] = customEncoded;
+      html.window.localStorage[tradeKey] = customEncoded;
+      html.window.sessionStorage[customKey] = customEncoded;
 
-      // Push accounts to server PostgreSQL database so child accounts follow the user across all laptops!
+      // Push accounts to server PostgreSQL database so this login's accounts follow only this login!
       _pushAccountsToServer();
     } catch (e) {
       debugPrint('Error syncing merged accounts to storage: $e');
     }
   }
 
+  // ── Per-Login Account & Master Isolation Helpers ───────────────────────────
+  static int currentPyUserId() {
+    return int.tryParse((html.window.sessionStorage['user_id'] ?? '').trim()) ?? 0;
+  }
+
+  static String permanentAccountsKey([int? userId]) {
+    final uid = userId ?? currentPyUserId();
+    return uid > 0 ? 'py_permanent_demat_accounts_v3_$uid' : '';
+  }
+
+  static String tradingAccountsKey([int? userId]) {
+    final uid = userId ?? currentPyUserId();
+    return uid > 0 ? 'panchayagnam_trading_accounts_v3_$uid' : '';
+  }
+
+  static String customTradingAccountsSessionKey([int? userId]) {
+    final uid = userId ?? currentPyUserId();
+    return uid > 0 ? 'custom_trading_accounts_v3_$uid' : '';
+  }
+
+  static String masterClientIdKey([int? userId]) {
+    final uid = userId ?? currentPyUserId();
+    return uid > 0 ? 'py_master_cid_v3_$uid' : '';
+  }
+
+  /// Removes legacy un-scoped account keys that previously leaked Bhaskar's
+  /// master/demat accounts across different logins on the same browser.
+  static void purgeLegacyUnscopedAccountStorage() {
+    html.window.localStorage.remove('py_permanent_demat_accounts_v2');
+    html.window.localStorage.remove('panchayagnam_trading_accounts');
+    html.window.localStorage.remove('custom_trading_accounts');
+    html.window.sessionStorage.remove('custom_trading_accounts');
+    html.window.localStorage.remove('py_master_cid');
+  }
+
+  /// Clears all in-memory & legacy shared browser state when logging out.
+  void resetForLogout() {
+    purgeLegacyUnscopedAccountStorage();
+    _accounts.clear();
+    _executionHistory.clear();
+    notifyListeners();
+  }
+
+  /// Reloads scoped local + server DB accounts whenever a user logs in or switches login.
+  Future<void> syncForCurrentUser() async {
+    purgeLegacyUnscopedAccountStorage();
+    _accounts.clear();
+    _executionHistory.clear();
+    if (currentPyUserId() <= 0) {
+      notifyListeners();
+      return;
+    }
+    syncWithStorage(notify: true);
+    await fetchServerChildAccountsAndBalances();
+  }
+
   Future<void> _pushAccountsToServer() async {
     try {
-      final pyUserId = int.tryParse(html.window.sessionStorage['user_id'] ?? '') ?? 1;
+      final pyUserId = currentPyUserId();
+      if (pyUserId <= 0) return;
       final payload = _accounts.where((a) => !a.isMaster && isRealBrokerAccount(a.clientId)).map((a) => {
         'clientId': a.clientId,
         'name': a.name,
@@ -481,7 +572,12 @@ class CopyTradingEngine extends ChangeNotifier {
 
   Future<void> fetchServerChildAccountsAndBalances() async {
     try {
-      final pyUserId = int.tryParse(html.window.sessionStorage['user_id'] ?? '') ?? 1;
+      final pyUserId = currentPyUserId();
+      if (pyUserId <= 0) {
+        _accounts.clear();
+        notifyListeners();
+        return;
+      }
 
       // 1. Authoritative sync from server PostgreSQL database:
       // Fetches master Demat + linked child Demats across all laptops!
@@ -625,8 +721,13 @@ class CopyTradingEngine extends ChangeNotifier {
   }
 
   void setMasterAccount(String clientId) {
+    final target = clientId.trim().toUpperCase();
     for (var acc in _accounts) {
-      acc.isMaster = (acc.clientId.trim().toUpperCase() == clientId.trim().toUpperCase());
+      acc.isMaster = (acc.clientId.trim().toUpperCase() == target);
+    }
+    final mKey = masterClientIdKey();
+    if (mKey.isNotEmpty) {
+      html.window.localStorage[mKey] = target;
     }
     _syncMergedToStorage();
     notifyListeners();
@@ -646,7 +747,8 @@ class CopyTradingEngine extends ChangeNotifier {
 
     // Remove from both copy-trading storage and broker account DB on server
     try {
-      final pyUserId = int.tryParse(html.window.sessionStorage['user_id'] ?? '') ?? 1;
+      final pyUserId = currentPyUserId();
+      if (pyUserId <= 0) return;
       unawaited(http.delete(
         Uri.parse('${ApiUrls.baseUrl}/pyBrokerApi/copy-trading/accounts/${Uri.encodeComponent(clientId.trim())}?pyId=$pyUserId'),
         headers: AuthHeaderHelper.getHeaders(),
@@ -955,8 +1057,10 @@ class CopyTradingEngine extends ChangeNotifier {
       int? accId = int.tryParse(account.id);
       if (accId == null || accId <= 0) {
         try {
-          final permRaw = html.window.localStorage['py_permanent_demat_accounts_v2'] ??
-              html.window.localStorage['panchayagnam_trading_accounts'];
+          final pKey = permanentAccountsKey();
+          final tKey = tradingAccountsKey();
+          final permRaw = (pKey.isNotEmpty ? html.window.localStorage[pKey] : null) ??
+              (tKey.isNotEmpty ? html.window.localStorage[tKey] : null);
           if (permRaw != null) {
             final decoded = jsonDecode(permRaw);
             if (decoded is List) {

@@ -334,7 +334,13 @@ class ServiceClass {
     }
   }
 
-  static const String _permanentAccountsStorageKey = 'py_permanent_demat_accounts_v2';
+  static String _permanentAccountsKeyForUser([int? pyUserId]) =>
+      CopyTradingEngine.permanentAccountsKey(pyUserId);
+
+  static String get _permanentAccountsStorageKey {
+    final key = _permanentAccountsKeyForUser();
+    return key.isNotEmpty ? key : '__py_no_user__';
+  }
 
   List<DematAccount> _getPermanentLocalAccounts() {
     try {
@@ -354,13 +360,18 @@ class ServiceClass {
     return <DematAccount>[];
   }
 
-  void _savePermanentLocalAccounts(List<Map<String, dynamic>> accounts) {
+  void _savePermanentLocalAccounts(List<Map<String, dynamic>> accounts, [int? pyUserId]) {
     try {
-      html.window.localStorage[_permanentAccountsStorageKey] = jsonEncode(accounts);
+      final key = _permanentAccountsKeyForUser(pyUserId);
+      if (key.isEmpty) return;
+      html.window.localStorage[key] = jsonEncode(accounts);
     } catch (_) {}
   }
 
   Future<List<DematAccount>> fetchDematAccountsApi(int pyUserId) async {
+    CopyTradingEngine.purgeLegacyUnscopedAccountStorage();
+    if (pyUserId <= 0) return <DematAccount>[];
+    final userStorageKey = _permanentAccountsKeyForUser(pyUserId);
     try {
       final response = await http
           .post(
@@ -377,10 +388,10 @@ class ServiceClass {
             .where((a) => CopyTradingEngine.isRealBrokerAccount(a['clientId'] ?? a['loginId']))
             .toList();
 
-        // Merge with existing local accounts so broker credentials and accounts survive H2 restarts
+        // Merge local credentials strictly scoped to this pyUserId onto accounts returned by PostgreSQL
         final existingLocal = <Map<String, dynamic>>[];
         try {
-          final raw = html.window.localStorage[_permanentAccountsStorageKey];
+          final raw = html.window.localStorage[userStorageKey];
           if (raw != null && raw.isNotEmpty) {
             for (final e in (jsonDecode(raw) as List)) {
               if (e is Map) {
@@ -399,10 +410,8 @@ class ServiceClass {
           if (cid.isNotEmpty) localByCid[cid] = loc;
         }
 
-        final serverCids = <String>{};
         for (int i = 0; i < realRaw.length; i++) {
           final cid = (realRaw[i]['clientId'] ?? realRaw[i]['loginId'] ?? '').toString().trim().toUpperCase();
-          if (cid.isNotEmpty) serverCids.add(cid);
           final loc = localByCid[cid];
           if (loc != null) {
             for (final k in ['mpin', 'apiKey', 'totpKey', 'password', 'apiSecretKey', 'vendorInfo', 'dob', 'multiplier', 'copyMode']) {
@@ -414,24 +423,15 @@ class ServiceClass {
           }
         }
 
-        // Preserve any local accounts with credentials missing from server (e.g. after ephemeral H2 restart)
-        // and silently re-sync them to backend so Parent & Child order placement works immediately.
-        for (final loc in existingLocal) {
-          final cid = (loc['clientId'] ?? loc['loginId'] ?? '').toString().trim().toUpperCase();
-          if (cid.isEmpty || serverCids.contains(cid)) continue;
-          realRaw.add(loc);
-          final apiKey = (loc['apiKey'] ?? '').toString().trim();
-          final mpin = (loc['mpin'] ?? loc['password'] ?? '').toString().trim();
-          final totpKey = (loc['totpKey'] ?? loc['totpReferenceKey'] ?? '').toString().trim();
-          if (pyUserId > 0 && apiKey.isNotEmpty && mpin.isNotEmpty && totpKey.isNotEmpty) {
-            unawaited(_resyncLocalAccountToBackend(loc, pyUserId));
-          }
-        }
-
         if (realRaw.isNotEmpty) {
-          _savePermanentLocalAccounts(realRaw);
+          _savePermanentLocalAccounts(realRaw, pyUserId);
           CopyTradingEngine().syncWithStorage();
           return realRaw.map((e) => DematAccount.fromJson(e)).toList();
+        } else {
+          // Server explicitly returned empty list for this user -> clear local cache cleanly
+          _savePermanentLocalAccounts(const [], pyUserId);
+          CopyTradingEngine().syncWithStorage();
+          return <DematAccount>[];
         }
       }
     } catch (_) {}
@@ -500,8 +500,8 @@ class ServiceClass {
 
       // If not found (e.g. Render H2 restarted) or missing credentials on server, check local credentials
       final localCreds = _findLocalCredentialsByClientId(cleanCid);
-      final pyUserId = int.tryParse(html.window.sessionStorage['user_id'] ?? '') ?? 1;
-      if (localCreds != null) {
+      final int pyUserId = int.tryParse((html.window.sessionStorage['user_id'] ?? '').trim()) ?? 0;
+      if (localCreds != null && pyUserId > 0) {
         final apiKey = (localCreds['apiKey'] ?? '').toString().trim();
         final mpin = (localCreds['mpin'] ?? localCreds['password'] ?? '').toString().trim();
         final totpKey = (localCreds['totpKey'] ?? localCreds['totpReferenceKey'] ?? '').toString().trim();
@@ -521,7 +521,7 @@ class ServiceClass {
             isOwn: localCreds['isOwnAccount'] == true || localCreds['isMaster'] == true,
             childIds: const [],
             nickName: (localCreds['userName'] ?? localCreds['nickName'] ?? localCreds['name'] ?? '$broker $cleanCid').toString(),
-            ip: (localCreds['ip'] ?? '200.97.177.140').toString(),
+            ip: (localCreds['ip'] ?? 'AUTO').toString(),
             pyUserId: pyUserId,
             dob: (localCreds['twoFa'] ?? localCreds['dob'])?.toString(),
             apiSecretKey: (localCreds['apiSecretKey'] ?? localCreds['apiSecret'])?.toString(),
@@ -561,9 +561,12 @@ class ServiceClass {
 
   Map<String, dynamic>? _findLocalCredentialsByClientId(String clientId) {
     final target = clientId.trim().toUpperCase();
+    final pKey = _permanentAccountsKeyForUser(
+      int.tryParse((html.window.sessionStorage['user_id'] ?? '').trim()) ?? 0,
+    );
+    if (pKey.isEmpty) return null;
     for (final raw in [
-      html.window.localStorage[_permanentAccountsStorageKey],
-      html.window.localStorage['panchayagnam_trading_accounts'],
+      html.window.localStorage[pKey],
     ]) {
       if (raw == null || raw.isEmpty) continue;
       try {
@@ -619,8 +622,10 @@ class ServiceClass {
 
   void _syncAccountToLocal(AddDematAccountRequest request, String actionType) {
     try {
+      final permKey = CopyTradingEngine.permanentAccountsKey(request.pyUserId);
+      if (permKey.isEmpty) return;
       List<Map<String, dynamic>> current = [];
-      final raw = html.window.localStorage[_permanentAccountsStorageKey];
+      final raw = html.window.localStorage[permKey];
       if (raw != null && raw.isNotEmpty) {
         current = List<Map<String, dynamic>>.from(
           (jsonDecode(raw) as List).map((e) => Map<String, dynamic>.from(e as Map)),
@@ -651,7 +656,7 @@ class ServiceClass {
             'apiKey': request.apiKey,
             'totpKey': request.totpReferenceKey,
             'mobileNumber': request.mobileNumber,
-            'ip': request.ip.isNotEmpty ? request.ip : current[idx]['ip'],
+            'ip': request.ip.isNotEmpty ? request.ip : (current[idx]['ip'] ?? 'AUTO'),
             'apiSecretKey': request.apiSecretKey ?? current[idx]['apiSecretKey'],
             'lastLoginStatus': request.isActive ? 'SUCCESS' : 'INACTIVE',
             'tokenUpdated': true,
@@ -676,14 +681,14 @@ class ServiceClass {
           'password': request.password,
           'mobileNumber': request.mobileNumber,
           'assignedTo': (request.isOwn == true) ? 'Master Trading Desk' : 'Connected Demat Account',
-          'ip': request.ip.isNotEmpty ? request.ip : '200.97.177.140',
+          'ip': request.ip.isNotEmpty ? request.ip : 'AUTO',
           'apiSecretKey': request.apiSecretKey,
           'vendorInfo': request.vendorInfo,
           'tokenUpdated': true,
           'lastLoginStatus': 'SUCCESS',
         });
       }
-      _savePermanentLocalAccounts(current);
+      _savePermanentLocalAccounts(current, request.pyUserId);
     } catch (_) {}
   }
 

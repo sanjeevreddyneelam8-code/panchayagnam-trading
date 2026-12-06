@@ -246,7 +246,7 @@ class _OrderPanelWidgetState extends State<OrderPanelWidget>
                   SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'DIRECT LIVE TRADING ACTIVE\nReal order routed directly to broker Demat via Static IP (200.97.177.140)',
+                      'DIRECT LIVE TRADING ACTIVE\nReal order routed directly to broker Demat via Protected Server IP Gateway',
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,

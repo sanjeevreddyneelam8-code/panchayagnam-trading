@@ -18,6 +18,7 @@ import '../../../constants/colors.dart';
 import '../../../reusable_widets/add_child_account_dialog.dart';
 import '../../../reusable_widets/filter_sort_dialog.dart';
 import '../../../service/service_class.dart';
+import '../../../service/static_ip_service.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // BROKER FILTER CHIPS
@@ -1407,6 +1408,37 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
                       Builder(
                         builder: (context) {
                           final rawIp = (account['ip']?.toString() ?? '').split(':').first.trim();
+                          final upperIp = rawIp.toUpperCase();
+                          if (!StaticIpService.isSuperAdminOwner) {
+                            final hasNoIp = rawIp.isEmpty || upperIp == 'NONE' || upperIp == 'WITHOUT_IP' || upperIp == 'NO_IP';
+                            return Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: hasNoIp ? const Color(0xFFF1F5F9) : const Color(0xFFECFDF5),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: hasNoIp ? const Color(0xFFCBD5E1) : const Color(0xFFA7F3D0)),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    hasNoIp ? Icons.public_off_rounded : Icons.verified_user_rounded,
+                                    size: 12,
+                                    color: hasNoIp ? const Color(0xFF64748B) : const Color(0xFF059669),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    hasNoIp ? 'Without IP' : 'Protected Pool IP',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: hasNoIp ? const Color(0xFF475569) : const Color(0xFF065F46),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }
                           if (rawIp.isEmpty) {
                             return const Text('Auto Pool', style: TextStyle(fontSize: 11, color: Color(0xFF9CA3AF)));
                           }
@@ -1415,7 +1447,7 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
                               Clipboard.setData(ClipboardData(text: rawIp));
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
-                                  content: Text('Static IP copied: $rawIp'),
+                                  content: Text(StaticIpService.isSuperAdminOwner ? 'Static IP copied: $rawIp' : 'Protected Pool IP'),
                                   backgroundColor: const Color(0xFF059669),
                                   behavior: SnackBarBehavior.floating,
                                 ),

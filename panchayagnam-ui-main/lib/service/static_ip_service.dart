@@ -10,6 +10,25 @@ class StaticIpService {
   static const String staticIp = '200.97.177.140';
   static const String storageKey = 'has_paid_static_ip';
 
+  static bool get isSuperAdminOwner {
+    try {
+      final role = (html.window.sessionStorage['user_role'] ?? '').toUpperCase();
+      final uid = (html.window.sessionStorage['user_id'] ?? '').trim();
+      final cleanPhone = (html.window.sessionStorage['user_phoneNumber'] ??
+              html.window.sessionStorage['user_phone'] ??
+              '')
+          .replaceAll(RegExp(r'\D'), '');
+      return role == 'SUPER_ADMIN' ||
+          cleanPhone.endsWith('9553382135') ||
+          (role != 'USER' && (uid == '1' || uid == '2'));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static String get visibleStaticIp =>
+      isSuperAdminOwner ? staticIp : 'Protected Pool IP';
+
   static final ValueNotifier<bool> isUnlockedNotifier =
       ValueNotifier<bool>(_checkIsUnlocked());
 
@@ -124,7 +143,7 @@ class StaticIpService {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Payment verified ($txnId)! Dedicated Static IP $staticIp is now unlocked and visible.',
+                    'Payment verified ($txnId)! Dedicated Static IP ${visibleStaticIp} is now unlocked and active.',
                     style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
                 ),

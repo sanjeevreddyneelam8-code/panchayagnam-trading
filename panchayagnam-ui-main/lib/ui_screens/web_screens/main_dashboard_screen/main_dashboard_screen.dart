@@ -26,6 +26,7 @@ import '../../../reusable_widets/wallet_recharge_dialog.dart';
 import '../../../service/static_ip_service.dart';
 import '../../../reusable_widets/signal_bridge_dialog.dart';
 import 'approve_user_tab.dart';
+import 'wallet_approvals_tab.dart';
 import 'child_accounts_tab.dart';
 import 'dashboard_tab.dart';
 import 'group_orders_tab.dart';
@@ -273,8 +274,7 @@ class _MainDashboardState extends State<MainDashboard> {
     super.initState();
     MainDashboard.onNavigateToBrokersGlobal = _navigateToBrokers;
     _hydrateSession();
-    CopyTradingEngine().syncWithStorage();
-    CopyTradingEngine().fetchServerChildAccountsAndBalances();
+    CopyTradingEngine().syncForCurrentUser();
     LiveMarketDataService().addListener(_onLiveMarketQuotesUpdated);
     LiveMarketDataService().start();
     _onLiveMarketQuotesUpdated();
@@ -372,6 +372,7 @@ class _MainDashboardState extends State<MainDashboard> {
       StaticIpService.unlock(plan: 'Dedicated Owner Whitelist');
     }
     WalletService.instance.syncForCurrentUser();
+    CopyTradingEngine().syncForCurrentUser();
     if (mounted) setState(() => _roleLoaded = true);
   }
 
@@ -490,6 +491,7 @@ class _MainDashboardState extends State<MainDashboard> {
             const _SubNavItem(icon: Icons.manage_accounts_rounded, label: 'Group Admins'),
             const _SubNavItem(icon: Icons.admin_panel_settings_outlined, label: 'Admin Requests'),
             const _SubNavItem(icon: Icons.person_outline_rounded, label: 'Client Requests'),
+            const _SubNavItem(icon: Icons.verified_user_rounded, label: 'Wallet Approvals'),
           ],
         ],
       ),
@@ -677,6 +679,8 @@ class _MainDashboardState extends State<MainDashboard> {
             return ApproveUsersTab("admin");
           case 7: // Client Requests (Super Admin only)
             return ApproveUsersTab("client");
+          case 8: // Wallet Approvals (Super Admin only)
+            return const WalletApprovalsTab();
           default:
             return const ChildAccountsTab();
         }
@@ -712,6 +716,7 @@ class _MainDashboardState extends State<MainDashboard> {
     html.window.sessionStorage.remove('pending_payment_time');
     StaticIpService.lock();
     WalletService.instance.resetForLogout();
+    CopyTradingEngine().resetForLogout();
 
     UserSession().clear();
 
@@ -1927,21 +1932,40 @@ class _MainDashboardState extends State<MainDashboard> {
                                 border: Border.all(color: const Color(0xFFE2E8F0)),
                                 boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.02), blurRadius: 6, offset: const Offset(0, 2))],
                               ),
-                              child: const Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
+                              child: ValueListenableBuilder<double>(
+                                valueListenable: WalletService.instance.pendingAmountNotifier,
+                                builder: (context, pendingAmt, _) {
+                                  return Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      Icon(Icons.hourglass_top_rounded, size: 16, color: Color(0xFFD97706)),
-                                      SizedBox(width: 4),
-                                      Text('AWAITING APPROVAL', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF64748B))),
+                                      const Row(
+                                        children: [
+                                          Icon(Icons.hourglass_top_rounded, size: 16, color: Color(0xFFD97706)),
+                                          SizedBox(width: 4),
+                                          Text('AWAITING APPROVAL', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF64748B))),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        '₹${NumberFormat('#,##,##0.00', 'en_IN').format(pendingAmt)}',
+                                        style: TextStyle(
+                                          fontSize: 22,
+                                          fontWeight: FontWeight.w900,
+                                          color: pendingAmt > 0 ? const Color(0xFFD97706) : const Color(0xFF0F172A),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        pendingAmt > 0 ? 'Pending Owner PhonePe verification' : 'All transactions verified',
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          color: pendingAmt > 0 ? const Color(0xFFB45309) : const Color(0xFF64748B),
+                                          fontWeight: pendingAmt > 0 ? FontWeight.w700 : FontWeight.normal,
+                                        ),
+                                      ),
                                     ],
-                                  ),
-                                  SizedBox(height: 8),
-                                  Text('₹0.00', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
-                                  SizedBox(height: 4),
-                                  Text('All transactions verified', style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B))),
-                                ],
+                                  );
+                                },
                               ),
                             ),
                           ),
@@ -2096,7 +2120,7 @@ class _MainDashboardState extends State<MainDashboard> {
                                 _buildTableHeading('STATUS'),
                               ],
                             ),
-                            if (WalletService.instance.transactions.isEmpty)
+                            if (WalletService.instance.transactions.isEmpty && WalletService.instance.pendingRequests.where((r) => (r['status'] ?? '') != 'APPROVED').isEmpty)
                               TableRow(
                                 children: [
                                   _buildTableCell('—'),
@@ -2106,16 +2130,29 @@ class _MainDashboardState extends State<MainDashboard> {
                                   _buildTableCell('READY'),
                                 ],
                               )
-                            else
+                            else ...[
+                              ...WalletService.instance.pendingRequests
+                                  .where((r) => (r['status'] ?? '').toString().toUpperCase() != 'APPROVED')
+                                  .take(10)
+                                  .map((r) => TableRow(
+                                        children: [
+                                          _buildTableCell((r['date'] ?? '—').toString()),
+                                          _buildTableCell('REQ-${r['id'] ?? ''}'),
+                                          _buildTableCell('UPI UTR: ${r['utr'] ?? '-'} (${r['method'] ?? 'PhonePe UPI QR'})'),
+                                          _buildTableCell('+₹${NumberFormat('#,##,##0.00').format((r['amount'] as num?)?.toDouble() ?? 0.0)}', isBold: true),
+                                          _buildTableCell((r['status'] ?? 'PENDING').toString()),
+                                        ],
+                                      )),
                               ...WalletService.instance.transactions.take(15).map((t) => TableRow(
-                                children: [
-                                  _buildTableCell(t.date),
-                                  _buildTableCell(t.id),
-                                  _buildTableCell(t.title),
-                                  _buildTableCell('${t.type == 'DEBIT' ? '-' : '+'}₹${NumberFormat('#,##,##0.00').format(t.amount)}', isBold: true),
-                                  _buildTableCell(t.status),
-                                ],
-                              )),
+                                    children: [
+                                      _buildTableCell(t.date),
+                                      _buildTableCell(t.id),
+                                      _buildTableCell(t.title),
+                                      _buildTableCell('${t.type == 'DEBIT' ? '-' : '+'}₹${NumberFormat('#,##,##0.00').format(t.amount)}', isBold: true),
+                                      _buildTableCell(t.status),
+                                    ],
+                                  )),
+                            ],
                           ],
                         ),
                       ),
@@ -2342,17 +2379,17 @@ class _MainDashboardState extends State<MainDashboard> {
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: const Color(0xFFBFDBFE)),
                 ),
-                child: const Row(
+                child: Row(
                   children: [
-                    Icon(Icons.verified, color: Color(0xFF059669), size: 20),
-                    SizedBox(width: 10),
+                    const Icon(Icons.verified, color: Color(0xFF059669), size: 20),
+                    const SizedBox(width: 10),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text('Dedicated Gateway IP: 200.97.177.140', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                          SizedBox(height: 2),
-                          Text('Status: ACTIVE & WHITELISTED · Latency: 12 ms', style: TextStyle(color: Color(0xFF047857), fontSize: 11)),
+                          Text('Dedicated Gateway IP: ${StaticIpService.visibleStaticIp}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                          const SizedBox(height: 2),
+                          const Text('Status: ACTIVE & WHITELISTED · Latency: 12 ms', style: TextStyle(color: Color(0xFF047857), fontSize: 11)),
                         ],
                       ),
                     ),
