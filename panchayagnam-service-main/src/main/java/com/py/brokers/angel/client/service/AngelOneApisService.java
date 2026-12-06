@@ -522,36 +522,41 @@ public class AngelOneApisService {
                 String lowerMsg = msg.toLowerCase();
                 if (msg.contains("AB1019") || lowerMsg.contains("symbol token is mismatch")) {
                     // Recover official tradingsymbol + symboltoken live from AngelOne searchScrip and retry once
-                    String baseTicker = com.py.controller.LiveMarketDataController.getNormalizedEquityTicker(orderParams.getTradingsymbol());
-                    JSONObject searchParams = new JSONObject();
-                    searchParams.put("exchange", orderParams.getExchange());
-                    searchParams.put("searchscrip", baseTicker);
-                    JSONObject searchResp = apiRequestHandler.postRequest(
-                            request.getApiKey(),
-                            routes.get("api.search.script.data"),
-                            searchParams,
-                            request.getAccessToken());
-                    JSONArray dataArr = searchResp != null ? searchResp.optJSONArray("data") : null;
-                    if (dataArr != null && dataArr.length() > 0) {
-                        JSONObject best = dataArr.optJSONObject(0);
-                        String eqTarget = baseTicker + "-EQ";
-                        for (int i = 0; i < dataArr.length(); i++) {
-                            JSONObject item = dataArr.optJSONObject(i);
-                            if (item != null && eqTarget.equalsIgnoreCase(item.optString("tradingsymbol", ""))) {
-                                best = item;
-                                break;
+                    try {
+                        String baseTicker = com.py.controller.LiveMarketDataController.getNormalizedEquityTicker(orderParams.getTradingsymbol());
+                        JSONObject searchParams = new JSONObject();
+                        searchParams.put("exchange", orderParams.getExchange());
+                        searchParams.put("searchscrip", baseTicker);
+                        JSONObject searchResp = apiRequestHandler.postRequest(
+                                request.getApiKey(),
+                                routes.get("api.search.script.data"),
+                                searchParams,
+                                request.getAccessToken());
+                        JSONArray dataArr = searchResp != null ? searchResp.optJSONArray("data") : null;
+                        if (dataArr != null && dataArr.length() > 0) {
+                            JSONObject best = dataArr.optJSONObject(0);
+                            String eqTarget = baseTicker + "-EQ";
+                            for (int i = 0; i < dataArr.length(); i++) {
+                                JSONObject item = dataArr.optJSONObject(i);
+                                if (item != null && eqTarget.equalsIgnoreCase(item.optString("tradingsymbol", ""))) {
+                                    best = item;
+                                    break;
+                                }
                             }
-                        }
-                        if (best != null && !best.optString("symboltoken", "").isBlank()) {
-                            orderParams.setTradingsymbol(best.optString("tradingsymbol", orderParams.getTradingsymbol()));
-                            orderParams.setSymboltoken(best.optString("symboltoken"));
-                            log.warn("AB1019 auto-recovered symbol/token via searchScrip -> {} ({})",
-                                    orderParams.getTradingsymbol(), orderParams.getSymboltoken());
-                            order = smartConnect.placeOrder(orderParams, variety);
+                            if (best != null && !best.optString("symboltoken", "").isBlank()) {
+                                orderParams.setTradingsymbol(best.optString("tradingsymbol", orderParams.getTradingsymbol()));
+                                orderParams.setSymboltoken(best.optString("symboltoken"));
+                                log.warn("AB1019 auto-recovered symbol/token via searchScrip -> {} ({})",
+                                        orderParams.getTradingsymbol(), orderParams.getSymboltoken());
+                                order = smartConnect.placeOrder(orderParams, variety);
+                            } else {
+                                throw primaryErr;
+                            }
                         } else {
                             throw primaryErr;
                         }
-                    } else {
+                    } catch (IOException | SmartAPIException searchErr) {
+                        log.warn("AB1019 searchScrip recovery failed: {}", searchErr.getMessage());
                         throw primaryErr;
                     }
                 } else if ("NORMAL".equalsIgnoreCase(variety)
