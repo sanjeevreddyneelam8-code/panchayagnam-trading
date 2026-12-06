@@ -1069,8 +1069,9 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                         throw new RuntimeException("Could not fetch live LTP for: " + request.getTradingSymbol() + ". Please place a LIMIT order with a valid price.");
                     }
                     orderParams.setOrderType("LIMIT");
-                    orderParams.setPrice(ltp);
-                    log.info("Motilal MARKET→LIMIT | symbol={} ltp=₹{}", request.getTradingSymbol(), ltp);
+                    double tickRoundedLtp = Math.round(ltp * 20.0) / 20.0;
+                    orderParams.setPrice(tickRoundedLtp > 0 ? tickRoundedLtp : ltp);
+                    log.info("Motilal MARKET→LIMIT | symbol={} ltp=₹{}", request.getTradingSymbol(), orderParams.getPrice());
                 }
 
                 MotilalPlaceOrderRequest placeRequest = new MotilalPlaceOrderRequest();
@@ -1102,9 +1103,20 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                             ? moErr.getCause().getMessage()
                             : (moErr.getMessage() != null ? moErr.getMessage() : "");
                     String lower = errMsg.toLowerCase();
-                    if (lower.contains("token") || lower.contains("unauthorized")
-                            || lower.contains("expired") || lower.contains("mo800")
-                            || lower.contains("invalid auth")) {
+                    if (lower.contains("100026") || lower.contains("exchange connectivity failed") || lower.contains("mo5000")) {
+                        log.warn("Motilal transient gateway connectivity error for clientId={}; retrying once after 600ms...", dematAccount.getClientId());
+                        try { Thread.sleep(600); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+                        try {
+                            moResponse = motilalClient.placeOrder(getBaseUrl(dematAccount), placeRequest).get();
+                        } catch (Exception retryErr) {
+                            String retryMsg = retryErr.getCause() != null && retryErr.getCause().getMessage() != null
+                                    ? retryErr.getCause().getMessage()
+                                    : (retryErr.getMessage() != null ? retryErr.getMessage() : errMsg);
+                            throw new RuntimeException(retryMsg + " [Motilal OMS gateway is currently offline — common during midnight/weekend maintenance]");
+                        }
+                    } else if (lower.contains("token") || lower.contains("unauthorized")
+                            || lower.contains("expired") || lower.contains("mo800") || lower.contains("mo2006")
+                            || lower.contains("session") || lower.contains("invalid auth")) {
                         log.warn("Motilal session expired for clientId={}; refreshing token via TOTP and retrying...", dematAccount.getClientId());
                         String freshAccess = pyTokenValidationService.refreshTokenInNewTransaction(dematAccount);
                         if (freshAccess != null && !freshAccess.isBlank()) {
@@ -1792,10 +1804,10 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
         };
         orderParams.setOrderType(orderType);
         String productType = switch (request.getProductType()) {
-            case "DELIVERY"                    -> "DELIVERY";
-            case "CARRYFORWARD", "INTRADAY",
-                 "MARGIN"                      -> "NORMAL";
-            default                            -> "NORMAL";
+            case "DELIVERY"              -> "DELIVERY";
+            case "INTRADAY"              -> "VALUEPLUS";
+            case "CARRYFORWARD", "MARGIN" -> "NORMAL";
+            default                      -> "NORMAL";
         };
         orderParams.setProductType(productType);
         orderParams.setOrderDuration("DAY");

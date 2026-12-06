@@ -1137,14 +1137,23 @@ class CopyTradingEngine extends ChangeNotifier {
         resolvedSymbol = 'FINIETF-EQ';
         resolvedExchange = 'NSE';
       } else if (resolvedExchange == 'NSE' || resolvedExchange == 'BSE') {
-        if (!resolvedSymbol.endsWith('-EQ') && !resolvedSymbol.endsWith('-BE')) {
-          resolvedSymbol = '$resolvedSymbol-EQ';
+        const eqAliases = <String, String>{
+          'REC': 'RECLTD',
+          'TATAMOTORS': 'TMPV',
+          'ZOMATO': 'ETERNAL',
+          'LTIM': 'LTM',
+        };
+        final bare = resolvedSymbol.replaceAll('-EQ', '').trim();
+        final canonical = eqAliases[bare] ?? bare;
+        if (!resolvedSymbol.endsWith('-BE')) {
+          resolvedSymbol = '$canonical-EQ';
         }
       }
 
       final isOpt = resolvedSymbol.contains('CE') || resolvedSymbol.contains('PE');
       final resolvedOrderType = isOpt ? 'LIMIT' : (orderType.toUpperCase().contains('MARKET') ? 'MARKET' : 'LIMIT');
-      final resolvedPrice = resolvedOrderType == 'MARKET' ? 0.0 : price;
+      final isMotilal = account.broker.toUpperCase().contains('MOTILAL');
+      final resolvedPrice = (resolvedOrderType == 'MARKET' && !isMotilal) ? 0.0 : price;
 
       final resp = await http.post(
         Uri.parse(endpoint),
