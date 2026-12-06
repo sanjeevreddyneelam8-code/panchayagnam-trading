@@ -2,6 +2,7 @@ package com.py.brokers.motilal;
 
 import com.py.brokers.motilal.dto.MotilalBaseRequest;
 import com.py.brokers.motilal.dto.MotilalCancelOrderRequest;
+import com.py.brokers.motilal.dto.MotilalConvertPositionRequest;
 import com.py.brokers.motilal.dto.MotilalLoginRequest;
 import com.py.brokers.motilal.dto.MotilalLtpRequest;
 import com.py.brokers.motilal.dto.MotilalModifyOrderParams;
@@ -158,6 +159,22 @@ public class MotilalBrokerService {
     // ── POSITIONS ─────────────────────────────────────────────────────────────
     public JSONObject getPositions(MotilalBaseRequest request) {
         return motilalAccountService.getPositions(
+                request.getApiKey(),
+                request.getApiSecret(),
+                request.getVendorInfo(),
+                request.getAuthToken(),
+                request.getAccessToken());
+    }
+
+    // ── CONVERT POSITION ──────────────────────────────────────────────────────
+    public JSONObject convertPosition(MotilalConvertPositionRequest request) {
+        return motilalAccountService.convertPosition(
+                request.getClientcode(),
+                request.getExchange(),
+                request.getScripcode(),
+                request.getQuantity(),
+                request.getOldproduct(),
+                request.getNewproduct(),
                 request.getApiKey(),
                 request.getApiSecret(),
                 request.getVendorInfo(),

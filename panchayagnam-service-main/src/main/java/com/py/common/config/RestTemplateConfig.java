@@ -21,8 +21,12 @@ public class RestTemplateConfig {
 
     @Bean
     public RestTemplate restTemplate() {
-        log.info("RestTemplate bean initialized");
-        return new RestTemplate();
+        org.springframework.http.client.SimpleClientHttpRequestFactory factory =
+                new org.springframework.http.client.SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(10_000);
+        factory.setReadTimeout(15_000);
+        log.info("RestTemplate bean initialized (connectTimeout=10s, readTimeout=15s)");
+        return new RestTemplate(factory);
     }
 
     @Bean

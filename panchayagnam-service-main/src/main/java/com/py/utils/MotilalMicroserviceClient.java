@@ -13,9 +13,6 @@ import org.json.JSONObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatusCode;
-import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
 
@@ -33,20 +30,7 @@ public class MotilalMicroserviceClient {
     @Autowired
     private ExecutorService rmsExecutor;
 
-    // ── WebClient only for place/modify/cancel (cross-microservice calls) ─────
-    private final WebClient.Builder webClientBuilder;
-
     public MotilalMicroserviceClient(WebClient.Builder webClientBuilder) {
-        this.webClientBuilder = webClientBuilder;
-    }
-
-    private WebClient clientFor(String baseUrl) {
-        return webClientBuilder
-                .clone()
-                .baseUrl(baseUrl)
-                .defaultHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
-                .codecs(cfg -> cfg.defaultCodecs().maxInMemorySize(10 * 1024 * 1024))
-                .build();
     }
 
     // ─── LOGIN — blocking (called during login flow) ──────────────────────────
@@ -159,80 +143,53 @@ public class MotilalMicroserviceClient {
         return result;
     }
 
-    // ─── PLACE ORDER — WebClient (cross-microservice call) ────────────────────
+    // ─── PLACE ORDER — direct in-process call ─────────────────────────────────
     public CompletableFuture<JSONObject> placeOrder(String baseUrl,
             MotilalPlaceOrderRequest request) {
 
         log.info("Motilal place order | exchange={} token={} side={}",
                 request.getExchange(), request.getSymbolToken(), request.getBuyOrSell());
 
-        long start = System.currentTimeMillis();
-        return clientFor(baseUrl).post()
-                .uri("/api/motilal/order/place")
-                .bodyValue(request)
-                .retrieve()
-                .onStatus(HttpStatusCode::isError, res
-                        -> res.bodyToMono(String.class)
-                        .map(body -> new RuntimeException("Motilal place order failed: " + body)))
-                .bodyToMono(String.class)
-                .map(body -> {
-                    JSONObject json = new JSONObject(body);
-                    log.info("Motilal place order SUCCESS | uniqueOrderId={} durationMs={}",
-                            json.optString("uniqueorderid"), System.currentTimeMillis() - start);
-                    return json;
-                })
-                .toFuture();
+        return CompletableFuture.supplyAsync(() -> {
+            long start = System.currentTimeMillis();
+            JSONObject json = motilalBrokerService.placeOrder(request);
+            log.info("Motilal place order SUCCESS | uniqueOrderId={} durationMs={}",
+                    json.optString("uniqueorderid"), System.currentTimeMillis() - start);
+            return json;
+        }, rmsExecutor);
     }
 
-    // ─── MODIFY ORDER — WebClient (cross-microservice call) ───────────────────
+    // ─── MODIFY ORDER — direct in-process call ────────────────────────────────
     public CompletableFuture<JSONObject> modifyOrder(String baseUrl,
             MotilalModifyOrderRequest request) {
 
         log.info("Motilal modify order | uniqueOrderId={}", request.getUniqueOrderId());
 
-        long start = System.currentTimeMillis();
-        return clientFor(baseUrl).post()
-                .uri("/api/motilal/order/modify")
-                .bodyValue(request)
-                .retrieve()
-                .onStatus(HttpStatusCode::isError, res
-                        -> res.bodyToMono(String.class)
-                        .map(body -> new RuntimeException("Motilal modify order failed: " + body)))
-                .bodyToMono(String.class)
-                .map(body -> {
-                    JSONObject json = new JSONObject(body);
-                    log.info("Motilal modify order SUCCESS | uniqueOrderId={} durationMs={}",
-                            json.optString("uniqueorderid"), System.currentTimeMillis() - start);
-                    return json;
-                })
-                .toFuture();
+        return CompletableFuture.supplyAsync(() -> {
+            long start = System.currentTimeMillis();
+            JSONObject json = motilalBrokerService.modifyOrder(request);
+            log.info("Motilal modify order SUCCESS | uniqueOrderId={} durationMs={}",
+                    json.optString("uniqueorderid"), System.currentTimeMillis() - start);
+            return json;
+        }, rmsExecutor);
     }
 
-    // ─── CANCEL ORDER — WebClient (cross-microservice call) ───────────────────
+    // ─── CANCEL ORDER — direct in-process call ────────────────────────────────
     public CompletableFuture<JSONObject> cancelOrder(String baseUrl,
             MotilalCancelOrderRequest request) {
 
         log.info("Motilal cancel order | uniqueOrderId={}", request.getUniqueOrderId());
 
-        long start = System.currentTimeMillis();
-        return clientFor(baseUrl).post()
-                .uri("/api/motilal/order/cancel")
-                .bodyValue(request)
-                .retrieve()
-                .onStatus(HttpStatusCode::isError, res
-                        -> res.bodyToMono(String.class)
-                        .map(body -> new RuntimeException("Motilal cancel order failed: " + body)))
-                .bodyToMono(String.class)
-                .map(body -> {
-                    JSONObject json = new JSONObject(body);
-                    log.info("Motilal cancel order SUCCESS | uniqueOrderId={} durationMs={}",
-                            json.optString("uniqueorderid"), System.currentTimeMillis() - start);
-                    return json;
-                })
-                .toFuture();
+        return CompletableFuture.supplyAsync(() -> {
+            long start = System.currentTimeMillis();
+            JSONObject json = motilalBrokerService.cancelOrder(request);
+            log.info("Motilal cancel order SUCCESS | uniqueOrderId={} durationMs={}",
+                    json.optString("uniqueorderid"), System.currentTimeMillis() - start);
+            return json;
+        }, rmsExecutor);
     }
 
-    // ─── CONVERT POSITION — WebClient (cross-microservice call) ───────────────
+    // ─── CONVERT POSITION — direct in-process call ────────────────────────────
     public CompletableFuture<JSONObject> convertPosition(String baseUrl,
             MotilalConvertPositionRequest request) {
 
@@ -240,22 +197,13 @@ public class MotilalMicroserviceClient {
                 request.getExchange(), request.getScripcode(),
                 request.getOldproduct(), request.getNewproduct());
 
-        long start = System.currentTimeMillis();
-        return clientFor(baseUrl).post()
-                .uri("/api/motilal/position/convert")
-                .bodyValue(request)
-                .retrieve()
-                .onStatus(HttpStatusCode::isError, res
-                        -> res.bodyToMono(String.class)
-                        .map(body -> new RuntimeException("Motilal convert position failed: " + body)))
-                .bodyToMono(String.class)
-                .map(body -> {
-                    JSONObject json = new JSONObject(body);
-                    log.info("Motilal convert position SUCCESS | exchange={} scripcode={} durationMs={}",
-                            request.getExchange(), request.getScripcode(),
-                            System.currentTimeMillis() - start);
-                    return json;
-                })
-                .toFuture();
+        return CompletableFuture.supplyAsync(() -> {
+            long start = System.currentTimeMillis();
+            JSONObject json = motilalBrokerService.convertPosition(request);
+            log.info("Motilal convert position SUCCESS | exchange={} scripcode={} durationMs={}",
+                    request.getExchange(), request.getScripcode(),
+                    System.currentTimeMillis() - start);
+            return json;
+        }, rmsExecutor);
     }
 }

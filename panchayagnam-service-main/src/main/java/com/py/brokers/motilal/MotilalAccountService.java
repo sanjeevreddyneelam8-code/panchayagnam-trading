@@ -38,6 +38,8 @@ public class MotilalAccountService {
             = "https://openapi.motilaloswal.com/rest/report/v3/getdpholding";
     private static final String POSITIONS_URL
             = "https://openapi.motilaloswal.com/rest/book/v4/getposition";
+    private static final String CONVERT_POSITION_URL
+            = "https://openapi.motilaloswal.com/rest/trans/v2/positionconversion";
 
     @Autowired
     private MotilalLoginService motilalLoginService;
@@ -53,11 +55,22 @@ public class MotilalAccountService {
     }
 
     private JSONObject post(String url, HttpEntity<String> entity) {
-        ResponseEntity<String> response = restTemplate.postForEntity(url, entity, String.class);
-        if (response.getBody() == null || response.getBody().isBlank()) {
-            throw new RuntimeException("Empty response from Motilal API: " + url);
+        try {
+            ResponseEntity<String> response = restTemplate.postForEntity(url, entity, String.class);
+            if (response.getBody() == null || response.getBody().isBlank()) {
+                throw new RuntimeException("Empty response from Motilal API: " + url);
+            }
+            return new JSONObject(response.getBody());
+        } catch (org.springframework.web.client.RestClientResponseException ex) {
+            String errBody = ex.getResponseBodyAsString();
+            if (errBody != null && !errBody.isBlank()) {
+                try {
+                    return new JSONObject(errBody);
+                } catch (Exception ignored) {
+                }
+            }
+            throw new RuntimeException("Motilal API HTTP " + ex.getStatusCode().value() + ": " + ex.getStatusText(), ex);
         }
-        return new JSONObject(response.getBody());
     }
 
     private void assertSuccess(JSONObject json, String context) {
@@ -315,6 +328,29 @@ public class MotilalAccountService {
         return json;
     }
 
+    // ── CONVERT POSITION ──────────────────────────────────────────────────────
+    public JSONObject convertPosition(String clientCode, String exchange,
+            long scripCode, int quantity, String oldProduct, String newProduct,
+            String apiKey, String apiSecret,
+            String vendorInfo, String authToken, String accessToken) {
+
+        JSONObject body = new JSONObject();
+        body.put("clientcode", clientCode != null ? clientCode : "");
+        body.put("exchange", exchange);
+        body.put("scripcode", scripCode);
+        body.put("quantity", quantity);
+        body.put("oldproduct", oldProduct);
+        body.put("newproduct", newProduct);
+
+        HttpEntity<String> entity = new HttpEntity<>(body.toString(),
+                headers(apiKey, apiSecret, vendorInfo, authToken, accessToken));
+
+        JSONObject json = post(CONVERT_POSITION_URL, entity);
+        log.info("Motilal convert position response status={}", json.optString("status"));
+        assertSuccess(json, "Motilal convert position");
+        return json;
+    }
+
     // =========================================================================
     // ✅ GET PROFILE
     // =========================================================================
@@ -326,8 +362,7 @@ public class MotilalAccountService {
                 tokens.getString("AccessToken"));
         HttpEntity<String> entity = new HttpEntity<>("", headers);
 
-        RestTemplate restTemplate = new RestTemplate();
-        ResponseEntity<String> response = restTemplate.postForEntity(
+        ResponseEntity<String> response = this.restTemplate.postForEntity(
                 PROFILE_URL, entity, String.class);
 
         JSONObject json = new JSONObject(response.getBody());
