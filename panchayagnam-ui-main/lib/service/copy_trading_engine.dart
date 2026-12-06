@@ -1162,7 +1162,7 @@ class CopyTradingEngine extends ChangeNotifier {
           'variety': isAmo ? 'AMO' : 'NORMAL',
           'amo': isAmo ? 'Y' : 'N',
         }),
-      ).timeout(const Duration(seconds: 20));
+      ).timeout(const Duration(seconds: 45));
 
       dynamic dec;
       try {
