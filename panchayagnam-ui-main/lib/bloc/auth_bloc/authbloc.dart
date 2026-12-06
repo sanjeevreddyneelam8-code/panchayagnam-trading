@@ -217,6 +217,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     final rawRole = (data['role'] ?? '').toString().trim();
     final cleanPhone = phoneNumber.replaceAll(RegExp(r'\D'), '');
     final isSuperAdmin = cleanPhone.endsWith('9553382135') ||
+        cleanPhone.endsWith('9390076827') ||
         rawRole.toUpperCase() == 'SUPER_ADMIN' ||
         (rawRole.toUpperCase() != 'USER' && (userId == 1 || userId == 2));
 

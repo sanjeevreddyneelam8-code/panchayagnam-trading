@@ -74,7 +74,7 @@ class AddDematAccountRequest {
       if (apiSecretKey != null && apiSecretKey!.isNotEmpty)
         "apiSecretKey": apiSecretKey,
       if (_isMotilal)
-        "vendorInfo": (vendorInfo?.isNotEmpty == true) ? vendorInfo : clientId
+        "vendorInfo": (vendorInfo?.isNotEmpty == true) ? vendorInfo : clientId.trim().toUpperCase()
       else if (vendorInfo != null && vendorInfo!.isNotEmpty)
         "vendorInfo": vendorInfo,
     };

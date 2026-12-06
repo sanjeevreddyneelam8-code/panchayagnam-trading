@@ -21,6 +21,7 @@ class StaticIpService {
           .replaceAll(RegExp(r'\D'), '');
       return role == 'SUPER_ADMIN' ||
           cleanPhone.endsWith('9553382135') ||
+          cleanPhone.endsWith('9390076827') ||
           (role != 'USER' && (uid == '1' || uid == '2'));
     } catch (_) {
       return false;
@@ -61,6 +62,7 @@ class StaticIpService {
       // Strictly Owner only
       final isOwner = role == 'SUPER_ADMIN' ||
           cleanPhone.endsWith('9553382135') ||
+          cleanPhone.endsWith('9390076827') ||
           (role != 'USER' && (uid == '1' || uid == '2'));
       if (isOwner) {
         return true;

@@ -6012,7 +6012,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
       apiSecretKey: apiSecret.trim().isNotEmpty ? apiSecret.trim() : null,
       vendorInfo: vendorInfo.trim().isNotEmpty
           ? vendorInfo.trim()
-          : (brokerType == 'MOTILAL' ? clientId.trim() : null),
+          : (brokerType == 'MOTILAL' ? clientId.trim().toUpperCase() : null),
     );
     try {
       await ServiceClass().addDematAccount(req, 'ADD');

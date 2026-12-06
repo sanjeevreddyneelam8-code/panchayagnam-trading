@@ -490,6 +490,7 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
     final uid = (html.window.sessionStorage['user_id'] ?? '').trim();
     final isOwner = role == 'SUPER_ADMIN' ||
         cleanPhone.endsWith('9553382135') ||
+        cleanPhone.endsWith('9390076827') ||
         (role != 'USER' && (uid == '1' || uid == '2'));
 
     if (!StaticIpService.isUnlocked && !isOwner) {

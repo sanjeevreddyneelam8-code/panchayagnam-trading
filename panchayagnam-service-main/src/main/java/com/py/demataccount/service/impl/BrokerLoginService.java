@@ -235,9 +235,11 @@ public class BrokerLoginService {
         String twoFa = (request.getTwoFa() != null && !request.getTwoFa().isBlank())
                 ? request.getTwoFa().trim()
                 : (request.getDob() != null ? request.getDob().trim() : "");
-        String vendorInfo = (request.getVendorInfo() != null && !request.getVendorInfo().isBlank())
-                ? request.getVendorInfo().trim()
-                : clientId;
+        String rawVendor = request.getVendorInfo() != null ? request.getVendorInfo().trim() : "";
+        String upperCid = clientId.toUpperCase();
+        String initialVendor = rawVendor.isBlank() || rawVendor.equalsIgnoreCase(clientId)
+                ? upperCid
+                : rawVendor;
 
         if (apiKey.isBlank()) {
             throw new IllegalArgumentException("Motilal requires your API Key from the Motilal OpenAPI portal.");
@@ -253,54 +255,66 @@ public class BrokerLoginService {
         String baseUrl = PyCommonUtil.getBaseUrl(ipConfig);
         String totp    = totpUtil.generate(totpKey);
 
-        String activeApiKey = apiKey;
-        String activeSecret = effectiveSecret;
-        JSONObject loginResponse;
-
-        try {
-            String hashedPassword = profileLoader.generateMotilalPasswordHash(passwordOrMpin, activeApiKey);
-            loginResponse = motilalClient.login(
-                    baseUrl,
-                    clientId,
-                    hashedPassword,
-                    twoFa,
-                    totp,
-                    activeApiKey,
-                    activeSecret,
-                    vendorInfo);
-        } catch (RuntimeException primaryErr) {
-            String msg = primaryErr.getMessage() != null ? primaryErr.getMessage() : "";
-            boolean isKeyHeaderErr = msg.contains("MO2006") || msg.contains("MO2005")
-                    || msg.toLowerCase().contains("apisecretkey") || msg.toLowerCase().contains("apikey");
-            if (!isKeyHeaderErr) {
-                throw primaryErr;
-            }
-            // Retry with swapped/retail mappings if user pasted 1 key or swapped Key & Secret
-            if (apiSecret.isBlank() || apiSecret.equals(apiKey)) {
-                log.warn("Motilal primary login rejected ({}); retrying retail mapping (apiKey=clientId, apiSecret=enteredKey)", msg);
-                activeApiKey = clientId;
-                activeSecret = apiKey;
-            } else {
-                log.warn("Motilal primary login rejected ({}); retrying with swapped apiKey/apiSecretKey", msg);
-                activeApiKey = apiSecret;
-                activeSecret = apiKey;
-            }
-            String retryHash = profileLoader.generateMotilalPasswordHash(passwordOrMpin, activeApiKey);
-            loginResponse = motilalClient.login(
-                    baseUrl,
-                    clientId,
-                    retryHash,
-                    twoFa,
-                    totp,
-                    activeApiKey,
-                    activeSecret,
-                    vendorInfo);
-            // Persist the working key orientation for future token refreshes
-            request.setApiKey(activeApiKey);
-            request.setApiSecretKey(activeSecret);
+        // Candidate list: try standard credentials first, then handle MO2012 (vendorinfo) & MO2005/MO2006 (key/secret)
+        java.util.List<String[]> attempts = new java.util.ArrayList<>();
+        attempts.add(new String[]{clientId, apiKey, effectiveSecret, initialVendor});
+        if (!upperCid.equals(clientId) || !upperCid.equals(initialVendor)) {
+            attempts.add(new String[]{upperCid, apiKey, effectiveSecret, upperCid});
+        }
+        attempts.add(new String[]{upperCid, apiKey, effectiveSecret, apiKey});
+        if (apiSecret.isBlank() || apiSecret.equals(apiKey)) {
+            attempts.add(new String[]{upperCid, upperCid, apiKey, upperCid});
+        } else {
+            attempts.add(new String[]{upperCid, apiSecret, apiKey, upperCid});
         }
 
-        validateMotilalResponse(loginResponse, "Login", clientId);
+        String activeUserId = clientId;
+        String activeApiKey = apiKey;
+        String activeSecret = effectiveSecret;
+        String activeVendor = initialVendor;
+        JSONObject loginResponse = null;
+        RuntimeException lastErr = null;
+
+        for (int i = 0; i < attempts.size(); i++) {
+            String[] cand = attempts.get(i);
+            activeUserId = cand[0];
+            activeApiKey = cand[1];
+            activeSecret = cand[2];
+            activeVendor = cand[3];
+            try {
+                String hashedPassword = profileLoader.generateMotilalPasswordHash(passwordOrMpin, activeApiKey);
+                loginResponse = motilalClient.login(
+                        baseUrl,
+                        activeUserId,
+                        hashedPassword,
+                        twoFa,
+                        totp,
+                        activeApiKey,
+                        activeSecret,
+                        activeVendor);
+                lastErr = null;
+                break;
+            } catch (RuntimeException err) {
+                lastErr = err;
+                String msg = err.getMessage() != null ? err.getMessage() : "";
+                String lower = msg.toLowerCase();
+                boolean retryable = msg.contains("MO2012") || msg.contains("MO2006") || msg.contains("MO2005")
+                        || lower.contains("vendor info") || lower.contains("apisecretkey") || lower.contains("apikey");
+                if (!retryable) {
+                    throw err;
+                }
+                log.warn("Motilal login attempt #{} rejected ({}); trying next header mapping", i + 1, msg);
+            }
+        }
+        if (lastErr != null) {
+            throw lastErr;
+        }
+        request.setClientId(activeUserId);
+        request.setApiKey(activeApiKey);
+        request.setApiSecretKey(activeSecret);
+        request.setVendorInfo(activeVendor);
+
+        validateMotilalResponse(loginResponse, "Login", activeUserId);
 
         // ── Step 2: Get access token ──────────────────────────────────────────
         JSONObject tokenResponse = motilalClient.getAccessToken(
@@ -308,13 +322,13 @@ public class BrokerLoginService {
                 loginResponse.getString("AuthToken"),
                 activeApiKey,
                 activeSecret,
-                vendorInfo);
+                activeVendor);
 
-        validateMotilalResponse(tokenResponse, "GetAccessToken", clientId);
+        validateMotilalResponse(tokenResponse, "GetAccessToken", activeUserId);
 
         loginResponse.put("AccessToken", tokenResponse.get("accesstoken"));
 
-        log.info("Motilal login SUCCESS | clientId={}", clientId);
+        log.info("Motilal login SUCCESS | clientId={}", activeUserId);
         return loginResponse;
     }
 

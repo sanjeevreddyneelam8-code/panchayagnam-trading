@@ -143,6 +143,7 @@ class _PaymentGatewayDialogState extends State<PaymentGatewayDialog> {
         .replaceAll(RegExp(r'\D'), '');
     final isOwner = role == 'SUPER_ADMIN' ||
         cleanPhone.endsWith('9553382135') ||
+        cleanPhone.endsWith('9390076827') ||
         (role != 'USER' && (uid == '1' || uid == '2'));
 
     // For clients, require a valid 12-digit numeric UTR from PhonePe
@@ -1037,6 +1038,7 @@ class _PaymentGatewayDialogState extends State<PaymentGatewayDialog> {
         .replaceAll(RegExp(r'\D'), '');
     final isOwner = role == 'SUPER_ADMIN' ||
         cleanPhone.endsWith('9553382135') ||
+        cleanPhone.endsWith('9390076827') ||
         (role != 'USER' && (uid == '1' || uid == '2'));
 
     return Padding(

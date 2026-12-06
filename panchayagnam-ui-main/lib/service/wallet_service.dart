@@ -108,18 +108,24 @@ class WalletService {
     } catch (_) {}
   }
 
+  static bool _isOwnerPhone(String rawPhone) {
+    final digits = rawPhone.replaceAll(RegExp(r'\D'), '');
+    return digits.endsWith('9553382135') || digits.endsWith('9390076827');
+  }
+
   /// Strictly checks if the active session belongs to the OWNER (Bhaskar S / Super Admin)
   static bool get isOwner {
     try {
       final role = (html.window.sessionStorage['user_role'] ?? '').toUpperCase().trim();
       final uid = (html.window.sessionStorage['user_id'] ?? '').trim();
-      final cleanPhone = (html.window.sessionStorage['user_phoneNumber'] ??
+      final rawPhone = (html.window.sessionStorage['user_phoneNumber'] ??
               html.window.sessionStorage['user_phone'] ??
               '')
-          .replaceAll(RegExp(r'\D'), '');
+          .trim();
       final name = (html.window.sessionStorage['user_fullName'] ?? '').toLowerCase();
 
-      if (cleanPhone.endsWith('9553382135') || cleanPhone.contains('9553382135')) return true;
+      if (_isOwnerPhone(rawPhone)) return true;
+      if (html.window.sessionStorage['py_server_owner_exempt_$_currentUserScope'] == 'true') return true;
       if (name.contains('bhaskar')) return true;
       if (role == 'SUPER_ADMIN' || role == 'OWNER') return true;
       if (role != 'USER' && (uid == '1' || uid == '2')) return true;
@@ -212,6 +218,9 @@ class WalletService {
         final decoded = jsonDecode(resp.body);
         if (decoded is Map && decoded['data'] is Map) {
           final data = Map<String, dynamic>.from(decoded['data'] as Map);
+          if (data['isOwnerExempt'] == true) {
+            html.window.sessionStorage['py_server_owner_exempt_$_currentUserScope'] = 'true';
+          }
           final serverBal = (data['balance'] as num?)?.toDouble() ?? 0.0;
           balanceNotifier.value = serverBal;
           pendingAmountNotifier.value = (data['pendingAmount'] as num?)?.toDouble() ?? 0.0;

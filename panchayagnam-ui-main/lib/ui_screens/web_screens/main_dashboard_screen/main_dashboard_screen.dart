@@ -388,8 +388,9 @@ class _MainDashboardState extends State<MainDashboard> {
         : (html.window.sessionStorage['user_fullName'] ?? '')).toLowerCase().trim();
 
     if (role.toUpperCase() == 'SUPER_ADMIN' ||
-        uid == '1' || uid == '2' || uid.contains('1') || uid.contains('2') ||
+        uid == '1' || uid == '2' ||
         phone.contains('9553382135') ||
+        phone.contains('9390076827') ||
         name.contains('raja') ||
         name.contains('sanjeev') ||
         UserSession().userId == 1 ||
