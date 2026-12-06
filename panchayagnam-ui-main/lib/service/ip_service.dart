@@ -54,6 +54,10 @@ class IpRepository {
           return Map<String, dynamic>.from(decoded['data'] as Map);
         }
       }
+      return {
+        'errorStatus': response.statusCode,
+        'ipAddress': '',
+      };
     } catch (_) {}
     return null;
   }

@@ -1382,6 +1382,11 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
             IpRepository().fetchNextIpForBroker(canon).then((info) {
               if (info != null && ctx.mounted) {
                 setDlgState(() {
+                  final errStatus = info['errorStatus'];
+                  if (errStatus != null) {
+                    assignedIpPreview = 'ERR_$errStatus';
+                    return;
+                  }
                   final rawNext = (info['ipAddress'] ?? '').toString().trim();
                   assignedIpPreview = rawNext.isNotEmpty ? rawNext : 'AUTO';
                   poolIndexPreview = (info['poolIndex'] as num?)?.toInt();
@@ -1886,13 +1891,15 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                                     const SizedBox(width: 6),
                                     Expanded(
                                       child: Text(
-                                        assignedIpPreview == 'AUTO'
-                                            ? 'Resolving next available pool IP...'
-                                            : 'Assigned IP: $assignedIpPreview${poolIndexPreview != null ? ' (Slot #$poolIndexPreview/${poolSizePreview ?? 1})' : ''}',
+                                        assignedIpPreview.startsWith('ERR_')
+                                            ? 'Server update needed to reveal Static IP (${assignedIpPreview.replaceFirst('ERR_', 'HTTP ')})'
+                                            : (assignedIpPreview == 'AUTO'
+                                                ? 'Resolving next available pool IP...'
+                                                : 'Assigned IP: $assignedIpPreview${poolIndexPreview != null ? ' (Slot #$poolIndexPreview/${poolSizePreview ?? 1})' : ''}'),
                                         style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, fontFamily: 'monospace', color: Color(0xFF065F46)),
                                       ),
                                     ),
-                                    if (assignedIpPreview != 'AUTO')
+                                    if (!assignedIpPreview.startsWith('ERR_') && assignedIpPreview != 'AUTO')
                                       InkWell(
                                         onTap: () {
                                           Clipboard.setData(ClipboardData(text: assignedIpPreview));
@@ -2040,7 +2047,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     apiSecret: apiSecretCtrl.text.trim(),
                     vendorInfo: vendorCtrl.text.trim(),
                     isMaster: isMasterAcc,
-                    ip: connectWithIp ? (StaticIpService.canRevealStaticIp ? assignedIpPreview : 'AUTO') : 'WITHOUT_IP',
+                    ip: connectWithIp ? (StaticIpService.canRevealStaticIp && !assignedIpPreview.startsWith('ERR_') ? assignedIpPreview : 'AUTO') : 'WITHOUT_IP',
                   );
 
                   if (!mounted) return;
@@ -5301,6 +5308,11 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
             IpRepository().fetchNextIpForBroker(br).then((info) {
               if (info != null && ctx.mounted) {
                 setModalState(() {
+                  final errStatus = info['errorStatus'];
+                  if (errStatus != null) {
+                    childIpPreview = 'ERR_$errStatus';
+                    return;
+                  }
                   final rawNext = (info['ipAddress'] ?? '').toString().trim();
                   childIpPreview = rawNext.isNotEmpty ? rawNext : 'AUTO';
                   childPoolIdx = (info['poolIndex'] as num?)?.toInt();
@@ -5680,13 +5692,15 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                                     const SizedBox(width: 6),
                                     Expanded(
                                       child: Text(
-                                        childIpPreview == 'AUTO'
-                                            ? 'Resolving next available pool IP for $broker...'
-                                            : 'Static IP: $childIpPreview${childPoolIdx != null ? ' (Slot #$childPoolIdx/${childPoolSize ?? 1})' : ''}',
+                                        childIpPreview.startsWith('ERR_')
+                                            ? 'Server update needed to reveal Static IP (${childIpPreview.replaceFirst('ERR_', 'HTTP ')})'
+                                            : (childIpPreview == 'AUTO'
+                                                ? 'Resolving next available pool IP for $broker...'
+                                                : 'Static IP: $childIpPreview${childPoolIdx != null ? ' (Slot #$childPoolIdx/${childPoolSize ?? 1})' : ''}'),
                                         style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, fontFamily: 'monospace', color: Color(0xFF065F46)),
                                       ),
                                     ),
-                                    if (childIpPreview != 'AUTO')
+                                    if (!childIpPreview.startsWith('ERR_') && childIpPreview != 'AUTO')
                                       InkWell(
                                         onTap: () {
                                           Clipboard.setData(ClipboardData(text: childIpPreview));
@@ -5786,7 +5800,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                               apiSecret: apiSecretVal,
                               vendorInfo: vendorVal,
                               isMaster: false,
-                              ip: childConnectWithIp ? (StaticIpService.canRevealStaticIp ? childIpPreview : 'AUTO') : 'WITHOUT_IP',
+                              ip: childConnectWithIp ? (StaticIpService.canRevealStaticIp && !childIpPreview.startsWith('ERR_') ? childIpPreview : 'AUTO') : 'WITHOUT_IP',
                             );
 
                             if (!mounted) return;

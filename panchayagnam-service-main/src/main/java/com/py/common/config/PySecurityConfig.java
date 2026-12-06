@@ -121,6 +121,12 @@ public class PySecurityConfig {
                         ).hasAnyRole("SUPER_ADMIN", "ADMIN");
                     }
 
+                    // Client-safe Static IP preview & validation (₹500/slot wallet check enforced inside controller)
+                    auth.requestMatchers(
+                            "/pyconfig/ip/next",
+                            "/pyconfig/ip/validate"
+                    ).authenticated();
+
                     // Administrative & SMS gateway setup endpoints require ADMIN / SUPER_ADMIN role
                     auth.requestMatchers(
                             "/api/v1/pyauth/admin/**",
