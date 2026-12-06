@@ -807,9 +807,9 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
     } catch (e) {
       final raw = e.toString();
       final friendlyErr = raw.contains('TimeoutException')
-          ? 'Order was transmitted to Angel One. Please check your Orders tab or Angel One app for execution confirmation.'
+          ? 'Order was transmitted to ${selectedAcc.broker}. Please check your Orders tab or broker app for execution confirmation.'
           : (raw.contains('Failed to fetch') || raw.contains('XMLHttpRequest')
-              ? 'Broker server is temporarily cooling down from too many requests. Please wait a few seconds and try again.'
+              ? 'Backend server is unreachable or restarting (502/network error). Please wait 15–30 seconds and try again.'
               : 'Unable to reach broker server: $e');
       if (mounted) {
         setState(() {
