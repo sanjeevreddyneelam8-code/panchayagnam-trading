@@ -38,7 +38,7 @@ public interface PyBrokerAccountRepository extends JpaRepository<PyBrokerAccount
 
     List<PyBrokerAccountEntity> findByPyUserIdAndActive(Long pyId, Boolean active);
 
-    @Query("SELECT a FROM PyBrokerAccountEntity a JOIN FETCH a.pyUser")
+    @Query("SELECT DISTINCT a FROM PyBrokerAccountEntity a JOIN FETCH a.pyUser LEFT JOIN FETCH a.secret LEFT JOIN FETCH a.token")
     List<PyBrokerAccountEntity> findAllWithUser();
 
     List<PyBrokerAccountEntity> findByPyUserIdAndActiveTrue(Long pyUserId);

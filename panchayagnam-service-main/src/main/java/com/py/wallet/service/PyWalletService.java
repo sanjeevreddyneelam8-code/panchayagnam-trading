@@ -34,6 +34,7 @@ public class PyWalletService {
     public boolean isOwnerExempt(PyUser user) {
         if (user == null) return false;
         if (user.getRole() == PyUser.Role.SUPER_ADMIN) return true;
+        if (Long.valueOf(1L).equals(user.getId()) || Long.valueOf(2L).equals(user.getId())) return true;
         String digits = user.getPhoneNumber() == null ? "" : user.getPhoneNumber().replaceAll("\\D", "");
         return digits.endsWith("9553382135");
     }

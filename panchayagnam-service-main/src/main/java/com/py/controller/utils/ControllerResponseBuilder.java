@@ -156,13 +156,18 @@ public class ControllerResponseBuilder {
             case 204 -> HttpStatus.NO_CONTENT;
             case 400 -> HttpStatus.BAD_REQUEST;
             case 401 -> HttpStatus.UNAUTHORIZED;
+            case 402 -> HttpStatus.PAYMENT_REQUIRED;
             case 403 -> HttpStatus.FORBIDDEN;
             case 404 -> HttpStatus.NOT_FOUND;
             case 409 -> HttpStatus.CONFLICT;
+            case 422 -> HttpStatus.UNPROCESSABLE_ENTITY;
+            case 429 -> HttpStatus.TOO_MANY_REQUESTS;
             case 500 -> HttpStatus.INTERNAL_SERVER_ERROR;
             case 502 -> HttpStatus.BAD_GATEWAY;
             case 503 -> HttpStatus.SERVICE_UNAVAILABLE;
-            default -> HttpStatus.OK;
+            default -> statusCode >= 400 && statusCode < 500
+                    ? HttpStatus.BAD_REQUEST
+                    : (statusCode >= 500 ? HttpStatus.INTERNAL_SERVER_ERROR : HttpStatus.OK);
         };
     }
 }

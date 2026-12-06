@@ -2102,6 +2102,25 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     context.read<FetchUserDematBloc>().add(LoadUserDematAccounts(_pyId));
                   }
 
+                  final savedOnServer = !ServiceClass.lastDematFetchSucceeded ||
+                      CopyTradingEngine().accounts.any(
+                        (a) => a.clientId.trim().toUpperCase() == cid.toUpperCase(),
+                      );
+                  if (!savedOnServer) {
+                    setDlgState(() => dialogError =
+                        'Server accepted login for $cid, but it was not returned by /pyBrokerApi/accounts. Check wallet/owner status or rebuild KVM 2 core-service.');
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('⚠️ $cid was not persisted on server. Check KVM 2 core-service update or wallet status.'),
+                          backgroundColor: const Color(0xFFDC2626),
+                          duration: const Duration(seconds: 7),
+                        ),
+                      );
+                    }
+                    return;
+                  }
+
                   Navigator.pop(ctx);
                   if (mounted) {
                     setState(() {
@@ -4857,12 +4876,20 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
         if (mounted) {
           context.read<FetchUserDematBloc>().add(LoadUserDematAccounts(_pyId));
         }
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('${accountData['broker'] ?? 'Broker'} Demat account synchronized successfully!'),
-            backgroundColor: const Color(0xFF059669),
-          ),
-        );
+        final syncedOnServer = !ServiceClass.lastDematFetchSucceeded ||
+            CopyTradingEngine().accounts.any(
+              (a) => a.clientId.trim().toUpperCase() == newCid.toUpperCase(),
+            );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(syncedOnServer
+                  ? '${accountData['broker'] ?? 'Broker'} Demat account synchronized successfully!'
+                  : '⚠️ $newCid was not returned by server /pyBrokerApi/accounts after save.'),
+              backgroundColor: syncedOnServer ? const Color(0xFF059669) : const Color(0xFFDC2626),
+            ),
+          );
+        }
       },
       onCancel: () {
         setState(() {
@@ -5856,6 +5883,15 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                             _loadTradingAccountsFromStorage();
                             if (mounted) {
                               context.read<FetchUserDematBloc>().add(LoadUserDematAccounts(_pyId));
+                            }
+                            final savedOnServer = !ServiceClass.lastDematFetchSucceeded ||
+                                CopyTradingEngine().accounts.any(
+                                  (a) => a.clientId.trim().toUpperCase() == cid.toUpperCase(),
+                                );
+                            if (!savedOnServer) {
+                              setModalState(() => modalError =
+                                  'Server did not return $cid in /pyBrokerApi/accounts after save. Check KVM 2 core-service rebuild or wallet/owner status.');
+                              return;
                             }
                             setState(() {});
                             Navigator.pop(ctx);

@@ -75,8 +75,8 @@ public class BrokerAccountOperationService {
                 request.getClientId(), request.getBrokerType());
 
         // ── Duplicate check ───────────────────────────────────────────────────
-        Optional<PyBrokerAccountEntity> existing
-                = pyBrokerAccountRepository.findByClientId(request.getClientId());
+        Optional<PyBrokerAccountEntity> existing = pyBrokerAccountRepository.findByClientId(request.getClientId())
+                .or(() -> pyBrokerAccountRepository.findByClientIdIgnoreCase(request.getClientId().trim()));
         if (existing.isPresent()) {
             return ApiResponse.error(409,
                     "Broker account already exists for clientId: " + request.getClientId()
@@ -140,8 +140,8 @@ public class BrokerAccountOperationService {
             throws SmartAPIException, IOException {
         log.info("Updating broker account | clientId={}", request.getClientId());
 
-        Optional<PyBrokerAccountEntity> accountOpt
-                = pyBrokerAccountRepository.findByClientId(request.getClientId());
+        Optional<PyBrokerAccountEntity> accountOpt = pyBrokerAccountRepository.findByClientId(request.getClientId())
+                .or(() -> pyBrokerAccountRepository.findByClientIdIgnoreCase(request.getClientId().trim()));
         if (accountOpt.isEmpty()) {
             return ApiResponse.error(404,
                     "Broker account not found for clientId: " + request.getClientId());
@@ -187,8 +187,8 @@ public class BrokerAccountOperationService {
     public ApiResponse<?> deActivateAccount(String clientId) {
         log.info("Deactivating broker account | clientId={}", clientId);
 
-        Optional<PyBrokerAccountEntity> accountOpt
-                = pyBrokerAccountRepository.findByClientId(clientId);
+        Optional<PyBrokerAccountEntity> accountOpt = pyBrokerAccountRepository.findByClientId(clientId)
+                .or(() -> pyBrokerAccountRepository.findByClientIdIgnoreCase(clientId.trim()));
         if (accountOpt.isEmpty()) {
             return ApiResponse.error(404,
                     "Broker account not found for clientId: " + clientId);
@@ -208,8 +208,8 @@ public class BrokerAccountOperationService {
     public ApiResponse<?> deleteAccount(String clientId, Long pyUserId) {
         log.info("Deleting broker account | clientId={}, pyUserId={}", clientId, pyUserId);
 
-        Optional<PyBrokerAccountEntity> accountOpt
-                = pyBrokerAccountRepository.findByClientId(clientId);
+        Optional<PyBrokerAccountEntity> accountOpt = pyBrokerAccountRepository.findByClientId(clientId)
+                .or(() -> pyBrokerAccountRepository.findByClientIdIgnoreCase(clientId.trim()));
         if (accountOpt.isEmpty()) {
             return ApiResponse.error(404,
                     "Broker account not found for clientId: " + clientId);

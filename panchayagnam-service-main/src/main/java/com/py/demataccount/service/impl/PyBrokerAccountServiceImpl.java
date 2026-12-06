@@ -164,6 +164,9 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
     private com.py.trading.service.PaperTradingService paperTradingService;
 
     @Autowired(required = false)
+    private com.py.wallet.service.PyWalletService pyWalletService;
+
+    @Autowired(required = false)
     private com.py.brokers.angel.client.service.AngelOneScripMasterService scripMasterService;
 
     private void resolveSymbolAndTokenIfMissing(IndividualOrderRequest request) {
@@ -262,7 +265,11 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
         try {
             boolean revealIpForCaller = isSuperAdminCallerOnRequestThread();
             List<PyBrokerAccountEntity> accounts = pyBrokerAccountRepository.findAllWithUser();
-            List<DematAccountFetchResponse> result = fetchAccountsParallel(accounts, amountRequired, revealIpForCaller);
+            List<DematAccountFetchResponse> result = amountRequired
+                    ? fetchAccountsParallel(accounts, true, revealIpForCaller)
+                    : accounts.stream()
+                            .map(account -> mapToFetchResponse(account, false, revealIpForCaller))
+                            .collect(Collectors.toList());
             return ApiResponse.success("Fetched all broker accounts", result);
         } catch (Exception e) {
             log.error("Failed to fetch accounts: {}", e.getMessage(), e);
@@ -283,7 +290,9 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
             if (userOpt.get().getRole().equals(PyUser.Role.SUPER_ADMIN)) {
                 return fetchAllBrokerAccounts(amountRequired);
             }
+            boolean ownerExempt = pyWalletService != null && pyWalletService.isOwnerExempt(userOpt.get());
             boolean revealIpForCaller = isSuperAdminCallerOnRequestThread()
+                    || ownerExempt
                     || userOpt.get().getWalletBalance() >= 500.0;
             List<PyBrokerAccountEntity> accounts = pyBrokerAccountRepository.findByPyUserIdOrderByIsOwnDesc(pyId);
             List<DematAccountFetchResponse> result = accounts.stream()

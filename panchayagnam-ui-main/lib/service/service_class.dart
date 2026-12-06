@@ -845,10 +845,19 @@ class ServiceClass {
   AddDematAccountResponse _handleResponse(http.Response response) {
     final body = _decodeBody(response.body);
     final serverMsg = (body['message'] ?? body['error'] ?? '').toString().trim();
+    final bodyStatus = (body['status'] ?? '').toString().toUpperCase().trim();
+    final bodyCode = body['statusCode'] is num ? (body['statusCode'] as num).toInt() : null;
 
     switch (response.statusCode) {
       case 200:
       case 201:
+        if (bodyStatus == 'ERROR' || (bodyCode != null && bodyCode >= 400)) {
+          throw ServiceException(
+            serverMsg.isNotEmpty
+                ? serverMsg
+                : 'Server rejected request (code ${bodyCode ?? response.statusCode}).',
+          );
+        }
         return AddDematAccountResponse.fromJson(body);
 
       case 400:
@@ -863,6 +872,13 @@ class ServiceClass {
           serverMsg.isNotEmpty
               ? serverMsg
               : 'Unauthorized. Please verify your credentials.',
+        );
+
+      case 402:
+        throw ServiceException(
+          serverMsg.isNotEmpty
+              ? serverMsg
+              : 'Insufficient wallet balance. Please add ₹500 to your wallet first.',
         );
 
       case 403:

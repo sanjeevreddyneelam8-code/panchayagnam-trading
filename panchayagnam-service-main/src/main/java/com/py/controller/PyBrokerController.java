@@ -117,11 +117,13 @@ public class PyBrokerController {
             }
             validatePyUserAccess(request.getPyUserId());
             if ((actionType == AccountActionType.UPDATE || actionType == AccountActionType.DELETE) && request.getClientId() != null) {
-                pyBrokerAccountRepository.findByClientId(request.getClientId()).ifPresent(acc -> {
-                    if (acc.getPyUser() != null) {
-                        validatePyUserAccess(acc.getPyUser().getId());
-                    }
-                });
+                pyBrokerAccountRepository.findByClientId(request.getClientId())
+                        .or(() -> pyBrokerAccountRepository.findByClientIdIgnoreCase(request.getClientId().trim()))
+                        .ifPresent(acc -> {
+                            if (acc.getPyUser() != null) {
+                                validatePyUserAccess(acc.getPyUser().getId());
+                            }
+                        });
             }
             ApiResponse<?> response = pyBrokerAccountService.dematAccountOperations(request, actionType);
             return responseBuilder.buildResponse(response);
