@@ -2097,6 +2097,11 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     _loadTradingAccountsFromStorage();
                   });
 
+                  await CopyTradingEngine().fetchServerChildAccountsAndBalances();
+                  if (mounted) {
+                    context.read<FetchUserDematBloc>().add(LoadUserDematAccounts(_pyId));
+                  }
+
                   Navigator.pop(ctx);
                   if (mounted) {
                     setState(() {
@@ -5834,7 +5839,11 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                             );
 
                             CopyTradingEngine().syncWithStorage();
+                            await CopyTradingEngine().fetchServerChildAccountsAndBalances();
                             _loadTradingAccountsFromStorage();
+                            if (mounted) {
+                              context.read<FetchUserDematBloc>().add(LoadUserDematAccounts(_pyId));
+                            }
                             setState(() {});
                             Navigator.pop(ctx);
                             final feeTxt = isOwner

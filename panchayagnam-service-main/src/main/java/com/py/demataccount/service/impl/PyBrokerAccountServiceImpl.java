@@ -248,12 +248,21 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
     }
 
     // ── FETCH ALL ────────────────────────────────────────────────────────────
+    private boolean isSuperAdminCallerOnRequestThread() {
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated()) return false;
+        return auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_SUPER_ADMIN".equalsIgnoreCase(a.getAuthority())
+                        || "SUPER_ADMIN".equalsIgnoreCase(a.getAuthority()));
+    }
+
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public ApiResponse<List<DematAccountFetchResponse>> fetchAllBrokerAccounts(boolean amountRequired) {
         try {
+            boolean revealIpForCaller = isSuperAdminCallerOnRequestThread();
             List<PyBrokerAccountEntity> accounts = pyBrokerAccountRepository.findAllWithUser();
-            List<DematAccountFetchResponse> result = fetchAccountsParallel(accounts, amountRequired);
+            List<DematAccountFetchResponse> result = fetchAccountsParallel(accounts, amountRequired, revealIpForCaller);
             return ApiResponse.success("Fetched all broker accounts", result);
         } catch (Exception e) {
             log.error("Failed to fetch accounts: {}", e.getMessage(), e);
@@ -274,9 +283,11 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
             if (userOpt.get().getRole().equals(PyUser.Role.SUPER_ADMIN)) {
                 return fetchAllBrokerAccounts(amountRequired);
             }
+            boolean revealIpForCaller = isSuperAdminCallerOnRequestThread()
+                    || userOpt.get().getWalletBalance() >= 500.0;
             List<PyBrokerAccountEntity> accounts = pyBrokerAccountRepository.findByPyUserIdOrderByIsOwnDesc(pyId);
             List<DematAccountFetchResponse> result = accounts.stream()
-                    .map(account -> mapToFetchResponse(account, amountRequired))
+                    .map(account -> mapToFetchResponse(account, amountRequired, revealIpForCaller))
                     .collect(Collectors.toList());
             return ApiResponse.success("Fetched accounts for pyId: " + pyId, result);
         } catch (Exception e) {
@@ -294,7 +305,8 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
             if (userOpt.isEmpty()) {
                 return ApiResponse.error(404, "Broker Account not found: " + id);
             }
-            DematAccountFetchResponse result = mapToFetchResponse(userOpt.get(), amountRequired);
+            boolean revealIpForCaller = isSuperAdminCallerOnRequestThread();
+            DematAccountFetchResponse result = mapToFetchResponse(userOpt.get(), amountRequired, revealIpForCaller);
             return ApiResponse.success("Fetched account for pyId: " + id, List.of(result));
         } catch (Exception e) {
             log.error("Failed to fetch account for pyBrokerId={}: {}", id, e.getMessage());
@@ -304,11 +316,11 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
 
     // ── PARALLEL FETCH ───────────────────────────────────────────────────────
     private List<DematAccountFetchResponse> fetchAccountsParallel(
-            List<PyBrokerAccountEntity> accounts, boolean amountRequired) {
+            List<PyBrokerAccountEntity> accounts, boolean amountRequired, boolean revealIpForCaller) {
 
         List<CompletableFuture<DematAccountFetchResponse>> futures = accounts.stream()
                 .map(account -> CompletableFuture.supplyAsync(
-                        () -> mapToFetchResponse(account, amountRequired), rmsExecutor))
+                        () -> mapToFetchResponse(account, amountRequired, revealIpForCaller), rmsExecutor))
                 .toList();
 
         CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
@@ -318,7 +330,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
 
     // ── MAP ENTITY TO RESPONSE ───────────────────────────────────────────────
     private DematAccountFetchResponse mapToFetchResponse(
-            PyBrokerAccountEntity account, boolean amountRequired) {
+            PyBrokerAccountEntity account, boolean amountRequired, boolean callerIsSuperAdmin) {
 
         DematAccountFetchResponse dto = new DematAccountFetchResponse();
         dto.setId(account.getId());
@@ -333,11 +345,10 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
         dto.setLastLoginError(account.getLastLoginError());
         dto.setLastLoginAttempt(account.getLastLoginAttempt());
         boolean hasRegIp = account.getBrokerRegisteredIp() != null && !account.getBrokerRegisteredIp().isEmpty();
-        boolean callerIsSuperAdmin = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication() != null
-                && org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication().getAuthorities().stream()
-                        .anyMatch(a -> "ROLE_SUPER_ADMIN".equalsIgnoreCase(a.getAuthority()) || "SUPER_ADMIN".equalsIgnoreCase(a.getAuthority()));
+        boolean allowRawIp = callerIsSuperAdmin
+                || (account.getPyUser() != null && account.getPyUser().getWalletBalance() >= 500.0);
         dto.setIp(hasRegIp
-                ? (callerIsSuperAdmin ? account.getBrokerRegisteredIp().split(":")[0] : "Protected Pool IP")
+                ? (allowRawIp ? account.getBrokerRegisteredIp().split(":")[0] : "Protected Pool IP")
                 : "");
 
         if (account.getSecret() != null) {

@@ -488,12 +488,12 @@ class _MainDashboardState extends State<MainDashboard> {
           const _SubNavItem(icon: Icons.notifications_none_rounded, label: 'Notifications'),
           const _SubNavItem(icon: Icons.settings_outlined, label: 'Settings'),
           if (isSuperAdmin) ...[
+            const _SubNavItem(icon: Icons.supervisor_account_rounded, label: 'All Clients & Access'),
+            const _SubNavItem(icon: Icons.verified_user_rounded, label: 'Wallet Approvals'),
             const _SubNavItem(icon: Icons.hub_rounded, label: 'Static IP Pool Manager'),
             const _SubNavItem(icon: Icons.manage_accounts_rounded, label: 'Group Admins'),
             const _SubNavItem(icon: Icons.admin_panel_settings_outlined, label: 'Admin Requests'),
             const _SubNavItem(icon: Icons.person_outline_rounded, label: 'Client Requests'),
-            const _SubNavItem(icon: Icons.verified_user_rounded, label: 'Wallet Approvals'),
-            const _SubNavItem(icon: Icons.supervisor_account_rounded, label: 'All Clients & Access'),
           ],
         ],
       ),
@@ -673,18 +673,18 @@ class _MainDashboardState extends State<MainDashboard> {
             return const NotificationsView();
           case 3:
             return const SettingsView();
-          case 4: // Static IP Pool Manager (Super Admin only)
-            return const HomeScreen();
-          case 5: // Group Admins (Super Admin only)
-            return const GroupAdminsTab();
-          case 6: // Admin Requests (Super Admin only)
-            return ApproveUsersTab("admin");
-          case 7: // Client Requests (Super Admin only)
-            return ApproveUsersTab("client");
-          case 8: // Wallet Approvals (Super Admin only)
-            return const WalletApprovalsTab();
-          case 9: // All Clients & Access Control (Super Admin only)
+          case 4: // All Clients & Access Control (Super Admin only)
             return const OwnerClientsTab();
+          case 5: // Wallet Approvals (Super Admin only)
+            return const WalletApprovalsTab();
+          case 6: // Static IP Pool Manager (Super Admin only)
+            return const HomeScreen();
+          case 7: // Group Admins (Super Admin only)
+            return const GroupAdminsTab();
+          case 8: // Admin Requests (Super Admin only)
+            return ApproveUsersTab("admin");
+          case 9: // Client Requests (Super Admin only)
+            return ApproveUsersTab("client");
           default:
             return const ChildAccountsTab();
         }
@@ -1049,10 +1049,20 @@ class _MainDashboardState extends State<MainDashboard> {
                       final slots = WalletService.instance.availableDematSlots;
                       return Tooltip(
                         message: isOwner
-                            ? 'Owner Privilege: Unlimited Demat & IP slots'
+                            ? 'Open Owner Control Center · Clients, Payments & IPs'
                             : 'Wallet Credit: ₹${NumberFormat('#,##,##0.00').format(bal)} ($slots Demat + IP slots @ ₹500 each) · Click to Add Credit',
                         child: InkWell(
-                          onTap: () => WalletRechargeDialog.show(context),
+                          onTap: () {
+                            if (isOwner) {
+                              setState(() {
+                                _currentSelection = const _NavSelection(6, 4);
+                                _openGroupFlyoutIndex = null;
+                                _bodyKey = UniqueKey();
+                              });
+                            } else {
+                              WalletRechargeDialog.show(context);
+                            }
+                          },
                           borderRadius: BorderRadius.circular(6),
                           child: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
@@ -1086,7 +1096,7 @@ class _MainDashboardState extends State<MainDashboard> {
                                 const SizedBox(width: 5),
                                 Text(
                                   isOwner
-                                      ? '👑 Owner'
+                                      ? '👑 Owner Panel'
                                       : 'Credit ₹${NumberFormat('#,##,##0.00').format(bal)}',
                                   style: TextStyle(
                                     fontSize: 11,
@@ -1244,7 +1254,7 @@ class _MainDashboardState extends State<MainDashboard> {
                       break;
                     case 'ip_pool':
                       setState(() {
-                        _currentSelection = const _NavSelection(6, 4);
+                        _currentSelection = const _NavSelection(6, 6);
                         _bodyKey = UniqueKey();
                       });
                       break;
@@ -4308,25 +4318,37 @@ class _MainDashboardState extends State<MainDashboard> {
               ),
             ),
 
-            // Side flyout positioned directly to the right of the sidebar
-            AnimatedPositioned(
-              duration: const Duration(milliseconds: 180),
-              curve: Curves.easeOutCubic,
-              left: sidebarWidth + 6,
-              top: _calculateFlyoutTop(_openGroupFlyoutIndex!),
-              child: _SideSubmenuFlyout(
-                groupItem: _navItems[_openGroupFlyoutIndex!],
-                groupIndex: _openGroupFlyoutIndex!,
-                currentSelection: _currentSelection,
-                onSubTap: (subIdx) {
-                  setState(() {
-                    _currentSelection = _NavSelection(_openGroupFlyoutIndex!, subIdx);
-                    _openGroupFlyoutIndex = null;
-                    _bodyKey = UniqueKey();
-                  });
-                },
-                onClose: () => setState(() => _openGroupFlyoutIndex = null),
-              ),
+            // Side flyout positioned directly to the right of the sidebar (clamped inside viewport + scrollable)
+            Builder(
+              builder: (context) {
+                final screenH = MediaQuery.sizeOf(context).height;
+                final itemCount = _navItems[_openGroupFlyoutIndex!].children.length;
+                final estH = (itemCount * 44.0 + 28.0).clamp(160.0, screenH - 80.0);
+                final rawTop = _calculateFlyoutTop(_openGroupFlyoutIndex!);
+                final maxTop = math.max(58.0, screenH - estH - 16.0);
+                final safeTop = rawTop.clamp(58.0, maxTop);
+                final availMaxH = (screenH - safeTop - 16.0).clamp(180.0, screenH - 74.0);
+                return AnimatedPositioned(
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOutCubic,
+                  left: sidebarWidth + 6,
+                  top: safeTop,
+                  child: _SideSubmenuFlyout(
+                    groupItem: _navItems[_openGroupFlyoutIndex!],
+                    groupIndex: _openGroupFlyoutIndex!,
+                    currentSelection: _currentSelection,
+                    maxHeight: availMaxH,
+                    onSubTap: (subIdx) {
+                      setState(() {
+                        _currentSelection = _NavSelection(_openGroupFlyoutIndex!, subIdx);
+                        _openGroupFlyoutIndex = null;
+                        _bodyKey = UniqueKey();
+                      });
+                    },
+                    onClose: () => setState(() => _openGroupFlyoutIndex = null),
+                  ),
+                );
+              },
             ),
           ],
 
@@ -5222,6 +5244,7 @@ class _SideSubmenuFlyout extends StatelessWidget {
   final _NavSelection currentSelection;
   final ValueChanged<int> onSubTap;
   final VoidCallback onClose;
+  final double? maxHeight;
 
   const _SideSubmenuFlyout({
     required this.groupItem,
@@ -5229,14 +5252,16 @@ class _SideSubmenuFlyout extends StatelessWidget {
     required this.currentSelection,
     required this.onSubTap,
     required this.onClose,
+    this.maxHeight,
   });
 
   @override
   Widget build(BuildContext context) {
+    final effMaxH = maxHeight ?? (MediaQuery.sizeOf(context).height - 100).clamp(240.0, 560.0);
     return Material(
       color: Colors.transparent,
       child: Container(
-        width: 235,
+        width: 245,
         decoration: BoxDecoration(
           color: const Color(0xFF090D16), // Deep luxury jet black
           gradient: const LinearGradient(
@@ -5262,30 +5287,34 @@ class _SideSubmenuFlyout extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            maxHeight: (MediaQuery.sizeOf(context).height - 100).clamp(240.0, 560.0),
+            maxHeight: effMaxH,
           ),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Sub items list
-                ...List.generate(groupItem.children.length, (subIdx) {
-                  final sub = groupItem.children[subIdx];
-                  final isSelected = currentSelection.topIndex == groupIndex &&
-                      currentSelection.subIndex == subIdx;
+          child: Scrollbar(
+            thumbVisibility: true,
+            child: SingleChildScrollView(
+              primary: false,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Sub items list
+                  ...List.generate(groupItem.children.length, (subIdx) {
+                    final sub = groupItem.children[subIdx];
+                    final isSelected = currentSelection.topIndex == groupIndex &&
+                        currentSelection.subIndex == subIdx;
 
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2.5),
-                    child: _FlyoutSubItemTile(
-                      icon: sub.icon,
-                      label: sub.label,
-                      isSelected: isSelected,
-                      onTap: () => onSubTap(subIdx),
-                    ),
-                  );
-                }),
-              ],
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2.5),
+                      child: _FlyoutSubItemTile(
+                        icon: sub.icon,
+                        label: sub.label,
+                        isSelected: isSelected,
+                        onTap: () => onSubTap(subIdx),
+                      ),
+                    );
+                  }),
+                ],
+              ),
             ),
           ),
         ),

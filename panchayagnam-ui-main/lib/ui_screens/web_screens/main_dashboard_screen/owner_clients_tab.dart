@@ -83,6 +83,14 @@ class _OwnerClientsTabState extends State<OwnerClientsTab> {
     }
   }
 
+  List<String> get _poolIps {
+    final raw = _summary['poolIps'];
+    if (raw is List) {
+      return raw.map((e) => e.toString().split(':').first.trim()).where((s) => s.isNotEmpty).toList();
+    }
+    return const [];
+  }
+
   List<Map<String, dynamic>> get _filteredClients {
     final q = _searchCtrl.text.trim().toLowerCase();
     return _clients.where((c) {
@@ -140,6 +148,209 @@ class _OwnerClientsTabState extends State<OwnerClientsTab> {
     } catch (e) {
       return {'success': false, 'message': 'Error: $e'};
     }
+  }
+
+  Future<Map<String, dynamic>> _deleteAction(String path) async {
+    try {
+      final resp = await http
+          .delete(
+            Uri.parse('${ApiUrls.baseUrl}$path'),
+            headers: AuthHeaderHelper.getHeaders(),
+          )
+          .timeout(const Duration(seconds: 12));
+      Map<String, dynamic> decoded = {};
+      try {
+        final raw = jsonDecode(resp.body);
+        if (raw is Map<String, dynamic>) decoded = raw;
+      } catch (_) {}
+      return {
+        'success': resp.statusCode == 200,
+        'message': (decoded['message'] ?? decoded['error'] ?? 'HTTP ${resp.statusCode}').toString(),
+      };
+    } catch (e) {
+      return {'success': false, 'message': 'Error: $e'};
+    }
+  }
+
+  Future<void> _showAddClientDialog() async {
+    final nameCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+    final emailCtrl = TextEditingController();
+    final mpinCtrl = TextEditingController(text: '1234');
+    final walletCtrl = TextEditingController(text: '0');
+    final subDaysCtrl = TextEditingController(text: '30');
+    String role = 'USER';
+    String? err;
+    bool busy = false;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: const Row(
+            children: [
+              Icon(Icons.person_add_alt_1_rounded, color: Color(0xFF047857)),
+              SizedBox(width: 8),
+              Text('Add New Client Account', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+            ],
+          ),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: nameCtrl,
+                    decoration: const InputDecoration(labelText: 'Full Name *', border: OutlineInputBorder(), isDense: true),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(labelText: 'Mobile Number (10 digits) *', border: OutlineInputBorder(), isDense: true),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: emailCtrl,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(labelText: 'Email (Optional)', border: OutlineInputBorder(), isDense: true),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: mpinCtrl,
+                          maxLength: 6,
+                          decoration: const InputDecoration(counterText: '', labelText: '4-Digit MPIN *', border: OutlineInputBorder(), isDense: true),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: role,
+                          decoration: const InputDecoration(labelText: 'Role', border: OutlineInputBorder(), isDense: true),
+                          items: const [
+                            DropdownMenuItem(value: 'USER', child: Text('Client (USER)')),
+                            DropdownMenuItem(value: 'ADMIN', child: Text('Group Admin')),
+                          ],
+                          onChanged: (v) => setDlg(() => role = v ?? 'USER'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: walletCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(labelText: 'Initial Wallet ₹', border: OutlineInputBorder(), isDense: true),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: subDaysCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(labelText: 'Plan Days', border: OutlineInputBorder(), isDense: true),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (err != null) ...[
+                    const SizedBox(height: 10),
+                    Text(err!, style: const TextStyle(color: Color(0xFFDC2626), fontSize: 12, fontWeight: FontWeight.w600)),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: busy ? null : () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton.icon(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      if (nameCtrl.text.trim().isEmpty || phoneCtrl.text.trim().length < 10 || mpinCtrl.text.trim().length < 4) {
+                        setDlg(() => err = 'Enter Name, 10-digit Phone Number, and 4-digit MPIN');
+                        return;
+                      }
+                      setDlg(() {
+                        busy = true;
+                        err = null;
+                      });
+                      final res = await _postAction('/api/v1/owner/clients/create', {
+                        'fullName': nameCtrl.text.trim(),
+                        'phoneNumber': phoneCtrl.text.trim(),
+                        'email': emailCtrl.text.trim(),
+                        'mpin': mpinCtrl.text.trim(),
+                        'role': role,
+                        'initialWallet': double.tryParse(walletCtrl.text.trim()) ?? 0.0,
+                        'subscriptionDays': int.tryParse(subDaysCtrl.text.trim()) ?? 30,
+                      });
+                      if (res['success'] == true) {
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        _showSnack(res['message']?.toString() ?? 'Client added', true);
+                        _loadOverview();
+                      } else {
+                        setDlg(() {
+                          busy = false;
+                          err = res['message']?.toString() ?? 'Unable to add client';
+                        });
+                      }
+                    },
+              icon: const Icon(Icons.check_rounded, size: 16),
+              label: Text(busy ? 'Saving...' : 'Create Client'),
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF047857), foregroundColor: Colors.white),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _removeClient(Map<String, dynamic> client) async {
+    final int uid = (client['userId'] as num?)?.toInt() ?? 0;
+    final String name = (client['fullName'] ?? 'Client').toString();
+    if (uid <= 0 || client['isOwner'] == true || _isBusyAction) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: const Row(
+          children: [
+            Icon(Icons.delete_forever_rounded, color: Color(0xFFDC2626)),
+            SizedBox(width: 8),
+            Text('Remove Client Permanently?', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+          ],
+        ),
+        content: Text(
+          'Remove $name (PY-$uid)?\n\nThis will delete their account, disconnect their Demat accounts (${client['dematCount'] ?? 0}), release all assigned Static IPs, and revoke platform access immediately.',
+          style: const TextStyle(fontSize: 13, height: 1.45),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFDC2626), foregroundColor: Colors.white),
+            child: const Text('Yes, Remove Client'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    setState(() => _isBusyAction = true);
+    final res = await _deleteAction('/api/v1/owner/clients/$uid');
+    if (!mounted) return;
+    setState(() => _isBusyAction = false);
+    _showSnack(res['message']?.toString() ?? 'Removed', res['success'] == true);
+    await _loadOverview();
   }
 
   Future<void> _toggleAccess(Map<String, dynamic> client, bool newActive) async {
@@ -227,6 +438,76 @@ class _OwnerClientsTabState extends State<OwnerClientsTab> {
     await _loadOverview();
   }
 
+  Future<void> _editAccountIp(int uid, int accId, String clientId, String currentIp) async {
+    final pool = _poolIps;
+    final ipCtrl = TextEditingController(text: currentIp);
+    String mode = currentIp.isEmpty ? 'WITHOUT_IP' : 'CUSTOM';
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: Text('Assign Static IP · $clientId', style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                DropdownButtonFormField<String>(
+                  value: mode,
+                  decoration: const InputDecoration(labelText: 'Static IP Action', border: OutlineInputBorder(), isDense: true),
+                  items: const [
+                    DropdownMenuItem(value: 'AUTO', child: Text('Auto-Assign Next Pool IP (1→N)')),
+                    DropdownMenuItem(value: 'CUSTOM', child: Text('Pick / Type Specific IP')),
+                    DropdownMenuItem(value: 'WITHOUT_IP', child: Text('Remove Static IP (Without IP)')),
+                  ],
+                  onChanged: (v) => setDlg(() => mode = v ?? 'AUTO'),
+                ),
+                if (mode == 'CUSTOM') ...[
+                  const SizedBox(height: 10),
+                  if (pool.isNotEmpty) ...[
+                    const Text('Quick Pick from Pool:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF64748B))),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: pool.map((p) {
+                        return ActionChip(
+                          label: Text(p, style: const TextStyle(fontSize: 11, fontFamily: 'monospace')),
+                          onPressed: () => setDlg(() => ipCtrl.text = p),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  TextField(
+                    controller: ipCtrl,
+                    decoration: const InputDecoration(labelText: 'IPv4 Address', hintText: 'e.g. 200.97.177.140', border: OutlineInputBorder(), isDense: true),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF047857), foregroundColor: Colors.white),
+              child: const Text('Save IP'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    final payloadIp = mode == 'CUSTOM' ? ipCtrl.text.trim() : mode;
+    final res = await _postAction('/api/v1/owner/clients/$uid/broker-accounts/$accId/ip', {'ip': payloadIp});
+    _showSnack(res['message']?.toString() ?? 'IP updated', res['success'] == true);
+    await _loadOverview();
+  }
+
   void _showSnack(String msg, bool ok) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -265,7 +546,7 @@ class _OwnerClientsTabState extends State<OwnerClientsTab> {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         backgroundColor: Colors.white,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 820, maxHeight: 740),
+          constraints: const BoxConstraints(maxWidth: 860, maxHeight: 760),
           child: Column(
             children: [
               Container(
@@ -314,33 +595,19 @@ class _OwnerClientsTabState extends State<OwnerClientsTab> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // Access + Role + Subscription + Wallet quick bar
                       Wrap(
                         spacing: 10,
                         runSpacing: 10,
                         children: [
-                          if (!isOwner)
-                            ElevatedButton.icon(
-                              onPressed: () {
-                                Navigator.pop(ctx);
-                                _toggleAccess(client, !isActive);
-                              },
-                              icon: Icon(isActive ? Icons.block_rounded : Icons.check_circle_rounded, size: 15),
-                              label: Text(isActive ? 'Block Client Access' : 'Unblock / Enable Access'),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: isActive ? const Color(0xFFDC2626) : const Color(0xFF059669),
-                                foregroundColor: Colors.white,
-                              ),
-                            ),
-                          if (!isOwner)
-                            OutlinedButton.icon(
-                              onPressed: () {
-                                Navigator.pop(ctx);
-                                _updateRole(uid, role == 'ADMIN' ? 'USER' : 'ADMIN');
-                              },
-                              icon: const Icon(Icons.admin_panel_settings_outlined, size: 15),
-                              label: Text(role == 'ADMIN' ? 'Demote to Client' : 'Promote to Admin'),
-                            ),
+                          ElevatedButton.icon(
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              _directCreditClient(uid, name);
+                            },
+                            icon: const Icon(Icons.account_balance_wallet_rounded, size: 15),
+                            label: const Text('Add Wallet ₹'),
+                            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+                          ),
                           if (!isOwner)
                             OutlinedButton.icon(
                               onPressed: () {
@@ -350,34 +617,53 @@ class _OwnerClientsTabState extends State<OwnerClientsTab> {
                               icon: const Icon(Icons.calendar_month_rounded, size: 15),
                               label: const Text('+30 Days Plan'),
                             ),
-                          ElevatedButton.icon(
-                            onPressed: () {
-                              Navigator.pop(ctx);
-                              _directCreditClient(uid, name);
-                            },
-                            icon: const Icon(Icons.account_balance_wallet_rounded, size: 15),
-                            label: const Text('Credit Wallet ₹'),
-                            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
-                          ),
+                          if (!isOwner)
+                            OutlinedButton.icon(
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                _updateRole(uid, role == 'ADMIN' ? 'USER' : 'ADMIN');
+                              },
+                              icon: const Icon(Icons.admin_panel_settings_outlined, size: 15),
+                              label: Text(role == 'ADMIN' ? 'Make Client (USER)' : 'Make Group Admin'),
+                            ),
+                          if (!isOwner)
+                            ElevatedButton.icon(
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                _toggleAccess(client, !isActive);
+                              },
+                              icon: Icon(isActive ? Icons.block_rounded : Icons.check_circle_rounded, size: 15),
+                              label: Text(isActive ? 'Block Access' : 'Enable Access'),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: isActive ? const Color(0xFFD97706) : const Color(0xFF059669),
+                                foregroundColor: Colors.white,
+                              ),
+                            ),
+                          if (!isOwner)
+                            ElevatedButton.icon(
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                _removeClient(client);
+                              },
+                              icon: const Icon(Icons.delete_forever_rounded, size: 15),
+                              label: const Text('Remove Client'),
+                              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFDC2626), foregroundColor: Colors.white),
+                            ),
                         ],
                       ),
                       const SizedBox(height: 16),
-
-                      // Summary tiles inside drawer
                       Row(
                         children: [
-                          _miniTile('Wallet Balance', '₹${_inrFmt.format(bal)}', '${client['availableSlots'] ?? 0} slot(s) ready', const Color(0xFF059669)),
+                          _miniTile('Wallet Balance', '₹${_inrFmt.format(bal)}', '${client['availableSlots'] ?? 0} slot(s) available', const Color(0xFF059669)),
                           const SizedBox(width: 10),
-                          _miniTile('Total Credited / Spent', '₹${_inrFmt.format(totalCred)}', 'Spent: ₹${_inrFmt.format(totalSpent)}', const Color(0xFF2563EB)),
+                          _miniTile('Total Paid / Spent', '₹${_inrFmt.format(totalCred)}', 'Spent: ₹${_inrFmt.format(totalSpent)}', const Color(0xFF2563EB)),
                           const SizedBox(width: 10),
-                          _miniTile('Subscription', subStatus, daysLeft > 0 ? '$daysLeft days left' : 'No active days', const Color(0xFF7C3AED)),
+                          _miniTile('Subscription', subStatus, daysLeft > 0 ? '$daysLeft days left' : 'No active plan', const Color(0xFF7C3AED)),
                           const SizedBox(width: 10),
-                          _miniTile('Demats Connected', '${accounts.length}', 'Status: ${isActive ? "ACTIVE" : "BLOCKED"}', isActive ? const Color(0xFF059669) : const Color(0xFFDC2626)),
+                          _miniTile('Demats Connected', '${accounts.length}', 'Access: ${isActive ? "ACTIVE" : "BLOCKED"}', isActive ? const Color(0xFF059669) : const Color(0xFFDC2626)),
                         ],
                       ),
                       const SizedBox(height: 18),
-
-                      // Demat accounts & Taken Static IPs
                       const Text('Connected Demat Accounts & Assigned Static IPs', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
                       const SizedBox(height: 8),
                       if (accounts.isEmpty)
@@ -397,6 +683,7 @@ class _OwnerClientsTabState extends State<OwnerClientsTab> {
                               final hasIp = ip.isNotEmpty;
                               final accActive = a['active'] == true;
                               final accId = (a['id'] as num?)?.toInt() ?? 0;
+                              final cid = (a['clientId'] ?? '').toString();
                               return Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                                 decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFFF1F5F9)))),
@@ -412,9 +699,9 @@ class _OwnerClientsTabState extends State<OwnerClientsTab> {
                                       child: Column(
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [
-                                          Text('${a['userName'] ?? ''} (${a['clientId'] ?? ''})', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                                          Text('${a['userName'] ?? ''} ($cid)', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
                                           Text(
-                                            'Login: ${a['lastLoginStatus'] ?? 'UNKNOWN'} • ${a['isOwn'] == true ? 'Master' : 'Child'}',
+                                            'Session: ${a['lastLoginStatus'] ?? 'UNKNOWN'} • ${a['isOwn'] == true ? 'Master' : 'Child'}',
                                             style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
                                           ),
                                         ],
@@ -445,7 +732,18 @@ class _OwnerClientsTabState extends State<OwnerClientsTab> {
                                         ),
                                       ),
                                     ),
-                                    const SizedBox(width: 10),
+                                    const SizedBox(width: 6),
+                                    OutlinedButton(
+                                      onPressed: accId <= 0
+                                          ? null
+                                          : () {
+                                              Navigator.pop(ctx);
+                                              _editAccountIp(uid, accId, cid, ip);
+                                            },
+                                      style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), minimumSize: Size.zero),
+                                      child: const Text('Set IP', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                                    ),
+                                    const SizedBox(width: 6),
                                     OutlinedButton(
                                       onPressed: accId <= 0
                                           ? null
@@ -457,10 +755,28 @@ class _OwnerClientsTabState extends State<OwnerClientsTab> {
                                             },
                                       style: OutlinedButton.styleFrom(
                                         foregroundColor: accActive ? const Color(0xFFD97706) : const Color(0xFF059669),
-                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                                         minimumSize: Size.zero,
                                       ),
                                       child: Text(accActive ? 'Pause' : 'Enable', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    OutlinedButton(
+                                      onPressed: accId <= 0
+                                          ? null
+                                          : () async {
+                                              Navigator.pop(ctx);
+                                              final res = await _deleteAction('/api/v1/owner/clients/$uid/broker-accounts/$accId');
+                                              _showSnack(res['message']?.toString() ?? 'Removed Demat', res['success'] == true);
+                                              _loadOverview();
+                                            },
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: const Color(0xFFDC2626),
+                                        side: const BorderSide(color: Color(0xFFFCA5A5)),
+                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                        minimumSize: Size.zero,
+                                      ),
+                                      child: const Text('Remove', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
                                     ),
                                   ],
                                 ),
@@ -469,8 +785,6 @@ class _OwnerClientsTabState extends State<OwnerClientsTab> {
                           ),
                         ),
                       const SizedBox(height: 18),
-
-                      // UTR Requests & Wallet Ledger
                       const Text('UPI Payment UTR Requests & Wallet Ledger', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
                       const SizedBox(height: 8),
                       if (reqs.isEmpty && txns.isEmpty)
@@ -511,7 +825,7 @@ class _OwnerClientsTabState extends State<OwnerClientsTab> {
                                       _loadOverview();
                                     },
                                     style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white, minimumSize: Size.zero, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6)),
-                                    child: const Text('Approve', style: TextStyle(fontSize: 11)),
+                                    child: const Text('Approve & Credit', style: TextStyle(fontSize: 11)),
                                   ),
                                   const SizedBox(width: 6),
                                   OutlinedButton(
@@ -608,33 +922,51 @@ class _OwnerClientsTabState extends State<OwnerClientsTab> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: const Color(0xFF047857).withValues(alpha: 0.12), borderRadius: BorderRadius.circular(10)),
-                child: const Icon(Icons.admin_panel_settings_rounded, color: Color(0xFF047857), size: 24),
-              ),
-              const SizedBox(width: 12),
-              const Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Owner Control Center · All Clients & Access', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
-                  Text(
-                    'Track every registered user, PhonePe wallet payments, Demat connections, assigned Static IPs, and control login/API access.',
-                    style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+          // Top Owner Heading Banner with Add Client + Refresh
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(colors: [Color(0xFF064E3B), Color(0xFF0F172A)]),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(10)),
+                  child: const Icon(Icons.supervisor_account_rounded, color: Color(0xFFFCD34D), size: 24),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('OWNER CONTROL CENTER · All Clients, Payments & Issued IPs', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: Colors.white)),
+                      SizedBox(height: 2),
+                      Text(
+                        'Pin-to-pin visibility of every client, PhonePe payments & UTRs, assigned Static IPs, Demat connections — easily Add, Remove, or Block access.',
+                        style: TextStyle(fontSize: 11.5, color: Color(0xFFCBD5E1)),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-              const Spacer(),
-              OutlinedButton.icon(
-                onPressed: _isLoading ? null : _loadOverview,
-                icon: const Icon(Icons.refresh_rounded, size: 16),
-                label: const Text('Refresh All Data'),
-              ),
-            ],
+                ),
+                OutlinedButton.icon(
+                  onPressed: _isLoading ? null : _loadOverview,
+                  icon: const Icon(Icons.refresh_rounded, size: 16, color: Colors.white),
+                  label: const Text('Refresh', style: TextStyle(color: Colors.white)),
+                  style: OutlinedButton.styleFrom(side: const BorderSide(color: Color(0xFF475569))),
+                ),
+                const SizedBox(width: 10),
+                ElevatedButton.icon(
+                  onPressed: _showAddClientDialog,
+                  icon: const Icon(Icons.person_add_alt_1_rounded, size: 16),
+                  label: const Text('Add Client'),
+                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFF59E0B), foregroundColor: Colors.black, textStyle: const TextStyle(fontWeight: FontWeight.w800)),
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
           Row(
             children: [
               _kpi('Signed-Up Clients', '$totalClients', '$activeClients Active · $blockedClients Blocked', const Color(0xFF0F172A)),
@@ -643,14 +975,14 @@ class _OwnerClientsTabState extends State<OwnerClientsTab> {
               const SizedBox(width: 10),
               _kpi('Verified Payments', '₹${_inrFmt.format(totalPaid)}', 'Owner-approved credits', const Color(0xFF2563EB)),
               const SizedBox(width: 10),
-              _kpi('Pending UTR Checks', '$pendingCnt', '₹${_inrFmt.format(pendingAmt)} awaiting verification', pendingCnt > 0 ? const Color(0xFFD97706) : const Color(0xFF64748B)),
+              _kpi('Pending UTR Checks', '$pendingCnt', '₹${_inrFmt.format(pendingAmt)} awaiting approval', pendingCnt > 0 ? const Color(0xFFD97706) : const Color(0xFF64748B)),
               const SizedBox(width: 10),
               _kpi('Demats Connected', '$totalDemats', '$withIp With IP · $withoutIp Without IP', const Color(0xFF7C3AED)),
               const SizedBox(width: 10),
               _kpi('Static IP Pool', '$poolIps IPs', '1→N per broker rotation', const Color(0xFF0284C7)),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFE2E8F0))),
@@ -662,7 +994,7 @@ class _OwnerClientsTabState extends State<OwnerClientsTab> {
                     child: Row(
                       children: [
                         for (final f in [
-                          ['ALL', 'All Users'],
+                          ['ALL', 'All Clients'],
                           ['ACTIVE', 'Active'],
                           ['BLOCKED', 'Blocked'],
                           ['HAS_IP', 'Has Static IP'],
@@ -691,7 +1023,7 @@ class _OwnerClientsTabState extends State<OwnerClientsTab> {
                     controller: _searchCtrl,
                     onChanged: (_) => setState(() {}),
                     decoration: const InputDecoration(
-                      hintText: 'Search name, phone, PY-ID, broker ID, IP...',
+                      hintText: 'Search name, phone, PY-ID, client ID, IP...',
                       prefixIcon: Icon(Icons.search_rounded, size: 18),
                       isDense: true,
                       border: OutlineInputBorder(),
@@ -718,20 +1050,24 @@ class _OwnerClientsTabState extends State<OwnerClientsTab> {
                                 scrollDirection: Axis.horizontal,
                                 child: DataTable(
                                   headingRowColor: WidgetStateProperty.all(const Color(0xFFF8FAFC)),
-                                  columnSpacing: 22,
+                                  dataRowMinHeight: 54,
+                                  dataRowMaxHeight: 72,
+                                  columnSpacing: 20,
                                   columns: const [
-                                    DataColumn(label: Text('Client / ID', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12))),
+                                    DataColumn(label: Text('Client / PY-ID', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12))),
                                     DataColumn(label: Text('Phone / Email', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12))),
                                     DataColumn(label: Text('Role & Plan', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12))),
                                     DataColumn(label: Text('Wallet & Payments', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12))),
-                                    DataColumn(label: Text('Demats & Taken Static IPs', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12))),
+                                    DataColumn(label: Text('Demats & Issued Static IPs', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12))),
                                     DataColumn(label: Text('Access', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12))),
-                                    DataColumn(label: Text('Controls', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12))),
+                                    DataColumn(label: Text('Add / Remove / Control', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12))),
                                   ],
                                   rows: visible.map((c) {
+                                    final int uid = (c['userId'] as num?)?.toInt() ?? 0;
                                     final isOwner = c['isOwner'] == true;
                                     final isActive = c['isActive'] == true;
                                     final role = (c['role'] ?? 'USER').toString();
+                                    final name = (c['fullName'] ?? 'Client').toString();
                                     final bal = (c['walletBalance'] as num?)?.toDouble() ?? 0.0;
                                     final paid = (c['totalCredited'] as num?)?.toDouble() ?? 0.0;
                                     final pendCnt = (c['pendingUtrCount'] as num?)?.toInt() ?? 0;
@@ -749,7 +1085,7 @@ class _OwnerClientsTabState extends State<OwnerClientsTab> {
                                               mainAxisAlignment: MainAxisAlignment.center,
                                               crossAxisAlignment: CrossAxisAlignment.start,
                                               children: [
-                                                Text('${c['fullName'] ?? 'Client'}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: Color(0xFF0F172A))),
+                                                Text(name, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: Color(0xFF0F172A))),
                                                 Text('${c['pyCode'] ?? ''} · Joined ${c['joinedDate'] ?? ''}', style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B))),
                                               ],
                                             ),
@@ -785,7 +1121,7 @@ class _OwnerClientsTabState extends State<OwnerClientsTab> {
                                             children: [
                                               Text('Bal: ₹${_inrFmt.format(bal)} (${c['availableSlots'] ?? 0} slot)', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF065F46))),
                                               Text(
-                                                'Paid: ₹${_inrFmt.format(paid)}${pendCnt > 0 ? ' · ⏳ $pendCnt Pending' : ''}',
+                                                'Paid: ₹${_inrFmt.format(paid)}${pendCnt > 0 ? ' · ⏳ $pendCnt Pending UTR' : ''}',
                                                 style: TextStyle(fontSize: 10.5, fontWeight: pendCnt > 0 ? FontWeight.w700 : FontWeight.normal, color: pendCnt > 0 ? const Color(0xFFD97706) : const Color(0xFF64748B)),
                                               ),
                                             ],
@@ -798,7 +1134,7 @@ class _OwnerClientsTabState extends State<OwnerClientsTab> {
                                             children: [
                                               Text('$dematCount Demat(s)', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
                                               Text(
-                                                ips.isNotEmpty ? ips.join(', ') : (dematCount > 0 ? 'Without IP' : 'No IP taken'),
+                                                ips.isNotEmpty ? ips.join(', ') : (dematCount > 0 ? 'Without IP' : 'No IP issued'),
                                                 style: TextStyle(fontSize: 10.5, fontFamily: ips.isNotEmpty ? 'monospace' : null, color: ips.isNotEmpty ? const Color(0xFF047857) : const Color(0xFF64748B)),
                                               ),
                                             ],
@@ -829,19 +1165,41 @@ class _OwnerClientsTabState extends State<OwnerClientsTab> {
                                                   minimumSize: Size.zero,
                                                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                                                 ),
-                                                child: const Text('Inspect & Control', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                                                child: const Text('Pin-to-Pin Details', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                                              ),
+                                              const SizedBox(width: 6),
+                                              OutlinedButton(
+                                                onPressed: _isBusyAction ? null : () => _directCreditClient(uid, name),
+                                                style: OutlinedButton.styleFrom(
+                                                  foregroundColor: const Color(0xFF2563EB),
+                                                  side: const BorderSide(color: Color(0xFF93C5FD)),
+                                                  minimumSize: Size.zero,
+                                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                                                ),
+                                                child: const Text('+₹', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
                                               ),
                                               if (!isOwner) ...[
                                                 const SizedBox(width: 6),
                                                 OutlinedButton(
                                                   onPressed: _isBusyAction ? null : () => _toggleAccess(c, !isActive),
                                                   style: OutlinedButton.styleFrom(
-                                                    foregroundColor: isActive ? const Color(0xFFDC2626) : const Color(0xFF059669),
-                                                    side: BorderSide(color: isActive ? const Color(0xFFFCA5A5) : const Color(0xFFA7F3D0)),
+                                                    foregroundColor: isActive ? const Color(0xFFD97706) : const Color(0xFF059669),
+                                                    side: BorderSide(color: isActive ? const Color(0xFFFCD34D) : const Color(0xFFA7F3D0)),
                                                     minimumSize: Size.zero,
-                                                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+                                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
                                                   ),
                                                   child: Text(isActive ? 'Block' : 'Allow', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                                                ),
+                                                const SizedBox(width: 6),
+                                                OutlinedButton(
+                                                  onPressed: _isBusyAction ? null : () => _removeClient(c),
+                                                  style: OutlinedButton.styleFrom(
+                                                    foregroundColor: const Color(0xFFDC2626),
+                                                    side: const BorderSide(color: Color(0xFFFCA5A5)),
+                                                    minimumSize: Size.zero,
+                                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                                                  ),
+                                                  child: const Text('Remove', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
                                                 ),
                                               ],
                                             ],

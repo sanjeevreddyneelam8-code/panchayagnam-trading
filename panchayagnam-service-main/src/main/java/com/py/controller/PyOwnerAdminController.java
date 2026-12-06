@@ -3,8 +3,10 @@ package com.py.controller;
 import com.py.common.dto.ApiResponse;
 import com.py.demataccount.entity.PyBrokerAccountEntity;
 import com.py.demataccount.repository.PyBrokerAccountRepository;
+import com.py.demataccount.repository.PyCopyTradingChildAccountRepository;
 import com.py.entity.PySubscription;
 import com.py.entity.PyUser;
+import com.py.ipconfig.entity.PyBrokerIpConfigEntity;
 import com.py.ipconfig.service.PyBrokerIpConfigService;
 import com.py.repo.PySubscriptionRepository;
 import com.py.repo.PyUserRepository;
@@ -15,12 +17,15 @@ import com.py.wallet.repository.PyWalletTransactionRepository;
 import com.py.wallet.service.PyWalletService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
@@ -57,6 +62,15 @@ public class PyOwnerAdminController {
 
     @Autowired(required = false)
     private PyBrokerIpConfigService ipConfigService;
+
+    @Autowired(required = false)
+    private PyCopyTradingChildAccountRepository childAccountRepository;
+
+    @Autowired(required = false)
+    private BCryptPasswordEncoder passwordEncoder;
+
+    @PersistenceContext
+    private EntityManager entityManager;
 
     private PyUser requireOwnerCaller() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
@@ -277,7 +291,8 @@ public class PyOwnerAdminController {
             clientRows.add(row);
         }
 
-        int poolSize = ipConfigService != null ? ipConfigService.getAllIpAddresses().size() : 0;
+        List<String> poolIps = ipConfigService != null ? ipConfigService.getAllIpAddresses() : List.of();
+        int poolSize = poolIps.size();
 
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("totalClients", totalClients);
@@ -291,6 +306,7 @@ public class PyOwnerAdminController {
         summary.put("dematsWithStaticIp", dematsWithIp);
         summary.put("dematsWithoutIp", dematsWithoutIp);
         summary.put("poolTotalIps", poolSize);
+        summary.put("poolIps", poolIps);
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("summary", summary);
@@ -401,5 +417,173 @@ public class PyOwnerAdminController {
         return ResponseEntity.ok(ApiResponse.success(
                 "Account " + acc.getClientId() + " set to " + (active ? "ACTIVE" : "PAUSED"),
                 Map.of("accountId", accountId, "active", active)));
+    }
+
+    @PostMapping("/clients/create")
+    @Transactional
+    @Operation(summary = "Owner: Add a New Client Directly")
+    public ResponseEntity<?> createClientByOwner(@RequestBody Map<String, Object> body) {
+        if (requireOwnerCaller() == null) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(403, "Owner access required"));
+        }
+        String fullName = body != null && body.get("fullName") != null ? body.get("fullName").toString().trim() : "";
+        String phone = body != null && body.get("phoneNumber") != null ? body.get("phoneNumber").toString().trim() : "";
+        String email = body != null && body.get("email") != null ? body.get("email").toString().trim() : "";
+        String mpin = body != null && body.get("mpin") != null ? body.get("mpin").toString().trim() : "";
+        String roleStr = body != null && body.get("role") != null ? body.get("role").toString().trim().toUpperCase() : "USER";
+
+        if (fullName.isEmpty() || phone.length() < 10) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, "Full name and valid 10-digit phone number are required"));
+        }
+        if (mpin.length() < 4) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, "4-digit MPIN is required"));
+        }
+        if (email.isEmpty()) {
+            email = phone.replaceAll("\\D", "") + "@panchayagnam.client";
+        }
+        if (pyUserRepository.existsByPhoneNumber(phone)) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(ApiResponse.error(409, "Phone number already registered: " + phone));
+        }
+        if (pyUserRepository.existsByEmail(email)) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(ApiResponse.error(409, "Email already registered: " + email));
+        }
+
+        PyUser newUser = new PyUser();
+        newUser.setFullName(fullName);
+        newUser.setPhoneNumber(phone);
+        newUser.setEmail(email);
+        newUser.setMpin(passwordEncoder != null ? passwordEncoder.encode(mpin) : new BCryptPasswordEncoder().encode(mpin));
+        newUser.setIsPhoneVerified(true);
+        newUser.setIsActive(true);
+        newUser.setRole("ADMIN".equals(roleStr) ? PyUser.Role.ADMIN : PyUser.Role.USER);
+        newUser.setWalletBalance(0.0);
+        PyUser saved = pyUserRepository.save(newUser);
+
+        double initialWallet = (body != null && body.get("initialWallet") instanceof Number n) ? n.doubleValue() : 0.0;
+        if (initialWallet > 0 && initialWallet <= 500000) {
+            walletService.directCreditUser(saved, initialWallet, "Owner Setup Credit", "OWNER_ADDED");
+        }
+
+        int subDays = (body != null && body.get("subscriptionDays") instanceof Number d) ? d.intValue() : 30;
+        if (subDays > 0) {
+            LocalDateTime now = LocalDateTime.now();
+            PySubscription sub = new PySubscription();
+            sub.setPyUser(saved);
+            sub.setType(saved.getRole() == PyUser.Role.ADMIN ? PySubscription.Type.ADMIN : PySubscription.Type.CLIENT);
+            sub.setIsTrial(false);
+            sub.setStatus(PySubscription.Status.ACTIVE);
+            sub.setStartDate(now);
+            sub.setEndDate(now.plusDays(Math.min(3650, subDays)));
+            sub.setPlanMonths(Math.max(1, subDays / 30));
+            pySubscriptionRepository.save(sub);
+        }
+
+        return ResponseEntity.ok(ApiResponse.success(
+                "Client " + saved.getFullName() + " (PY-" + saved.getId() + ") added successfully",
+                Map.of("userId", saved.getId(), "pyCode", "PY-" + saved.getId())));
+    }
+
+    @DeleteMapping("/clients/{userId}")
+    @Transactional
+    @Operation(summary = "Owner: Remove Client & Free Connected Demat / Static IP Slots")
+    public ResponseEntity<?> deleteClientByOwner(@PathVariable Long userId) {
+        if (requireOwnerCaller() == null) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(403, "Owner access required"));
+        }
+        PyUser target = pyUserRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("Client not found: " + userId));
+        if (walletService.isOwnerExempt(target)) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, "Cannot remove Platform Owner account"));
+        }
+
+        List<PyBrokerAccountEntity> accounts = pyBrokerAccountRepository.findByPyUserId(userId);
+        if (!accounts.isEmpty()) {
+            pyBrokerAccountRepository.deleteAll(accounts);
+        }
+        if (childAccountRepository != null) {
+            var childRows = childAccountRepository.findByPyUserIdOrderByCreatedAtAsc(userId);
+            if (!childRows.isEmpty()) {
+                childAccountRepository.deleteAll(childRows);
+            }
+        }
+        entityManager.createQuery("DELETE FROM PySubscription s WHERE s.pyUser.id = :uid").setParameter("uid", userId).executeUpdate();
+        entityManager.createQuery("DELETE FROM PyRoleUpgradeRequest r WHERE r.pyUser.id = :uid").setParameter("uid", userId).executeUpdate();
+        entityManager.createQuery("DELETE FROM PyWalletRechargeRequestEntity w WHERE w.pyUserId = :uid").setParameter("uid", userId).executeUpdate();
+        entityManager.createQuery("DELETE FROM PyWalletTransactionEntity wt WHERE wt.pyUserId = :uid").setParameter("uid", userId).executeUpdate();
+
+        pyUserRepository.delete(target);
+        return ResponseEntity.ok(ApiResponse.success(
+                "Removed client " + target.getFullName() + " (PY-" + userId + ") and freed all connected Demats/IPs",
+                Map.of("userId", userId)));
+    }
+
+    @DeleteMapping("/clients/{userId}/broker-accounts/{accountId}")
+    @Transactional
+    @Operation(summary = "Owner: Remove a Client's Demat Account & Free Static IP")
+    public ResponseEntity<?> deleteClientBrokerAccount(
+            @PathVariable Long userId,
+            @PathVariable Long accountId) {
+        if (requireOwnerCaller() == null) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(403, "Owner access required"));
+        }
+        PyBrokerAccountEntity acc = pyBrokerAccountRepository.findById(accountId)
+                .orElseThrow(() -> new IllegalArgumentException("Broker account not found: " + accountId));
+        if (acc.getPyUser() == null || !Objects.equals(acc.getPyUser().getId(), userId)) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, "Broker account does not belong to user PY-" + userId));
+        }
+        String cid = acc.getClientId();
+        pyBrokerAccountRepository.delete(acc);
+        if (childAccountRepository != null && cid != null) {
+            childAccountRepository.findByPyUserIdAndClientId(userId, cid.trim())
+                    .ifPresent(childAccountRepository::delete);
+        }
+        return ResponseEntity.ok(ApiResponse.success(
+                "Removed Demat " + cid + " and released its Static IP slot",
+                Map.of("accountId", accountId, "clientId", cid)));
+    }
+
+    @PostMapping("/clients/{userId}/broker-accounts/{accountId}/ip")
+    @Transactional
+    @Operation(summary = "Owner: Assign, Change, or Strip Static IP on a Client's Demat Account")
+    public ResponseEntity<?> updateClientBrokerAccountIp(
+            @PathVariable Long userId,
+            @PathVariable Long accountId,
+            @RequestBody Map<String, Object> body) {
+        if (requireOwnerCaller() == null) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(403, "Owner access required"));
+        }
+        PyBrokerAccountEntity acc = pyBrokerAccountRepository.findById(accountId)
+                .orElseThrow(() -> new IllegalArgumentException("Broker account not found: " + accountId));
+        if (acc.getPyUser() == null || !Objects.equals(acc.getPyUser().getId(), userId)) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, "Broker account does not belong to user PY-" + userId));
+        }
+        String rawIp = body != null && body.get("ip") != null ? body.get("ip").toString().trim() : "";
+        String resolvedFormattedIp = null;
+        if (rawIp.isEmpty() || "WITHOUT_IP".equalsIgnoreCase(rawIp) || "NONE".equalsIgnoreCase(rawIp)) {
+            resolvedFormattedIp = null;
+        } else if ("AUTO".equalsIgnoreCase(rawIp) && ipConfigService != null) {
+            PyBrokerIpConfigEntity next = ipConfigService.allocateNextIpForBroker(acc.getBrokerType());
+            resolvedFormattedIp = next.getIpAddress() + ":" + (next.getPortNo() != null ? next.getPortNo() : 8082);
+        } else {
+            String clean = rawIp.split(":")[0].trim();
+            resolvedFormattedIp = clean + ":8082";
+        }
+        acc.setBrokerRegisteredIp(resolvedFormattedIp);
+        pyBrokerAccountRepository.save(acc);
+
+        if (childAccountRepository != null && acc.getClientId() != null) {
+            final String shortIp = resolvedFormattedIp != null ? resolvedFormattedIp.split(":")[0] : null;
+            childAccountRepository.findByPyUserIdAndClientId(userId, acc.getClientId().trim())
+                    .ifPresent(c -> {
+                        c.setStaticIp(shortIp);
+                        childAccountRepository.save(c);
+                    });
+        }
+
+        return ResponseEntity.ok(ApiResponse.success(
+                resolvedFormattedIp != null
+                        ? ("Updated Static IP for " + acc.getClientId() + " to " + resolvedFormattedIp.split(":")[0])
+                        : ("Removed Static IP from " + acc.getClientId() + " (Without IP)"),
+                Map.of("accountId", accountId, "ip", resolvedFormattedIp != null ? resolvedFormattedIp.split(":")[0] : "")));
     }
 }

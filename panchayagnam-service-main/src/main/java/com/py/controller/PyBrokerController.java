@@ -808,6 +808,7 @@ public class PyBrokerController {
     // =========================================================================
     @Operation(summary = "Get Persistent Child Accounts", description = "Fetch configured child/follower accounts for copy trading across all devices")
     @GetMapping("/copy-trading/accounts")
+    @org.springframework.transaction.annotation.Transactional
     public ResponseEntity<?> getCopyTradingChildAccounts(@RequestParam(required = false) Long pyId) {
         Long authId = resolveAuthenticatedUserId();
         Long resolvedPyId = (authId != null && authId > 0) ? authId : pyId;
@@ -834,6 +835,19 @@ public class PyBrokerController {
                 var ownedBrokers = pyBrokerAccountRepository.findByPyUserIdOrderByIsOwnDesc(targetPyId).stream()
                         .filter(a -> !isPlaceholderClientId(a.getClientId()))
                         .toList();
+
+                java.util.Set<String> validMasterCids = ownedBrokers.stream()
+                        .map(a -> a.getClientId().trim().toUpperCase())
+                        .collect(java.util.stream.Collectors.toSet());
+
+                // Remove stale ghost rows in py_copy_trading_child_accounts that have NO credentials in py_broker_master_accounts
+                List<com.py.demataccount.entity.PyCopyTradingChildAccountEntity> ghostChildren = existing.stream()
+                        .filter(c -> c.getClientId() != null && !validMasterCids.contains(c.getClientId().trim().toUpperCase()))
+                        .toList();
+                if (!ghostChildren.isEmpty()) {
+                    childAccountRepository.deleteAll(ghostChildren);
+                    existing.removeAll(ghostChildren);
+                }
 
                 // Identify the single primary master (first isOwn=true, or first account overall)
                 String primaryMasterCid = null;
@@ -896,15 +910,20 @@ public class PyBrokerController {
     @Operation(summary = "Sync Persistent Child Accounts", description = "Save/update child/follower accounts so they persist across any browser/laptop")
     @PostMapping("/copy-trading/accounts/sync")
     public ResponseEntity<?> syncCopyTradingChildAccounts(@RequestBody List<Map<String, Object>> accountPayloads, @RequestParam(required = false) Long pyId) {
-        Long targetPyId = pyId != null && pyId > 0 ? pyId : resolveAuthenticatedUserId();
-        if (targetPyId == null || targetPyId <= 0) targetPyId = 1L;
-        if (childAccountRepository == null || accountPayloads == null) {
+        Long authId = resolveAuthenticatedUserId();
+        Long targetPyId = (authId != null && authId > 0) ? authId : pyId;
+        if (targetPyId == null || targetPyId <= 0 || childAccountRepository == null || accountPayloads == null) {
             return ResponseEntity.ok(ApiResponse.success("Sync skipped", List.of()));
         }
         try {
             for (Map<String, Object> item : accountPayloads) {
                 String cid = (String) item.getOrDefault("clientId", item.get("loginId"));
                 if (isPlaceholderClientId(cid)) continue;
+                // Only sync child accounts that genuinely have saved broker API credentials on server
+                if (pyBrokerAccountRepository != null
+                        && pyBrokerAccountRepository.findByClientIdIgnoreCase(cid.trim()).isEmpty()) {
+                    continue;
+                }
                 String broker = (String) item.getOrDefault("broker", item.getOrDefault("brokerType", "ANGELONE"));
                 String name = (String) item.getOrDefault("name", item.getOrDefault("userName", cid));
                 Number multNum = (Number) item.getOrDefault("multiplier", 1.0);
