@@ -283,7 +283,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
     final brokerApi = _brokerApiKey(brokerDisplay);
     final info = await IpRepository().fetchNextIpForBroker(brokerApi);
     if (!mounted) return;
-    final isOwner = WalletService.instance.isOwnerExempt;
+    final canReveal = WalletService.instance.canAddDematAccount();
     setState(() {
       if (!_connectWithIp) {
         _ipController.text = 'WITHOUT_IP';
@@ -298,20 +298,23 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       _validatedPort = (info?['portNo'] as num?)?.toInt() ?? 8082;
       _ipStatus = IpValidationStatus.valid;
 
-      if (!isOwner || info?['protected'] == true) {
+      if (!canReveal || info?['protected'] == true || info?['insufficientWallet'] == true) {
         _ipController.text = 'AUTO';
         _ipStatusMessage =
-            'Protected Pool IP Slot #$poolIdx/$poolSize ready for $brokerApi — server will bind your IP securely on connect.';
-      } else if (info != null && (info['ipAddress']?.toString().isNotEmpty == true)) {
-        final nextIp = info['ipAddress'].toString();
+            'Wallet balance is less (₹${WalletService.instance.balance.toStringAsFixed(0)} / ₹500 min required for 1 Demat). Add ₹500 to unlock Static IP.';
+      } else if (info != null && (info['ipAddress']?.toString().trim().isNotEmpty == true)) {
+        final nextIp = info['ipAddress'].toString().trim();
         _ipController.text = nextIp;
         _ipStatusMessage =
-            'Auto-assigned Pool IP #$poolIdx of $poolSize ($nextIp) for $brokerApi — whitelist this IP in broker API portal';
+            'Auto-assigned Pool IP #$poolIdx of $poolSize ($nextIp) for $brokerApi — paste this IP in broker portal to create API keys';
       } else {
-        final fallback = LiveMarketDataService().serverOutboundIp;
+        final fallback = WalletService.instance.isOwnerExempt
+            ? LiveMarketDataService().serverOutboundIp
+            : 'AUTO';
         _ipController.text = fallback;
-        _ipStatusMessage =
-            'Static IP ($fallback) ready — loop pool will finalize assignment on connect';
+        _ipStatusMessage = WalletService.instance.isOwnerExempt
+            ? 'Static IP ($fallback) ready — loop pool will finalize assignment on connect'
+            : 'Wallet ready — server will bind your pool IP automatically on connect.';
       }
     });
   }
@@ -533,7 +536,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       _ipController.text = 'WITHOUT_IP';
       return true;
     }
-    if (!WalletService.instance.isOwnerExempt) {
+    if (!WalletService.instance.canAddDematAccount()) {
       _ipController.text = 'AUTO';
       return true;
     }
@@ -1261,7 +1264,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
                     _ipStatus = IpValidationStatus.valid;
                     _ipStatusMessage = 'Connecting without Static IP (direct broker route).';
                   } else {
-                    _ipController.text = WalletService.instance.isOwnerExempt ? '' : 'AUTO';
+                    _ipController.text = WalletService.instance.canAddDematAccount() ? '' : 'AUTO';
                     _refreshAutoAllocatedIpForBroker(_selectedBroker ?? 'Angel One');
                   }
                 });
@@ -1293,35 +1296,49 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
             ],
           ),
         ),
-      ] else if (!WalletService.instance.isOwnerExempt) ...[
+      ] else if (!WalletService.instance.canAddDematAccount()) ...[
         const SizedBox(height: 10),
         Container(
           width: double.infinity,
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: const Color(0xFFECFDF5),
+            color: const Color(0xFFFFFBEB),
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: const Color(0xFFA7F3D0)),
+            border: Border.all(color: const Color(0xFFFCD34D)),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  const Icon(Icons.verified_user_rounded, size: 16, color: Color(0xFF059669)),
+                  const Icon(Icons.account_balance_wallet_outlined, size: 16, color: Color(0xFFD97706)),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Protected Pool IP Auto-Bound · Slot #$_ipPoolIndex/$_ipPoolSize (Hidden for Security)',
-                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF065F46)),
+                      'Wallet Balance is Less (₹${WalletService.instance.balance.toStringAsFixed(0)} / ₹500 Min Required)',
+                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF92400E)),
                     ),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      WalletRechargeDialog.show(
+                        context,
+                        requiredAmount: 500,
+                        onRechargeSuccess: () => _refreshAutoAllocatedIpForBroker(_selectedBroker ?? 'Angel One'),
+                      );
+                    },
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      minimumSize: Size.zero,
+                    ),
+                    child: const Text('Add ₹500', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
                   ),
                 ],
               ),
               const SizedBox(height: 4),
               const Text(
-                'Orders are routed automatically via our secure server IP pool in the background. Raw IPs are hidden so pool IPs cannot be copied or resold.',
-                style: TextStyle(fontSize: 11, color: Color(0xFF047857), height: 1.35),
+                'Minimum 1 Demat amount (₹500) in your wallet is required to view the assigned Static IP for broker API key creation.',
+                style: TextStyle(fontSize: 11, color: Color(0xFFB45309), height: 1.35),
               ),
             ],
           ),
@@ -2525,16 +2542,16 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
                 rows: [
                   _reviewRow(
                     'IP Address',
-                    WalletService.instance.isOwnerExempt
+                    WalletService.instance.canAddDematAccount()
                         ? _ipController.text.trim()
                         : (_connectWithIp
-                            ? 'Protected Pool IP Auto-Bound (Slot #$_ipPoolIndex/$_ipPoolSize)'
+                            ? 'Wallet Balance Less (< ₹500) · IP Locked'
                             : 'Without Static IP'),
                   ),
                   _reviewRowWithBadge(
                     'IP Status',
                     _connectWithIp
-                        ? (WalletService.instance.isOwnerExempt ? 'Verified' : 'Protected')
+                        ? (WalletService.instance.canAddDematAccount() ? 'Verified' : 'Locked')
                         : 'Without IP',
                     const Color(0xFF059669),
                     const Color(0xFFD1FAE5),

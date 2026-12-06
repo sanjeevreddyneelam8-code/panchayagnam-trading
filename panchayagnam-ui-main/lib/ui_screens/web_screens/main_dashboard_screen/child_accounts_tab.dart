@@ -1409,7 +1409,7 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
                         builder: (context) {
                           final rawIp = (account['ip']?.toString() ?? '').split(':').first.trim();
                           final upperIp = rawIp.toUpperCase();
-                          if (!StaticIpService.isSuperAdminOwner) {
+                          if (!StaticIpService.canRevealStaticIp) {
                             final hasNoIp = rawIp.isEmpty || upperIp == 'NONE' || upperIp == 'WITHOUT_IP' || upperIp == 'NO_IP';
                             return Container(
                               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),

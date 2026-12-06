@@ -1,6 +1,7 @@
 import 'dart:html' as html;
 import 'package:flutter/material.dart';
 import '../reusable_widets/payment_gateway_dialog.dart';
+import 'wallet_service.dart';
 
 /// Centralized state manager for Dedicated Static IP unlock and payment status.
 /// Static IP is NOT visible upon initial login.
@@ -28,6 +29,11 @@ class StaticIpService {
 
   static String get visibleStaticIp =>
       isSuperAdminOwner ? staticIp : 'Protected Pool IP';
+
+  /// Min 1 Demat slot (₹500) in wallet (or Owner) is required to view assigned Static IP
+  /// so unpaid logins cannot copy and resell pool IPs while paid clients can create broker API keys.
+  static bool get canRevealStaticIp =>
+      isSuperAdminOwner || WalletService.instance.canAddDematAccount();
 
   static final ValueNotifier<bool> isUnlockedNotifier =
       ValueNotifier<bool>(_checkIsUnlocked());

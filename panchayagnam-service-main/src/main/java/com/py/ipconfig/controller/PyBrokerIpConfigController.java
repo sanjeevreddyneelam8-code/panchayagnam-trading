@@ -3,9 +3,13 @@ package com.py.ipconfig.controller;
 import com.py.common.dto.ApiResponse;
 import com.py.common.enums.BrokerType;
 import com.py.controller.utils.ControllerResponseBuilder;
+import com.py.entity.PyUser;
 import com.py.ipconfig.dto.ValidateIpRequest;
 import com.py.ipconfig.service.PyBrokerIpConfigService;
+import com.py.repo.PyUserRepository;
+import com.py.wallet.service.PyWalletService;
 import java.util.List;
+import java.util.Optional;
 import com.py.ipconfig.dto.ConsolidatedIpReport;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -32,12 +36,36 @@ public class PyBrokerIpConfigController {
     @Autowired
     private ControllerResponseBuilder responseBuilder;
 
+    @Autowired(required = false)
+    private PyUserRepository pyUserRepository;
+
+    @Autowired(required = false)
+    private PyWalletService walletService;
+
     private boolean isSuperAdminCaller() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || !auth.isAuthenticated()) return false;
         return auth.getAuthorities().stream()
                 .anyMatch(a -> "ROLE_SUPER_ADMIN".equalsIgnoreCase(a.getAuthority())
                         || "SUPER_ADMIN".equalsIgnoreCase(a.getAuthority()));
+    }
+
+    private PyUser resolveAuthenticatedUser() {
+        if (pyUserRepository == null) return null;
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || "anonymousUser".equalsIgnoreCase(auth.getName())) {
+            return null;
+        }
+        String principal = auth.getName();
+        Optional<PyUser> byPhone = pyUserRepository.findByPhoneNumber(principal);
+        if (byPhone.isPresent()) return byPhone.get();
+        Optional<PyUser> byEmail = pyUserRepository.findByEmail(principal);
+        if (byEmail.isPresent()) return byEmail.get();
+        try {
+            return pyUserRepository.findById(Long.parseLong(principal)).orElse(null);
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
     }
 
     @Operation(summary = "Get all registered IP addresses",
@@ -105,7 +133,7 @@ public class PyBrokerIpConfigController {
     }
 
     @Operation(summary = "Preview/Allocate Next Static IP for Broker",
-            description = "Loops pool IPs (1 to N) and returns masked slot info for clients (raw IP only for Super Admin)")
+            description = "Loops pool IPs (1 to N) and reveals IP only if caller is Super Admin or has >= ₹500 in wallet (1 Demat slot)")
     @GetMapping("/ip/next")
     public ResponseEntity<ApiResponse<java.util.Map<String, Object>>> getNextIpForBroker(
             @RequestParam(defaultValue = "ANGELONE") BrokerType brokerType) {
@@ -114,16 +142,29 @@ public class PyBrokerIpConfigController {
             var info = pyBrokerIpConfigService.previewNextIpForBroker(brokerType);
             Object idx = info.getOrDefault("poolIndex", 1);
             Object size = info.getOrDefault("poolSize", 1);
-            info.put("protectedLabel", "Protected Pool IP • Slot #" + idx + " of " + size);
-            if (!isSuperAdminCaller()) {
-                // Never expose raw IPv4 strings to client accounts so IPs cannot be copied and resold
+            boolean superAdmin = isSuperAdminCaller();
+            PyUser caller = superAdmin ? null : resolveAuthenticatedUser();
+            double callerBalance = caller != null ? caller.getWalletBalance() : 0.0;
+            boolean hasWalletSlot = superAdmin || (caller != null && walletService != null && walletService.hasSufficientBalanceForSlot(caller));
+
+            info.put("walletBalance", callerBalance);
+            info.put("requiredAmount", PyWalletService.COST_PER_DEMAT_SLOT);
+
+            if (!hasWalletSlot) {
+                // Rule: Minimum 1 Demat amount (₹500) in wallet required to reveal Static IP for API key creation
                 info.put("ipAddress", "");
                 info.put("maskedIp", "***.***.***.***");
                 info.put("protected", true);
+                info.put("insufficientWallet", true);
+                info.put("protectedLabel",
+                        "Wallet balance is less (₹" + Math.round(callerBalance)
+                                + " / ₹500 min required). Add money to view Static IP.");
             } else {
                 info.put("protected", false);
+                info.put("insufficientWallet", false);
+                info.put("protectedLabel", "Assigned Pool IP • Slot #" + idx + " of " + size);
             }
-            return responseBuilder.buildSuccess(info, "Next Static IP slot ready for " + brokerType);
+            return responseBuilder.buildSuccess(info, "Next Static IP status for " + brokerType);
         } catch (Exception e) {
             log.error("Failed to compute next IP: {}", e.getMessage(), e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)

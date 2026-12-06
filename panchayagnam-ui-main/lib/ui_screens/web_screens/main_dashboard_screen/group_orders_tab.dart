@@ -1382,7 +1382,8 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
             IpRepository().fetchNextIpForBroker(canon).then((info) {
               if (info != null && ctx.mounted) {
                 setDlgState(() {
-                  assignedIpPreview = (info['ipAddress'] ?? 'AUTO').toString();
+                  final rawNext = (info['ipAddress'] ?? '').toString().trim();
+                  assignedIpPreview = rawNext.isNotEmpty ? rawNext : 'AUTO';
                   poolIndexPreview = (info['poolIndex'] as num?)?.toInt();
                   poolSizePreview = (info['poolSize'] as num?)?.toInt();
                 });
@@ -1843,31 +1844,74 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                           ),
                           if (connectWithIp) ...[
                             const Divider(height: 10),
-                            Row(
-                              children: [
-                                const Icon(Icons.router_rounded, size: 14, color: Color(0xFF059669)),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Text(
-                                    StaticIpService.isSuperAdminOwner
-                                        ? (assignedIpPreview == 'AUTO'
+                            ValueListenableBuilder<double>(
+                              valueListenable: WalletService.instance.balanceNotifier,
+                              builder: (context, bal, _) {
+                                final canSeeIp = StaticIpService.canRevealStaticIp;
+                                if (!canSeeIp) {
+                                  return Row(
+                                    children: [
+                                      const Icon(Icons.account_balance_wallet_outlined, size: 15, color: Color(0xFFD97706)),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: Text(
+                                          'Wallet balance is less (₹${bal.toStringAsFixed(0)} / ₹500 min required for 1 Demat). Add ₹500 to view Static IP for API key creation.',
+                                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFB45309)),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      TextButton(
+                                        onPressed: () {
+                                          WalletRechargeDialog.show(
+                                            context,
+                                            requiredAmount: 500,
+                                            onRechargeSuccess: () {
+                                              setDlgState(() {});
+                                              refreshIpPreview(selectedBroker);
+                                            },
+                                          );
+                                        },
+                                        style: TextButton.styleFrom(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                          minimumSize: Size.zero,
+                                        ),
+                                        child: const Text('Add ₹500', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+                                      ),
+                                    ],
+                                  );
+                                }
+                                return Row(
+                                  children: [
+                                    const Icon(Icons.router_rounded, size: 14, color: Color(0xFF059669)),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        assignedIpPreview == 'AUTO'
                                             ? 'Resolving next available pool IP...'
-                                            : 'Assigned IP: $assignedIpPreview${poolIndexPreview != null ? ' (Slot #$poolIndexPreview/${poolSizePreview ?? 1})' : ''}')
-                                        : 'Protected Pool IP Auto-Bound${poolIndexPreview != null ? ' (Slot #$poolIndexPreview/${poolSizePreview ?? 1})' : ''} • Hidden for Security',
-                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, fontFamily: 'monospace', color: Color(0xFF065F46)),
-                                  ),
-                                ),
-                                if (StaticIpService.isSuperAdminOwner && assignedIpPreview != 'AUTO')
-                                  InkWell(
-                                    onTap: () {
-                                      Clipboard.setData(ClipboardData(text: assignedIpPreview));
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(content: Text('Copied Static IP: $assignedIpPreview'), backgroundColor: const Color(0xFF059669)),
-                                      );
-                                    },
-                                    child: const Icon(Icons.copy_rounded, size: 14, color: Color(0xFF2563EB)),
-                                  ),
-                              ],
+                                            : 'Assigned IP: $assignedIpPreview${poolIndexPreview != null ? ' (Slot #$poolIndexPreview/${poolSizePreview ?? 1})' : ''}',
+                                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, fontFamily: 'monospace', color: Color(0xFF065F46)),
+                                      ),
+                                    ),
+                                    if (assignedIpPreview != 'AUTO')
+                                      InkWell(
+                                        onTap: () {
+                                          Clipboard.setData(ClipboardData(text: assignedIpPreview));
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            SnackBar(content: Text('Copied Static IP: $assignedIpPreview'), backgroundColor: const Color(0xFF059669)),
+                                          );
+                                        },
+                                        child: const Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(Icons.copy_rounded, size: 14, color: Color(0xFF2563EB)),
+                                            SizedBox(width: 3),
+                                            Text('Copy IP', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF2563EB))),
+                                          ],
+                                        ),
+                                      ),
+                                  ],
+                                );
+                              },
                             ),
                           ] else ...[
                             const Divider(height: 10),
@@ -1996,7 +2040,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     apiSecret: apiSecretCtrl.text.trim(),
                     vendorInfo: vendorCtrl.text.trim(),
                     isMaster: isMasterAcc,
-                    ip: connectWithIp ? (StaticIpService.isSuperAdminOwner ? assignedIpPreview : 'AUTO') : 'WITHOUT_IP',
+                    ip: connectWithIp ? (StaticIpService.canRevealStaticIp ? assignedIpPreview : 'AUTO') : 'WITHOUT_IP',
                   );
 
                   if (!mounted) return;
@@ -4608,10 +4652,10 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                                 border: Border.all(color: const Color(0xFFA7F3D0)),
                               ),
                               child: Text(
-                                !StaticIpService.isSuperAdminOwner
+                                !StaticIpService.canRevealStaticIp
                                     ? (((acc['ip']?.toString().toUpperCase() ?? '') == 'WITHOUT_IP' || (acc['ip']?.toString().toUpperCase() ?? '') == 'NONE')
                                         ? 'Without IP'
-                                        : 'Protected Pool IP')
+                                        : 'Wallet < ₹500 (IP Locked)')
                                     : ((acc['ip']?.toString().isNotEmpty == true)
                                         ? acc['ip'].toString().split(':').first
                                         : (acc['staticIp']?.toString().isNotEmpty == true
@@ -5257,7 +5301,8 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
             IpRepository().fetchNextIpForBroker(br).then((info) {
               if (info != null && ctx.mounted) {
                 setModalState(() {
-                  childIpPreview = (info['ipAddress'] ?? 'AUTO').toString();
+                  final rawNext = (info['ipAddress'] ?? '').toString().trim();
+                  childIpPreview = rawNext.isNotEmpty ? rawNext : 'AUTO';
                   childPoolIdx = (info['poolIndex'] as num?)?.toInt();
                   childPoolSize = (info['poolSize'] as num?)?.toInt();
                 });
@@ -5593,31 +5638,74 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                           ),
                           if (childConnectWithIp) ...[
                             const Divider(height: 10),
-                            Row(
-                              children: [
-                                const Icon(Icons.router_rounded, size: 14, color: Color(0xFF059669)),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Text(
-                                    StaticIpService.isSuperAdminOwner
-                                        ? (childIpPreview == 'AUTO'
+                            ValueListenableBuilder<double>(
+                              valueListenable: WalletService.instance.balanceNotifier,
+                              builder: (context, bal, _) {
+                                final canSeeIp = StaticIpService.canRevealStaticIp;
+                                if (!canSeeIp) {
+                                  return Row(
+                                    children: [
+                                      const Icon(Icons.account_balance_wallet_outlined, size: 15, color: Color(0xFFD97706)),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: Text(
+                                          'Wallet balance is less (₹${bal.toStringAsFixed(0)} / ₹500 min required for 1 Demat). Add ₹500 to view Static IP for API key creation.',
+                                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFB45309)),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      TextButton(
+                                        onPressed: () {
+                                          WalletRechargeDialog.show(
+                                            context,
+                                            requiredAmount: 500,
+                                            onRechargeSuccess: () {
+                                              setModalState(() {});
+                                              refreshChildIp(broker);
+                                            },
+                                          );
+                                        },
+                                        style: TextButton.styleFrom(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                          minimumSize: Size.zero,
+                                        ),
+                                        child: const Text('Add ₹500', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+                                      ),
+                                    ],
+                                  );
+                                }
+                                return Row(
+                                  children: [
+                                    const Icon(Icons.router_rounded, size: 14, color: Color(0xFF059669)),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        childIpPreview == 'AUTO'
                                             ? 'Resolving next available pool IP for $broker...'
-                                            : 'Static IP: $childIpPreview${childPoolIdx != null ? ' (Slot #$childPoolIdx/${childPoolSize ?? 1})' : ''}')
-                                        : 'Protected Pool IP Auto-Bound${childPoolIdx != null ? ' (Slot #$childPoolIdx/${childPoolSize ?? 1})' : ''} • Hidden for Security',
-                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, fontFamily: 'monospace', color: Color(0xFF065F46)),
-                                  ),
-                                ),
-                                if (StaticIpService.isSuperAdminOwner && childIpPreview != 'AUTO')
-                                  InkWell(
-                                    onTap: () {
-                                      Clipboard.setData(ClipboardData(text: childIpPreview));
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(content: Text('Copied Static IP: $childIpPreview'), backgroundColor: const Color(0xFF059669)),
-                                      );
-                                    },
-                                    child: const Icon(Icons.copy_rounded, size: 14, color: Color(0xFF2563EB)),
-                                  ),
-                              ],
+                                            : 'Static IP: $childIpPreview${childPoolIdx != null ? ' (Slot #$childPoolIdx/${childPoolSize ?? 1})' : ''}',
+                                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, fontFamily: 'monospace', color: Color(0xFF065F46)),
+                                      ),
+                                    ),
+                                    if (childIpPreview != 'AUTO')
+                                      InkWell(
+                                        onTap: () {
+                                          Clipboard.setData(ClipboardData(text: childIpPreview));
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            SnackBar(content: Text('Copied Static IP: $childIpPreview'), backgroundColor: const Color(0xFF059669)),
+                                          );
+                                        },
+                                        child: const Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(Icons.copy_rounded, size: 14, color: Color(0xFF2563EB)),
+                                            SizedBox(width: 3),
+                                            Text('Copy IP', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF2563EB))),
+                                          ],
+                                        ),
+                                      ),
+                                  ],
+                                );
+                              },
                             ),
                           ] else ...[
                             const Divider(height: 10),
@@ -5698,7 +5786,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                               apiSecret: apiSecretVal,
                               vendorInfo: vendorVal,
                               isMaster: false,
-                              ip: childConnectWithIp ? (StaticIpService.isSuperAdminOwner ? childIpPreview : 'AUTO') : 'WITHOUT_IP',
+                              ip: childConnectWithIp ? (StaticIpService.canRevealStaticIp ? childIpPreview : 'AUTO') : 'WITHOUT_IP',
                             );
 
                             if (!mounted) return;
