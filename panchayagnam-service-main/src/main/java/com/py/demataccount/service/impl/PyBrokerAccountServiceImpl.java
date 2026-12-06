@@ -175,19 +175,49 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
         }
         String rawSym = request.getTradingSymbol().trim().toUpperCase();
         String ex = request.getExchange() != null ? request.getExchange().trim().toUpperCase() : "NSE";
+        boolean isDerivative = rawSym.endsWith("CE") || rawSym.endsWith("PE") || rawSym.contains(" CE")
+                || rawSym.contains(" PE") || rawSym.contains("FUT") || "NFO".equals(ex)
+                || "BFO".equals(ex) || "MCX".equals(ex);
+
+        // Cash equities: ALWAYS authoritatively verify symbol + token against OpenAPIScripMaster / built-in map
+        // so stale client tokens (e.g. NHPC 13270 -> 17400, REC -> RECLTD 15355) never trigger AB1019.
+        if (!isDerivative && ("NSE".equals(ex) || "BSE".equals(ex))) {
+            if (scripMasterService != null) {
+                try {
+                    com.py.brokers.angel.client.service.AngelOneScripMasterService.ScripEntry entry =
+                            scripMasterService.findEquity(ex, rawSym);
+                    if (entry != null && entry.token != null && !entry.token.isBlank()) {
+                        request.setTradingSymbol(entry.symbol);
+                        request.setSymbolToken(entry.token);
+                        return;
+                    }
+                } catch (Exception e) {
+                    log.debug("ScripMaster cash verify skipped for {}: {}", rawSym, e.getMessage());
+                }
+            }
+            String normTicker = com.py.controller.LiveMarketDataController.getNormalizedEquityTicker(rawSym);
+            String quickTok = com.py.controller.LiveMarketDataController.getTokenForSymbol(normTicker);
+            if (quickTok != null && !quickTok.isBlank()) {
+                if ("NSE".equals(ex)) {
+                    request.setTradingSymbol(normTicker + "-EQ");
+                }
+                request.setSymbolToken(quickTok);
+                return;
+            }
+        }
 
         if (request.getSymbolToken() != null && !request.getSymbolToken().isBlank()) {
             return;
         }
 
-        // 1. Check built-in NSE equity token map
+        // Fallback: Check built-in NSE equity token map
         String quickTok = com.py.controller.LiveMarketDataController.getTokenForSymbol(rawSym);
         if (quickTok != null && !quickTok.isBlank()) {
             request.setSymbolToken(quickTok);
             return;
         }
 
-        // 2. Check AngelOne OpenAPIScripMaster (covers all NSE/BSE equities, NFO/BFO options/futures, MCX)
+        // Check AngelOne OpenAPIScripMaster for F&O / MCX / remaining instruments
         if (scripMasterService != null) {
             try {
                 com.py.brokers.angel.client.service.AngelOneScripMasterService.ScripEntry entry =

@@ -39,6 +39,7 @@ class OrderPlacementTicketDialog extends StatefulWidget {
     'KOTAKBANK': '1922',
     'AXISBANK': '5900',
     'BAJFINANCE': '317',
+    'TMPV': '3456',
     'TATAMOTORS': '3456',
     'MARUTI': '10999',
     'SUNPHARMA': '3351',
@@ -54,9 +55,10 @@ class OrderPlacementTicketDialog extends StatefulWidget {
     'BEL': '383',
     'GAIL': '4717',
     'PFC': '14299',
+    'RECLTD': '15355',
     'REC': '15355',
     'BHEL': '438',
-    'NHPC': '13270',
+    'NHPC': '17400',
     'BANKBARODA': '4668',
     'CANBK': '10794',
     'IDFCFIRSTB': '11184',
@@ -70,11 +72,13 @@ class OrderPlacementTicketDialog extends StatefulWidget {
     'WIPRO': '3787',
     'HCLTECH': '7229',
     'TECHM': '13538',
+    'LTM': '17818',
     'LTIM': '17818',
     'COFORGE': '11543',
     'PERSISTENT': '18365',
-    'TATACOMM': '3432',
+    'TATACOMM': '3721',
     'DIXON': '21690',
+    'ETERNAL': '5097',
     'ZOMATO': '5097',
     'NAUKRI': '13751',
     'M&M': '2031',
@@ -109,13 +113,13 @@ class OrderPlacementTicketDialog extends StatefulWidget {
     'SIEMENS': '3150',
     'PNB': '10666',
     'POLYCAB': '9590',
-    'INDHOTEL': '15104',
-    'CGPOWER': '7452',
-    'MAZDOCK': '11654',
-    'SUPREMEIND': '10945',
-    'SOLARINDS': '3352',
+    'INDHOTEL': '1512',
+    'CGPOWER': '760',
+    'MAZDOCK': '509',
+    'SUPREMEIND': '3363',
+    'SOLARINDS': '13332',
     'MCX': '31181',
-    'BERGEPAINT': '410',
+    'BERGEPAINT': '404',
   };
 
   const OrderPlacementTicketDialog({
@@ -545,10 +549,25 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
 
     final isDerivativeEx = resolvedExchange == 'NFO' || resolvedExchange == 'BFO' || resolvedExchange == 'MCX';
 
+    const eqAliases = <String, String>{
+      'REC': 'RECLTD',
+      'TATAMOTORS': 'TMPV',
+      'ZOMATO': 'ETERNAL',
+      'LTIM': 'LTM',
+    };
+    final baseSym = widget.symbol
+        .toUpperCase()
+        .replaceAll('-EQ', '')
+        .replaceAll(' EQ', '')
+        .trim();
+    final canonicalBaseSym = eqAliases[baseSym] ?? baseSym;
+
     // Format proper equity symbol (-EQ for NSE cash equities)
     final apiSymbol = (!_isFnO && !_isCommodity && resolvedExchange == 'NSE' && !widget.symbol.toUpperCase().endsWith('-EQ'))
-        ? '${widget.symbol.toUpperCase()}-EQ'
-        : widget.symbol;
+        ? '$canonicalBaseSym-EQ'
+        : (!_isFnO && !_isCommodity && resolvedExchange == 'NSE'
+            ? '$canonicalBaseSym-EQ'
+            : widget.symbol);
 
     // NSE & Angel One require LIMIT orders for Options (MARKET orders are rejected by exchange)
     final apiOrderType = _isFnO ? 'LIMIT' : _orderType;

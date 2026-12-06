@@ -118,7 +118,7 @@ public class LiveMarketDataController {
         ANGEL_NSE_TOKENS.put("1922", "KOTAKBANK");
         ANGEL_NSE_TOKENS.put("5900", "AXISBANK");
         ANGEL_NSE_TOKENS.put("317", "BAJFINANCE");
-        ANGEL_NSE_TOKENS.put("3456", "TATAMOTORS");
+        ANGEL_NSE_TOKENS.put("3456", "TMPV");
         ANGEL_NSE_TOKENS.put("10999", "MARUTI");
         ANGEL_NSE_TOKENS.put("3351", "SUNPHARMA");
         ANGEL_NSE_TOKENS.put("25", "ADANIENT");
@@ -141,7 +141,7 @@ public class LiveMarketDataController {
         ANGEL_NSE_TOKENS.put("6656", "POLICYBZR");
         ANGEL_NSE_TOKENS.put("18457", "POWERINDIA");
         ANGEL_NSE_TOKENS.put("3150", "SIEMENS");
-        ANGEL_NSE_TOKENS.put("5097", "ZOMATO");
+        ANGEL_NSE_TOKENS.put("5097", "ETERNAL");
         ANGEL_NSE_TOKENS.put("10666", "PNB");
         ANGEL_NSE_TOKENS.put("18143", "JIOFIN");
         ANGEL_NSE_TOKENS.put("1363", "HINDALCO");
@@ -155,9 +155,9 @@ public class LiveMarketDataController {
         ANGEL_NSE_TOKENS.put("526", "BPCL");
         ANGEL_NSE_TOKENS.put("4717", "GAIL");
         ANGEL_NSE_TOKENS.put("14299", "PFC");
-        ANGEL_NSE_TOKENS.put("15355", "REC");
+        ANGEL_NSE_TOKENS.put("15355", "RECLTD");
         ANGEL_NSE_TOKENS.put("438", "BHEL");
-        ANGEL_NSE_TOKENS.put("13270", "NHPC");
+        ANGEL_NSE_TOKENS.put("17400", "NHPC");
         ANGEL_NSE_TOKENS.put("4668", "BANKBARODA");
         ANGEL_NSE_TOKENS.put("10794", "CANBK");
         ANGEL_NSE_TOKENS.put("11184", "IDFCFIRSTB");
@@ -167,7 +167,7 @@ public class LiveMarketDataController {
         ANGEL_NSE_TOKENS.put("467", "HDFCLIFE");
         ANGEL_NSE_TOKENS.put("685", "CHOLAFIN");
         ANGEL_NSE_TOKENS.put("13538", "TECHM");
-        ANGEL_NSE_TOKENS.put("17818", "LTIM");
+        ANGEL_NSE_TOKENS.put("17818", "LTM");
         ANGEL_NSE_TOKENS.put("13751", "NAUKRI");
         ANGEL_NSE_TOKENS.put("2031", "M&M");
         ANGEL_NSE_TOKENS.put("16669", "BAJAJ-AUTO");
@@ -187,24 +187,41 @@ public class LiveMarketDataController {
         ANGEL_NSE_TOKENS.put("547", "BRITANNIA");
         ANGEL_NSE_TOKENS.put("157", "APOLLOHOSP");
         ANGEL_NSE_TOKENS.put("10940", "DIVISLAB");
-        ANGEL_NSE_TOKENS.put("11654", "MAZDOCK");
-        ANGEL_NSE_TOKENS.put("10945", "SUPREMEIND");
-        ANGEL_NSE_TOKENS.put("3352", "SOLARINDS");
+        ANGEL_NSE_TOKENS.put("509", "MAZDOCK");
+        ANGEL_NSE_TOKENS.put("3363", "SUPREMEIND");
+        ANGEL_NSE_TOKENS.put("13332", "SOLARINDS");
         ANGEL_NSE_TOKENS.put("31181", "MCX");
-        ANGEL_NSE_TOKENS.put("410", "BERGEPAINT");
-        ANGEL_NSE_TOKENS.put("15104", "INDHOTEL");
-        ANGEL_NSE_TOKENS.put("7452", "CGPOWER");
+        ANGEL_NSE_TOKENS.put("404", "BERGEPAINT");
+        ANGEL_NSE_TOKENS.put("1512", "INDHOTEL");
+        ANGEL_NSE_TOKENS.put("760", "CGPOWER");
+        ANGEL_NSE_TOKENS.put("3721", "TATACOMM");
 
-        // Build reverse lookup
+        // Build reverse lookup + legacy ticker aliases
         ANGEL_NSE_TOKENS.forEach((token, sym) -> SYMBOL_TO_TOKEN.put(sym, token));
+        SYMBOL_TO_TOKEN.put("TATAMOTORS", "3456");
+        SYMBOL_TO_TOKEN.put("ZOMATO", "5097");
+        SYMBOL_TO_TOKEN.put("REC", "15355");
+        SYMBOL_TO_TOKEN.put("LTIM", "17818");
     }
 
-    public static String getTokenForSymbol(String symbol) {
-        if (symbol == null || symbol.isBlank()) return null;
+    public static String getNormalizedEquityTicker(String symbol) {
+        if (symbol == null || symbol.isBlank()) return "";
         String clean = symbol.trim().toUpperCase()
                 .replaceAll("-EQ$", "")
                 .replaceAll(" EQ$", "")
                 .replaceAll("\\s+", "");
+        return switch (clean) {
+            case "REC" -> "RECLTD";
+            case "TATAMOTORS" -> "TMPV";
+            case "ZOMATO" -> "ETERNAL";
+            case "LTIM" -> "LTM";
+            default -> clean;
+        };
+    }
+
+    public static String getTokenForSymbol(String symbol) {
+        if (symbol == null || symbol.isBlank()) return null;
+        String clean = getNormalizedEquityTicker(symbol);
         return SYMBOL_TO_TOKEN.get(clean);
     }
 

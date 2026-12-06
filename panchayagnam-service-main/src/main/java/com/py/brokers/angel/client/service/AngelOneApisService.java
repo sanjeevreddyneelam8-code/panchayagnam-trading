@@ -212,9 +212,10 @@ public class AngelOneApisService {
                 productType = "INTRADAY";
             }
 
-            // 1. Instant O(1) lookup from Angel One official OpenAPIScripMaster (zero rate limit, exact nearest expiry!)
+            // 1. Instant O(1) lookup from Angel One official OpenAPIScripMaster
+            // Always verify cash equities against ScripMaster even when caller passed a token (prevents AB1019 mismatches)
             int resolvedLotSize = 1;
-            if (symbolToken.isEmpty() && !upperSym.isEmpty() && scripMasterService != null) {
+            if (!upperSym.isEmpty() && scripMasterService != null && (symbolToken.isEmpty() || (!isOption && !isFuture && !isCommodity))) {
                 AngelOneScripMasterService.ScripEntry match = null;
 
                 // Direct symbol lookup (e.g. "IOC23NOV26147CE", "NIFTY23NOV2624950CE")
@@ -519,7 +520,41 @@ public class AngelOneApisService {
             } catch (RuntimeException primaryErr) {
                 String msg = primaryErr.getMessage() != null ? primaryErr.getMessage() : "";
                 String lowerMsg = msg.toLowerCase();
-                if ("NORMAL".equalsIgnoreCase(variety)
+                if (msg.contains("AB1019") || lowerMsg.contains("symbol token is mismatch")) {
+                    // Recover official tradingsymbol + symboltoken live from AngelOne searchScrip and retry once
+                    String baseTicker = com.py.controller.LiveMarketDataController.getNormalizedEquityTicker(orderParams.getTradingsymbol());
+                    JSONObject searchParams = new JSONObject();
+                    searchParams.put("exchange", orderParams.getExchange());
+                    searchParams.put("searchscrip", baseTicker);
+                    JSONObject searchResp = apiRequestHandler.postRequest(
+                            request.getApiKey(),
+                            routes.get("api.search.script.data"),
+                            searchParams,
+                            request.getAccessToken());
+                    JSONArray dataArr = searchResp != null ? searchResp.optJSONArray("data") : null;
+                    if (dataArr != null && dataArr.length() > 0) {
+                        JSONObject best = dataArr.optJSONObject(0);
+                        String eqTarget = baseTicker + "-EQ";
+                        for (int i = 0; i < dataArr.length(); i++) {
+                            JSONObject item = dataArr.optJSONObject(i);
+                            if (item != null && eqTarget.equalsIgnoreCase(item.optString("tradingsymbol", ""))) {
+                                best = item;
+                                break;
+                            }
+                        }
+                        if (best != null && !best.optString("symboltoken", "").isBlank()) {
+                            orderParams.setTradingsymbol(best.optString("tradingsymbol", orderParams.getTradingsymbol()));
+                            orderParams.setSymboltoken(best.optString("symboltoken"));
+                            log.warn("AB1019 auto-recovered symbol/token via searchScrip -> {} ({})",
+                                    orderParams.getTradingsymbol(), orderParams.getSymboltoken());
+                            order = smartConnect.placeOrder(orderParams, variety);
+                        } else {
+                            throw primaryErr;
+                        }
+                    } else {
+                        throw primaryErr;
+                    }
+                } else if ("NORMAL".equalsIgnoreCase(variety)
                         && (msg.contains("AB2001") || lowerMsg.contains("after market"))) {
                     log.warn("AngelOne NORMAL order rejected ({}); retrying with AMO variety for {}", msg, tradingSymbol);
                     try {

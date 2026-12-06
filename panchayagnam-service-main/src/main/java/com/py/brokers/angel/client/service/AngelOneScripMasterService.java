@@ -258,11 +258,21 @@ public class AngelOneScripMasterService {
         }
     }
 
+    private static String normalizeEquityAlias(String base) {
+        return switch (base) {
+            case "REC" -> "RECLTD";
+            case "TATAMOTORS" -> "TMPV";
+            case "ZOMATO" -> "ETERNAL";
+            case "LTIM" -> "LTM";
+            default -> base;
+        };
+    }
+
     public ScripEntry findEquity(String exchange, String rawSymbol) {
         ensureLoaded();
         if (rawSymbol == null || rawSymbol.isBlank()) return null;
         String ex = (exchange == null || exchange.isBlank()) ? "NSE" : exchange.trim().toUpperCase();
-        String base = rawSymbol.trim().toUpperCase().replace("-EQ", "").split("\\s+")[0];
+        String base = normalizeEquityAlias(rawSymbol.trim().toUpperCase().replace("-EQ", "").split("\\s+")[0]);
         ScripEntry hit = equityMap.get(ex + ":" + base);
         if (hit == null && !"NSE".equals(ex)) {
             hit = equityMap.get("NSE:" + base);
