@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../bloc/add_demat_account/add_demat_bloc.dart';
 import '../constants/colors.dart';
+import '../service/copy_trading_engine.dart';
 import '../service/ip_service.dart';
 import '../service/live_market_data_service.dart';
 import '../service/service_class.dart';
@@ -798,6 +799,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         listener: (context, state) {
           if (state is AddDematAccountSuccess) {
             WalletService.instance.syncFromBackend();
+            CopyTradingEngine().fetchServerChildAccountsAndBalances();
             Navigator.pop(context);
             widget.callBack();
             ScaffoldMessenger.of(context).showSnackBar(

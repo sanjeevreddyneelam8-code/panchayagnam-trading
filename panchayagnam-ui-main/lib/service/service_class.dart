@@ -368,8 +368,11 @@ class ServiceClass {
     } catch (_) {}
   }
 
+  static bool lastDematFetchSucceeded = false;
+
   Future<List<DematAccount>> fetchDematAccountsApi(int pyUserId) async {
     CopyTradingEngine.purgeLegacyUnscopedAccountStorage();
+    lastDematFetchSucceeded = false;
     if (pyUserId <= 0) return <DematAccount>[];
     final userStorageKey = _permanentAccountsKeyForUser(pyUserId);
     try {
@@ -381,6 +384,7 @@ class ServiceClass {
           .timeout(const Duration(seconds: 15));
 
       if (response.statusCode == 200) {
+        lastDematFetchSucceeded = true;
         final json = jsonDecode(response.body);
         final List data = json['data'] ?? [];
         final realRaw = data

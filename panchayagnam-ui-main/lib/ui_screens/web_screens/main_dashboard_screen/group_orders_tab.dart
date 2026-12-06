@@ -4780,27 +4780,36 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
         final totpVal = (accountData['totpKey'] ?? '').toString().trim();
         final apiKeyVal = (accountData['apiKey'] ?? '').toString().trim();
 
-        if (mpinVal.isNotEmpty && totpVal.isNotEmpty && apiKeyVal.isNotEmpty) {
-          final err = await _registerDematOnBackend(
-            brokerDisplay: brokerName,
-            clientId: newCid,
-            nickName: nick,
-            mpin: mpinVal,
-            totpKey: totpVal,
-            apiKey: apiKeyVal,
-            twoFa: (accountData['twoFa'] ?? '').toString(),
-            apiSecret: (accountData['apiSecret'] ?? '').toString(),
-            isMaster: isMasterAcc,
-          );
-          if (err != null && mounted) {
+        if (mpinVal.isEmpty || totpVal.isEmpty || apiKeyVal.isEmpty) {
+          if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text('⚠️ Backend broker link failed for $newCid: $err'),
-                backgroundColor: const Color(0xFFDC2626),
+              const SnackBar(
+                content: Text('Please enter Broker API Key, MPIN/Password, and TOTP Secret to connect on server.'),
+                backgroundColor: Color(0xFFDC2626),
               ),
             );
-            return;
           }
+          return;
+        }
+        final err = await _registerDematOnBackend(
+          brokerDisplay: brokerName,
+          clientId: newCid,
+          nickName: nick,
+          mpin: mpinVal,
+          totpKey: totpVal,
+          apiKey: apiKeyVal,
+          twoFa: (accountData['twoFa'] ?? '').toString(),
+          apiSecret: (accountData['apiSecret'] ?? '').toString(),
+          isMaster: isMasterAcc,
+        );
+        if (err != null && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('⚠️ Backend broker link failed for $newCid: $err'),
+              backgroundColor: const Color(0xFFDC2626),
+            ),
+          );
+          return;
         }
 
         if (!mounted) return;
@@ -4844,6 +4853,10 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
           _isCreatingAccount = false;
           _editingAccount = null;
         });
+        await CopyTradingEngine().fetchServerChildAccountsAndBalances();
+        if (mounted) {
+          context.read<FetchUserDematBloc>().add(LoadUserDematAccounts(_pyId));
+        }
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('${accountData['broker'] ?? 'Broker'} Demat account synchronized successfully!'),

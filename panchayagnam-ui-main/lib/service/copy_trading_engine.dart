@@ -581,9 +581,22 @@ class CopyTradingEngine extends ChangeNotifier {
 
       // 1. Authoritative sync from server PostgreSQL database:
       // Fetches master Demat + linked child Demats across all laptops!
+      Set<String>? verifiedServerCids;
       try {
         final serverAccounts = await ServiceClass().fetchDematAccountsApi(pyUserId);
-        if (serverAccounts.isNotEmpty) {
+        if (ServiceClass.lastDematFetchSucceeded) {
+          verifiedServerCids = serverAccounts
+              .map((a) => (a.clientId ?? '').trim().toUpperCase())
+              .where((c) => c.isNotEmpty)
+              .toSet();
+          syncWithStorage(notify: false);
+          final beforeLen = _accounts.length;
+          _accounts.removeWhere((a) => !verifiedServerCids!.contains(a.clientId.trim().toUpperCase()));
+          if (_accounts.length != beforeLen) {
+            _syncMergedToStorage();
+          }
+          notifyListeners();
+        } else if (serverAccounts.isNotEmpty) {
           syncWithStorage(notify: true);
         }
       } catch (_) {}
@@ -602,14 +615,16 @@ class CopyTradingEngine extends ChangeNotifier {
             if (raw is Map) {
               final cid = (raw['clientId'] ?? '').toString().trim();
               if (cid.isEmpty) continue;
-              if (!isRealBrokerAccount(cid)) {
+              final cidUpper = cid.toUpperCase();
+              if (!isRealBrokerAccount(cid) ||
+                  (verifiedServerCids != null && !verifiedServerCids.contains(cidUpper))) {
                 unawaited(http.delete(
                   Uri.parse('${ApiUrls.baseUrl}/pyBrokerApi/copy-trading/accounts/${Uri.encodeComponent(cid)}?pyId=$pyUserId'),
                   headers: AuthHeaderHelper.getHeaders(),
                 ).timeout(const Duration(seconds: 5)).catchError((_) => http.Response('', 500)));
                 continue;
               }
-              final existingIdx = _accounts.indexWhere((a) => a.clientId.toUpperCase() == cid.toUpperCase());
+              final existingIdx = _accounts.indexWhere((a) => a.clientId.toUpperCase() == cidUpper);
               final mult = (raw['multiplier'] as num?)?.toDouble() ?? 1.0;
               final active = raw['active'] == true;
               final mode = (raw['copyMode'] ?? 'ALL').toString();
