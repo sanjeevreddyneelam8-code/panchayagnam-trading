@@ -1222,6 +1222,7 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
                     label: _HeaderLabel('Created Date & Time')),
                 if (showAssigned)
                   const DataColumn(label: _HeaderLabel('Assigned To')),
+                const DataColumn(label: _HeaderLabel('Static IP')),
                 if (showPortfolio)
                   const DataColumn(
                     label: _HeaderLabel('Trade Balance'),
@@ -1401,6 +1402,56 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
                           ),
                         ),
                       ),
+                    // ── Static IP (Inside Linked Broker Account) ──────────────
+                    DataCell(
+                      Builder(
+                        builder: (context) {
+                          final rawIp = (account['ip']?.toString() ?? '').split(':').first.trim();
+                          if (rawIp.isEmpty) {
+                            return const Text('Auto Pool', style: TextStyle(fontSize: 11, color: Color(0xFF9CA3AF)));
+                          }
+                          return InkWell(
+                            onTap: () {
+                              Clipboard.setData(ClipboardData(text: rawIp));
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('Static IP copied: $rawIp'),
+                                  backgroundColor: const Color(0xFF059669),
+                                  behavior: SnackBarBehavior.floating,
+                                ),
+                              );
+                            },
+                            borderRadius: BorderRadius.circular(6),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF0FDF4),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: const Color(0xFF86EFAC)),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.router_rounded, size: 12, color: Color(0xFF059669)),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    rawIp,
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      fontFamily: 'monospace',
+                                      color: Color(0xFF065F46),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  const Icon(Icons.copy_rounded, size: 11, color: Color(0xFF059669)),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
                     // ── Trading Balance ───────────────────────────────────────
                     if (showPortfolio)
                       DataCell(

@@ -50,6 +50,9 @@ public class PyCopyTradingChildAccountEntity {
     @Column(name = "balance")
     private Double balance = 1000000.0;
 
+    @Column(name = "static_ip", length = 64)
+    private String staticIp;
+
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
 

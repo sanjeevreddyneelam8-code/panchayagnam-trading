@@ -40,6 +40,37 @@ class IpRepository {
     throw Exception('Failed to fetch IP report: ${response.statusCode}');
   }
 
+  // ── Per-Broker Looping Next Static IP ───────────────────────────────────────
+  Future<Map<String, dynamic>?> fetchNextIpForBroker(String brokerType) async {
+    try {
+      final cleanBroker = brokerType.trim().isEmpty ? 'ANGELONE' : brokerType.trim().toUpperCase();
+      final uri = Uri.parse('$_baseUrl/pyconfig/ip/next?brokerType=${Uri.encodeComponent(cleanBroker)}');
+      final response = await http
+          .get(uri, headers: AuthHeaderHelper.getHeaders())
+          .timeout(const Duration(seconds: 8));
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map && decoded['data'] is Map) {
+          return Map<String, dynamic>.from(decoded['data'] as Map);
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  // ── Delete IP from Pool ─────────────────────────────────────────────────────
+  Future<bool> deleteIp(String ip) async {
+    try {
+      final uri = Uri.parse('$_baseUrl/pyconfig/ip/delete?ip=${Uri.encodeComponent(ip)}');
+      final response = await http
+          .delete(uri, headers: AuthHeaderHelper.getHeaders())
+          .timeout(const Duration(seconds: 8));
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
   // ── IP Health ───────────────────────────────────────────────────────────────
   Future<IpHealthResponse> checkIpHealth(List<String> ips) async {
     final uri = Uri.parse('$_baseUrl/pyconfig/ip/health');

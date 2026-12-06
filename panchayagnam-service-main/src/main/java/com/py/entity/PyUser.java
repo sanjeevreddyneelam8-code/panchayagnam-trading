@@ -44,6 +44,9 @@ public class PyUser {
     @Column(name = "is_active", nullable = false)
     private Boolean isActive = true;
 
+    @Column(name = "wallet_balance", columnDefinition = "DOUBLE PRECISION DEFAULT 0.0")
+    private Double walletBalance = 0.0;
+
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
@@ -222,5 +225,13 @@ public class PyUser {
      */
     public void setUpdatedAt(LocalDateTime updatedAt) {
         this.updatedAt = updatedAt;
+    }
+
+    public Double getWalletBalance() {
+        return walletBalance != null ? walletBalance : 0.0;
+    }
+
+    public void setWalletBalance(Double walletBalance) {
+        this.walletBalance = walletBalance != null ? Math.max(0.0, walletBalance) : 0.0;
     }
 }

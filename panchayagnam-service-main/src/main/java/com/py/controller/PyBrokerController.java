@@ -843,7 +843,21 @@ public class PyBrokerController {
                 List<com.py.demataccount.entity.PyCopyTradingChildAccountEntity> toInsert = new ArrayList<>();
                 for (var a : ownedBrokers) {
                     String cidUpper = a.getClientId().trim().toUpperCase();
-                    if (cidUpper.equals(primaryMasterCid) || tracked.contains(cidUpper)) {
+                    String resolvedIp = (a.getBrokerRegisteredIp() != null && !a.getBrokerRegisteredIp().isBlank())
+                            ? a.getBrokerRegisteredIp().split(":")[0]
+                            : "";
+                    if (cidUpper.equals(primaryMasterCid)) {
+                        continue;
+                    }
+                    if (tracked.contains(cidUpper)) {
+                        for (var exChild : existing) {
+                            if (exChild.getClientId() != null && exChild.getClientId().trim().equalsIgnoreCase(cidUpper)
+                                    && (exChild.getStaticIp() == null || exChild.getStaticIp().isBlank())
+                                    && !resolvedIp.isBlank()) {
+                                exChild.setStaticIp(resolvedIp);
+                                childAccountRepository.save(exChild);
+                            }
+                        }
                         continue;
                     }
                     com.py.demataccount.entity.PyCopyTradingChildAccountEntity entity = new com.py.demataccount.entity.PyCopyTradingChildAccountEntity();
@@ -856,6 +870,7 @@ public class PyBrokerController {
                     entity.setActive(Boolean.TRUE.equals(a.getActive()));
                     entity.setBalance(0.0);
                     entity.setMaxDailyLoss(15000.0);
+                    entity.setStaticIp(resolvedIp);
                     toInsert.add(entity);
                     tracked.add(cidUpper);
                 }
@@ -905,6 +920,15 @@ public class PyBrokerController {
                 entity.setActive(active != null ? active : true);
                 entity.setBalance(bal);
                 entity.setMaxDailyLoss(maxLoss);
+                if (item.get("staticIp") != null && !item.get("staticIp").toString().isBlank()) {
+                    entity.setStaticIp(item.get("staticIp").toString().trim().split(":")[0]);
+                } else if ((entity.getStaticIp() == null || entity.getStaticIp().isBlank()) && pyBrokerAccountRepository != null) {
+                    pyBrokerAccountRepository.findByClientIdIgnoreCase(cid.trim()).ifPresent(acc -> {
+                        if (acc.getBrokerRegisteredIp() != null && !acc.getBrokerRegisteredIp().isBlank()) {
+                            entity.setStaticIp(acc.getBrokerRegisteredIp().split(":")[0]);
+                        }
+                    });
+                }
                 childAccountRepository.save(entity);
             }
             var all = childAccountRepository.findByPyUserIdOrderByCreatedAtAsc(targetPyId).stream()

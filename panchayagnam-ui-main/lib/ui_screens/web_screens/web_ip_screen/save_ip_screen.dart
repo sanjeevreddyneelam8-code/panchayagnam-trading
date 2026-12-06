@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../bloc/ip_based_bloc/ip_bloc.dart';
+import '../../../service/ip_service.dart';
 import 'ip_theme_colors.dart';
 
 class SaveIpScreen extends StatefulWidget {
@@ -16,6 +17,8 @@ class _SaveIpScreenState extends State<SaveIpScreen>
   final List<TextEditingController> _controllers = [];
   final List<GlobalKey<FormFieldState>> _fieldKeys = [];
   final _formKey = GlobalKey<FormState>();
+  List<String> _savedPoolIps = [];
+  bool _loadingPool = false;
 
   late final AnimationController _pageController;
   late final Animation<double> _pageFade;
@@ -37,6 +40,32 @@ class _SaveIpScreenState extends State<SaveIpScreen>
         CurvedAnimation(parent: _pageController, curve: Curves.easeOutCubic));
     _pageController.forward();
     _addField();
+    _loadSavedPool();
+  }
+
+  Future<void> _loadSavedPool() async {
+    setState(() => _loadingPool = true);
+    try {
+      final resp = await IpRepository().fetchAllIps();
+      if (mounted) {
+        setState(() {
+          _savedPoolIps = List<String>.from(resp.data);
+          _loadingPool = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loadingPool = false);
+    }
+  }
+
+  Future<void> _deleteSavedIp(String ip) async {
+    final ok = await IpRepository().deleteIp(ip);
+    if (ok && mounted) {
+      await _loadSavedPool();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Removed $ip from Static IP pool')),
+      );
+    }
   }
 
   void _addField() {
@@ -86,6 +115,7 @@ class _SaveIpScreenState extends State<SaveIpScreen>
     return BlocConsumer<IpBloc, IpState>(
       listener: (context, state) {
         if (state.saveResponse != null) {
+          _loadSavedPool();
           _showResultSheet(context, state);
         }
         if (state.saveError != null) {
@@ -105,7 +135,9 @@ class _SaveIpScreenState extends State<SaveIpScreen>
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     _buildHeader(),
-                    const SizedBox(height: 28),
+                    const SizedBox(height: 18),
+                    _buildSavedPoolCard(),
+                    const SizedBox(height: 22),
                     _buildIpFieldsCard(state),
                     const SizedBox(height: 20),
                     _buildSaveButton(state),
@@ -116,6 +148,79 @@ class _SaveIpScreenState extends State<SaveIpScreen>
           ),
         );
       },
+    );
+  }
+
+  Widget _buildSavedPoolCard() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppTheme.divider, width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.hub_rounded, color: AppTheme.primary, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Active Multi-Broker Static IP Pool (${_savedPoolIps.length} IPs · Loop Order 1 → N per Broker)',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+              ),
+              IconButton(
+                onPressed: _loadSavedPool,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                tooltip: 'Refresh Pool',
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'When clients add Demat or Child accounts: AngelOne #1 → IP #1, AngelOne #2 → IP #2, Motilal #1 → IP #1 (checks 1..N per broker).',
+            style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+          ),
+          const SizedBox(height: 12),
+          if (_loadingPool)
+            const LinearProgressIndicator(minHeight: 2)
+          else if (_savedPoolIps.isEmpty)
+            const Text(
+              'No pool IPs saved yet. Add 1 or more static IPs below.',
+              style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+            )
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: List.generate(_savedPoolIps.length, (i) {
+                final ip = _savedPoolIps[i];
+                return Chip(
+                  backgroundColor: AppTheme.primaryLight,
+                  label: Text(
+                    '#${i + 1} · $ip',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      fontFamily: 'monospace',
+                      color: AppTheme.primary,
+                    ),
+                  ),
+                  deleteIcon: const Icon(Icons.close_rounded, size: 16),
+                  onDeleted: () => _deleteSavedIp(ip),
+                );
+              }),
+            ),
+        ],
+      ),
     );
   }
 

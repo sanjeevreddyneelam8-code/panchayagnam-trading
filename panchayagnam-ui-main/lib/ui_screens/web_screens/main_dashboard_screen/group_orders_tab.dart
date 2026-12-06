@@ -25,6 +25,7 @@ import '../../../constants/colors.dart';
 import '../../../service/theme_mode_service.dart';
 import '../../../app_route/user_session.dart';
 import '../../../service/copy_trading_engine.dart';
+import '../../../service/ip_service.dart';
 import '../../../service/live_market_data_service.dart';
 import '../../../service/service_class.dart';
 import '../../../models/add_demat_account_request.dart';
@@ -1360,12 +1361,35 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
     final twoFaCtrl = TextEditingController();
     final vendorCtrl = TextEditingController();
     final nicknameCtrl = TextEditingController(text: 'Motilal Oswal Demat');
+    bool connectWithIp = true;
+    String assignedIpPreview = 'AUTO';
+    int? poolIndexPreview;
+    int? poolSizePreview;
+    bool loadedInitialIp = false;
     String? dialogError;
 
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (context, setDlgState) {
+          void refreshIpPreview(String brokerDisplay) {
+            final canon = _canonicalBrokerType(brokerDisplay);
+            IpRepository().fetchNextIpForBroker(canon).then((info) {
+              if (info != null && ctx.mounted) {
+                setDlgState(() {
+                  assignedIpPreview = (info['ipAddress'] ?? 'AUTO').toString();
+                  poolIndexPreview = (info['poolIndex'] as num?)?.toInt();
+                  poolSizePreview = (info['poolSize'] as num?)?.toInt();
+                });
+              }
+            });
+          }
+
+          if (!loadedInitialIp) {
+            loadedInitialIp = true;
+            refreshIpPreview(selectedBroker);
+          }
+
           final isMotilal = selectedBroker == 'Motilal Oswal';
           final isAngel = selectedBroker == 'Angel One';
           final isDhan = selectedBroker == 'Dhan';
@@ -1506,6 +1530,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                                 selectedBroker = val;
                                 nicknameCtrl.text = '$val Demat';
                               });
+                              refreshIpPreview(val);
                             }
                           },
                         ),
@@ -1780,6 +1805,67 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
                       ),
                     ),
+                    const SizedBox(height: 12),
+
+                    // AlgoDelta-style Connect with IP? + Loop Slot Preview inside Broker Account dialog
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('Connect with IP?', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+                                    Text('Auto-allocates pool IP (1 → N per broker)', style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B))),
+                                  ],
+                                ),
+                              ),
+                              Switch(
+                                value: connectWithIp,
+                                activeColor: const Color(0xFF059669),
+                                onChanged: (v) => setDlgState(() => connectWithIp = v),
+                              ),
+                            ],
+                          ),
+                          if (connectWithIp) ...[
+                            const Divider(height: 10),
+                            Row(
+                              children: [
+                                const Icon(Icons.router_rounded, size: 14, color: Color(0xFF059669)),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    assignedIpPreview == 'AUTO'
+                                        ? 'Resolving next available pool IP...'
+                                        : 'Assigned IP: $assignedIpPreview${poolIndexPreview != null ? ' (Slot #$poolIndexPreview/${poolSizePreview ?? 1})' : ''}',
+                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, fontFamily: 'monospace', color: Color(0xFF065F46)),
+                                  ),
+                                ),
+                                if (assignedIpPreview != 'AUTO')
+                                  InkWell(
+                                    onTap: () {
+                                      Clipboard.setData(ClipboardData(text: assignedIpPreview));
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(content: Text('Copied Static IP: $assignedIpPreview'), backgroundColor: const Color(0xFF059669)),
+                                      );
+                                    },
+                                    child: const Icon(Icons.copy_rounded, size: 14, color: Color(0xFF2563EB)),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
                     if (dialogError != null) ...[
                       const SizedBox(height: 12),
                       Container(
@@ -1889,6 +1975,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     apiSecret: apiSecretCtrl.text.trim(),
                     vendorInfo: vendorCtrl.text.trim(),
                     isMaster: isMasterAcc,
+                    ip: connectWithIp ? assignedIpPreview : 'AUTO',
                   );
 
                   if (!mounted) return;
@@ -1904,13 +1991,9 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     return;
                   }
 
-                  // Deduct ₹500 only after broker registration succeeds (Owner is exempt - ₹0)
+                  // Backend already atomically deducted ₹500 (for non-owner) after verified login
                   final isOwner = WalletService.instance.isOwnerExempt;
-                  WalletService.instance.deductForDematAccount(
-                    broker: selectedBroker,
-                    clientId: cid,
-                    nickname: nick,
-                  );
+                  await WalletService.instance.syncFromBackend();
 
                   setState(() {
                     if (isMasterAcc) {
@@ -4488,48 +4571,36 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                           // Days
                           DataCell(Text('${acc['days'] ?? 53}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF374151)))),
                           // IP Days
-                          DataCell(Text(StaticIpService.isUnlocked ? '${acc['ipDays'] ?? 30}' : '0 (Locked 🔒)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: StaticIpService.isUnlocked ? const Color(0xFF374151) : const Color(0xFFDC2626)))),
-                          // IP Type
+                          DataCell(Text('${acc['ipDays'] ?? 30}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF374151)))),
+                          // Static IP (Assigned Inside Broker/Child Account)
                           DataCell(
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFEFF6FF),
+                                color: const Color(0xFFECFDF5),
                                 borderRadius: BorderRadius.circular(4),
+                                border: Border.all(color: const Color(0xFFA7F3D0)),
                               ),
-                              child: Text(acc['ipType'] ?? 'Dedicated Static', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF1E40AF))),
+                              child: Text(
+                                (acc['ip']?.toString().isNotEmpty == true)
+                                    ? acc['ip'].toString().split(':').first
+                                    : (acc['staticIp']?.toString().isNotEmpty == true
+                                        ? acc['staticIp'].toString().split(':').first
+                                        : (acc['ipType'] ?? 'Pool Auto')),
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, fontFamily: 'monospace', color: Color(0xFF065F46)),
+                              ),
                             ),
                           ),
-                          // Paid (Visible as Yes only after payment / QR / wallet)
+                          // Paid
                           DataCell(
-                            StaticIpService.isUnlocked
-                                ? Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFDCFCE7),
-                                      borderRadius: BorderRadius.circular(4),
-                                    ),
-                                    child: const Text('Yes', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF166534))),
-                                  )
-                                : InkWell(
-                                    onTap: () => StaticIpService.showPaymentOrQrDialog(context, onSuccess: () => setState(() {})),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFFEE2E2),
-                                        borderRadius: BorderRadius.circular(4),
-                                        border: Border.all(color: const Color(0xFFFCA5A5)),
-                                      ),
-                                      child: const Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(Icons.lock_outline_rounded, size: 10, color: Color(0xFFDC2626)),
-                                          SizedBox(width: 3),
-                                          Text('No · Pay QR', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFDC2626))),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFDCFCE7),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: const Text('Yes', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF166534))),
+                            ),
                           ),
                           // Broker
                           DataCell(
@@ -5141,12 +5212,34 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
     final vendorCtrl = TextEditingController();
     double multiplier = 1.0;
     String copyMode = 'ALL';
+    bool childConnectWithIp = true;
+    String childIpPreview = 'AUTO';
+    int? childPoolIdx;
+    int? childPoolSize;
+    bool childIpLoaded = false;
     String? modalError;
 
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) {
+          void refreshChildIp(String br) {
+            IpRepository().fetchNextIpForBroker(br).then((info) {
+              if (info != null && ctx.mounted) {
+                setModalState(() {
+                  childIpPreview = (info['ipAddress'] ?? 'AUTO').toString();
+                  childPoolIdx = (info['poolIndex'] as num?)?.toInt();
+                  childPoolSize = (info['poolSize'] as num?)?.toInt();
+                });
+              }
+            });
+          }
+
+          if (!childIpLoaded) {
+            childIpLoaded = true;
+            refreshChildIp(broker);
+          }
+
           final isMotilal = broker == 'MOTILAL';
           final needsSecret = isMotilal || broker == 'ZERODHA' || broker == 'UPSTOX';
           return Dialog(
@@ -5205,6 +5298,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                             broker = v;
                             nameCtrl.text = '$v Child';
                           });
+                          refreshChildIp(v);
                         }
                       },
                       decoration: InputDecoration(
@@ -5436,7 +5530,68 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                         ),
                       ],
                     ),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 12),
+
+                    // Connect with IP? + Loop Pool Preview inside Child Account dialog
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('Connect with IP?', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+                                    Text('₹500 wallet slot • Auto-assigned pool IP (1 → N per broker)', style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B))),
+                                  ],
+                                ),
+                              ),
+                              Switch(
+                                value: childConnectWithIp,
+                                activeColor: const Color(0xFF059669),
+                                onChanged: (v) => setModalState(() => childConnectWithIp = v),
+                              ),
+                            ],
+                          ),
+                          if (childConnectWithIp) ...[
+                            const Divider(height: 10),
+                            Row(
+                              children: [
+                                const Icon(Icons.router_rounded, size: 14, color: Color(0xFF059669)),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    childIpPreview == 'AUTO'
+                                        ? 'Resolving next available pool IP for $broker...'
+                                        : 'Static IP: $childIpPreview${childPoolIdx != null ? ' (Slot #$childPoolIdx/${childPoolSize ?? 1})' : ''}',
+                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, fontFamily: 'monospace', color: Color(0xFF065F46)),
+                                  ),
+                                ),
+                                if (childIpPreview != 'AUTO')
+                                  InkWell(
+                                    onTap: () {
+                                      Clipboard.setData(ClipboardData(text: childIpPreview));
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(content: Text('Copied Static IP: $childIpPreview'), backgroundColor: const Color(0xFF059669)),
+                                      );
+                                    },
+                                    child: const Icon(Icons.copy_rounded, size: 14, color: Color(0xFF2563EB)),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 18),
 
                     // Action buttons
                     Row(
@@ -5497,6 +5652,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                               apiSecret: apiSecretVal,
                               vendorInfo: vendorVal,
                               isMaster: false,
+                              ip: childConnectWithIp ? childIpPreview : 'AUTO',
                             );
 
                             if (!mounted) return;
@@ -5513,11 +5669,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                             }
 
                             final isOwner = WalletService.instance.isOwnerExempt;
-                            WalletService.instance.deductForDematAccount(
-                              broker: broker,
-                              clientId: cid,
-                              nickname: nick,
-                            );
+                            await WalletService.instance.syncFromBackend();
 
                             _saveChildAccountToStorage(
                               broker: broker,
@@ -5627,12 +5779,11 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
     String apiSecret = '',
     String vendorInfo = '',
     bool isMaster = false,
+    String? ip,
   }) async {
     final pyUserId = int.tryParse(html.window.sessionStorage['user_id'] ?? '') ?? 1;
     final brokerType = _canonicalBrokerType(brokerDisplay);
-    final outboundIp = LiveMarketDataService().serverOutboundIp.isNotEmpty
-        ? LiveMarketDataService().serverOutboundIp
-        : '200.97.177.140';
+    final outboundIp = (ip != null && ip.trim().isNotEmpty) ? ip.trim() : 'AUTO';
     final req = AddDematAccountRequest(
       clientId: clientId.trim(),
       apiKey: apiKey.trim(),
@@ -12540,93 +12691,48 @@ class _AutoTraderCreateAccountFormState extends State<_AutoTraderCreateAccountFo
           ),
           const SizedBox(height: 14),
 
-          // Static IP Button (Locked before payment / QR scan / wallet)
-          ValueListenableBuilder<bool>(
-            valueListenable: StaticIpService.isUnlockedNotifier,
-            builder: (context, isUnlocked, _) {
-              if (!isUnlocked) {
-                return Column(
+          // Static IP Inside Demat Account (AlgoDelta-style wallet slot + loop pool IP)
+          ValueListenableBuilder<double>(
+            valueListenable: WalletService.instance.balanceNotifier,
+            builder: (context, bal, _) {
+              final hasSlot = WalletService.instance.canAddDematAccount();
+              final slots = WalletService.instance.availableDematSlots;
+              return Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: hasSlot ? const Color(0xFFECFDF5) : const Color(0xFFFFFBEB),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: hasSlot ? const Color(0xFFA7F3D0) : const Color(0xFFFCD34D)),
+                ),
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    SizedBox(
-                      width: double.infinity,
-                      height: 42,
-                      child: ElevatedButton.icon(
-                        onPressed: () => StaticIpService.showPaymentOrQrDialog(context, onSuccess: () => setState(() {})),
-                        icon: const Icon(Icons.lock_rounded, size: 16),
-                        label: const Text('🔒 Static IP: Not Visible (Pay / Scan QR to Unlock)', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFFD97706),
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 5),
-                    const Row(
+                    Row(
                       children: [
-                        Icon(Icons.info_outline_rounded, size: 13, color: Color(0xFFD97706)),
-                        SizedBox(width: 5),
+                        Icon(Icons.router_rounded, size: 16, color: hasSlot ? const Color(0xFF059669) : const Color(0xFFD97706)),
+                        const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'Static IP is NOT visible upon initial login. It becomes visible after payment, scanning UPI QR code, or adding money to wallet.',
-                            style: TextStyle(fontSize: 11, color: Color(0xFFB45309), fontWeight: FontWeight.w500),
+                            hasSlot
+                                ? 'Connect with IP: Ready ($slots Demat + IP slot(s) available)'
+                                : 'Wallet ₹${bal.toStringAsFixed(2)} • Add ₹500 to unlock Demat & Auto Static IP',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: hasSlot ? const Color(0xFF065F46) : const Color(0xFF92400E)),
                           ),
                         ),
+                        if (!hasSlot)
+                          TextButton(
+                            onPressed: () => WalletRechargeDialog.show(context, requiredAmount: 500, onRechargeSuccess: () => setState(() {})),
+                            child: const Text('Add ₹500', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+                          ),
                       ],
                     ),
-                  ],
-                );
-              }
-
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(
-                    width: double.infinity,
-                    height: 42,
-                    child: ElevatedButton.icon(
-                      onPressed: widget.onStaticIpPressed,
-                      icon: const Icon(Icons.router_rounded, size: 16),
-                      label: Text('Static IP (Assigned: ${StaticIpService.staticIp})', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF2563EB),
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-                      ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Static IP is automatically assigned in loop order (1 → N per broker) inside your connected Demat / Child account.',
+                      style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
                     ),
-                  ),
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      const Text('Assigned Static IP: ', style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
-                      Text(StaticIpService.staticIp, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF1E40AF))),
-                      const SizedBox(width: 8),
-                      InkWell(
-                        onTap: () {
-                          Clipboard.setData(ClipboardData(text: StaticIpService.staticIp));
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('Static IP copied: ${StaticIpService.staticIp}'), backgroundColor: const Color(0xFF059669)),
-                          );
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(4), border: Border.all(color: const Color(0xFFBFDBFE))),
-                          child: const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.copy_rounded, size: 11, color: Color(0xFF2563EB)),
-                              SizedBox(width: 3),
-                              Text('Copy IP', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Color(0xFF2563EB))),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+                  ],
+                ),
               );
             },
           ),

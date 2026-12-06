@@ -1,6 +1,7 @@
 import 'package:bloc/bloc.dart';
 import '../../service/service_class.dart';
 import '../../service/static_ip_service.dart';
+import '../../service/wallet_service.dart';
 import '../../session_storage_helper/session_storage_helper.dart';
 import '../../session_storage_helper/user_registry_helper.dart';
 import 'auth_event.dart';
@@ -244,6 +245,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     SessionStorageHelper.setInt('expiresInDays', expiresInDays);
     SessionStorageHelper.setString('expiredFlag', expiredFlag.toString());
     SessionStorageHelper.setString('noOfClients', noOfClients.toString());
+    WalletService.instance.syncForCurrentUser();
     emit(
       LoginSuccess(
         token: token,
@@ -327,6 +329,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
   Future<void> _onLogout(LogoutRequested event, Emitter<AuthState> emit) async {
     SessionStorageHelper.clear();
     StaticIpService.lock();
+    WalletService.instance.resetForLogout();
     UserRegistryHelper.purgeLegacySensitiveStorage();
     emit(LogoutSuccess());
   }

@@ -4,11 +4,14 @@ import com.py.ipconfig.entity.PyBrokerIpConfigEntity;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
+import java.util.List;
 import java.util.Optional;
 
 @Repository
 public interface PyBrokerIpConfigRepository extends JpaRepository<PyBrokerIpConfigEntity, Long> {
 
     Optional<PyBrokerIpConfigEntity> findByIpAddress(String ipAddress);
+
+    List<PyBrokerIpConfigEntity> findAllByOrderByIdAsc();
 
 }

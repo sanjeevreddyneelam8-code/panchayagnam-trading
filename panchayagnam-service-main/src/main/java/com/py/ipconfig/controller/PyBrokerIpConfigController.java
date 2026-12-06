@@ -89,6 +89,36 @@ public class PyBrokerIpConfigController {
         }
     }
 
+    @Operation(summary = "Preview/Allocate Next Static IP for Broker",
+            description = "Loops pool IPs (1 to N) and returns the first IP unused for this brokerType")
+    @GetMapping("/ip/next")
+    public ResponseEntity<ApiResponse<java.util.Map<String, Object>>> getNextIpForBroker(
+            @RequestParam(defaultValue = "ANGELONE") BrokerType brokerType) {
+        log.info("GET /ip/next | brokerType={}", brokerType);
+        try {
+            var info = pyBrokerIpConfigService.previewNextIpForBroker(brokerType);
+            return responseBuilder.buildSuccess(info, "Next available Static IP for " + brokerType);
+        } catch (Exception e) {
+            log.error("Failed to compute next IP: {}", e.getMessage(), e);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(ApiResponse.error(500, "Failed to compute next IP"));
+        }
+    }
+
+    @Operation(summary = "Delete an IP from the Static IP Pool")
+    @DeleteMapping("/ip/delete")
+    public ResponseEntity<ApiResponse<List<String>>> deleteIpAddress(@RequestParam String ip) {
+        log.info("DELETE /ip/delete | ip={}", ip);
+        try {
+            ApiResponse<List<String>> response = pyBrokerIpConfigService.removeIpAddress(ip);
+            return ResponseEntity.status(response.getStatusCode()).body(response);
+        } catch (Exception e) {
+            log.error("Failed to delete IP {}: {}", ip, e.getMessage(), e);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(ApiResponse.error(500, "Failed to delete IP"));
+        }
+    }
+
     @Operation(summary = "Validate IP Config",
             description = "Checks if IP exists in DB and whether it is already assigned to a broker")
     @PostMapping(path = "/ip/validate", consumes = "application/json")

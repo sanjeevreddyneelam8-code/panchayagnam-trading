@@ -40,6 +40,9 @@ public class PyBrokerIpConfigService {
     @Qualifier("rmsExecutor")
     private ExecutorService rmsExecutor;
 
+    @org.springframework.beans.factory.annotation.Value("${server.outbound-ip:200.97.177.140}")
+    private String defaultOutboundIp;
+
     public String extractIpAddress(String ipWithPort) {
         if (ipWithPort == null || ipWithPort.isEmpty()) {
             return ipWithPort;
@@ -91,8 +94,120 @@ public class PyBrokerIpConfigService {
      * @param brokerType the broker type being added/updated
      * @return ApiResponse containing the PyBrokerIpConfigEntity on success, or an error response
      */
+    /**
+     * Per-Broker Loop IP Allocator (Multi-Broker Static IP Pool):
+     * Suppose Admin configures 10 IPs [IP_1 .. IP_10]:
+     * - 1st ANGELONE gets IP_1
+     * - 2nd ANGELONE gets IP_2
+     * - 1st MOTILAL gets IP_1 (because IP_1 has 0 MOTILAL accounts!)
+     * - 2nd MOTILAL gets IP_2
+     * Checks pool 1..last in ID order; if all IPs already have that brokerType, wraps cleanly to least-used IP.
+     */
+    public synchronized PyBrokerIpConfigEntity allocateNextIpForBroker(BrokerType brokerType) {
+        List<PyBrokerIpConfigEntity> pool = pyBrokerIpConfigRepository.findAllByOrderByIdAsc();
+        if (pool.isEmpty()) {
+            String fallbackIp = (defaultOutboundIp != null && !defaultOutboundIp.isBlank())
+                    ? extractIpAddress(defaultOutboundIp.trim())
+                    : "200.97.177.140";
+            PyBrokerIpConfigEntity seeded = new PyBrokerIpConfigEntity();
+            seeded.setIpAddress(fallbackIp);
+            seeded.setPortNo(8082);
+            seeded = pyBrokerIpConfigRepository.save(seeded);
+            pool = List.of(seeded);
+        }
+
+        Map<String, Long> countByIp = countActiveAccountsByIpForBroker(brokerType);
+
+        // Pass 1 (strict 1..last loop): first IP in pool with 0 active accounts of this brokerType
+        for (PyBrokerIpConfigEntity candidate : pool) {
+            String norm = extractIpAddress(candidate.getIpAddress());
+            if (countByIp.getOrDefault(norm, 0L) == 0L) {
+                return candidate;
+            }
+        }
+
+        // Pass 2 (wrap-around): all pool IPs already host this brokerType -> pick least-used in loop order
+        PyBrokerIpConfigEntity best = pool.get(0);
+        long minCount = countByIp.getOrDefault(extractIpAddress(best.getIpAddress()), 0L);
+        for (PyBrokerIpConfigEntity candidate : pool) {
+            long c = countByIp.getOrDefault(extractIpAddress(candidate.getIpAddress()), 0L);
+            if (c < minCount) {
+                minCount = c;
+                best = candidate;
+            }
+        }
+        return best;
+    }
+
+    public Map<String, Object> previewNextIpForBroker(BrokerType brokerType) {
+        List<PyBrokerIpConfigEntity> pool = pyBrokerIpConfigRepository.findAllByOrderByIdAsc();
+        PyBrokerIpConfigEntity chosen = allocateNextIpForBroker(brokerType);
+        if (pool.isEmpty()) {
+            pool = pyBrokerIpConfigRepository.findAllByOrderByIdAsc();
+        }
+        Map<String, Long> countByIp = countActiveAccountsByIpForBroker(brokerType);
+        int index = 1;
+        for (int i = 0; i < pool.size(); i++) {
+            if (pool.get(i).getIpAddress().equals(chosen.getIpAddress())) {
+                index = i + 1;
+                break;
+            }
+        }
+        Map<String, Object> info = new LinkedHashMap<>();
+        info.put("ipAddress", chosen.getIpAddress());
+        info.put("portNo", chosen.getPortNo() != null ? chosen.getPortNo() : 8082);
+        info.put("brokerType", brokerType != null ? brokerType.name() : "ANGELONE");
+        info.put("poolIndex", index);
+        info.put("poolSize", pool.size());
+        info.put("usedCountForBroker", countByIp.getOrDefault(chosen.getIpAddress(), 0L));
+        return info;
+    }
+
+    private Map<String, Long> countActiveAccountsByIpForBroker(BrokerType brokerType) {
+        Map<String, Long> counts = new HashMap<>();
+        if (brokerType == null) return counts;
+        List<PyBrokerAccountEntity> activeForBroker =
+                pyBrokerAccountRepository.findByActiveAndBrokerType(true, brokerType);
+        for (PyBrokerAccountEntity acc : activeForBroker) {
+            String raw = acc.getBrokerRegisteredIp();
+            if (raw != null && !raw.isBlank()) {
+                String norm = extractIpAddress(raw.trim());
+                counts.put(norm, counts.getOrDefault(norm, 0L) + 1L);
+            }
+        }
+        return counts;
+    }
+
+    public boolean hasOtherFreePoolIpForBroker(String ip, BrokerType brokerType) {
+        List<PyBrokerIpConfigEntity> pool = pyBrokerIpConfigRepository.findAllByOrderByIdAsc();
+        if (pool.size() <= 1 || brokerType == null) return false;
+        String currentNorm = extractIpAddress(ip);
+        Map<String, Long> countByIp = countActiveAccountsByIpForBroker(brokerType);
+        if (countByIp.getOrDefault(currentNorm, 0L) == 0L) {
+            return false; // Current IP is already free for this broker
+        }
+        return pool.stream().anyMatch(c -> countByIp.getOrDefault(extractIpAddress(c.getIpAddress()), 0L) == 0L);
+    }
+
+    @Transactional
+    public ApiResponse<List<String>> removeIpAddress(String ipAddress) {
+        String norm = extractIpAddress(ipAddress == null ? "" : ipAddress.trim());
+        Optional<PyBrokerIpConfigEntity> opt = pyBrokerIpConfigRepository.findByIpAddress(norm);
+        if (opt.isEmpty()) {
+            return ApiResponse.error(404, "IP address not found in pool: " + norm);
+        }
+        pyBrokerIpConfigRepository.delete(opt.get());
+        return ApiResponse.success("Removed IP " + norm + " from pool", getAllIpAddresses());
+    }
+
     public ApiResponse<PyBrokerIpConfigEntity> validateIpForAccount(String ip, BrokerType brokerType) {
-        String rawIp = (ip == null || ip.isBlank()) ? "13.235.14.89" : ip.trim();
+        if (ip == null || ip.isBlank() || "AUTO".equalsIgnoreCase(ip.trim())) {
+            PyBrokerIpConfigEntity autoAllocated = allocateNextIpForBroker(brokerType);
+            return ApiResponse.success(
+                    "Auto-assigned Static IP " + autoAllocated.getIpAddress() + " for " + brokerType,
+                    autoAllocated);
+        }
+        String rawIp = ip.trim();
         String ipAddress = extractIpAddress(rawIp);
 
         if (ipAddress == null || !ipAddress.matches("^((25[0-5]|(2[0-4]|1\\d|[1-9]|)\\d)\\.?\\b){4}$")) {

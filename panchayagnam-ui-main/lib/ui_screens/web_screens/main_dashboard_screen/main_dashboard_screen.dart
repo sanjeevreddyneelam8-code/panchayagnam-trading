@@ -371,6 +371,7 @@ class _MainDashboardState extends State<MainDashboard> {
     if (currentUserRole == 'SUPER_ADMIN') {
       StaticIpService.unlock(plan: 'Dedicated Owner Whitelist');
     }
+    WalletService.instance.syncForCurrentUser();
     if (mounted) setState(() => _roleLoaded = true);
   }
 
@@ -710,6 +711,7 @@ class _MainDashboardState extends State<MainDashboard> {
     html.window.sessionStorage.remove('pending_payment_plan');
     html.window.sessionStorage.remove('pending_payment_time');
     StaticIpService.lock();
+    WalletService.instance.resetForLogout();
 
     UserSession().clear();
 
@@ -1030,65 +1032,59 @@ class _MainDashboardState extends State<MainDashboard> {
 
                   const SizedBox(width: 6),
 
-                  // Compact Dedicated Static IP Chip
-                  ValueListenableBuilder<bool>(
-                    valueListenable: StaticIpService.isUnlockedNotifier,
-                    builder: (context, isUnlocked, _) {
-                      final isOwner = currentUserRole == 'SUPER_ADMIN';
-                      if (!isUnlocked && !isOwner) {
-                        return Tooltip(
-                          message: 'Dedicated Static IP: Locked · Click to Pay / Scan QR',
-                          child: InkWell(
-                            onTap: () => StaticIpService.showPaymentOrQrDialog(context),
-                            borderRadius: BorderRadius.circular(6),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF78350F).withOpacity(0.35),
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(color: const Color(0xFFF59E0B).withOpacity(0.7)),
-                              ),
-                              child: const Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.lock_rounded, size: 12, color: Color(0xFFFBBF24)),
-                                  SizedBox(width: 4),
-                                  Text('Static IP ⚡', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFFDE68A))),
-                                ],
-                              ),
-                            ),
-                          ),
-                        );
-                      }
-
-                      final liveIp = LiveMarketDataService().serverOutboundIp;
+                  // AlgoDelta-style Wallet Credit Chip (Static IP lives inside Add Broker & Child Account)
+                  ValueListenableBuilder<double>(
+                    valueListenable: WalletService.instance.balanceNotifier,
+                    builder: (context, bal, _) {
+                      final isOwner = WalletService.instance.isOwnerExempt;
+                      final slots = WalletService.instance.availableDematSlots;
                       return Tooltip(
-                        message: isOwner ? '👑 Dedicated Owner IP: $liveIp (Active) · Click to Manage IP Pool' : 'Dedicated Static IP Active: $liveIp · Click for Setup Guide',
+                        message: isOwner
+                            ? 'Owner Privilege: Unlimited Demat & IP slots'
+                            : 'Wallet Credit: ₹${NumberFormat('#,##,##0.00').format(bal)} ($slots Demat + IP slots @ ₹500 each) · Click to Add Credit',
                         child: InkWell(
-                          onTap: () {
-                            if (isOwner) {
-                              setState(() {
-                                _currentSelection = const _NavSelection(6, 4);
-                                _bodyKey = UniqueKey();
-                              });
-                            } else {
-                              _showStaticIpGuideDialog(context, liveIp);
-                            }
-                          },
+                          onTap: () => WalletRechargeDialog.show(context),
                           borderRadius: BorderRadius.circular(6),
                           child: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
                             decoration: BoxDecoration(
-                              color: isOwner ? const Color(0xFF1E1B4B).withOpacity(0.65) : const Color(0xFF064E3B).withOpacity(0.35),
+                              color: isOwner
+                                  ? const Color(0xFF1E1B4B).withOpacity(0.65)
+                                  : (bal >= 500
+                                      ? const Color(0xFF064E3B).withOpacity(0.35)
+                                      : const Color(0xFF1E293B).withOpacity(0.75)),
                               borderRadius: BorderRadius.circular(6),
-                              border: Border.all(color: isOwner ? const Color(0xFFF59E0B) : const Color(0xFF10B981).withOpacity(0.7)),
+                              border: Border.all(
+                                color: isOwner
+                                    ? const Color(0xFFF59E0B)
+                                    : (bal >= 500
+                                        ? const Color(0xFF10B981).withOpacity(0.7)
+                                        : const Color(0xFF475569)),
+                              ),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(isOwner ? Icons.admin_panel_settings_rounded : Icons.router_rounded, size: 13, color: isOwner ? const Color(0xFFFCD34D) : const Color(0xFF34D399)),
+                                Icon(
+                                  isOwner
+                                      ? Icons.workspace_premium_rounded
+                                      : Icons.account_balance_wallet_rounded,
+                                  size: 13,
+                                  color: isOwner
+                                      ? const Color(0xFFFCD34D)
+                                      : (bal >= 500 ? const Color(0xFF34D399) : const Color(0xFF94A3B8)),
+                                ),
                                 const SizedBox(width: 5),
-                                Text(isOwner ? '👑 IP Pool: $liveIp' : liveIp, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: isOwner ? const Color(0xFFFDE68A) : const Color(0xFFE2E8F0))),
+                                Text(
+                                  isOwner
+                                      ? '👑 Owner'
+                                      : 'Credit ₹${NumberFormat('#,##,##0.00').format(bal)}',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: isOwner ? const Color(0xFFFDE68A) : const Color(0xFFE2E8F0),
+                                  ),
+                                ),
                               ],
                             ),
                           ),
@@ -1379,60 +1375,6 @@ class _MainDashboardState extends State<MainDashboard> {
                                         ],
                                       ),
                                     ],
-                                  ),
-                                  const SizedBox(height: 8),
-                                  // Static IP Status in popup
-                                  ValueListenableBuilder<bool>(
-                                    valueListenable: StaticIpService.isUnlockedNotifier,
-                                    builder: (context, isUnlocked, _) {
-                                      final isOwner = currentUserRole == 'SUPER_ADMIN';
-                                      if (isUnlocked || isOwner) {
-                                        return Row(
-                                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                          children: [
-                                            Row(
-                                              children: [
-                                                Icon(Icons.router_rounded, size: 12, color: isOwner ? const Color(0xFFFBBF24) : const Color(0xFF10B981)),
-                                                const SizedBox(width: 4),
-                                                Text(isOwner ? 'Static IP: ${StaticIpService.staticIp} (Dedicated Owner)' : 'Static IP: ${StaticIpService.staticIp}', style: const TextStyle(color: Color(0xFFE2E8F0), fontSize: 11, fontWeight: FontWeight.bold)),
-                                              ],
-                                            ),
-                                            InkWell(
-                                              onTap: () {
-                                                Clipboard.setData(const ClipboardData(text: StaticIpService.staticIp));
-                                                Navigator.pop(ctx);
-                                                ScaffoldMessenger.of(context).showSnackBar(
-                                                  SnackBar(content: Text('Static IP copied: ${StaticIpService.staticIp}'), backgroundColor: const Color(0xFF059669)),
-                                                );
-                                              },
-                                              child: const Padding(
-                                                padding: EdgeInsets.all(2),
-                                                child: Icon(Icons.copy_rounded, size: 13, color: Color(0xFF38BDF8)),
-                                              ),
-                                            ),
-                                          ],
-                                        );
-                                      }
-                                      return Row(
-                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          const Row(
-                                            children: [
-                                              Icon(Icons.lock_rounded, size: 12, color: Color(0xFFFBBF24)),
-                                              SizedBox(width: 4),
-                                              Text('Static IP: Locked', style: TextStyle(color: Color(0xFFFDE68A), fontSize: 11, fontWeight: FontWeight.bold)),
-                                            ],
-                                          ),
-                                          InkWell(
-                                            onTap: () {
-                                              Navigator.pop(ctx);
-                                              StaticIpService.showPaymentOrQrDialog(context);
-                                            },
-                                            child: const Text('Pay / Scan QR', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 10.5, fontWeight: FontWeight.bold, decoration: TextDecoration.underline)),
-                                          ),
-                                        ],
-                                      );
-                                    },
                                   ),
                                 ],
                               ),
@@ -2151,36 +2093,29 @@ class _MainDashboardState extends State<MainDashboard> {
                                 _buildTableHeading('TXN ID'),
                                 _buildTableHeading('DESCRIPTION'),
                                 _buildTableHeading('AMOUNT'),
-                                _buildTableHeading('RECEIPT'),
+                                _buildTableHeading('STATUS'),
                               ],
                             ),
-                            TableRow(
-                              children: [
-                                _buildTableCell('Today, 11:30 AM'),
-                                _buildTableCell('TXN_PY_892110'),
-                                _buildTableCell('Dedicated Static IP (${StaticIpService.staticIp} · 30 Days)'),
-                                _buildTableCell('₹1,500.00', isBold: true),
-                                _buildReceiptDownloadCell('Download PDF'),
-                              ],
-                            ),
-                            TableRow(
-                              children: [
-                                _buildTableCell('01 Nov 2026'),
-                                _buildTableCell('TXN_PY_771822'),
-                                _buildTableCell('Panchayagnam Auto Pro Enterprise Plan'),
-                                _buildTableCell('₹1,495.00', isBold: true),
-                                _buildReceiptDownloadCell('Download PDF'),
-                              ],
-                            ),
-                            TableRow(
-                              children: [
-                                _buildTableCell('28 Oct 2026'),
-                                _buildTableCell('TXN_PY_654120'),
-                                _buildTableCell('Panchayagnam Wallet Deposit via UPI'),
-                                _buildTableCell('₹15,000.00', isBold: true),
-                                _buildReceiptDownloadCell('Download PDF'),
-                              ],
-                            ),
+                            if (WalletService.instance.transactions.isEmpty)
+                              TableRow(
+                                children: [
+                                  _buildTableCell('—'),
+                                  _buildTableCell('—'),
+                                  _buildTableCell('No wallet transactions yet · ₹500 / Demat & Static IP slot'),
+                                  _buildTableCell('₹0.00', isBold: true),
+                                  _buildTableCell('READY'),
+                                ],
+                              )
+                            else
+                              ...WalletService.instance.transactions.take(15).map((t) => TableRow(
+                                children: [
+                                  _buildTableCell(t.date),
+                                  _buildTableCell(t.id),
+                                  _buildTableCell(t.title),
+                                  _buildTableCell('${t.type == 'DEBIT' ? '-' : '+'}₹${NumberFormat('#,##,##0.00').format(t.amount)}', isBold: true),
+                                  _buildTableCell(t.status),
+                                ],
+                              )),
                           ],
                         ),
                       ),
@@ -2242,7 +2177,7 @@ class _MainDashboardState extends State<MainDashboard> {
               const Divider(height: 16),
               _buildProfileDetailRow('Phone Number', html.window.sessionStorage['user_phoneNumber'] ?? '+91 98480 22338'),
               const Divider(height: 16),
-              _buildProfileDetailRow('Dedicated Static IP', StaticIpService.isUnlocked ? '${StaticIpService.staticIp} (Active Mumbai Gateway)' : 'Locked (Requires Payment / Scan QR)'),
+              _buildProfileDetailRow('Static IP Allocation', 'Assigned per Demat & Child Account (₹500 / slot)'),
               const Divider(height: 16),
               _buildProfileDetailRow('Multi-Broker Status', '${CopyTradingEngine().totalAccountsCount} Brokers Whitelisted & Connected'),
             ],

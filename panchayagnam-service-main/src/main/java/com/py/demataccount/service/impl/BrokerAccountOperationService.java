@@ -65,6 +65,9 @@ public class BrokerAccountOperationService {
     @Autowired(required = false)
     private PaperPositionRepository paperPositionRepository;
 
+    @Autowired(required = false)
+    private com.py.wallet.service.PyWalletService pyWalletService;
+
     // ── ADD ───────────────────────────────────────────────────────────────────
     public ApiResponse<?> addAccount(DematAccountAddRequest request, PyUser pyUser)
             throws SmartAPIException, IOException {
@@ -80,11 +83,27 @@ public class BrokerAccountOperationService {
                     + ". Please use UPDATE to modify credentials.");
         }
 
-        // ── IP validation ─────────────────────────────────────────────────────
-        ApiResponse<PyBrokerIpConfigEntity> ipValidation
-                = accountValidator.validateIpForAccount(request.getIp(), request.getBrokerType());
-        if (!"SUCCESS".equals(ipValidation.getStatus())) {
-            return ipValidation;
+        // ── Wallet check (AlgoDelta Rule: ₹500 / Demat + Static IP slot; Owner exempt) ──
+        if (pyWalletService != null && !pyWalletService.hasSufficientBalanceForSlot(pyUser)) {
+            return ApiResponse.error(402,
+                    "Insufficient wallet balance (₹" + String.format("%.2f", pyUser.getWalletBalance())
+                            + "). Please add ₹500 to your wallet to connect a Demat account and unlock a Static IP.");
+        }
+
+        // ── Per-broker Looping Static IP Allocation (1..N per broker type) ────
+        PyBrokerIpConfigEntity resolvedIpConfig;
+        String requestedIp = request.getIp() == null ? "" : request.getIp().trim();
+        if (requestedIp.isEmpty()
+                || "AUTO".equalsIgnoreCase(requestedIp)
+                || accountValidator.hasOtherFreePoolIpForBroker(requestedIp, request.getBrokerType())) {
+            resolvedIpConfig = accountValidator.allocateNextIpForBroker(request.getBrokerType());
+        } else {
+            ApiResponse<PyBrokerIpConfigEntity> ipValidation
+                    = accountValidator.validateIpForAccount(requestedIp, request.getBrokerType());
+            if (!"SUCCESS".equals(ipValidation.getStatus())) {
+                return ipValidation;
+            }
+            resolvedIpConfig = ipValidation.getData();
         }
 
         // ── Login BEFORE any DB write — invalid credentials are caught here ───
@@ -99,8 +118,16 @@ public class BrokerAccountOperationService {
                     + " [" + request.getClientId() + "]: " + e.getMessage());
         }
 
-        // ── Persist new account ───────────────────────────────────────────────
-        return persistNewAccount(request, pyUser, loginData, ipValidation.getData(), null);
+        // ── Persist new account & deduct ₹500 slot fee after verified login ───
+        ApiResponse<?> persisted = persistNewAccount(request, pyUser, loginData, resolvedIpConfig, null);
+        if ("SUCCESS".equals(persisted.getStatus()) && pyWalletService != null) {
+            pyWalletService.deductSlotFee(
+                    pyUser,
+                    request.getBrokerType().name(),
+                    request.getClientId(),
+                    resolvedIpConfig.getIpAddress());
+        }
+        return persisted;
     }
 
     // ── UPDATE ────────────────────────────────────────────────────────────────
@@ -231,8 +258,8 @@ public class BrokerAccountOperationService {
             throws SmartAPIException, IOException {
         try {
             PyBrokerAccountEntity account = new PyBrokerAccountEntity();
-            account.setBrokerRegisteredIp(
-                    ipConfig.getIpAddress() + ":" + ipConfig.getPortNo());
+            int safePort = ipConfig.getPortNo() != null ? ipConfig.getPortNo() : 8082;
+            account.setBrokerRegisteredIp(ipConfig.getIpAddress() + ":" + safePort);
             account.setPyUser(pyUser);
             account.setClientId(request.getClientId());
             account.setBrokerType(request.getBrokerType());

@@ -79,13 +79,8 @@ public class PyCommonUtil {
             }
         }
 
-        // Validate IP for direct non-OAuth brokers
-        if (!request.getBrokerType().isOAuthBroker() && request.getBrokerType() != BrokerType.PROFITMART) {
-            if (request.getIp() == null || request.getIp().isEmpty()) {
-                return ApiResponse.error(400, "IP address is required for " + request.getBrokerType());
-            }
-        }
-
+        // IP is optional on request — when omitted or "AUTO", BrokerAccountOperationService
+        // allocates the next Static IP from the pool in per-broker loop order (1..N).
         return ApiResponse.success("Validation passed");
     }
 }

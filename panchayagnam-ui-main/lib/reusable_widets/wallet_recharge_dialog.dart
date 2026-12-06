@@ -99,7 +99,7 @@ class _WalletRechargeDialogState extends State<WalletRechargeDialog> {
         ? _utrCtrl.text.trim()
         : 'UTR${DateTime.now().millisecondsSinceEpoch}';
 
-    WalletService.instance.addFunds(
+    await WalletService.instance.addFunds(
       _selectedAmount,
       method: 'PhonePe UPI QR',
       utr: utr,

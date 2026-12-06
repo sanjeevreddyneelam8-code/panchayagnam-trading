@@ -4,8 +4,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../bloc/add_demat_account/add_demat_bloc.dart';
 import '../constants/colors.dart';
+import '../service/ip_service.dart';
 import '../service/live_market_data_service.dart';
 import '../service/service_class.dart';
+import '../service/wallet_service.dart';
+import 'wallet_recharge_dialog.dart';
 
 enum AccountDialogAction { add, update }
 
@@ -71,6 +74,9 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
   IpValidationStatus _ipStatus = IpValidationStatus.idle;
   String _ipStatusMessage = '';
   int? _validatedPort;
+  bool _connectWithIp = true;
+  int? _ipPoolIndex;
+  int? _ipPoolSize;
 
   // ── DOB — manual text input + picker ──────────────────────────────────────
   final _dobTextController = TextEditingController();
@@ -269,12 +275,35 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
     if (_isUpdate && widget.existingAccount != null) {
       _prefillFromExisting(widget.existingAccount!);
     } else {
-      final liveIp = LiveMarketDataService().serverOutboundIp;
-      _ipController.text = liveIp;
-      _ipStatus = IpValidationStatus.valid;
-      _ipStatusMessage = 'Server Static IP ($liveIp) ready — whitelist this IP in Angel One SmartAPI';
-      _validatedPort = 8082;
+      _refreshAutoAllocatedIpForBroker(_selectedBroker ?? 'Angel One');
     }
+  }
+
+  Future<void> _refreshAutoAllocatedIpForBroker(String brokerDisplay) async {
+    final brokerApi = _brokerApiKey(brokerDisplay);
+    final info = await IpRepository().fetchNextIpForBroker(brokerApi);
+    if (!mounted) return;
+    setState(() {
+      if (info != null && (info['ipAddress']?.toString().isNotEmpty == true)) {
+        final nextIp = info['ipAddress'].toString();
+        final poolIdx = (info['poolIndex'] as num?)?.toInt() ?? 1;
+        final poolSize = (info['poolSize'] as num?)?.toInt() ?? 1;
+        _ipController.text = nextIp;
+        _ipPoolIndex = poolIdx;
+        _ipPoolSize = poolSize;
+        _validatedPort = (info['portNo'] as num?)?.toInt() ?? 8082;
+        _ipStatus = IpValidationStatus.valid;
+        _ipStatusMessage =
+            'Auto-assigned Pool IP #$poolIdx of $poolSize ($nextIp) for $brokerApi — whitelist this IP in broker API portal';
+      } else {
+        final fallback = LiveMarketDataService().serverOutboundIp;
+        _ipController.text = fallback;
+        _ipStatus = IpValidationStatus.valid;
+        _ipStatusMessage =
+            'Static IP ($fallback) ready — loop pool will finalize assignment on connect';
+        _validatedPort = 8082;
+      }
+    });
   }
 
   void _prefillFromExisting(Map<String, dynamic> data) {
@@ -386,8 +415,6 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       _totpKeyGoodWellController.clear();
       _apiSecretKeyController.clear();
       _dobTextController.clear();
-      final liveIp = LiveMarketDataService().serverOutboundIp;
-      _ipController.text = liveIp;
       _selectedDob = null;
       _dobError = false;
       _dobErrMsg = 'Please enter or select Date of Birth';
@@ -395,14 +422,17 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       _useLoginAsNickname = false;
       _ownAccount = null;
       _ownAccountError = false;
-      _ipStatus = IpValidationStatus.valid;
-      _ipStatusMessage = 'Server Static IP ($liveIp) ready — whitelist this IP in Angel One SmartAPI';
+      _ipStatus = IpValidationStatus.loading;
+      _ipStatusMessage = 'Checking next available pool IP for ${value ?? 'broker'}...';
       _validatedPort = 8082;
       _showMpin = _showTotpAngel = _showApiKey = false;
       _showTotpMotilal = _showApiSecretKey = _showTotpDhan = false;
       _showTotpProfitMart = _showApiKeyProfitMart = false;
       _showTotpGoodWell = _showApiKeyGoodWell = false;
     });
+    if (value != null && !_isUpdate) {
+      _refreshAutoAllocatedIpForBroker(value);
+    }
   }
 
   String _formatDob(DateTime d) =>
@@ -489,6 +519,9 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
   }
 
   bool _validateIpField() {
+    if (!_connectWithIp) {
+      return true;
+    }
     if (_ipController.text.trim().isEmpty) {
       setState(() {
         _ipStatus = IpValidationStatus.invalid;
@@ -509,6 +542,19 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
   }
 
   void _showReviewDetails() {
+    if (!_isUpdate && !WalletService.instance.canAddDematAccount()) {
+      WalletRechargeDialog.show(
+        context,
+        requiredAmount: WalletService.costPerDematSlot,
+        customMessage:
+            'AlgoDelta Rule: ₹500 wallet balance is required per Demat account & Static IP slot. Current wallet: ₹${WalletService.instance.balance.toStringAsFixed(2)}.',
+        onRechargeSuccess: () {
+          if (mounted) setState(() {});
+        },
+      );
+      return;
+    }
+
     final dobOk = _validateDob();
     final ipOk = _validateIpField();
 
@@ -733,6 +779,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       child: BlocListener<AddDematBloc, AddDematAccountState>(
         listener: (context, state) {
           if (state is AddDematAccountSuccess) {
+            WalletService.instance.syncFromBackend();
             Navigator.pop(context);
             widget.callBack();
             ScaffoldMessenger.of(context).showSnackBar(
@@ -902,6 +949,76 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (!_isUpdate)
+          ValueListenableBuilder<double>(
+            valueListenable: WalletService.instance.balanceNotifier,
+            builder: (context, bal, _) {
+              final isOwner = WalletService.instance.isOwnerExempt;
+              final slots = WalletService.instance.availableDematSlots;
+              final hasCredit = WalletService.instance.canAddDematAccount();
+              return Container(
+                margin: const EdgeInsets.only(bottom: 16),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: isOwner
+                      ? const Color(0xFFFFFBEB)
+                      : (hasCredit ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2)),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: isOwner
+                        ? const Color(0xFFFCD34D)
+                        : (hasCredit ? const Color(0xFFA7F3D0) : const Color(0xFFFCA5A5)),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      isOwner ? Icons.stars_rounded : Icons.account_balance_wallet_rounded,
+                      size: 18,
+                      color: isOwner
+                          ? const Color(0xFFB45309)
+                          : (hasCredit ? const Color(0xFF059669) : const Color(0xFFDC2626)),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        isOwner
+                            ? 'Owner Mode: Unlimited Demat Accounts & Static IPs Allowed'
+                            : (hasCredit
+                                ? 'Wallet: ₹${bal.toStringAsFixed(0)} • $slots Demat + Static IP slot(s) available (₹500 / account)'
+                                : 'Wallet: ₹${bal.toStringAsFixed(2)} • Add ₹500 per Demat account to unlock auto-assigned Static IP'),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: isOwner
+                              ? const Color(0xFF92400E)
+                              : (hasCredit ? const Color(0xFF065F46) : const Color(0xFF991B1B)),
+                        ),
+                      ),
+                    ),
+                    if (!isOwner)
+                      TextButton.icon(
+                        onPressed: () {
+                          WalletRechargeDialog.show(
+                            context,
+                            requiredAmount: WalletService.costPerDematSlot,
+                            onRechargeSuccess: () {
+                              if (mounted) setState(() {});
+                            },
+                          );
+                        },
+                        icon: const Icon(Icons.add_circle_outline_rounded, size: 14),
+                        label: const Text('Add Credit', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+                        style: TextButton.styleFrom(
+                          foregroundColor: hasCredit ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
         _sectionLabel('Stock Broker'),
         const SizedBox(height: 8),
         DropdownButtonFormField<String>(
@@ -1066,34 +1183,120 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
     if (isError) borderColor = const Color(0xFFDC2626);
 
     return [
-      Row(
-        children: [
-          _sectionLabel('IP Address'),
-          const SizedBox(width: 6),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            decoration: BoxDecoration(
-              color: const Color(0xFFFEF3C7),
-              borderRadius: BorderRadius.circular(4),
-              border: Border.all(color: const Color(0xFFFCD34D)),
-            ),
-            child: const Text(
-              'Required',
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF92400E),
+      // AlgoDelta-style "Connect with IP?" Switch inside Add Demat / Broker Account
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Text(
+                        'Connect with IP?',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF111827),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      if (_ipPoolIndex != null && _ipPoolSize != null)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFDCFCE7),
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(color: const Color(0xFF86EFAC)),
+                          ),
+                          child: Text(
+                            'Loop Slot #$_ipPoolIndex/$_ipPoolSize',
+                            style: const TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF065F46),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  const Text(
+                    'Do you want to connect your account using an IP-based connection? (Auto-assigned 1→N per broker)',
+                    style: TextStyle(fontSize: 11, color: Color(0xFF6B7280)),
+                  ),
+                ],
               ),
             ),
-          ),
-        ],
+            Switch(
+              value: _connectWithIp,
+              activeColor: const Color(0xFF059669),
+              onChanged: (val) {
+                setState(() {
+                  _connectWithIp = val;
+                  if (val && _ipController.text.trim().isEmpty) {
+                    _refreshAutoAllocatedIpForBroker(_selectedBroker ?? 'Angel One');
+                  }
+                });
+              },
+            ),
+          ],
+        ),
       ),
-      const SizedBox(height: 4),
-      const Text(
-        'Enter the server IP address associated with this account',
-        style: TextStyle(fontSize: 11, color: Color(0xFF9CA3AF)),
-      ),
-      const SizedBox(height: 8),
+      if (_connectWithIp) ...[
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            _sectionLabel('Static IP Address'),
+            const SizedBox(width: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: const Color(0xFFECFDF5),
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(color: const Color(0xFFA7F3D0)),
+              ),
+              child: const Text(
+                'Auto-Assigned Pool IP',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF065F46),
+                ),
+              ),
+            ),
+            const Spacer(),
+            if (_ipController.text.trim().isNotEmpty)
+              InkWell(
+                onTap: () {
+                  final copyVal = _ipController.text.trim();
+                  Clipboard.setData(ClipboardData(text: copyVal));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Static IP copied: $copyVal'),
+                      backgroundColor: const Color(0xFF059669),
+                    ),
+                  );
+                },
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.copy_rounded, size: 13, color: Color(0xFF2563EB)),
+                    SizedBox(width: 4),
+                    Text('Copy IP', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF2563EB))),
+                  ],
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
       Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1256,6 +1459,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       const SizedBox(height: 8),
       // Status banner
       _buildIpStatusBanner(),
+      ],
     ];
   }
 
