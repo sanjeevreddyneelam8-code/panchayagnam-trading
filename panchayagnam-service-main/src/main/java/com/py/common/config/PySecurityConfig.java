@@ -121,6 +121,9 @@ public class PySecurityConfig {
                         ).hasAnyRole("SUPER_ADMIN", "ADMIN");
                     }
 
+                    // Owner-exclusive Control Center endpoints
+                    auth.requestMatchers("/api/v1/owner/**").hasRole("SUPER_ADMIN");
+
                     // Client-safe Static IP preview & validation (₹500/slot wallet check enforced inside controller)
                     auth.requestMatchers(
                             "/pyconfig/ip/next",

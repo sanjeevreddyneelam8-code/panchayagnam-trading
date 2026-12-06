@@ -26,6 +26,7 @@ import '../../../reusable_widets/wallet_recharge_dialog.dart';
 import '../../../service/static_ip_service.dart';
 import '../../../reusable_widets/signal_bridge_dialog.dart';
 import 'approve_user_tab.dart';
+import 'owner_clients_tab.dart';
 import 'wallet_approvals_tab.dart';
 import 'child_accounts_tab.dart';
 import 'dashboard_tab.dart';
@@ -492,6 +493,7 @@ class _MainDashboardState extends State<MainDashboard> {
             const _SubNavItem(icon: Icons.admin_panel_settings_outlined, label: 'Admin Requests'),
             const _SubNavItem(icon: Icons.person_outline_rounded, label: 'Client Requests'),
             const _SubNavItem(icon: Icons.verified_user_rounded, label: 'Wallet Approvals'),
+            const _SubNavItem(icon: Icons.supervisor_account_rounded, label: 'All Clients & Access'),
           ],
         ],
       ),
@@ -681,6 +683,8 @@ class _MainDashboardState extends State<MainDashboard> {
             return ApproveUsersTab("client");
           case 8: // Wallet Approvals (Super Admin only)
             return const WalletApprovalsTab();
+          case 9: // All Clients & Access Control (Super Admin only)
+            return const OwnerClientsTab();
           default:
             return const ChildAccountsTab();
         }

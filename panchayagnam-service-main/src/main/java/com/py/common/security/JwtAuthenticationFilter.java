@@ -1,6 +1,8 @@
 package com.py.common.security;
 
 import com.py.common.util.PyJwtUtil;
+import com.py.entity.PyUser;
+import com.py.repo.PyUserRepository;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -27,6 +29,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     @Autowired
     private PyJwtUtil pyJwtUtil;
 
+    @Autowired(required = false)
+    private PyUserRepository pyUserRepository;
+
     @Override
     protected void doFilterInternal(HttpServletRequest request,
                                     HttpServletResponse response,
@@ -40,6 +45,19 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     String phone = pyJwtUtil.extractPhoneNumber(token);
                     Long userId = pyJwtUtil.extractUserId(token);
                     String role = pyJwtUtil.extractRole(token);
+
+                    if (userId != null && pyUserRepository != null) {
+                        var userOpt = pyUserRepository.findById(userId);
+                        if (userOpt.isPresent()) {
+                            PyUser callerEntity = userOpt.get();
+                            if (Boolean.FALSE.equals(callerEntity.getIsActive())) {
+                                response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                                response.setContentType("application/json");
+                                response.getWriter().write("{\"status\":\"ERROR\",\"statusCode\":401,\"message\":\"Access suspended by Platform Owner\"}");
+                                return;
+                            }
+                        }
+                    }
 
                     String roleName = (role != null && !role.isBlank()) ? role.trim().toUpperCase() : "USER";
                     if (!roleName.startsWith("ROLE_")) {
