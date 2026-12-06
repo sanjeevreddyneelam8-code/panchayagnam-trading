@@ -332,9 +332,13 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
         dto.setLastLoginStatus(account.getLastLoginStatus());
         dto.setLastLoginError(account.getLastLoginError());
         dto.setLastLoginAttempt(account.getLastLoginAttempt());
-        dto.setIp((account.getBrokerRegisteredIp() != null
-                && !account.getBrokerRegisteredIp().isEmpty())
-                ? account.getBrokerRegisteredIp().split(":")[0] : "");
+        boolean hasRegIp = account.getBrokerRegisteredIp() != null && !account.getBrokerRegisteredIp().isEmpty();
+        boolean callerIsSuperAdmin = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication() != null
+                && org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication().getAuthorities().stream()
+                        .anyMatch(a -> "ROLE_SUPER_ADMIN".equalsIgnoreCase(a.getAuthority()) || "SUPER_ADMIN".equalsIgnoreCase(a.getAuthority()));
+        dto.setIp(hasRegIp
+                ? (callerIsSuperAdmin ? account.getBrokerRegisteredIp().split(":")[0] : "Protected Pool IP")
+                : "");
 
         if (account.getSecret() != null) {
             String rawApiKey = account.getSecret().getApiKey();

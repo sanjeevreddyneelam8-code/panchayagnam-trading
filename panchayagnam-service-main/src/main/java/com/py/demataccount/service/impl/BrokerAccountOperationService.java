@@ -91,19 +91,24 @@ public class BrokerAccountOperationService {
         }
 
         // ── Per-broker Looping Static IP Allocation (1..N per broker type) ────
-        PyBrokerIpConfigEntity resolvedIpConfig;
+        PyBrokerIpConfigEntity resolvedIpConfig = null;
         String requestedIp = request.getIp() == null ? "" : request.getIp().trim();
-        if (requestedIp.isEmpty()
-                || "AUTO".equalsIgnoreCase(requestedIp)
-                || accountValidator.hasOtherFreePoolIpForBroker(requestedIp, request.getBrokerType())) {
-            resolvedIpConfig = accountValidator.allocateNextIpForBroker(request.getBrokerType());
-        } else {
-            ApiResponse<PyBrokerIpConfigEntity> ipValidation
-                    = accountValidator.validateIpForAccount(requestedIp, request.getBrokerType());
-            if (!"SUCCESS".equals(ipValidation.getStatus())) {
-                return ipValidation;
+        boolean withoutIp = "NONE".equalsIgnoreCase(requestedIp)
+                || "WITHOUT_IP".equalsIgnoreCase(requestedIp)
+                || "NO_IP".equalsIgnoreCase(requestedIp);
+        if (!withoutIp) {
+            if (requestedIp.isEmpty()
+                    || "AUTO".equalsIgnoreCase(requestedIp)
+                    || accountValidator.hasOtherFreePoolIpForBroker(requestedIp, request.getBrokerType())) {
+                resolvedIpConfig = accountValidator.allocateNextIpForBroker(request.getBrokerType());
+            } else {
+                ApiResponse<PyBrokerIpConfigEntity> ipValidation
+                        = accountValidator.validateIpForAccount(requestedIp, request.getBrokerType());
+                if (!"SUCCESS".equals(ipValidation.getStatus())) {
+                    return ipValidation;
+                }
+                resolvedIpConfig = ipValidation.getData();
             }
-            resolvedIpConfig = ipValidation.getData();
         }
 
         // ── Login BEFORE any DB write — invalid credentials are caught here ───
@@ -125,7 +130,7 @@ public class BrokerAccountOperationService {
                     pyUser,
                     request.getBrokerType().name(),
                     request.getClientId(),
-                    resolvedIpConfig.getIpAddress());
+                    resolvedIpConfig != null ? resolvedIpConfig.getIpAddress() : "DIRECT_NO_IP");
         }
         return persisted;
     }
@@ -258,8 +263,12 @@ public class BrokerAccountOperationService {
             throws SmartAPIException, IOException {
         try {
             PyBrokerAccountEntity account = new PyBrokerAccountEntity();
-            int safePort = ipConfig.getPortNo() != null ? ipConfig.getPortNo() : 8082;
-            account.setBrokerRegisteredIp(ipConfig.getIpAddress() + ":" + safePort);
+            if (ipConfig != null) {
+                int safePort = ipConfig.getPortNo() != null ? ipConfig.getPortNo() : 8082;
+                account.setBrokerRegisteredIp(ipConfig.getIpAddress() + ":" + safePort);
+            } else {
+                account.setBrokerRegisteredIp(null);
+            }
             account.setPyUser(pyUser);
             account.setClientId(request.getClientId());
             account.setBrokerType(request.getBrokerType());

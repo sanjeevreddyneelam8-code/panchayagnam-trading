@@ -809,8 +809,15 @@ public class PyBrokerController {
     @Operation(summary = "Get Persistent Child Accounts", description = "Fetch configured child/follower accounts for copy trading across all devices")
     @GetMapping("/copy-trading/accounts")
     public ResponseEntity<?> getCopyTradingChildAccounts(@RequestParam(required = false) Long pyId) {
-        Long resolvedPyId = pyId != null && pyId > 0 ? pyId : resolveAuthenticatedUserId();
-        final Long targetPyId = (resolvedPyId == null || resolvedPyId <= 0) ? 1L : resolvedPyId;
+        Long authId = resolveAuthenticatedUserId();
+        Long resolvedPyId = (authId != null && authId > 0) ? authId : pyId;
+        if (resolvedPyId == null || resolvedPyId <= 0) {
+            return ResponseEntity.ok(ApiResponse.success("Empty child accounts", List.of()));
+        }
+        final Long targetPyId = resolvedPyId;
+        boolean callerIsSuperAdmin = SecurityContextHolder.getContext().getAuthentication() != null
+                && SecurityContextHolder.getContext().getAuthentication().getAuthorities().stream()
+                        .anyMatch(a -> "ROLE_SUPER_ADMIN".equalsIgnoreCase(a.getAuthority()) || "SUPER_ADMIN".equalsIgnoreCase(a.getAuthority()));
         if (childAccountRepository == null) {
             return ResponseEntity.ok(ApiResponse.success("Empty child accounts", List.of()));
         }
@@ -844,7 +851,7 @@ public class PyBrokerController {
                 for (var a : ownedBrokers) {
                     String cidUpper = a.getClientId().trim().toUpperCase();
                     String resolvedIp = (a.getBrokerRegisteredIp() != null && !a.getBrokerRegisteredIp().isBlank())
-                            ? a.getBrokerRegisteredIp().split(":")[0]
+                            ? (callerIsSuperAdmin ? a.getBrokerRegisteredIp().split(":")[0] : "Protected Pool IP")
                             : "";
                     if (cidUpper.equals(primaryMasterCid)) {
                         continue;

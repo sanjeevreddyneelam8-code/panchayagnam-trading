@@ -9,6 +9,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
@@ -18,7 +19,7 @@ import java.util.Optional;
 
 @RestController
 @RequestMapping("/api/v1/wallet")
-@Tag(name = "Wallet", description = "Per-user wallet balance, ₹500/slot demat & static IP billing, and ledger")
+@Tag(name = "Wallet", description = "Per-user wallet balance, UPI UTR approval workflow, ₹500/slot demat & IP billing")
 public class PyWalletController {
 
     @Autowired
@@ -56,8 +57,8 @@ public class PyWalletController {
     }
 
     @PostMapping("/recharge")
-    @Operation(summary = "Add Money to Wallet")
-    public ResponseEntity<?> rechargeMyWallet(@RequestBody Map<String, Object> body) {
+    @Operation(summary = "Submit Wallet Payment UTR for Owner Verification")
+    public ResponseEntity<?> submitWalletRecharge(@RequestBody Map<String, Object> body) {
         PyUser user = resolveAuthenticatedUser();
         if (user == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
@@ -67,13 +68,94 @@ public class PyWalletController {
             return ResponseEntity.badRequest().body(ApiResponse.error(400, "Valid recharge amount is required"));
         }
         double amount = ((Number) body.get("amount")).doubleValue();
-        String method = body.get("method") != null ? body.get("method").toString() : "UPI";
-        String utr = body.get("utr") != null ? body.get("utr").toString() : null;
+        String method = body.get("method") != null ? body.get("method").toString() : "PhonePe UPI QR";
+        String utr = body.get("utr") != null ? body.get("utr").toString() : "";
         try {
-            Map<String, Object> summary = walletService.rechargeWallet(user, amount, method, utr);
-            return ResponseEntity.ok(ApiResponse.success("Wallet recharged successfully", summary));
+            Map<String, Object> summary = walletService.submitOrProcessRecharge(user, amount, method, utr);
+            String msg = "PENDING_APPROVAL".equals(summary.get("approvalStatus"))
+                    ? "Payment UTR submitted! Awaiting Owner confirmation before ₹" + Math.round(amount) + " is credited."
+                    : "Wallet credited successfully";
+            return ResponseEntity.ok(ApiResponse.success(msg, summary));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(ApiResponse.error(400, e.getMessage()));
         }
+    }
+
+    @GetMapping("/admin/requests")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @Operation(summary = "Owner: List All Wallet Recharge Requests")
+    public ResponseEntity<?> listWalletRequests() {
+        PyUser owner = resolveAuthenticatedUser();
+        if (owner == null || !walletService.isOwnerExempt(owner)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(ApiResponse.error(403, "Owner permission required"));
+        }
+        return ResponseEntity.ok(ApiResponse.success("Wallet recharge requests", walletService.getAllRechargeRequestsForOwner()));
+    }
+
+    @PostMapping("/admin/requests/{id}/approve")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @Operation(summary = "Owner: Confirm Payment & Credit Client Wallet")
+    public ResponseEntity<?> approveWalletRequest(
+            @PathVariable Long id,
+            @RequestBody(required = false) Map<String, Object> body) {
+        PyUser owner = resolveAuthenticatedUser();
+        if (owner == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ApiResponse.error(401, "Unauthorized"));
+        }
+        String remarks = body != null && body.get("remarks") != null ? body.get("remarks").toString() : null;
+        try {
+            var updated = walletService.approveRechargeRequest(id, owner, remarks);
+            return ResponseEntity.ok(ApiResponse.success("Wallet payment confirmed & credited", updated));
+        } catch (SecurityException se) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(403, se.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, e.getMessage()));
+        }
+    }
+
+    @PostMapping("/admin/requests/{id}/reject")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @Operation(summary = "Owner: Reject Unverified Wallet Request")
+    public ResponseEntity<?> rejectWalletRequest(
+            @PathVariable Long id,
+            @RequestBody(required = false) Map<String, Object> body) {
+        PyUser owner = resolveAuthenticatedUser();
+        if (owner == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ApiResponse.error(401, "Unauthorized"));
+        }
+        String remarks = body != null && body.get("remarks") != null ? body.get("remarks").toString() : null;
+        try {
+            var updated = walletService.rejectRechargeRequest(id, owner, remarks);
+            return ResponseEntity.ok(ApiResponse.success("Wallet recharge request rejected", updated));
+        } catch (SecurityException se) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(403, se.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, e.getMessage()));
+        }
+    }
+
+    @PostMapping("/admin/credit-user")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @Operation(summary = "Owner: Directly Credit a Client Wallet After Verified Transfer")
+    public ResponseEntity<?> directCreditClient(@RequestBody Map<String, Object> body) {
+        PyUser owner = resolveAuthenticatedUser();
+        if (owner == null || !walletService.isOwnerExempt(owner)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(ApiResponse.error(403, "Owner permission required"));
+        }
+        if (body == null || !(body.get("userId") instanceof Number) || !(body.get("amount") instanceof Number)) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, "userId and amount are required"));
+        }
+        long userId = ((Number) body.get("userId")).longValue();
+        double amount = ((Number) body.get("amount")).doubleValue();
+        if (amount <= 0 || amount > 500000) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, "Invalid credit amount"));
+        }
+        String utr = body.get("utr") != null ? body.get("utr").toString() : "OWNER_VERIFIED";
+        PyUser target = pyUserRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("User not found: " + userId));
+        var summary = walletService.directCreditUser(target, amount, "Owner Verified Credit", utr);
+        return ResponseEntity.ok(ApiResponse.success("Client wallet credited successfully", summary));
     }
 }
