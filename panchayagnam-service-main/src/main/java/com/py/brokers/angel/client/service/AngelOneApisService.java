@@ -131,7 +131,7 @@ public class AngelOneApisService {
             case "AB2000" -> "Unspecified error from AngelOne — check credentials and try again";
             case "AB2001" -> "AngelOne internal error — please try again after some time";
             case "AG7002" -> "IP not whitelisted — add this server IP in your AngelOne account";
-            case "AB4036" -> "Exchange not enabled for this account";
+            case "AB4036" -> "Token is categorised under cautionary listings by the exchange — Angel One blocks API orders on cautionary stocks";
             default -> brokerMessage;
         };
         return "AngelOne [" + errorCode + "]: " + friendly;

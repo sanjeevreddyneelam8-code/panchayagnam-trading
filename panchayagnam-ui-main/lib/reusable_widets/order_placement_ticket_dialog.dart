@@ -112,6 +112,7 @@ class OrderPlacementTicketDialog extends StatefulWidget {
     'POWERINDIA': '18457',
     'SIEMENS': '3150',
     'PNB': '10666',
+    'INDUSINDBK': '5258',
     'POLYCAB': '9590',
     'INDHOTEL': '1512',
     'CGPOWER': '760',
@@ -763,7 +764,9 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
 
         final errMsg = rawErr.contains('AG7002') || rawErr.toLowerCase().contains('not a registered ip')
             ? '$rawErr\n\nFix: Go to smartapi.angelone.in → My Apps → Edit your App → set Static IP to ${LiveMarketDataService().serverOutboundIp} and save.'
-            : rawErr;
+            : (rawErr.contains('AB4036') || rawErr.toLowerCase().contains('cautionary listing')
+                ? '$rawErr\n\nExchange surveillance/cautionary stocks (like VEDL) require manual consent in the Angel One app and cannot be placed via API. Please test with RELIANCE, ITC, INFY, HDFCBANK, or SBIN.'
+                : rawErr);
 
         if (mounted) {
           setState(() {
