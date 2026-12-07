@@ -2107,6 +2107,41 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                     throw new RuntimeException("Failed to fetch Goodwill holdings: " + e.getMessage(), e);
                 }
             }
+            case MOTILAL -> {
+                try {
+                    if (account.getSecret() == null || account.getToken() == null) {
+                        throw new RuntimeException("Motilal credentials/token missing for clientId: " + account.getClientId());
+                    }
+                    JSONObject result = motilalAccountService.getHoldings(
+                            account.getSecret().getApiKey(),
+                            account.getSecret().getApiSecret(),
+                            account.getSecret().getVenderInfo(),
+                            account.getToken().getRefreshToken(),
+                            accessToken);
+                    if (result == null) {
+                        JSONObject empty = new JSONObject();
+                        empty.put("status", true);
+                        empty.put("message", "SUCCESS");
+                        empty.put("data", new JSONArray());
+                        yield empty;
+                    }
+                    if (!result.has("data")) {
+                        JSONObject wrapped = new JSONObject();
+                        wrapped.put("status", true);
+                        wrapped.put("message", "SUCCESS");
+                        wrapped.put("data", new JSONArray());
+                        yield wrapped;
+                    }
+                    yield result;
+                } catch (Exception e) {
+                    log.warn("Motilal holdings fetch notice for clientId={}: {}", account.getClientId(), e.getMessage());
+                    JSONObject fallback = new JSONObject();
+                    fallback.put("status", true);
+                    fallback.put("message", e.getMessage() != null ? e.getMessage() : "No holdings");
+                    fallback.put("data", new JSONArray());
+                    yield fallback;
+                }
+            }
             default -> {
                 JSONObject res = new JSONObject();
                 res.put("status", true);
@@ -2476,8 +2511,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                     o.orderId = orderId;
                     yield o;
                 }
-
-                default -> {
+            default -> {
                     audit.setStatus("FAILED");
                     audit.setRemarks("Broker not supported: " + dematAccount.getBrokerType());
                     individualOrderAuditRepository.save(audit);

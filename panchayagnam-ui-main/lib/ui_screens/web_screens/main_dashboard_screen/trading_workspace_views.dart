@@ -1484,29 +1484,71 @@ class _HoldingsViewState extends State<HoldingsView> {
 
             for (final item in rawList) {
               if (item is! Map) continue;
-              final sym = (item['tradingsymbol'] ?? item['tradingSymbol'] ?? item['symbol'] ?? '').toString();
+              final sym = (item['tradingsymbol'] ?? item['tradingSymbol'] ?? item['scripname'] ?? item['symbol'] ?? '').toString();
               if (sym.isEmpty) continue;
-              final cleanSym = sym.replaceAll('-EQ', '').replaceAll(' EQ', '').trim();
-              final qty = (item['quantity'] ?? item['totalQty'] ?? item['netqty'] ?? item['holdingqty'] ?? 0) as num;
+              final cleanSym = sym.replaceAll('-EQ', '').replaceAll('-BE', '').replaceAll(' EQ', '').trim();
+              final directQty = _toDoubleVal(item['quantity'] ?? item['totalQty'] ?? item['netqty'] ?? item['holdingqty'] ?? item['dpquantity'] ?? item['dpqty'] ?? item['sellablequantity'] ?? item['qty']);
+              final summedQty = _toDoubleVal(item['realisedquantity']) +
+                  _toDoubleVal(item['t1quantity']) +
+                  _toDoubleVal(item['collateralquantity']);
+              final qty = directQty > 0 ? directQty : summedQty;
               if (qty <= 0) continue;
 
-              final avg = (item['averageprice'] ?? item['avgCostPrice'] ?? item['buyPrice'] ?? item['avg'] ?? 0.0) as num;
-              final brokerLtp = (item['ltp'] ?? item['lastTradedPrice'] ?? item['close'] ?? 0.0) as num;
+              double avg = _toDoubleVal(item['averageprice'] ?? item['avgCostPrice'] ?? item['buyPrice'] ?? item['costprice'] ?? item['buyavgprice'] ?? item['avgPrice'] ?? item['avg']);
+              final brokerLtp = _toDoubleVal(item['ltp'] ?? item['lastTradedPrice'] ?? item['markToMarketPrice'] ?? item['close'] ?? item['prevclose']);
               final liveQuote = svc.getQuote(cleanSym);
-              final ltp = (liveQuote != null && liveQuote.ltp > 0) ? liveQuote.ltp : brokerLtp.toDouble();
+              double ltp = (liveQuote != null && liveQuote.ltp > 0) ? liveQuote.ltp : brokerLtp;
+              final brokerPnl = _toDoubleVal(item['profitandloss'] ?? item['pnl'] ?? item['unrealised']);
+              if (avg <= 0 && ltp > 0 && brokerPnl != 0) {
+                avg = (ltp - (brokerPnl / qty)).clamp(0.0, double.infinity);
+              }
+              if (ltp <= 0 && avg > 0 && brokerPnl != 0) {
+                ltp = (avg + (brokerPnl / qty)).clamp(0.0, double.infinity);
+              }
 
               consolidated.add({
                 'symbol': cleanSym,
-                'name': item['companyName'] ?? item['name'] ?? cleanSym,
-                'isin': item['isin'] ?? '',
-                'sector': item['sector'] ?? 'Equity',
+                'name': (item['companyName'] ?? item['scripname'] ?? item['name'] ?? cleanSym).toString(),
+                'isin': (item['isin'] ?? '').toString(),
+                'sector': (item['sector'] ?? 'Equity').toString(),
                 'demat': '${acc.broker} (${acc.clientId})',
-                'qty': qty.toInt(),
-                't1Qty': (item['t1quantity'] ?? 0) as num,
-                'avg': avg.toDouble(),
+                'qty': qty.round(),
+                't1Qty': _toDoubleVal(item['t1quantity']),
+                'avg': avg,
                 'ltp': ltp,
                 'dayChange': liveQuote?.changePct ?? 0.0,
               });
+            }
+          }
+        } catch (_) {}
+      }
+
+      // Enrich any scrips missing live LTP via backend batch quote lookup
+      final missingSyms = consolidated
+          .where((h) => (_toDoubleVal(h['ltp']) <= 0) || svc.getQuote((h['symbol'] ?? '').toString()) == null)
+          .map((h) => (h['symbol'] ?? '').toString().trim().toUpperCase())
+          .where((s) => s.isNotEmpty)
+          .toSet()
+          .toList();
+      if (missingSyms.isNotEmpty) {
+        try {
+          final qUrl = Uri.parse('${ApiUrls.baseUrl}/api/v1/market/quotes?symbols=${Uri.encodeComponent(missingSyms.join(','))}');
+          final qResp = await http.get(qUrl, headers: AuthHeaderHelper.getHeaders()).timeout(const Duration(seconds: 8));
+          if (qResp.statusCode == 200) {
+            final qDecoded = jsonDecode(qResp.body);
+            if (qDecoded is Map && qDecoded['data'] is Map) {
+              final qMap = Map<String, dynamic>.from(qDecoded['data'] as Map);
+              for (final h in consolidated) {
+                final k = (h['symbol'] ?? '').toString().toUpperCase();
+                final entry = qMap[k];
+                if (entry is Map) {
+                  final fetchedLtp = _toDoubleVal(entry['ltp'] ?? entry['lastPrice'] ?? entry['close']);
+                  if (fetchedLtp > 0) {
+                    h['ltp'] = fetchedLtp;
+                    h['dayChange'] = _toDoubleVal(entry['changePct'] ?? entry['pChange'] ?? h['dayChange']);
+                  }
+                }
+              }
             }
           }
         } catch (_) {}
@@ -2062,12 +2104,20 @@ class _HoldingsViewState extends State<HoldingsView> {
                               crossAxisAlignment: CrossAxisAlignment.end,
                               children: [
                                 Text(
-                                  '+${_formatCurrency(dayPnl)}',
-                                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: Color(0xFF059669)),
+                                  '${dayPnl >= 0 ? '+' : ''}${_formatCurrency(dayPnl)}',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 12,
+                                    color: dayPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                                  ),
                                 ),
                                 Text(
-                                  '+${dayPnlPct.toStringAsFixed(2)}%',
-                                  style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF059669)),
+                                  '${dayPnlPct >= 0 ? '+' : ''}${dayPnlPct.toStringAsFixed(2)}%',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.bold,
+                                    color: dayPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                                  ),
                                 ),
                               ],
                             ),
@@ -2080,12 +2130,20 @@ class _HoldingsViewState extends State<HoldingsView> {
                               crossAxisAlignment: CrossAxisAlignment.end,
                               children: [
                                 Text(
-                                  '+${_formatCurrency(overallPnl)}',
-                                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: Color(0xFF059669)),
+                                  '${overallPnl >= 0 ? '+' : ''}${_formatCurrency(overallPnl)}',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 12,
+                                    color: overallPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                                  ),
                                 ),
                                 Text(
-                                  '+${overallPnlPct.toStringAsFixed(2)}%',
-                                  style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF059669)),
+                                  '${overallPnlPct >= 0 ? '+' : ''}${overallPnlPct.toStringAsFixed(2)}%',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.bold,
+                                    color: overallPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                                  ),
                                 ),
                               ],
                             ),
@@ -2192,11 +2250,11 @@ class _HoldingsViewState extends State<HoldingsView> {
                 _buildKpiCard('Invested Capital', _formatCurrency(totalInvested), 'Total Cost Basis', Icons.payments_rounded, const Color(0xFF475569)),
                 _buildKpiCard(
                   'Unrealized P&L',
-                  '+${_formatCurrency(totalPnl)}',
-                  '+${totalPnlPct.toStringAsFixed(2)}% Overall Return',
-                  Icons.trending_up_rounded,
-                  const Color(0xFF059669),
-                  isProfit: true,
+                  '${totalPnl >= 0 ? '+' : ''}${_formatCurrency(totalPnl)}',
+                  '${totalPnlPct >= 0 ? '+' : ''}${totalPnlPct.toStringAsFixed(2)}% Overall Return',
+                  totalPnl >= 0 ? Icons.trending_up_rounded : Icons.trending_down_rounded,
+                  totalPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                  isProfit: totalPnl >= 0,
                 ),
                 _buildKpiCard(
                   "Today's Gain / Loss",
@@ -2478,6 +2536,12 @@ class _HoldingsViewState extends State<HoldingsView> {
     );
   }
 
+  static double _toDoubleVal(dynamic val) {
+    if (val == null) return 0.0;
+    if (val is num) return val.toDouble();
+    return double.tryParse(val.toString().replaceAll(',', '').trim()) ?? 0.0;
+  }
+
   String _formatCurrency(double val) {
     final parts = val.abs().toStringAsFixed(2).split('.');
     final intPart = parts[0];
@@ -2494,6 +2558,9 @@ class _HoldingsViewState extends State<HoldingsView> {
   }
 
   Widget _buildKpiCard(String title, String val, String sub, IconData icon, Color color, {bool isProfit = false}) {
+    final bool isPnlCard = title.contains('P&L') || title.contains('Gain');
+    final Color valCol = isPnlCard ? color : (isProfit ? const Color(0xFF059669) : const Color(0xFF0F172A));
+    final Color subCol = isPnlCard ? color : (isProfit ? const Color(0xFF059669) : Colors.grey.shade500);
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -2522,9 +2589,9 @@ class _HoldingsViewState extends State<HoldingsView> {
               children: [
                 Text(title, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.grey.shade600)),
                 const SizedBox(height: 2),
-                Text(val, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: isProfit ? const Color(0xFF059669) : const Color(0xFF0F172A))),
+                Text(val, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: valCol)),
                 const SizedBox(height: 1),
-                Text(sub, style: TextStyle(fontSize: 10.5, color: isProfit ? const Color(0xFF059669) : Colors.grey.shade500, fontWeight: isProfit ? FontWeight.w700 : FontWeight.normal)),
+                Text(sub, style: TextStyle(fontSize: 10.5, color: subCol, fontWeight: (isPnlCard || isProfit) ? FontWeight.w700 : FontWeight.normal)),
               ],
             ),
           ),
@@ -2552,6 +2619,8 @@ class ClientHoldingsModalDialog extends StatefulWidget {
 
 class _ClientHoldingsModalDialogState extends State<ClientHoldingsModalDialog> {
   bool _isLoading = true;
+  String? _errorMsg;
+  String _returnFilter = 'ALL'; // ALL, PROFIT, LOSS
   List<Map<String, dynamic>> _realHoldings = [];
 
   @override
@@ -2560,8 +2629,17 @@ class _ClientHoldingsModalDialogState extends State<ClientHoldingsModalDialog> {
     _fetchHoldings();
   }
 
+  static double _parseNum(dynamic val) {
+    if (val == null) return 0.0;
+    if (val is num) return val.toDouble();
+    return double.tryParse(val.toString().replaceAll(',', '').trim()) ?? 0.0;
+  }
+
   Future<void> _fetchHoldings() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _errorMsg = null;
+    });
     final accId = int.tryParse(widget.acc.id);
     if (accId == null || accId <= 0) {
       if (mounted) setState(() { _isLoading = false; _realHoldings = []; });
@@ -2591,26 +2669,75 @@ class _ClientHoldingsModalDialogState extends State<ClientHoldingsModalDialog> {
 
         for (final item in rawList) {
           if (item is! Map) continue;
-          final sym = (item['tradingsymbol'] ?? item['tradingSymbol'] ?? item['symbol'] ?? '').toString();
+          final sym = (item['tradingsymbol'] ?? item['tradingSymbol'] ?? item['scripname'] ?? item['symbol'] ?? '').toString();
           if (sym.isEmpty) continue;
-          final cleanSym = sym.replaceAll('-EQ', '').replaceAll(' EQ', '').trim();
-          final qty = (item['quantity'] ?? item['totalQty'] ?? item['netqty'] ?? item['holdingqty'] ?? 0) as num;
+          final cleanSym = sym.replaceAll('-EQ', '').replaceAll('-BE', '').replaceAll(' EQ', '').trim();
+          final directQty = _parseNum(item['quantity'] ?? item['totalQty'] ?? item['netqty'] ?? item['holdingqty'] ?? item['dpquantity'] ?? item['dpqty'] ?? item['sellablequantity'] ?? item['qty']);
+          final summedQty = _parseNum(item['realisedquantity']) +
+              _parseNum(item['t1quantity']) +
+              _parseNum(item['collateralquantity']);
+          final qty = directQty > 0 ? directQty : summedQty;
           if (qty <= 0) continue;
 
-          final avg = (item['averageprice'] ?? item['avgCostPrice'] ?? item['buyPrice'] ?? item['avg'] ?? 0.0) as num;
-          final brokerLtp = (item['ltp'] ?? item['lastTradedPrice'] ?? item['close'] ?? 0.0) as num;
+          double avg = _parseNum(item['averageprice'] ?? item['avgCostPrice'] ?? item['buyPrice'] ?? item['costprice'] ?? item['buyavgprice'] ?? item['avgPrice'] ?? item['avg']);
+          final brokerLtp = _parseNum(item['ltp'] ?? item['lastTradedPrice'] ?? item['markToMarketPrice'] ?? item['close'] ?? item['prevclose']);
           final liveQuote = svc.getQuote(cleanSym);
-          final ltp = (liveQuote != null && liveQuote.ltp > 0) ? liveQuote.ltp : brokerLtp.toDouble();
+          double ltp = (liveQuote != null && liveQuote.ltp > 0) ? liveQuote.ltp : brokerLtp;
+          final brokerPnl = _parseNum(item['profitandloss'] ?? item['pnl'] ?? item['unrealised']);
+          if (avg <= 0 && ltp > 0 && brokerPnl != 0) {
+            avg = (ltp - (brokerPnl / qty)).clamp(0.0, double.infinity);
+          }
+          if (ltp <= 0 && avg > 0 && brokerPnl != 0) {
+            ltp = (avg + (brokerPnl / qty)).clamp(0.0, double.infinity);
+          }
 
           parsed.add({
             'symbol': cleanSym,
             'tradingSymbol': sym,
-            'name': item['companyName'] ?? item['name'] ?? cleanSym,
-            'qty': qty.toInt(),
-            'avg': avg.toDouble(),
+            'name': (item['companyName'] ?? item['scripname'] ?? item['name'] ?? cleanSym).toString(),
+            'qty': qty.round(),
+            'avg': avg,
             'ltp': ltp,
+            'brokerPnl': brokerPnl,
           });
         }
+
+        // Batch-fetch live quotes for any scrips missing from LiveMarketDataService
+        final missingSyms = parsed
+            .where((h) => _parseNum(h['ltp']) <= 0 || svc.getQuote((h['symbol'] ?? '').toString()) == null)
+            .map((h) => (h['symbol'] ?? '').toString().trim().toUpperCase())
+            .where((s) => s.isNotEmpty)
+            .toSet()
+            .toList();
+        if (missingSyms.isNotEmpty) {
+          try {
+            final qUrl = Uri.parse('${ApiUrls.baseUrl}/api/v1/market/quotes?symbols=${Uri.encodeComponent(missingSyms.join(','))}');
+            final qResp = await http.get(qUrl, headers: AuthHeaderHelper.getHeaders()).timeout(const Duration(seconds: 8));
+            if (qResp.statusCode == 200) {
+              final qDecoded = jsonDecode(qResp.body);
+              if (qDecoded is Map && qDecoded['data'] is Map) {
+                final qMap = Map<String, dynamic>.from(qDecoded['data'] as Map);
+                for (final h in parsed) {
+                  final k = (h['symbol'] ?? '').toString().toUpperCase();
+                  final entry = qMap[k];
+                  if (entry is Map) {
+                    final fetchedLtp = _parseNum(entry['ltp'] ?? entry['lastPrice'] ?? entry['close']);
+                    if (fetchedLtp > 0) {
+                      h['ltp'] = fetchedLtp;
+                    }
+                  }
+                }
+              }
+            }
+          } catch (_) {}
+        }
+
+        // Sort highest profit first so positive and negative holdings are immediately clear
+        parsed.sort((a, b) {
+          final pnlA = ((a['qty'] as int) * (a['ltp'] as double)) - ((a['qty'] as int) * (a['avg'] as double));
+          final pnlB = ((b['qty'] as int) * (b['ltp'] as double)) - ((b['qty'] as int) * (b['avg'] as double));
+          return pnlB.compareTo(pnlA);
+        });
 
         if (mounted) {
           setState(() {
@@ -2619,8 +2746,12 @@ class _ClientHoldingsModalDialogState extends State<ClientHoldingsModalDialog> {
           });
         }
         return;
+      } else {
+        _errorMsg = 'Broker returned HTTP ${resp.statusCode}';
       }
-    } catch (_) {}
+    } catch (e) {
+      _errorMsg = 'Unable to load holdings: $e';
+    }
 
     if (mounted) {
       setState(() {
@@ -2636,225 +2767,284 @@ class _ClientHoldingsModalDialogState extends State<ClientHoldingsModalDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final maxH = MediaQuery.of(context).size.height * 0.86;
+    final profitScrips = _realHoldings.where((h) {
+      final qty = (h['qty'] as int);
+      return (qty * (h['ltp'] as double)) - (qty * (h['avg'] as double)) >= 0;
+    }).length;
+    final lossScrips = _realHoldings.length - profitScrips;
+    final visibleHoldings = _realHoldings.where((h) {
+      if (_returnFilter == 'ALL') return true;
+      final qty = (h['qty'] as int);
+      final pnl = (qty * (h['ltp'] as double)) - (qty * (h['avg'] as double));
+      return _returnFilter == 'PROFIT' ? pnl >= 0 : pnl < 0;
+    }).toList();
+
     return Dialog(
       backgroundColor: Colors.white,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      child: Container(
-        width: 820,
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(color: const Color(0xFF059669).withOpacity(0.12), borderRadius: BorderRadius.circular(8)),
-                      child: const Icon(Icons.account_balance_wallet_rounded, color: Color(0xFF059669), size: 20),
-                    ),
-                    const SizedBox(width: 10),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '${widget.acc.name} (${widget.acc.clientId.isNotEmpty ? widget.acc.clientId : widget.acc.broker}) — Demat Holdings',
-                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Color(0xFF0F172A)),
-                        ),
-                        Text(
-                          'Broker: ${widget.acc.broker} • Liquid Margin: ${_formatCurrency(widget.acc.balance)} • Multiplier: ${widget.acc.multiplier}x',
-                          style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-                IconButton(
-                  icon: const Icon(Icons.close_rounded),
-                  onPressed: () => Navigator.pop(context),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            const Divider(height: 1),
-            const SizedBox(height: 14),
-
-            if (_isLoading)
-              Container(
-                height: 180,
-                alignment: Alignment.center,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const CircularProgressIndicator(color: Color(0xFF059669), strokeWidth: 2.5),
-                    const SizedBox(height: 12),
-                    Text(
-                      'Fetching live Demat holdings from ${widget.acc.broker} (${widget.acc.clientId})...',
-                      style: TextStyle(fontSize: 12, color: Colors.grey.shade600, fontWeight: FontWeight.w600),
-                    ),
-                  ],
-                ),
-              )
-            else if (_realHoldings.isEmpty)
-              Container(
-                padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 20),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF8FAFC),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
-                ),
-                child: Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: 900, maxHeight: maxH),
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
                     children: [
-                      Icon(Icons.inventory_2_outlined, size: 44, color: Colors.grey.shade400),
-                      const SizedBox(height: 10),
-                      const Text(
-                        'No Demat Delivery Holdings Found',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(color: const Color(0xFF059669).withOpacity(0.12), borderRadius: BorderRadius.circular(8)),
+                        child: const Icon(Icons.account_balance_wallet_rounded, color: Color(0xFF059669), size: 20),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Broker account (${widget.acc.broker} — ${widget.acc.clientId.isNotEmpty ? widget.acc.clientId : widget.acc.name}) currently holds 0 equity delivery shares in Demat storage.\nOrders placed in Cash Market or Auto Trading under CNC/DELIVERY will appear here after exchange settlement.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 12, color: Colors.grey.shade600, height: 1.4),
-                      ),
-                      const SizedBox(height: 14),
-                      ElevatedButton.icon(
-                        onPressed: _fetchHoldings,
-                        icon: const Icon(Icons.refresh_rounded, size: 15),
-                        label: const Text('Refresh Demat Holdings'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF059669),
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                        ),
+                      const SizedBox(width: 10),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${widget.acc.name} (${widget.acc.clientId.isNotEmpty ? widget.acc.clientId : widget.acc.broker}) — Demat Holdings (${_realHoldings.length} Scrips)',
+                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Color(0xFF0F172A)),
+                          ),
+                          Text(
+                            'Broker: ${widget.acc.broker} • Liquid Margin: ${_formatCurrency(widget.acc.balance)} • Multiplier: ${widget.acc.multiplier}x',
+                            style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
+                          ),
+                        ],
                       ),
                     ],
                   ),
-                ),
-              )
-            else
-              Container(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
-                ),
-                child: Column(
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: 'Refresh Holdings',
+                        icon: const Icon(Icons.refresh_rounded, color: Color(0xFF059669)),
+                        onPressed: _fetchHoldings,
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: () => Navigator.pop(context),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              if (!_isLoading && _realHoldings.isNotEmpty) ...[
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                      decoration: const BoxDecoration(
-                        color: Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.only(topLeft: Radius.circular(8), topRight: Radius.circular(8)),
-                      ),
-                      child: const Row(
-                        children: [
-                          Expanded(flex: 3, child: Text('SCRIP / COMPANY', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
-                          Expanded(flex: 2, child: Text('QTY', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
-                          Expanded(flex: 2, child: Text('AVG BUY', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
-                          Expanded(flex: 2, child: Text('LIVE LTP', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
-                          Expanded(flex: 2, child: Text('CURR VAL', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
-                          Expanded(flex: 3, child: Text('P&L (RETURN)', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
-                          Expanded(flex: 2, child: Text('EXIT', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
-                        ],
-                      ),
+                    ChoiceChip(
+                      label: Text('All Scrips (${_realHoldings.length})', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: _returnFilter == 'ALL' ? Colors.white : const Color(0xFF0F172A))),
+                      selected: _returnFilter == 'ALL',
+                      selectedColor: const Color(0xFF0F172A),
+                      onSelected: (_) => setState(() => _returnFilter = 'ALL'),
                     ),
-                    ListView.separated(
-                      shrinkWrap: true,
-                      itemCount: _realHoldings.length,
-                      separatorBuilder: (_, __) => const Divider(height: 1, color: Color(0xFFF1F5F9)),
-                      itemBuilder: (c, idx) {
-                        final h = _realHoldings[idx];
-                        final clientQty = h['qty'] as int;
-                        final avg = h['avg'] as double;
-                        final ltp = h['ltp'] as double;
-                        final currVal = clientQty * ltp;
-                        final invVal = clientQty * avg;
-                        final pnl = currVal - invVal;
-                        final pnlPct = invVal > 0 ? (pnl / invVal) * 100 : 0.0;
-                        final isGreen = pnl >= 0;
-
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                flex: 3,
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(h['symbol'] as String, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
-                                    Text(h['name'] as String, style: TextStyle(fontSize: 10, color: Colors.grey.shade500)),
-                                  ],
-                                ),
-                              ),
-                              Expanded(
-                                flex: 2,
-                                child: Center(
-                                  child: Text('$clientQty Sh', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                                ),
-                              ),
-                              Expanded(
-                                flex: 2,
-                                child: Text('₹${avg.toStringAsFixed(1)}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 12)),
-                              ),
-                              Expanded(
-                                flex: 2,
-                                child: Text('₹${ltp.toStringAsFixed(1)}', textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0F172A))),
-                              ),
-                              Expanded(
-                                flex: 2,
-                                child: Text(_formatCurrency(currVal), textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                              ),
-                              Expanded(
-                                flex: 3,
-                                child: Text(
-                                  '${isGreen ? '+' : ''}${_formatCurrency(pnl)} (${isGreen ? '+' : ''}${pnlPct.toStringAsFixed(2)}%)',
-                                  textAlign: TextAlign.right,
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 11.5,
-                                    color: isGreen ? const Color(0xFF059669) : const Color(0xFFDC2626),
-                                  ),
-                                ),
-                              ),
-                              Expanded(
-                                flex: 2,
-                                child: Center(
-                                  child: ElevatedButton(
-                                    onPressed: () {
-                                      Navigator.pop(context);
-                                      OrderPlacementTicketDialog.show(
-                                        context,
-                                        symbol: '${h['symbol']} EQ',
-                                        side: 'SELL',
-                                        ltp: ltp,
-                                        lotSize: 1,
-                                        category: 'EQUITY',
-                                      );
-                                    },
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: const Color(0xFFDC2626),
-                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                      visualDensity: VisualDensity.compact,
-                                    ),
-                                    child: const Text('Exit', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white)),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
+                    ChoiceChip(
+                      label: Text('Positive ($profitScrips)', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: _returnFilter == 'PROFIT' ? Colors.white : const Color(0xFF059669))),
+                      selected: _returnFilter == 'PROFIT',
+                      selectedColor: const Color(0xFF059669),
+                      onSelected: (_) => setState(() => _returnFilter = 'PROFIT'),
+                    ),
+                    ChoiceChip(
+                      label: Text('Negative ($lossScrips)', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: _returnFilter == 'LOSS' ? Colors.white : const Color(0xFFDC2626))),
+                      selected: _returnFilter == 'LOSS',
+                      selectedColor: const Color(0xFFDC2626),
+                      onSelected: (_) => setState(() => _returnFilter = 'LOSS'),
                     ),
                   ],
                 ),
-              ),
-          ],
+                const SizedBox(height: 10),
+              ],
+              const Divider(height: 1),
+              const SizedBox(height: 12),
+
+              if (_isLoading)
+                Container(
+                  height: 180,
+                  alignment: Alignment.center,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const CircularProgressIndicator(color: Color(0xFF059669), strokeWidth: 2.5),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Fetching live Demat holdings from ${widget.acc.broker} (${widget.acc.clientId})...',
+                        style: TextStyle(fontSize: 12, color: Colors.grey.shade600, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  ),
+                )
+              else if (_realHoldings.isEmpty)
+                Container(
+                  padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 20),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.inventory_2_outlined, size: 44, color: Colors.grey.shade400),
+                        const SizedBox(height: 10),
+                        const Text(
+                          'No Demat Delivery Holdings Found',
+                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          _errorMsg ??
+                              'Broker account (${widget.acc.broker} — ${widget.acc.clientId.isNotEmpty ? widget.acc.clientId : widget.acc.name}) currently holds 0 equity delivery shares in Demat storage.\nOrders placed in Cash Market or Auto Trading under CNC/DELIVERY will appear here after exchange settlement.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 12, color: Colors.grey.shade600, height: 1.4),
+                        ),
+                        const SizedBox(height: 14),
+                        ElevatedButton.icon(
+                          onPressed: _fetchHoldings,
+                          icon: const Icon(Icons.refresh_rounded, size: 15),
+                          label: const Text('Refresh Demat Holdings'),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF059669),
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              else
+                Flexible(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          decoration: const BoxDecoration(
+                            color: Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.only(topLeft: Radius.circular(8), topRight: Radius.circular(8)),
+                          ),
+                          child: const Row(
+                            children: [
+                              Expanded(flex: 3, child: Text('SCRIP / COMPANY', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                              Expanded(flex: 2, child: Text('QTY', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                              Expanded(flex: 2, child: Text('AVG BUY', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                              Expanded(flex: 2, child: Text('LIVE LTP', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                              Expanded(flex: 2, child: Text('CURR VAL', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                              Expanded(flex: 3, child: Text('P&L (RETURN)', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                              Expanded(flex: 2, child: Text('EXIT', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                            ],
+                          ),
+                        ),
+                        const Divider(height: 1, color: Color(0xFFE2E8F0)),
+                        Flexible(
+                          child: ListView.separated(
+                            shrinkWrap: true,
+                            itemCount: visibleHoldings.length,
+                            separatorBuilder: (_, __) => const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                            itemBuilder: (c, idx) {
+                              final h = visibleHoldings[idx];
+                              final clientQty = h['qty'] as int;
+                              final avg = h['avg'] as double;
+                              final ltp = h['ltp'] as double;
+                              final currVal = clientQty * ltp;
+                              final invVal = clientQty * avg;
+                              final pnl = currVal - invVal;
+                              final pnlPct = invVal > 0 ? (pnl / invVal) * 100 : 0.0;
+                              final isGreen = pnl >= 0;
+
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      flex: 3,
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(h['symbol'] as String, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
+                                          Text(h['name'] as String, style: TextStyle(fontSize: 10, color: Colors.grey.shade500), overflow: TextOverflow.ellipsis),
+                                        ],
+                                      ),
+                                    ),
+                                    Expanded(
+                                      flex: 2,
+                                      child: Center(
+                                        child: Text('$clientQty Sh', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                                      ),
+                                    ),
+                                    Expanded(
+                                      flex: 2,
+                                      child: Text('₹${avg.toStringAsFixed(2)}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 12)),
+                                    ),
+                                    Expanded(
+                                      flex: 2,
+                                      child: Text('₹${ltp.toStringAsFixed(2)}', textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0F172A))),
+                                    ),
+                                    Expanded(
+                                      flex: 2,
+                                      child: Text(_formatCurrency(currVal), textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                                    ),
+                                    Expanded(
+                                      flex: 3,
+                                      child: Text(
+                                        '${isGreen ? '+' : ''}${_formatCurrency(pnl)} (${isGreen ? '+' : ''}${pnlPct.toStringAsFixed(2)}%)',
+                                        textAlign: TextAlign.right,
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 11.5,
+                                          color: isGreen ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                                        ),
+                                      ),
+                                    ),
+                                    Expanded(
+                                      flex: 2,
+                                      child: Center(
+                                        child: ElevatedButton(
+                                          onPressed: () {
+                                            Navigator.pop(context);
+                                            OrderPlacementTicketDialog.show(
+                                              context,
+                                              symbol: '${h['symbol']} EQ',
+                                              side: 'SELL',
+                                              ltp: ltp,
+                                              lotSize: 1,
+                                              category: 'EQUITY',
+                                            );
+                                          },
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor: const Color(0xFFDC2626),
+                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                            visualDensity: VisualDensity.compact,
+                                          ),
+                                          child: const Text('Exit', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white)),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

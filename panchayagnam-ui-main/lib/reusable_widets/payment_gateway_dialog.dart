@@ -1150,9 +1150,37 @@ class _PaymentGatewayDialogState extends State<PaymentGatewayDialog> {
           ),
 
           const SizedBox(height: 24),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 12,
+            runSpacing: 10,
             children: [
+              if (!isOwner) ...[
+                ElevatedButton.icon(
+                  onPressed: () {
+                    final clientName = UserSession().fullName.isNotEmpty
+                        ? UserSession().fullName
+                        : (html.window.sessionStorage['user_fullName'] ?? 'Client');
+                    final clientPhone = UserSession().phoneNumber.isNotEmpty
+                        ? UserSession().phoneNumber
+                        : (html.window.sessionStorage['user_phoneNumber'] ?? '');
+                    final msg = Uri.encodeComponent(
+                      'Hello Panchayagnam Owner, I paid ${_formatINR(_amount)} via PhonePe UPI for $_selectedPlan.\n'
+                      'Client: $clientName ($clientPhone)\n'
+                      '12-Digit UTR: $_txnId\n'
+                      'Please approve my wallet/plan request.',
+                    );
+                    html.window.open('https://wa.me/919390076827?text=$msg', '_blank');
+                  },
+                  icon: const Icon(Icons.chat_rounded, size: 17, color: Colors.white),
+                  label: const Text('Notify Owner on WhatsApp', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF16A34A),
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                ),
+              ],
               if (isOwner) ...[
                 OutlinedButton.icon(
                   onPressed: () {
@@ -1167,13 +1195,12 @@ class _PaymentGatewayDialogState extends State<PaymentGatewayDialog> {
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
                 ),
-                const SizedBox(width: 14),
               ],
               ElevatedButton(
                 onPressed: () => Navigator.of(context).pop(),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: isOwner ? const Color(0xFF059669) : const Color(0xFF1E293B),
-                  padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 12),
+                  padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 12),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                 ),
                 child: Text(

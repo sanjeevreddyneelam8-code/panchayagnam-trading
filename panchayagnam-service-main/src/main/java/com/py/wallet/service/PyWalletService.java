@@ -6,21 +6,40 @@ import com.py.wallet.entity.PyWalletRechargeRequestEntity;
 import com.py.wallet.entity.PyWalletTransactionEntity;
 import com.py.wallet.repository.PyWalletRechargeRequestRepository;
 import com.py.wallet.repository.PyWalletTransactionRepository;
+import jakarta.mail.internet.MimeMessage;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 @Service
 public class PyWalletService {
 
+    private static final Logger log = LoggerFactory.getLogger(PyWalletService.class);
     public static final double COST_PER_DEMAT_SLOT = 500.0;
     private static final DateTimeFormatter TXN_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
+    private static final String RUNTIME_FALLBACK_KEY = UUID.randomUUID().toString();
 
     @Autowired
     private PyUserRepository pyUserRepository;
@@ -30,6 +49,21 @@ public class PyWalletService {
 
     @Autowired(required = false)
     private PyWalletRechargeRequestRepository rechargeRequestRepository;
+
+    @Autowired(required = false)
+    private JavaMailSender mailSender;
+
+    @Value("${app.mail.from:customersupport@panchayagnam.com}")
+    private String mailFrom;
+
+    @Value("${app.mail.alert-to:admin@panchayagnam.com}")
+    private String mailAlertTo;
+
+    @Value("${app.public-base-url:https://api.panchayagnam.com}")
+    private String publicBaseUrl;
+
+    @Value("${jwt.secret:}")
+    private String jwtSecret;
 
     public boolean isOwnerExempt(PyUser user) {
         if (user == null) return false;
@@ -145,11 +179,224 @@ public class PyWalletService {
         req.setStatus("PENDING");
         if (rechargeRequestRepository != null) {
             rechargeRequestRepository.save(req);
+            sendOwnerUtrAlertEmailAsync(req);
         }
 
         Map<String, Object> summary = getWalletSummary(user);
         summary.put("approvalStatus", "PENDING_APPROVAL");
+        summary.put("pendingRequestId", req.getId());
         return summary;
+    }
+
+    public Map<String, Object> getPendingSummaryForOwner() {
+        Map<String, Object> result = new LinkedHashMap<>();
+        if (rechargeRequestRepository == null) {
+            result.put("pendingCount", 0);
+            result.put("pendingAmount", 0.0);
+            result.put("latest", List.of());
+            return result;
+        }
+        long count = rechargeRequestRepository.countByStatus("PENDING");
+        List<PyWalletRechargeRequestEntity> pending = rechargeRequestRepository
+                .findTop10ByStatusOrderByCreatedAtDesc("PENDING");
+        double totalAmt = pending.stream()
+                .mapToDouble(r -> r.getAmount() != null ? r.getAmount() : 0.0)
+                .sum();
+        result.put("pendingCount", count);
+        result.put("pendingAmount", totalAmt);
+        result.put("latest", pending.stream().map(this::mapRechargeRequest).toList());
+        return result;
+    }
+
+    public String renderQuickActionPage(Long requestId, String action, long exp, String sig) {
+        String cleanAction = action == null ? "" : action.trim().toUpperCase();
+        if (!verifyQuickActionSignature(requestId, cleanAction, exp, sig)) {
+            return buildHtmlResponse(false, "Invalid or Expired Approval Link",
+                    "This 1-click UTR verification link is invalid or has expired. Please open Owner Panel -> Wallet Approvals in the app.");
+        }
+        if (rechargeRequestRepository == null) {
+            return buildHtmlResponse(false, "Service Unavailable", "Wallet request repository unavailable.");
+        }
+        var opt = rechargeRequestRepository.findById(requestId);
+        if (opt.isEmpty()) {
+            return buildHtmlResponse(false, "Request Not Found", "UTR request #" + requestId + " was not found.");
+        }
+        PyWalletRechargeRequestEntity req = opt.get();
+        if (!"PENDING".equalsIgnoreCase(req.getStatus())) {
+            return buildHtmlResponse(true, "Already Processed (" + req.getStatus() + ")",
+                    "UTR " + escapeHtml(req.getUtr()) + " for ₹" + Math.round(req.getAmount() != null ? req.getAmount() : 0)
+                            + " (" + escapeHtml(req.getUserFullName()) + ") is already " + req.getStatus() + ".");
+        }
+        boolean isApprove = "APPROVE".equals(cleanAction);
+        String btnColor = isApprove ? "#059669" : "#DC2626";
+        String btnText = isApprove
+                ? "Confirm Payment Received & Credit ₹" + Math.round(req.getAmount())
+                : "Confirm Reject UTR Request";
+        String base = publicBaseUrl.endsWith("/") ? publicBaseUrl.substring(0, publicBaseUrl.length() - 1) : publicBaseUrl;
+        return "<!DOCTYPE html><html><head><meta charset='UTF-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                + "<title>Owner Wallet Approval</title></head>"
+                + "<body style='margin:0;padding:24px;background:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;'>"
+                + "<div style='max-width:440px;margin:20px auto;background:#fff;border-radius:14px;border:1px solid #e2e8f0;padding:24px;box-shadow:0 8px 24px rgba(15,23,42,0.08);'>"
+                + "<h2 style='margin:0 0 8px;color:#0f172a;font-size:20px;'>Panchayagnam Owner Verification</h2>"
+                + "<p style='margin:0 0 18px;color:#475569;font-size:13px;'>Verify PhonePe / UPI receipt before confirming:</p>"
+                + "<div style='background:#f1f5f9;border-radius:10px;padding:14px;font-size:14px;line-height:1.7;color:#0f172a;'>"
+                + "<div><b>Client:</b> " + escapeHtml(req.getUserFullName()) + " (" + escapeHtml(req.getUserPhone()) + ")</div>"
+                + "<div><b>Amount:</b> ₹" + String.format("%.2f", req.getAmount()) + "</div>"
+                + "<div><b>UPI UTR:</b> <span style='font-family:monospace;font-weight:700;'>" + escapeHtml(req.getUtr()) + "</span></div>"
+                + "<div><b>User ID:</b> PY-" + req.getPyUserId() + "</div>"
+                + "</div>"
+                + "<form method='POST' action='" + base + "/api/v1/wallet/admin/quick-action' style='margin-top:20px;'>"
+                + "<input type='hidden' name='id' value='" + requestId + "'/>"
+                + "<input type='hidden' name='action' value='" + cleanAction + "'/>"
+                + "<input type='hidden' name='exp' value='" + exp + "'/>"
+                + "<input type='hidden' name='sig' value='" + escapeHtml(sig) + "'/>"
+                + "<button type='submit' style='width:100%;padding:14px 16px;background:" + btnColor
+                + ";color:#fff;border:none;border-radius:10px;font-size:15px;font-weight:800;cursor:pointer;'>" + btnText + "</button>"
+                + "</form></div></body></html>";
+    }
+
+    @Transactional
+    public String processQuickAction(Long requestId, String action, long exp, String sig) {
+        String cleanAction = action == null ? "" : action.trim().toUpperCase();
+        if (!verifyQuickActionSignature(requestId, cleanAction, exp, sig)) {
+            return buildHtmlResponse(false, "Invalid or Expired Link",
+                    "This 1-click verification link is invalid or expired.");
+        }
+        PyUser owner = resolvePrimaryOwnerUser();
+        if (owner == null) {
+            return buildHtmlResponse(false, "Owner Account Missing", "Could not locate owner account.");
+        }
+        try {
+            if ("APPROVE".equals(cleanAction)) {
+                Map<String, Object> res = approveRechargeRequest(requestId, owner, "1-Click Owner Email Approval");
+                return buildHtmlResponse(true, "Wallet Credited Successfully!",
+                        "₹" + res.get("amount") + " has been credited to " + escapeHtml(String.valueOf(res.get("userFullName")))
+                                + " (UTR: " + escapeHtml(String.valueOf(res.get("utr"))) + "). Client can now connect Demat slots.");
+            } else if ("REJECT".equals(cleanAction)) {
+                Map<String, Object> res = rejectRechargeRequest(requestId, owner, "Rejected by Owner via quick verification");
+                return buildHtmlResponse(true, "Request Rejected",
+                        "UTR " + escapeHtml(String.valueOf(res.get("utr"))) + " was marked REJECTED.");
+            }
+            return buildHtmlResponse(false, "Unsupported Action", "Unknown action: " + escapeHtml(cleanAction));
+        } catch (Exception e) {
+            return buildHtmlResponse(false, "Notice", e.getMessage() != null ? e.getMessage() : "Unable to process request");
+        }
+    }
+
+    private PyUser resolvePrimaryOwnerUser() {
+        List<PyUser> admins = pyUserRepository.findByRoleAndIsActive(PyUser.Role.SUPER_ADMIN, true);
+        if (admins != null && !admins.isEmpty()) return admins.get(0);
+        return pyUserRepository.findById(1L).or(() -> pyUserRepository.findById(2L)).orElse(null);
+    }
+
+    private void sendOwnerUtrAlertEmailAsync(PyWalletRechargeRequestEntity req) {
+        if (mailSender == null) return;
+        final Long reqId = req.getId();
+        final String clientName = req.getUserFullName() != null ? req.getUserFullName() : "Client";
+        final String phone = req.getUserPhone() != null ? req.getUserPhone() : "-";
+        final Double amt = req.getAmount() != null ? req.getAmount() : 0.0;
+        final String utrVal = req.getUtr() != null ? req.getUtr() : "-";
+        final Long pyUid = req.getPyUserId();
+
+        CompletableFuture.runAsync(() -> {
+            try {
+                Set<String> recipients = new LinkedHashSet<>();
+                if (mailAlertTo != null && !mailAlertTo.isBlank()) {
+                    for (String addr : mailAlertTo.split(",")) {
+                        String clean = addr.trim();
+                        if (clean.contains("@")) recipients.add(clean);
+                    }
+                }
+                List<PyUser> superAdmins = pyUserRepository.findByRoleAndIsActive(PyUser.Role.SUPER_ADMIN, true);
+                if (superAdmins != null) {
+                    for (PyUser sa : superAdmins) {
+                        if (sa.getEmail() != null && sa.getEmail().contains("@")) {
+                            recipients.add(sa.getEmail().trim());
+                        }
+                    }
+                }
+                if (recipients.isEmpty()) return;
+
+                long exp = Instant.now().plusSeconds(7 * 24 * 3600L).getEpochSecond();
+                String base = publicBaseUrl.endsWith("/") ? publicBaseUrl.substring(0, publicBaseUrl.length() - 1) : publicBaseUrl;
+                String approveSig = signQuickAction(reqId, "APPROVE", exp);
+                String rejectSig = signQuickAction(reqId, "REJECT", exp);
+                String approveUrl = base + "/api/v1/wallet/admin/quick-action?id=" + reqId + "&action=APPROVE&exp=" + exp + "&sig=" + approveSig;
+                String rejectUrl = base + "/api/v1/wallet/admin/quick-action?id=" + reqId + "&action=REJECT&exp=" + exp + "&sig=" + rejectSig;
+                String istTime = LocalDateTime.now(ZoneId.of("Asia/Kolkata")).format(DateTimeFormatter.ofPattern("dd MMM yyyy, hh:mm a")) + " IST";
+
+                String htmlBody = "<div style='font-family:Arial,sans-serif;max-width:540px;margin:0 auto;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;'>"
+                        + "<div style='background:#064e3b;color:#fff;padding:16px 20px;'>"
+                        + "<h2 style='margin:0;font-size:18px;'>💰 New Client UTR Payment Submitted</h2>"
+                        + "<p style='margin:4px 0 0;font-size:12px;color:#a7f3d0;'>Panchayagnam Instant Owner Alert · " + istTime + "</p></div>"
+                        + "<div style='padding:20px;color:#0f172a;font-size:14px;line-height:1.6;'>"
+                        + "<p style='margin-top:0;'>A client has submitted a PhonePe / UPI UTR and is waiting for wallet approval:</p>"
+                        + "<table style='width:100%;border-collapse:collapse;background:#f8fafc;border-radius:8px;'>"
+                        + "<tr><td style='padding:8px 12px;color:#64748b;'>Client Name</td><td style='padding:8px 12px;font-weight:700;'>" + escapeHtml(clientName) + " (PY-" + pyUid + ")</td></tr>"
+                        + "<tr><td style='padding:8px 12px;color:#64748b;'>Phone</td><td style='padding:8px 12px;font-weight:700;'>" + escapeHtml(phone) + "</td></tr>"
+                        + "<tr><td style='padding:8px 12px;color:#64748b;'>Amount</td><td style='padding:8px 12px;font-weight:800;color:#059669;font-size:16px;'>₹" + String.format("%.2f", amt) + "</td></tr>"
+                        + "<tr><td style='padding:8px 12px;color:#64748b;'>12-Digit UTR</td><td style='padding:8px 12px;font-family:monospace;font-weight:800;font-size:15px;'>" + escapeHtml(utrVal) + "</td></tr>"
+                        + "</table>"
+                        + "<div style='margin-top:20px;text-align:center;'>"
+                        + "<a href='" + approveUrl + "' style='display:inline-block;background:#059669;color:#fff;text-decoration:none;padding:12px 22px;border-radius:8px;font-weight:700;margin:4px;'>✅ Approve & Credit ₹" + Math.round(amt) + "</a> "
+                        + "<a href='" + rejectUrl + "' style='display:inline-block;background:#dc2626;color:#fff;text-decoration:none;padding:12px 18px;border-radius:8px;font-weight:700;margin:4px;'>❌ Reject</a>"
+                        + "</div>"
+                        + "<p style='margin-top:16px;font-size:12px;color:#64748b;'>You can approve directly from your phone without logging in, or review inside Dashboard -> Owner Panel.</p>"
+                        + "</div></div>";
+
+                MimeMessage msg = mailSender.createMimeMessage();
+                MimeMessageHelper helper = new MimeMessageHelper(msg, true, "UTF-8");
+                helper.setFrom(mailFrom);
+                helper.setTo(recipients.toArray(new String[0]));
+                helper.setSubject("🔔 URGENT: ₹" + Math.round(amt) + " Client UTR Approval — " + clientName + " (" + phone + ")");
+                helper.setText(htmlBody, true);
+                mailSender.send(msg);
+                log.info("Owner UTR alert email sent to {} for reqId={} utr={}", recipients, reqId, utrVal);
+            } catch (Exception e) {
+                log.warn("Owner UTR alert email failed for reqId={}: {}", reqId, e.getMessage());
+            }
+        });
+    }
+
+    private String signQuickAction(Long requestId, String action, long exp) {
+        try {
+            String keyStr = (jwtSecret != null && !jwtSecret.isBlank()) ? jwtSecret : RUNTIME_FALLBACK_KEY;
+            String payload = requestId + ":" + action.toUpperCase() + ":" + exp;
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(keyStr.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            byte[] raw = mac.doFinal(payload.getBytes(StandardCharsets.UTF_8));
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+        } catch (Exception e) {
+            throw new IllegalStateException("Unable to sign action", e);
+        }
+    }
+
+    private boolean verifyQuickActionSignature(Long requestId, String action, long exp, String sig) {
+        if (requestId == null || action == null || sig == null || sig.isBlank()) return false;
+        if (Instant.now().getEpochSecond() > exp) return false;
+        if (!"APPROVE".equalsIgnoreCase(action) && !"REJECT".equalsIgnoreCase(action)) return false;
+        String expected = signQuickAction(requestId, action.toUpperCase(), exp);
+        return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), sig.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String escapeHtml(String s) {
+        if (s == null) return "";
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                .replace("\"", "&quot;").replace("'", "&#39;");
+    }
+
+    private static String buildHtmlResponse(boolean ok, String title, String message) {
+        String col = ok ? "#059669" : "#DC2626";
+        String icon = ok ? "✅" : "⚠️";
+        return "<!DOCTYPE html><html><head><meta charset='UTF-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                + "<title>" + escapeHtml(title) + "</title></head>"
+                + "<body style='margin:0;padding:24px;background:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;'>"
+                + "<div style='max-width:440px;margin:24px auto;background:#fff;border-radius:14px;border:1px solid #e2e8f0;padding:24px;text-align:center;'>"
+                + "<div style='font-size:38px;margin-bottom:8px;'>" + icon + "</div>"
+                + "<h2 style='margin:0 0 10px;color:" + col + ";font-size:20px;'>" + escapeHtml(title) + "</h2>"
+                + "<p style='color:#334155;font-size:14px;line-height:1.5;'>" + escapeHtml(message) + "</p>"
+                + "<a href='https://panchayagnam.com/#/dashboard' style='display:inline-block;margin-top:14px;background:#0f172a;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:700;font-size:13px;'>Open Panchayagnam Dashboard</a>"
+                + "</div></body></html>";
     }
 
     @Transactional

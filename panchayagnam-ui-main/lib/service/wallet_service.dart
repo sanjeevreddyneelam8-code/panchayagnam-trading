@@ -62,6 +62,9 @@ class WalletService {
 
   final ValueNotifier<double> balanceNotifier = ValueNotifier<double>(0.0);
   final ValueNotifier<double> pendingAmountNotifier = ValueNotifier<double>(0.0);
+  final ValueNotifier<int> pendingApprovalsCountNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<List<Map<String, dynamic>>> pendingApprovalsListNotifier =
+      ValueNotifier<List<Map<String, dynamic>>>(const []);
   final List<WalletTransaction> _transactions = [];
   final List<Map<String, dynamic>> _pendingRequests = [];
 
@@ -372,6 +375,33 @@ class WalletService {
     }
   }
 
+  Future<void> refreshOwnerPendingSummary() async {
+    if (!isOwnerExempt) return;
+    try {
+      final resp = await http
+          .get(
+            Uri.parse('${ApiUrls.baseUrl}/api/v1/wallet/admin/pending-summary'),
+            headers: AuthHeaderHelper.getHeaders(),
+          )
+          .timeout(const Duration(seconds: 8));
+      if (resp.statusCode == 200) {
+        final decoded = jsonDecode(resp.body);
+        if (decoded is Map && decoded['data'] is Map) {
+          final data = Map<String, dynamic>.from(decoded['data'] as Map);
+          final cnt = (data['pendingCount'] as num?)?.toInt() ?? 0;
+          final rawLatest = data['latest'] is List
+              ? (data['latest'] as List)
+                  .whereType<Map>()
+                  .map((e) => Map<String, dynamic>.from(e))
+                  .toList()
+              : <Map<String, dynamic>>[];
+          pendingApprovalsCountNotifier.value = cnt;
+          pendingApprovalsListNotifier.value = rawLatest;
+        }
+      }
+    } catch (_) {}
+  }
+
   Future<List<Map<String, dynamic>>> fetchAdminWalletRequests() async {
     try {
       final resp = await http
@@ -403,6 +433,9 @@ class WalletService {
           )
           .timeout(const Duration(seconds: 12));
       final decoded = jsonDecode(resp.body);
+      if (resp.statusCode == 200) {
+        await refreshOwnerPendingSummary();
+      }
       return {
         'success': resp.statusCode == 200,
         'message': (decoded is Map ? (decoded['message'] ?? decoded['error']) : null)?.toString() ?? 'Request processed',
@@ -422,6 +455,9 @@ class WalletService {
           )
           .timeout(const Duration(seconds: 12));
       final decoded = jsonDecode(resp.body);
+      if (resp.statusCode == 200) {
+        await refreshOwnerPendingSummary();
+      }
       return {
         'success': resp.statusCode == 200,
         'message': (decoded is Map ? (decoded['message'] ?? decoded['error']) : null)?.toString() ?? 'Request rejected',

@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:html' as html;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import '../app_route/user_session.dart';
 import '../service/wallet_service.dart';
 
 class WalletRechargeDialog extends StatefulWidget {
@@ -42,6 +45,8 @@ class _WalletRechargeDialogState extends State<WalletRechargeDialog> {
   final TextEditingController _customAmountCtrl = TextEditingController();
   final TextEditingController _utrCtrl = TextEditingController();
   bool _isProcessing = false;
+  bool _submittedPending = false;
+  String _submittedUtr = '';
   int _qrCountdown = 299; // 5 mins
   Timer? _countdownTimer;
 
@@ -128,41 +133,164 @@ class _WalletRechargeDialogState extends State<WalletRechargeDialog> {
     }
 
     final bool pendingApproval = res['pendingApproval'] == true;
-    Navigator.pop(context, !pendingApproval);
-    if (!pendingApproval) {
-      widget.onRechargeSuccess?.call();
+    if (pendingApproval) {
+      setState(() {
+        _submittedPending = true;
+        _submittedUtr = utr;
+      });
+      return;
     }
+
+    Navigator.pop(context, true);
+    widget.onRechargeSuccess?.call();
 
     final dematSlots = (_selectedAmount / WalletService.costPerDematSlot).floor();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Row(
           children: [
-            Icon(
-              pendingApproval ? Icons.hourglass_top_rounded : Icons.check_circle_rounded,
-              color: Colors.white,
-              size: 20,
-            ),
+            const Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                pendingApproval
-                    ? '⏳ UPI UTR ($utr) submitted for ₹${NumberFormat('#,##,##0').format(_selectedAmount)}! Awaiting Owner confirmation on PhonePe before wallet credit is added.'
-                    : '✅ ₹${NumberFormat('#,##,##0').format(_selectedAmount)} added to wallet! You can now connect $dematSlots Demat account(s).',
+                '✅ ₹${NumberFormat('#,##,##0').format(_selectedAmount)} added to wallet! You can now connect $dematSlots Demat account(s).',
                 style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
               ),
             ),
           ],
         ),
-        backgroundColor: pendingApproval ? const Color(0xFFD97706) : const Color(0xFF059669),
+        backgroundColor: const Color(0xFF059669),
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 5),
       ),
     );
   }
 
+  Widget _buildPendingSubmittedView() {
+    final formattedAmt = NumberFormat('#,##,##0').format(_selectedAmount);
+    final clientName = UserSession().fullName.isNotEmpty
+        ? UserSession().fullName
+        : (html.window.sessionStorage['user_fullName'] ?? 'Client');
+    final clientPhone = UserSession().phoneNumber.isNotEmpty
+        ? UserSession().phoneNumber
+        : (html.window.sessionStorage['user_phoneNumber'] ?? '');
+
+    return Dialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      elevation: 24,
+      backgroundColor: Colors.white,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFFBEB),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: const Color(0xFFFDE68A), width: 2),
+                ),
+                child: const Icon(Icons.hourglass_top_rounded, color: Color(0xFFD97706), size: 38),
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                'Payment UTR Submitted!',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Owner has been alerted automatically via Email & Live Owner Panel. You can also send an instant WhatsApp ping below for faster approval.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12.5, color: Color(0xFF475569), height: 1.45),
+              ),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: Column(
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('Amount Paid', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                        Text('₹$formattedAmt', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFF059669))),
+                      ],
+                    ),
+                    const Divider(height: 14),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('12-Digit UPI UTR', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                        InkWell(
+                          onTap: () {
+                            Clipboard.setData(ClipboardData(text: _submittedUtr));
+                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Copied UTR: $_submittedUtr')));
+                          },
+                          child: Row(
+                            children: [
+                              Text(_submittedUtr, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, fontFamily: 'monospace')),
+                              const SizedBox(width: 4),
+                              const Icon(Icons.copy_rounded, size: 13, color: Color(0xFF2563EB)),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 14),
+                    const Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text('Status', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                        Text('PENDING OWNER CONFIRMATION', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Color(0xFFD97706))),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: () {
+                    final msg = Uri.encodeComponent(
+                      'Hello Panchayagnam Owner, I paid ₹$formattedAmt on PhonePe UPI to add wallet funds.\n'
+                      'Client: $clientName ($clientPhone)\n'
+                      'UTR: $_submittedUtr\n'
+                      'Please approve my wallet credit.',
+                    );
+                    html.window.open('https://wa.me/919390076827?text=$msg', '_blank');
+                  },
+                  icon: const Icon(Icons.chat_rounded, size: 18, color: Colors.white),
+                  label: const Text('Notify Owner on WhatsApp Now', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Colors.white)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF16A34A),
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Close & Wait for Credit', style: TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF475569))),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_submittedPending) return _buildPendingSubmittedView();
     final mins = (_qrCountdown ~/ 60).toString().padLeft(2, '0');
     final secs = (_qrCountdown % 60).toString().padLeft(2, '0');
     final isOwner = WalletService.isOwner;

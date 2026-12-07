@@ -8,6 +8,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
@@ -91,6 +92,42 @@ public class PyWalletController {
                     .body(ApiResponse.error(403, "Owner permission required"));
         }
         return ResponseEntity.ok(ApiResponse.success("Wallet recharge requests", walletService.getAllRechargeRequestsForOwner()));
+    }
+
+    @GetMapping("/admin/pending-summary")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @Operation(summary = "Owner: Get Pending UTR Count & Latest Requests for Live Notification Badge")
+    public ResponseEntity<?> getPendingSummary() {
+        PyUser owner = resolveAuthenticatedUser();
+        if (owner == null || !walletService.isOwnerExempt(owner)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(ApiResponse.error(403, "Owner permission required"));
+        }
+        return ResponseEntity.ok(ApiResponse.success("Pending UTR summary", walletService.getPendingSummaryForOwner()));
+    }
+
+    @GetMapping(value = "/admin/quick-action", produces = MediaType.TEXT_HTML_VALUE)
+    @Operation(summary = "Signed 1-Tap Email Verification Page for Owner UTR Approval/Rejection")
+    public ResponseEntity<String> renderQuickActionPage(
+            @RequestParam Long id,
+            @RequestParam String action,
+            @RequestParam long exp,
+            @RequestParam String sig) {
+        return ResponseEntity.ok()
+                .contentType(MediaType.TEXT_HTML)
+                .body(walletService.renderQuickActionPage(id, action, exp, sig));
+    }
+
+    @PostMapping(value = "/admin/quick-action", produces = MediaType.TEXT_HTML_VALUE)
+    @Operation(summary = "Execute Signed 1-Tap Owner UTR Approval/Rejection")
+    public ResponseEntity<String> executeQuickAction(
+            @RequestParam Long id,
+            @RequestParam String action,
+            @RequestParam long exp,
+            @RequestParam String sig) {
+        return ResponseEntity.ok()
+                .contentType(MediaType.TEXT_HTML)
+                .body(walletService.processQuickAction(id, action, exp, sig));
     }
 
     @PostMapping("/admin/requests/{id}/approve")

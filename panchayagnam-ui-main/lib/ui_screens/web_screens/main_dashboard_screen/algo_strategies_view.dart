@@ -180,6 +180,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   String _activeFilter = 'ALL';
   bool _isPaperMode = false;
   bool _isScanningSignals = false;
+  bool _autoExecuteArmed = false;
+  bool _autoExecuteCycleBusy = false;
+  final Map<String, DateTime> _lastAutoExecAt = {};
+  final Map<String, String> _lastAutoExecDir = {};
   final Map<String, _LiveSignalSnapshot> _liveSignals = {};
   DateTime? _lastSignalScanAt;
 
@@ -475,53 +479,81 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   Future<void> _refreshLiveSignals() async {
     if (_isScanningSignals) return;
     _isScanningSignals = true;
+    if (mounted) setState(() {});
     try {
       const syms = ['NIFTY', 'BANKNIFTY', 'RELIANCE', 'HDFCBANK', 'SBIN', 'INFY', 'TCS'];
+      final svc = LiveMarketDataService();
+      await svc.fetchNow(force: true);
       final next = <String, _LiveSignalSnapshot>{};
       await Future.wait(syms.map((sym) async {
         try {
-          final candles = await LiveMarketDataService().fetchCandles(symbol: sym, timeframe: '5m');
-          if (candles.length < 15) return;
-          final closes = candles.map((c) => (c['close'] as num).toDouble()).toList();
-          final highs = candles.map((c) => (c['high'] as num).toDouble()).toList();
-          final lows = candles.map((c) => (c['low'] as num).toDouble()).toList();
-          final vols = candles.map((c) => (c['volume'] as num).toDouble()).toList();
+          final candles = await svc.fetchCandles(symbol: sym, timeframe: '5m');
+          if (candles.length >= 15) {
+            final closes = candles.map((c) => (c['close'] as num).toDouble()).toList();
+            final highs = candles.map((c) => (c['high'] as num).toDouble()).toList();
+            final lows = candles.map((c) => (c['low'] as num).toDouble()).toList();
+            final vols = candles.map((c) => (c['volume'] as num).toDouble()).toList();
 
-          final ema9 = _calcEma(closes, 9);
-          final ema21 = _calcEma(closes, 21);
-          final rsi14 = _calcRsi(closes, 14);
-          final vwap = _calcVwap(closes, highs, lows, vols);
-          final ltp = closes.last;
+            final ema9 = _calcEma(closes, 9);
+            final ema21 = _calcEma(closes, 21);
+            final rsi14 = _calcRsi(closes, 14);
+            final vwap = _calcVwap(closes, highs, lows, vols);
+            final ltp = closes.last;
 
-          String dir = 'NEUTRAL';
-          if (ema9 > ema21 && ltp >= vwap && rsi14 >= 52 && rsi14 <= 78) {
-            dir = 'BUY';
-          } else if (ema9 < ema21 && ltp <= vwap && rsi14 <= 48 && rsi14 >= 22) {
-            dir = 'SELL';
+            String dir = 'NEUTRAL';
+            if (ema9 > ema21 && ltp >= vwap && rsi14 >= 52 && rsi14 <= 78) {
+              dir = 'BUY';
+            } else if (ema9 < ema21 && ltp <= vwap && rsi14 <= 48 && rsi14 >= 22) {
+              dir = 'SELL';
+            }
+
+            next[sym] = _LiveSignalSnapshot(
+              symbol: sym,
+              direction: dir,
+              ltp: ltp,
+              ema9: ema9,
+              ema21: ema21,
+              rsi14: rsi14,
+              vwap: vwap,
+              summary: 'EMA9 ${ema9.toStringAsFixed(1)} ${ema9 >= ema21 ? ">" : "<"} EMA21 ${ema21.toStringAsFixed(1)} • RSI ${rsi14.toStringAsFixed(1)} • VWAP ${vwap.toStringAsFixed(1)}',
+            );
+            return;
           }
-
-          next[sym] = _LiveSignalSnapshot(
-            symbol: sym,
-            direction: dir,
-            ltp: ltp,
-            ema9: ema9,
-            ema21: ema21,
-            rsi14: rsi14,
-            vwap: vwap,
-            summary: 'EMA9 ${ema9.toStringAsFixed(1)} ${ema9 >= ema21 ? ">" : "<"} EMA21 ${ema21.toStringAsFixed(1)} • RSI ${rsi14.toStringAsFixed(1)} • VWAP ${vwap.toStringAsFixed(1)}',
-          );
+          // Fallback to real-time quote momentum if intraday candles unavailable
+          final q = svc.getQuote(sym);
+          if (q != null && q.ltp > 0) {
+            final pct = q.changePct;
+            final dir = pct >= 0.35 ? 'BUY' : (pct <= -0.35 ? 'SELL' : 'NEUTRAL');
+            final pseudoRsi = (50.0 + (pct * 12.0)).clamp(15.0, 85.0);
+            next[sym] = _LiveSignalSnapshot(
+              symbol: sym,
+              direction: dir,
+              ltp: q.ltp,
+              ema9: q.ltp,
+              ema21: q.prevClose > 0 ? q.prevClose : q.ltp,
+              rsi14: pseudoRsi,
+              vwap: (q.high > 0 && q.low > 0) ? ((q.high + q.low + q.ltp) / 3.0) : q.ltp,
+              summary: 'Live Spot ₹${q.ltp.toStringAsFixed(1)} (${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(2)}%)',
+            );
+          }
         } catch (_) {}
       }));
-      if (mounted && next.isNotEmpty) {
+      if (mounted) {
         setState(() {
-          _liveSignals
-            ..clear()
-            ..addAll(next);
+          if (next.isNotEmpty) {
+            _liveSignals
+              ..clear()
+              ..addAll(next);
+          }
           _lastSignalScanAt = DateTime.now();
         });
       }
     } finally {
       _isScanningSignals = false;
+      if (mounted) setState(() {});
+    }
+    if (_autoExecuteArmed && mounted) {
+      await _runAutoExecuteCycle();
     }
   }
 
@@ -600,11 +632,85 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       if (!mounted) return;
       final svc = LiveMarketDataService();
       svc.fetchNow();
-      if (_lastSignalScanAt == null || DateTime.now().difference(_lastSignalScanAt!).inSeconds >= 25) {
+      final scanInterval = _autoExecuteArmed ? 15 : 25;
+      if (_lastSignalScanAt == null || DateTime.now().difference(_lastSignalScanAt!).inSeconds >= scanInterval) {
         _refreshLiveSignals();
       }
       setState(() {});
     });
+  }
+
+  String _toTradableSymbol(String raw) {
+    final up = raw.toUpperCase().replaceAll(' (ETF)', '').trim();
+    if (up == 'NIFTY 50' || up == 'NIFTY50' || up == 'NIFTY' || up == 'NIFTY50-INDEX' || up == 'NIFTY50-OPT') {
+      return 'NIFTYBEES';
+    }
+    if (up == 'BANK NIFTY' || up == 'BANKNIFTY' || up == 'BANKNIFTY-OPT') {
+      return 'BANKBEES';
+    }
+    return up.replaceAll('-EQ', '').replaceAll('-FUT', '').trim();
+  }
+
+  Future<double> _resolveLiveLtp(String tradableSymbol, {double hintPrice = 0.0}) async {
+    final svc = LiveMarketDataService();
+    final q = svc.getQuote(tradableSymbol);
+    if (q != null && q.ltp > 0) return q.ltp;
+    try {
+      final resp = await http
+          .get(Uri.parse('${ApiUrls.baseUrl}/api/v1/market/quotes?symbols=${Uri.encodeComponent(tradableSymbol)}'))
+          .timeout(const Duration(seconds: 6));
+      if (resp.statusCode == 200) {
+        final dec = jsonDecode(resp.body);
+        if (dec is Map && dec['data'] is Map) {
+          final entry = (dec['data'] as Map)[tradableSymbol.toUpperCase()];
+          if (entry is Map) {
+            final ltp = (entry['ltp'] as num?)?.toDouble() ?? double.tryParse((entry['ltp'] ?? '').toString()) ?? 0.0;
+            if (ltp > 0) return ltp;
+          }
+        }
+      }
+    } catch (_) {}
+    return hintPrice > 0 ? hintPrice : 0.0;
+  }
+
+  Future<void> _runAutoExecuteCycle() async {
+    if (_autoExecuteCycleBusy || _isExecutingSimulation || !_autoExecuteArmed) return;
+    final engine = CopyTradingEngine()..syncWithStorage();
+    if (!engine.hasConnectedAccount) {
+      if (mounted) {
+        setState(() => _autoExecuteArmed = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Auto-Execute disarmed: connect at least one Broker Demat account first.'),
+            backgroundColor: Color(0xFFD97706),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return;
+    }
+
+    _autoExecuteCycleBusy = true;
+    try {
+      final now = DateTime.now();
+      for (final s in _strategies.where((st) => st.status == 'RUNNING')) {
+        final underlying = _strategyUnderlying(s);
+        final sig = _liveSignals[underlying];
+        if (sig == null || (sig.direction != 'BUY' && sig.direction != 'SELL')) continue;
+
+        final lastAt = _lastAutoExecAt[s.id];
+        final lastDir = _lastAutoExecDir[s.id];
+        if (lastAt != null && now.difference(lastAt).inSeconds < 300 && lastDir == sig.direction) {
+          continue;
+        }
+        _lastAutoExecAt[s.id] = now;
+        _lastAutoExecDir[s.id] = sig.direction;
+        await _simulateStrategySignal(s, showDialogPopup: false);
+        break; // At most 1 automated trigger per scan cycle to respect broker rate limits
+      }
+    } finally {
+      _autoExecuteCycleBusy = false;
+    }
   }
 
   @override
@@ -624,6 +730,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     required int qty,
     required double price,
     String strategyName = 'Auto Trading Direct',
+    bool showDialogPopup = true,
   }) async {
     final engine = CopyTradingEngine()..syncWithStorage();
     if (!engine.hasConnectedAccount) {
@@ -639,21 +746,24 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
     setState(() => _isExecutingSimulation = true);
     final master = engine.masterAccount;
-    final cleanSymbol = symbol.replaceAll(' (ETF)', '').trim();
+    final cleanSymbol = _toTradableSymbol(symbol);
+    final resolvedPrice = await _resolveLiveLtp(cleanSymbol, hintPrice: (cleanSymbol == 'NIFTYBEES' || cleanSymbol == 'BANKBEES') ? 0.0 : price);
 
     CopyExecutionReceipt? receipt;
+    String? execErr;
     try {
       receipt = await engine.replicateTrade(
         symbol: cleanSymbol,
         side: side,
         baseQty: qty,
-        price: price,
+        price: resolvedPrice,
         orderType: 'MARKET',
         productType: _terminalProduct.contains('CNC') ? 'DELIVERY' : (_terminalProduct.contains('NRML') ? 'CARRYFORWARD' : 'INTRADAY'),
-        lotSize: cleanSymbol.contains('BANK') ? 15 : (cleanSymbol.contains('NIFTY') && !cleanSymbol.contains('BEES') ? 1 : 1),
+        lotSize: 1,
         replicateToChildren: true,
       );
     } catch (e) {
+      execErr = e.toString();
       debugPrint('Error replicating auto trade: $e');
     }
 
@@ -674,31 +784,43 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       instrument: cleanSymbol,
       action: side,
       quantity: qty,
-      price: price,
+      price: resolvedPrice,
       broker: masterBrokerStr,
       latencyMs: receipt?.avgLatencyMs.round() ?? 0,
       orderId: realOrderId,
       status: filled ? 'FILLED' : 'REJECTED',
     );
 
+    if (!mounted) return;
     setState(() {
       _isExecutingSimulation = false;
       _executionLogs.insert(0, newLog);
     });
 
-    if (!mounted) return;
     if (receipt != null) {
-      CopyTradeReceiptDialog.show(context, receipt);
-      if (receipt.legs.length > 1 || filled) {
-        showDialog(
-          context: context,
-          builder: (_) => CopyTradeReceiptDialog(receipt: receipt!),
+      if (showDialogPopup) {
+        CopyTradeReceiptDialog.show(context, receipt);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('🤖 $strategyName: $side $qty $cleanSymbol — ${receipt.totalAccountsFilled}/${receipt.totalAccountsTargeted} account(s) filled'),
+            backgroundColor: filled ? const Color(0xFF059669) : const Color(0xFFDC2626),
+            behavior: SnackBarBehavior.floating,
+          ),
         );
       }
+    } else if (execErr != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Auto Trade Error: $execErr'),
+          backgroundColor: const Color(0xFFDC2626),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
     }
   }
 
-  Future<void> _simulateStrategySignal(AlgoStrategyModel strategy) async {
+  Future<void> _simulateStrategySignal(AlgoStrategyModel strategy, {bool showDialogPopup = true}) async {
     final engine = CopyTradingEngine()..syncWithStorage();
     if (!engine.hasConnectedAccount) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -712,21 +834,15 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     }
 
     final String underlying = _strategyUnderlying(strategy);
-    // Tradeable cash equity / ETF mapping for spot strategies
-    final String tradableSymbol = switch (underlying) {
-      'NIFTY' => 'NIFTYBEES',
-      'BANKNIFTY' => 'BANKBEES',
-      _ => underlying,
-    };
+    final String tradableSymbol = _toTradableSymbol(underlying);
     final int qty = 1;
-    final liveQuote = LiveMarketDataService().getQuote(underlying);
-    final double livePrice = (liveQuote != null && liveQuote.ltp > 0) ? liveQuote.ltp : 0.0;
     final sig = _liveSignals[underlying];
     final String side = sig != null && (sig.direction == 'BUY' || sig.direction == 'SELL')
         ? sig.direction
         : (strategy.strategyType.contains('Selling') ? 'SELL' : 'BUY');
 
     setState(() => _isExecutingSimulation = true);
+    final double livePrice = await _resolveLiveLtp(tradableSymbol);
 
     CopyExecutionReceipt? copyReceipt;
     try {
@@ -761,6 +877,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       status: filled ? 'FILLED' : 'REJECTED',
     );
 
+    if (!mounted) return;
     setState(() {
       _isExecutingSimulation = false;
       if (filled) {
@@ -769,13 +886,16 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       _executionLogs.insert(0, newLog);
     });
 
-    if (!mounted) return;
     if (copyReceipt != null) {
-      CopyTradeReceiptDialog.show(context, copyReceipt);
-      if (copyReceipt.legs.length > 1 || filled) {
-        showDialog(
-          context: context,
-          builder: (_) => CopyTradeReceiptDialog(receipt: copyReceipt!),
+      if (showDialogPopup) {
+        CopyTradeReceiptDialog.show(context, copyReceipt);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('🤖 Auto-Execute (${strategy.name}): $side $qty $tradableSymbol — ${copyReceipt.totalAccountsFilled}/${copyReceipt.totalAccountsTargeted} filled'),
+            backgroundColor: filled ? const Color(0xFF059669) : const Color(0xFFDC2626),
+            behavior: SnackBarBehavior.floating,
+          ),
         );
       }
     }
@@ -2726,14 +2846,52 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                   );
                 }).toList(),
               ),
-              OutlinedButton.icon(
-                onPressed: _refreshLiveSignals,
-                icon: const Icon(Icons.radar_rounded, size: 15),
-                label: const Text('Refresh Live Indicators', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFF047857),
-                  side: const BorderSide(color: Color(0xFFA7F3D0)),
-                ),
+              Row(
+                children: [
+                  ElevatedButton.icon(
+                    onPressed: () {
+                      final next = !_autoExecuteArmed;
+                      setState(() => _autoExecuteArmed = next);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            next
+                                ? '🤖 Live Auto-Execute ARMED! Active RUNNING strategies will automatically fire orders when 5m EMA/VWAP/RSI signals trigger.'
+                                : 'Auto-Execute Loop paused (Manual / 1-Click mode).',
+                          ),
+                          backgroundColor: next ? const Color(0xFF059669) : const Color(0xFF475569),
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                      if (next) _refreshLiveSignals();
+                    },
+                    icon: Icon(_autoExecuteArmed ? Icons.auto_mode_rounded : Icons.play_circle_outline_rounded, size: 16),
+                    label: Text(
+                      _autoExecuteArmed ? '🤖 Auto-Execute: ON' : 'Auto-Execute: OFF',
+                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _autoExecuteArmed ? const Color(0xFF059669) : const Color(0xFFF1F5F9),
+                      foregroundColor: _autoExecuteArmed ? Colors.white : const Color(0xFF334155),
+                      elevation: _autoExecuteArmed ? 2 : 0,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: _isScanningSignals ? null : _refreshLiveSignals,
+                    icon: _isScanningSignals
+                        ? const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF047857)))
+                        : const Icon(Icons.radar_rounded, size: 15),
+                    label: Text(
+                      _isScanningSignals ? 'Scanning...' : 'Refresh Live Indicators',
+                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF047857),
+                      side: const BorderSide(color: Color(0xFFA7F3D0)),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

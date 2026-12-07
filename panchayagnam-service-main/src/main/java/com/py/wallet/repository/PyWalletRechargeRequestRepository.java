@@ -11,5 +11,7 @@ public interface PyWalletRechargeRequestRepository extends JpaRepository<PyWalle
     List<PyWalletRechargeRequestEntity> findByPyUserIdOrderByCreatedAtDesc(Long pyUserId);
     List<PyWalletRechargeRequestEntity> findByPyUserIdAndStatusOrderByCreatedAtDesc(Long pyUserId, String status);
     List<PyWalletRechargeRequestEntity> findAllByOrderByCreatedAtDesc();
+    List<PyWalletRechargeRequestEntity> findTop10ByStatusOrderByCreatedAtDesc(String status);
+    long countByStatus(String status);
     boolean existsByUtrIgnoreCaseAndStatusNot(String utr, String status);
 }

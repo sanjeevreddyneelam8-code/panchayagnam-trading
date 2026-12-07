@@ -87,7 +87,8 @@ public class PySecurityConfig {
                             "/actuator/health",
                             "/api/smart/login/validate",
                             "/pyBrokerApi/validateCredentials",
-                            "/api/v1/market/**"
+                            "/api/v1/market/**",
+                            "/api/v1/wallet/admin/quick-action"
                     ).permitAll();
 
                     // Broker OAuth browser handoff & redirect callbacks

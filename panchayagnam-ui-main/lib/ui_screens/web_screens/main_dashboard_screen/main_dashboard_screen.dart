@@ -256,6 +256,10 @@ class _MainDashboardState extends State<MainDashboard> {
   }
 
   Timer? _marketTickerTimer;
+  Timer? _ownerPendingPollTimer;
+  int _lastSeenPendingUtrCount = 0;
+  int _dismissedBannerAtCount = -1;
+  bool _quickApprovingUtr = false;
   double _niftyLivePrice = 25278.70;
   double _niftyLiveChange = 0.0;
   double _bankNiftyLivePrice = 52125.00;
@@ -280,6 +284,58 @@ class _MainDashboardState extends State<MainDashboard> {
     LiveMarketDataService().start();
     _onLiveMarketQuotesUpdated();
     _startMarketLiveTicker();
+    _startOwnerPendingUtrMonitor();
+  }
+
+  void _startOwnerPendingUtrMonitor() {
+    _ownerPendingPollTimer?.cancel();
+    if (!WalletService.instance.isOwnerExempt && currentUserRole != 'SUPER_ADMIN') return;
+    _checkOwnerPendingUtrs();
+    _ownerPendingPollTimer = Timer.periodic(const Duration(seconds: 12), (_) {
+      if (!mounted) return;
+      _checkOwnerPendingUtrs();
+    });
+  }
+
+  Future<void> _checkOwnerPendingUtrs() async {
+    await WalletService.instance.refreshOwnerPendingSummary();
+    if (!mounted) return;
+    final cnt = WalletService.instance.pendingApprovalsCountNotifier.value;
+    if (cnt > _lastSeenPendingUtrCount && cnt > 0) {
+      _dismissedBannerAtCount = -1;
+      final latestList = WalletService.instance.pendingApprovalsListNotifier.value;
+      final latest = latestList.isNotEmpty ? latestList.first : null;
+      final who = latest != null
+          ? '${latest['userFullName'] ?? 'Client'} (${latest['userPhone'] ?? ''}) • ₹${latest['amount'] ?? 0} • UTR: ${latest['utr'] ?? ''}'
+          : '$cnt pending client UTR request(s)';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('🔔 New Client UTR Alert: $who'),
+          backgroundColor: const Color(0xFFB45309),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 6),
+          action: SnackBarAction(
+            label: 'APPROVE',
+            textColor: const Color(0xFFFEF08A),
+            onPressed: () {
+              setState(() {
+                _currentSelection = const _NavSelection(6, 5);
+                _openGroupFlyoutIndex = null;
+                _bodyKey = UniqueKey();
+              });
+            },
+          ),
+        ),
+      );
+      try {
+        if (html.Notification.permission == 'granted') {
+          html.Notification('New Panchayagnam UTR Request ($cnt)', body: who);
+        } else if (html.Notification.permission == 'default') {
+          html.Notification.requestPermission();
+        }
+      } catch (_) {}
+    }
+    _lastSeenPendingUtrCount = cnt;
   }
 
   @override
@@ -289,6 +345,7 @@ class _MainDashboardState extends State<MainDashboard> {
     }
     LiveMarketDataService().removeListener(_onLiveMarketQuotesUpdated);
     _marketTickerTimer?.cancel();
+    _ownerPendingPollTimer?.cancel();
     super.dispose();
   }
 
@@ -739,6 +796,121 @@ class _MainDashboardState extends State<MainDashboard> {
     return 'U';
   }
 
+  Widget _buildOwnerPendingUtrBanner() {
+    final isOwner = WalletService.instance.isOwnerExempt || currentUserRole == 'SUPER_ADMIN';
+    if (!isOwner) return const SizedBox.shrink();
+
+    return ValueListenableBuilder<int>(
+      valueListenable: WalletService.instance.pendingApprovalsCountNotifier,
+      builder: (context, pendingCnt, _) {
+        if (pendingCnt <= 0 || _dismissedBannerAtCount == pendingCnt) {
+          return const SizedBox.shrink();
+        }
+        return ValueListenableBuilder<List<Map<String, dynamic>>>(
+          valueListenable: WalletService.instance.pendingApprovalsListNotifier,
+          builder: (context, list, _) {
+            final latest = list.isNotEmpty ? list.first : null;
+            final reqId = (latest?['id'] as num?)?.toInt() ?? 0;
+            final clientName = (latest?['userFullName'] ?? 'Client').toString();
+            final phone = (latest?['userPhone'] ?? '').toString();
+            final amt = (latest?['amount'] as num?)?.toDouble() ?? 500.0;
+            final utr = (latest?['utr'] ?? '').toString();
+
+            return Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(colors: [Color(0xFF92400E), Color(0xFFB45309)]),
+                border: Border(bottom: BorderSide(color: Color(0xFFFCD34D), width: 1)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.notifications_active_rounded, color: Color(0xFFFEF08A), size: 18),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      latest != null
+                          ? '🔔 $pendingCnt Pending UTR Approval${pendingCnt > 1 ? 's' : ''}: $clientName ($phone) submitted ₹${amt.toStringAsFixed(0)} · UTR: $utr'
+                          : '🔔 $pendingCnt Client UTR Approval(s) waiting for confirmation',
+                      style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w700),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (utr.isNotEmpty) ...[
+                    TextButton.icon(
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: utr));
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Copied UTR: $utr'), duration: const Duration(seconds: 2)),
+                        );
+                      },
+                      icon: const Icon(Icons.copy_rounded, size: 14, color: Color(0xFFFEF08A)),
+                      label: const Text('Copy UTR', style: TextStyle(color: Color(0xFFFEF08A), fontSize: 11.5, fontWeight: FontWeight.bold)),
+                    ),
+                  ],
+                  if (reqId > 0) ...[
+                    const SizedBox(width: 6),
+                    ElevatedButton(
+                      onPressed: _quickApprovingUtr
+                          ? null
+                          : () async {
+                              setState(() => _quickApprovingUtr = true);
+                              final res = await WalletService.instance.approveWalletRequest(reqId, remarks: 'Quick Approved from Owner Banner');
+                              if (!mounted) return;
+                              setState(() => _quickApprovingUtr = false);
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(res['message']?.toString() ?? 'Processed'),
+                                  backgroundColor: res['success'] == true ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                                  behavior: SnackBarBehavior.floating,
+                                ),
+                              );
+                            },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF059669),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        minimumSize: Size.zero,
+                      ),
+                      child: Text(
+                        _quickApprovingUtr ? 'Crediting...' : 'Approve ₹${amt.toStringAsFixed(0)} Now',
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    onPressed: () {
+                      setState(() {
+                        _currentSelection = const _NavSelection(6, 5);
+                        _openGroupFlyoutIndex = null;
+                        _bodyKey = UniqueKey();
+                      });
+                    },
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Color(0xFFFEF08A)),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      minimumSize: Size.zero,
+                    ),
+                    child: const Text('Review All', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                  ),
+                  IconButton(
+                    tooltip: 'Dismiss banner for now',
+                    icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 16),
+                    padding: const EdgeInsets.only(left: 4),
+                    constraints: const BoxConstraints(),
+                    onPressed: () => setState(() => _dismissedBannerAtCount = pendingCnt),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   Widget _buildTopHeader() {
     return _buildAutoTraderTopBar();
   }
@@ -1042,73 +1214,105 @@ class _MainDashboardState extends State<MainDashboard> {
 
                   const SizedBox(width: 6),
 
-                  // AlgoDelta-style Wallet Credit Chip (Static IP lives inside Add Broker & Child Account)
+                  // AlgoDelta-style Wallet Credit Chip (with live Owner Pending UTR Badge)
                   ValueListenableBuilder<double>(
                     valueListenable: WalletService.instance.balanceNotifier,
                     builder: (context, bal, _) {
-                      final isOwner = WalletService.instance.isOwnerExempt;
+                      final isOwner = WalletService.instance.isOwnerExempt || currentUserRole == 'SUPER_ADMIN';
                       final slots = WalletService.instance.availableDematSlots;
-                      return Tooltip(
-                        message: isOwner
-                            ? 'Open Owner Control Center · Clients, Payments & IPs'
-                            : 'Wallet Credit: ₹${NumberFormat('#,##,##0.00').format(bal)} ($slots Demat + IP slots @ ₹500 each) · Click to Add Credit',
-                        child: InkWell(
-                          onTap: () {
-                            if (isOwner) {
-                              setState(() {
-                                _currentSelection = const _NavSelection(6, 4);
-                                _openGroupFlyoutIndex = null;
-                                _bodyKey = UniqueKey();
-                              });
-                            } else {
-                              WalletRechargeDialog.show(context);
-                            }
-                          },
-                          borderRadius: BorderRadius.circular(6),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                            decoration: BoxDecoration(
-                              color: isOwner
-                                  ? const Color(0xFF1E1B4B).withOpacity(0.65)
-                                  : (bal >= 500
-                                      ? const Color(0xFF064E3B).withOpacity(0.35)
-                                      : const Color(0xFF1E293B).withOpacity(0.75)),
+                      return ValueListenableBuilder<int>(
+                        valueListenable: WalletService.instance.pendingApprovalsCountNotifier,
+                        builder: (context, pendingCnt, _) {
+                          final hasPending = isOwner && pendingCnt > 0;
+                          return Tooltip(
+                            message: isOwner
+                                ? (hasPending
+                                    ? '$pendingCnt Pending Client UTR Approval(s) — Click to Open Wallet Approvals'
+                                    : 'Open Owner Control Center · Clients, Payments & IPs')
+                                : 'Wallet Credit: ₹${NumberFormat('#,##,##0.00').format(bal)} ($slots Demat + IP slots @ ₹500 each) · Click to Add Credit',
+                            child: InkWell(
+                              onTap: () {
+                                if (isOwner) {
+                                  setState(() {
+                                    _currentSelection = hasPending ? const _NavSelection(6, 5) : const _NavSelection(6, 4);
+                                    _openGroupFlyoutIndex = null;
+                                    _bodyKey = UniqueKey();
+                                  });
+                                } else {
+                                  WalletRechargeDialog.show(context);
+                                }
+                              },
                               borderRadius: BorderRadius.circular(6),
-                              border: Border.all(
-                                color: isOwner
-                                    ? const Color(0xFFF59E0B)
-                                    : (bal >= 500
-                                        ? const Color(0xFF10B981).withOpacity(0.7)
-                                        : const Color(0xFF475569)),
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  isOwner
-                                      ? Icons.workspace_premium_rounded
-                                      : Icons.account_balance_wallet_rounded,
-                                  size: 13,
-                                  color: isOwner
-                                      ? const Color(0xFFFCD34D)
-                                      : (bal >= 500 ? const Color(0xFF34D399) : const Color(0xFF94A3B8)),
-                                ),
-                                const SizedBox(width: 5),
-                                Text(
-                                  isOwner
-                                      ? '👑 Owner Panel'
-                                      : 'Credit ₹${NumberFormat('#,##,##0.00').format(bal)}',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    color: isOwner ? const Color(0xFFFDE68A) : const Color(0xFFE2E8F0),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                                decoration: BoxDecoration(
+                                  color: hasPending
+                                      ? const Color(0xFFB45309).withOpacity(0.85)
+                                      : (isOwner
+                                          ? const Color(0xFF1E1B4B).withOpacity(0.65)
+                                          : (bal >= 500
+                                              ? const Color(0xFF064E3B).withOpacity(0.35)
+                                              : const Color(0xFF1E293B).withOpacity(0.75))),
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(
+                                    color: hasPending
+                                        ? const Color(0xFFFDE047)
+                                        : (isOwner
+                                            ? const Color(0xFFF59E0B)
+                                            : (bal >= 500
+                                                ? const Color(0xFF10B981).withOpacity(0.7)
+                                                : const Color(0xFF475569))),
                                   ),
                                 ),
-                              ],
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      hasPending
+                                          ? Icons.notifications_active_rounded
+                                          : (isOwner
+                                              ? Icons.workspace_premium_rounded
+                                              : Icons.account_balance_wallet_rounded),
+                                      size: 13,
+                                      color: hasPending
+                                          ? Colors.white
+                                          : (isOwner
+                                              ? const Color(0xFFFCD34D)
+                                              : (bal >= 500 ? const Color(0xFF34D399) : const Color(0xFF94A3B8))),
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      isOwner
+                                          ? '👑 Owner Panel'
+                                          : 'Credit ₹${NumberFormat('#,##,##0.00').format(bal)}',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: hasPending
+                                            ? Colors.white
+                                            : (isOwner ? const Color(0xFFFDE68A) : const Color(0xFFE2E8F0)),
+                                      ),
+                                    ),
+                                    if (hasPending) ...[
+                                      const SizedBox(width: 6),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFDC2626),
+                                          borderRadius: BorderRadius.circular(10),
+                                        ),
+                                        child: Text(
+                                          '$pendingCnt',
+                                          style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
+                          );
+                        },
                       );
                     },
                   ),
@@ -4294,6 +4498,7 @@ class _MainDashboardState extends State<MainDashboard> {
                     children: [
                       _buildTopHeader(),
                       _buildMarketTickerStrip(),
+                      _buildOwnerPendingUtrBanner(),
                       Expanded(
                         child: KeyedSubtree(
                           key: _bodyKey, // ← applied here
