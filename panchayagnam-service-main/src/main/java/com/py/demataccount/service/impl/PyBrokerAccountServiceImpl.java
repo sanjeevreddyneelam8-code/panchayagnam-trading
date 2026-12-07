@@ -1003,7 +1003,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                     }
                 }
                 order.orderId      = response.optString("orderId");
-                order.uniqueOrderId = response.optString("orderId");
+                order.uniqueOrderId = response.optString("uniqueOrderId", order.orderId);
 
                 if (order.orderId == null || order.orderId.isEmpty()) {
                     audit.setStatus("FAILED");
@@ -1011,6 +1011,8 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                     individualOrderAuditRepository.save(audit);
                     throw new RuntimeException("Order failed — null response from broker");
                 }
+                com.py.service.impl.MasterMobileCopyTradingService.markWebsiteHandledOrder(order.orderId);
+                com.py.service.impl.MasterMobileCopyTradingService.markWebsiteHandledOrder(order.uniqueOrderId);
             }
 
             // ── DHAN ──────────────────────────────────────────────────────────

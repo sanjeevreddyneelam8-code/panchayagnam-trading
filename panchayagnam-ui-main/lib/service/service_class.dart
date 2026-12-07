@@ -424,6 +424,9 @@ class ServiceClass {
                 realRaw[i][k] = loc[k];
               }
             }
+            if (loc['active'] != null) {
+              realRaw[i]['active'] = loc['active'];
+            }
           }
         }
 

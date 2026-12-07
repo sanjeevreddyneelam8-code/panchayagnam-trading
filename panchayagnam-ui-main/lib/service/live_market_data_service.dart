@@ -338,6 +338,30 @@ class LiveMarketDataService extends ChangeNotifier {
     return [];
   }
 
+  Future<List<Map<String, dynamic>>> searchInstruments(
+    String query, {
+    String exchange = 'NSE',
+  }) async {
+    final clean = query.trim();
+    if (clean.length < 2) return [];
+    try {
+      final uri = Uri.parse(
+        '${ApiUrls.baseUrl}/api/v1/market/search?q=${Uri.encodeComponent(clean)}&exchange=${Uri.encodeComponent(exchange)}',
+      );
+      final resp = await http.get(uri).timeout(const Duration(seconds: 8));
+      if (resp.statusCode == 200) {
+        final decoded = jsonDecode(resp.body);
+        if (decoded is Map && decoded['data'] is List) {
+          return (decoded['data'] as List)
+              .whereType<Map>()
+              .map((m) => Map<String, dynamic>.from(m))
+              .toList();
+        }
+      }
+    } catch (_) {}
+    return [];
+  }
+
   Future<double?> fetchLiveFunds({String? clientId}) async {
     try {
       final uri = clientId != null && clientId.isNotEmpty

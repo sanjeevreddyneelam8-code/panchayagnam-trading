@@ -72,10 +72,13 @@ class _LiveMarketSearchDialogState extends State<LiveMarketSearchDialog> {
   final TextEditingController _searchCtrl = TextEditingController();
   final math.Random _rand = math.Random();
   Timer? _liveTimer;
+  Timer? _remoteDebounce;
 
   String _query = '';
   int _activeTab = 0; // 0: All, 1: F&O, 2: Equities, 3: Tradetron Algos, 4: Indices, 5: MCX, 6: Star Traders
   DateTime _now = DateTime.now();
+  bool _isSearchingRemote = false;
+  List<Map<String, dynamic>> _remoteResults = [];
 
   late List<Map<String, dynamic>> _universe;
 
@@ -630,10 +633,60 @@ class _LiveMarketSearchDialogState extends State<LiveMarketSearchDialog> {
     });
   }
 
+  void _onSearchQueryChanged(String val) {
+    setState(() => _query = val);
+    _remoteDebounce?.cancel();
+    final trimmed = val.trim();
+    if (trimmed.length < 2) {
+      if (_remoteResults.isNotEmpty || _isSearchingRemote) {
+        setState(() {
+          _remoteResults = [];
+          _isSearchingRemote = false;
+        });
+      }
+      return;
+    }
+    _remoteDebounce = Timer(const Duration(milliseconds: 350), () async {
+      if (!mounted) return;
+      setState(() => _isSearchingRemote = true);
+      final hits = await LiveMarketDataService().searchInstruments(trimmed);
+      if (!mounted || _query.trim() != trimmed) return;
+      final existingSyms = _universe
+          .map((u) => (u['symbol'] ?? '').toString().trim().toUpperCase())
+          .toSet();
+      final mapped = <Map<String, dynamic>>[];
+      for (final h in hits) {
+        final sym = (h['symbol'] ?? '').toString().trim().toUpperCase();
+        if (sym.isEmpty || existingSyms.contains(sym)) continue;
+        final ltp = (h['ltp'] as num?)?.toDouble() ?? 0.0;
+        final prevClose = (h['prevClose'] as num?)?.toDouble() ?? ltp;
+        mapped.add({
+          'symbol': sym,
+          'token': (h['token'] ?? '').toString(),
+          'exchange': (h['exchange'] ?? 'NSE').toString(),
+          'type': 'Angel One Equity · ${(h['tradingSymbol'] ?? '$sym-EQ')}',
+          'price': ltp,
+          'prevClose': prevClose > 0 ? prevClose : ltp,
+          'oi': '',
+          'vol': 'LIVE',
+          'category': 2,
+          'kind': 'instrument',
+          'lot': 1,
+          'flash': 0,
+        });
+      }
+      setState(() {
+        _remoteResults = mapped;
+        _isSearchingRemote = false;
+      });
+    });
+  }
+
   @override
   void dispose() {
     LiveMarketDataService().removeListener(_syncLiveSearchQuotes);
     _liveTimer?.cancel();
+    _remoteDebounce?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -652,7 +705,7 @@ class _LiveMarketSearchDialogState extends State<LiveMarketSearchDialog> {
   @override
   Widget build(BuildContext context) {
     final q = _query.toLowerCase().trim();
-    final filtered = _universe.where((item) {
+    final filteredLocal = _universe.where((item) {
       final cat = item['category'] as int;
       if (_activeTab != 0 && cat != _activeTab) return false;
       if (q.isEmpty) return true;
@@ -661,6 +714,10 @@ class _LiveMarketSearchDialogState extends State<LiveMarketSearchDialog> {
       final ex = (item['exchange'] as String).toLowerCase();
       return sym.contains(q) || typ.contains(q) || ex.contains(q);
     }).toList();
+    final filtered = [
+      ...filteredLocal,
+      if (_activeTab == 0 || _activeTab == 2) ..._remoteResults,
+    ];
 
     final niftyItem = _universe.firstWhere((e) => e['symbol'] == 'NIFTY 50');
     final bankItem = _universe.firstWhere((e) => e['symbol'] == 'BANK NIFTY');
@@ -779,7 +836,7 @@ class _LiveMarketSearchDialogState extends State<LiveMarketSearchDialog> {
                             border: InputBorder.none,
                             isDense: true,
                           ),
-                          onChanged: (val) => setState(() => _query = val),
+                          onChanged: _onSearchQueryChanged,
                         ),
                       ),
                       if (_query.isNotEmpty)
@@ -787,7 +844,7 @@ class _LiveMarketSearchDialogState extends State<LiveMarketSearchDialog> {
                           icon: Icon(Icons.cancel_rounded, color: textSub, size: 18),
                           onPressed: () {
                             _searchCtrl.clear();
-                            setState(() => _query = '');
+                            _onSearchQueryChanged('');
                           },
                           splashRadius: 16,
                           padding: EdgeInsets.zero,
@@ -820,7 +877,7 @@ class _LiveMarketSearchDialogState extends State<LiveMarketSearchDialog> {
                             child: InkWell(
                               onTap: () {
                                 _searchCtrl.text = chip;
-                                setState(() => _query = chip);
+                                _onSearchQueryChanged(chip);
                               },
                               borderRadius: BorderRadius.circular(12),
                               child: Container(
@@ -985,7 +1042,7 @@ class _LiveMarketSearchDialogState extends State<LiveMarketSearchDialog> {
     final price = (item['price'] as num).toDouble();
     final prevClose = (item['prevClose'] as num).toDouble();
     final diff = price - prevClose;
-    final chgPct = (diff / prevClose) * 100;
+    final chgPct = prevClose > 0 ? (diff / prevClose) * 100 : 0.0;
     final isUp = diff >= 0;
     final flash = item['flash'] as int;
     final oi = item['oi'] as String? ?? '';

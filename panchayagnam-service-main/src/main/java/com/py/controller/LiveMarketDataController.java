@@ -407,6 +407,108 @@ public class LiveMarketDataController {
         }
     }
 
+    @GetMapping("/search")
+    public ResponseEntity<Map<String, Object>> searchInstruments(
+            @RequestParam String q,
+            @RequestParam(required = false, defaultValue = "NSE") String exchange) {
+        String query = q != null ? q.trim().toUpperCase() : "";
+        String ex = (exchange != null && !exchange.isBlank()) ? exchange.trim().toUpperCase() : "NSE";
+        List<Map<String, Object>> items = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+
+        if (query.length() >= 2) {
+            // 1. Live Angel One searchScrip across active broker session
+            if (apiRequestHandler != null && routes != null && pyBrokerAccountRepository != null) {
+                try {
+                    List<PyBrokerAccountEntity> angelAccs = pyBrokerAccountRepository.findAll().stream()
+                            .filter(a -> a.getBrokerType() == BrokerType.ANGELONE
+                                    && (a.getActive() == null || Boolean.TRUE.equals(a.getActive()))
+                                    && a.getSecret() != null && a.getSecret().getApiKey() != null)
+                            .toList();
+                    String apiKey = null;
+                    String accessTok = null;
+                    for (PyBrokerAccountEntity acc : angelAccs) {
+                        String tok = pyTokenValidationService != null
+                                ? pyTokenValidationService.getValidAccessToken(acc.getId())
+                                : (acc.getToken() != null ? acc.getToken().getAccessToken() : null);
+                        if (tok != null && !tok.isBlank() && !tok.startsWith("PAPER-")) {
+                            apiKey = acc.getSecret().getApiKey().trim();
+                            accessTok = tok.trim();
+                            break;
+                        }
+                    }
+                    if (apiKey != null && accessTok != null) {
+                        JSONObject params = new JSONObject();
+                        params.put("exchange", ex);
+                        params.put("searchscrip", query);
+                        JSONObject resp = apiRequestHandler.postRequest(
+                                apiKey, routes.get("api.search.script.data"), params, accessTok);
+                        JSONArray arr = resp != null ? resp.optJSONArray("data") : null;
+                        if (arr != null) {
+                            for (int i = 0; i < arr.length() && items.size() < 25; i++) {
+                                JSONObject row = arr.optJSONObject(i);
+                                if (row == null) continue;
+                                String tradSym = row.optString("tradingsymbol", "").trim().toUpperCase();
+                                String symTok = row.optString("symboltoken", "").trim();
+                                String rowEx = row.optString("exchange", ex).trim().toUpperCase();
+                                if (tradSym.isEmpty() || symTok.isEmpty()) continue;
+                                // For NSE cash search, prefer -EQ equity series first
+                                if ("NSE".equals(rowEx) && !tradSym.endsWith("-EQ") && !tradSym.endsWith("-BE")) continue;
+                                String key = rowEx + ":" + tradSym;
+                                if (!seen.add(key)) continue;
+
+                                String cleanSym = tradSym.replaceAll("-EQ$", "").replaceAll("-BE$", "");
+                                Map<String, Object> qData = fetchGrowwSingle(cleanSym);
+                                double ltp = qData != null ? parseDoubleSafe(qData.get("ltp")) : 0.0;
+                                double prevClose = qData != null ? parseDoubleSafe(qData.get("prevClose")) : ltp;
+                                double change = qData != null ? parseDoubleSafe(qData.get("change")) : 0.0;
+                                double changePct = qData != null ? parseDoubleSafe(qData.get("changePct")) : 0.0;
+
+                                Map<String, Object> item = new LinkedHashMap<>();
+                                item.put("symbol", cleanSym);
+                                item.put("tradingSymbol", tradSym);
+                                item.put("token", symTok);
+                                item.put("exchange", rowEx);
+                                item.put("ltp", ltp);
+                                item.put("prevClose", prevClose);
+                                item.put("change", change);
+                                item.put("changePct", changePct);
+                                items.add(item);
+                            }
+                        }
+                    }
+                } catch (Throwable e) {
+                    log.debug("AngelOne searchScrip failed for {}: {}", query, e.getMessage());
+                }
+            }
+
+            // 2. Fallback: Direct Groww + local token lookup for exact/partial symbol query
+            if (items.isEmpty() && "NSE".equals(ex)) {
+                String cleanQ = getNormalizedEquityTicker(query);
+                Map<String, Object> qData = fetchGrowwSingle(cleanQ);
+                if (qData != null) {
+                    String tok = getTokenForSymbol(cleanQ);
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("symbol", cleanQ);
+                    item.put("tradingSymbol", cleanQ + "-EQ");
+                    item.put("token", tok != null ? tok : "");
+                    item.put("exchange", "NSE");
+                    item.put("ltp", parseDoubleSafe(qData.get("ltp")));
+                    item.put("prevClose", parseDoubleSafe(qData.get("prevClose")));
+                    item.put("change", parseDoubleSafe(qData.get("change")));
+                    item.put("changePct", parseDoubleSafe(qData.get("changePct")));
+                    items.add(item);
+                }
+            }
+        }
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("status", "SUCCESS");
+        body.put("count", items.size());
+        body.put("data", items);
+        return ResponseEntity.ok(body);
+    }
+
     @GetMapping("/quotes")
     public ResponseEntity<Map<String, Object>> getLiveQuotes(
             @RequestParam(required = false) String symbols) {

@@ -14,7 +14,11 @@ public interface PyCopyTradingChildAccountRepository extends JpaRepository<PyCop
 
     Optional<PyCopyTradingChildAccountEntity> findByPyUserIdAndClientId(Long pyUserId, String clientId);
 
+    Optional<PyCopyTradingChildAccountEntity> findFirstByPyUserIdAndClientIdIgnoreCase(Long pyUserId, String clientId);
+
     void deleteByPyUserIdAndClientId(Long pyUserId, String clientId);
+
+    void deleteByPyUserIdAndClientIdIgnoreCase(Long pyUserId, String clientId);
 
     List<PyCopyTradingChildAccountEntity> findByActiveTrue();
 }

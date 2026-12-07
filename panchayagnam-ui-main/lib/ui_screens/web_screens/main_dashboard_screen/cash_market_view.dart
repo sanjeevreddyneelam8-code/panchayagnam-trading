@@ -71,10 +71,13 @@ class _CashMarketViewState extends State<CashMarketView> {
   final NumberFormat _numFmt = NumberFormat('#,##,###');
 
   Timer? _tickTimer;
+  Timer? _remoteSearchDebounce;
   final math.Random _random = math.Random();
   final Map<String, double> _liveLtpOverrides = {};
   final Map<String, bool> _tickFlashGreen = {};
   final Map<String, bool> _tickFlashRed = {};
+  List<CashStockItem> _remoteStocks = [];
+  bool _isSearchingRemote = false;
 
   final List<String> _sectors = [
     'All Bluechips',
@@ -149,7 +152,57 @@ class _CashMarketViewState extends State<CashMarketView> {
     LiveMarketDataService().removeListener(_onLiveMarketUpdate);
     _searchCtrl.dispose();
     _tickTimer?.cancel();
+    _remoteSearchDebounce?.cancel();
     super.dispose();
+  }
+
+  void _onSearchInputChanged(String val) {
+    final trimmed = val.trim();
+    setState(() => _searchQuery = trimmed);
+    _remoteSearchDebounce?.cancel();
+    if (trimmed.length < 2) {
+      if (_remoteStocks.isNotEmpty || _isSearchingRemote) {
+        setState(() {
+          _remoteStocks = [];
+          _isSearchingRemote = false;
+        });
+      }
+      return;
+    }
+    _remoteSearchDebounce = Timer(const Duration(milliseconds: 350), () async {
+      if (!mounted) return;
+      setState(() => _isSearchingRemote = true);
+      final hits = await LiveMarketDataService().searchInstruments(trimmed);
+      if (!mounted || _searchQuery != trimmed) return;
+      final localSyms = _allStocks.map((e) => e.symbol.toUpperCase()).toSet();
+      final mapped = <CashStockItem>[];
+      for (final h in hits) {
+        final sym = (h['symbol'] ?? '').toString().trim().toUpperCase();
+        if (sym.isEmpty || localSyms.contains(sym)) continue;
+        final ltp = (h['ltp'] as num?)?.toDouble() ?? 0.0;
+        final prevClose = (h['prevClose'] as num?)?.toDouble() ?? ltp;
+        mapped.add(CashStockItem(
+          symbol: sym,
+          token: (h['token'] ?? '').toString(),
+          companyName: (h['tradingSymbol'] ?? '$sym-EQ').toString(),
+          exchange: (h['exchange'] ?? 'NSE').toString(),
+          sector: 'Angel One Live Search',
+          baseLtp: ltp,
+          dayHigh: ltp,
+          dayLow: ltp,
+          open: prevClose,
+          prevClose: prevClose,
+          volume: 0,
+          high52w: ltp,
+          low52w: ltp,
+          isNifty50: false,
+        ));
+      }
+      setState(() {
+        _remoteStocks = mapped;
+        _isSearchingRemote = false;
+      });
+    });
   }
 
   void _initStockUniverse() {
@@ -1315,7 +1368,7 @@ class _CashMarketViewState extends State<CashMarketView> {
   }
 
   List<CashStockItem> get _filteredStocks {
-    return _allStocks.where((s) {
+    final localMatches = _allStocks.where((s) {
       final matchesSearch = _searchQuery.isEmpty ||
           s.symbol.toUpperCase().contains(_searchQuery.toUpperCase()) ||
           s.companyName.toUpperCase().contains(_searchQuery.toUpperCase());
@@ -1431,6 +1484,10 @@ class _CashMarketViewState extends State<CashMarketView> {
           return sec.contains(sectorName.toUpperCase());
       }
     }).toList();
+    if (_searchQuery.length >= 2 && _remoteStocks.isNotEmpty) {
+      return [...localMatches, ..._remoteStocks];
+    }
+    return localMatches;
   }
 
   void _openCashOrderTicket(CashStockItem stock, String side) {
@@ -1704,14 +1761,14 @@ class _CashMarketViewState extends State<CashMarketView> {
                             icon: const Icon(Icons.clear_rounded, size: 16),
                             onPressed: () {
                               _searchCtrl.clear();
-                              setState(() => _searchQuery = '');
+                              _onSearchInputChanged('');
                             },
                           )
                         : null,
                     border: InputBorder.none,
                     contentPadding: const EdgeInsets.symmetric(vertical: 12),
                   ),
-                  onChanged: (val) => setState(() => _searchQuery = val.trim()),
+                  onChanged: _onSearchInputChanged,
                 ),
               ),
             ),
@@ -1759,9 +1816,16 @@ class _CashMarketViewState extends State<CashMarketView> {
         decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(14), border: Border.all(color: borderCol)),
         child: Column(
           children: [
-            const Icon(Icons.search_off_rounded, size: 40, color: Color(0xFF94A3B8)),
+            _isSearchingRemote
+                ? const SizedBox(width: 28, height: 28, child: CircularProgressIndicator(strokeWidth: 2.5, color: Color(0xFF10B981)))
+                : const Icon(Icons.search_off_rounded, size: 40, color: Color(0xFF94A3B8)),
             const SizedBox(height: 12),
-            Text('No cash stocks found matching "$_searchQuery"', style: TextStyle(fontWeight: FontWeight.bold, color: textMain)),
+            Text(
+              _isSearchingRemote
+                  ? 'Searching Angel One live stocks for "$_searchQuery"...'
+                  : 'No cash stocks found matching "$_searchQuery"',
+              style: TextStyle(fontWeight: FontWeight.bold, color: textMain),
+            ),
           ],
         ),
       );

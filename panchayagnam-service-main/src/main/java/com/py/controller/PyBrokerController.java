@@ -842,6 +842,22 @@ public class PyBrokerController {
                         .map(a -> a.getClientId().trim().toUpperCase())
                         .collect(java.util.stream.Collectors.toSet());
 
+                java.util.Map<String, com.py.demataccount.entity.PyCopyTradingChildAccountEntity> dedupMap = new java.util.LinkedHashMap<>();
+                List<com.py.demataccount.entity.PyCopyTradingChildAccountEntity> duplicateRows = new ArrayList<>();
+                for (var exRow : existing) {
+                    if (exRow.getClientId() == null) continue;
+                    String key = exRow.getClientId().trim().toUpperCase();
+                    if (!dedupMap.containsKey(key)) {
+                        dedupMap.put(key, exRow);
+                    } else {
+                        duplicateRows.add(exRow);
+                    }
+                }
+                if (!duplicateRows.isEmpty()) {
+                    childAccountRepository.deleteAll(duplicateRows);
+                    existing = new ArrayList<>(dedupMap.values());
+                }
+
                 // Remove stale ghost rows in py_copy_trading_child_accounts that have NO credentials in py_broker_master_accounts
                 List<com.py.demataccount.entity.PyCopyTradingChildAccountEntity> ghostChildren = existing.stream()
                         .filter(c -> c.getClientId() != null && !validMasterCids.contains(c.getClientId().trim().toUpperCase()))
@@ -911,6 +927,7 @@ public class PyBrokerController {
 
     @Operation(summary = "Sync Persistent Child Accounts", description = "Save/update child/follower accounts so they persist across any browser/laptop")
     @PostMapping("/copy-trading/accounts/sync")
+    @org.springframework.transaction.annotation.Transactional
     public ResponseEntity<?> syncCopyTradingChildAccounts(@RequestBody List<Map<String, Object>> accountPayloads, @RequestParam(required = false) Long pyId) {
         Long authId = resolveAuthenticatedUserId();
         Long targetPyId = (authId != null && authId > 0) ? authId : pyId;
@@ -921,37 +938,41 @@ public class PyBrokerController {
             for (Map<String, Object> item : accountPayloads) {
                 String cid = (String) item.getOrDefault("clientId", item.get("loginId"));
                 if (isPlaceholderClientId(cid)) continue;
+                String cleanCid = cid.trim();
                 // Only sync child accounts that genuinely have saved broker API credentials on server
                 if (pyBrokerAccountRepository != null
-                        && pyBrokerAccountRepository.findByClientIdIgnoreCase(cid.trim()).isEmpty()) {
+                        && pyBrokerAccountRepository.findByClientIdIgnoreCase(cleanCid).isEmpty()) {
                     continue;
                 }
                 String broker = (String) item.getOrDefault("broker", item.getOrDefault("brokerType", "ANGELONE"));
-                String name = (String) item.getOrDefault("name", item.getOrDefault("userName", cid));
+                String name = (String) item.getOrDefault("name", item.getOrDefault("userName", cleanCid));
                 Number multNum = (Number) item.getOrDefault("multiplier", 1.0);
-                Double mult = multNum != null ? multNum.doubleValue() : 1.0;
+                double rawMult = multNum != null ? multNum.doubleValue() : 1.0;
+                double mult = (rawMult > 0.0 && rawMult <= 50.0) ? rawMult : 1.0;
                 String copyMode = (String) item.getOrDefault("copyMode", "ALL");
-                Boolean active = (Boolean) item.getOrDefault("active", item.getOrDefault("isActive", true));
+                Object activeObj = item.containsKey("active") ? item.get("active") : item.get("isActive");
+                Boolean active = activeObj instanceof Boolean ? (Boolean) activeObj
+                        : (activeObj != null ? Boolean.parseBoolean(activeObj.toString()) : true);
                 Number balNum = (Number) item.getOrDefault("balance", item.getOrDefault("availableCash", 0.0));
                 Double bal = balNum != null ? balNum.doubleValue() : 0.0;
                 Number maxLossNum = (Number) item.getOrDefault("maxDailyLoss", 15000.0);
                 Double maxLoss = maxLossNum != null ? maxLossNum.doubleValue() : 15000.0;
 
-                var existing = childAccountRepository.findByPyUserIdAndClientId(targetPyId, cid.trim());
+                var existing = childAccountRepository.findFirstByPyUserIdAndClientIdIgnoreCase(targetPyId, cleanCid);
                 com.py.demataccount.entity.PyCopyTradingChildAccountEntity entity = existing.orElseGet(com.py.demataccount.entity.PyCopyTradingChildAccountEntity::new);
                 entity.setPyUserId(targetPyId);
-                entity.setClientId(cid.trim());
+                entity.setClientId(cleanCid.toUpperCase());
                 entity.setBroker(broker != null ? broker.toUpperCase() : "ANGELONE");
                 entity.setName(name);
                 entity.setMultiplier(mult);
                 entity.setCopyMode(copyMode);
-                entity.setActive(active != null ? active : true);
+                entity.setActive(active);
                 entity.setBalance(bal);
                 entity.setMaxDailyLoss(maxLoss);
                 if (item.get("staticIp") != null && !item.get("staticIp").toString().isBlank()) {
                     entity.setStaticIp(item.get("staticIp").toString().trim().split(":")[0]);
                 } else if ((entity.getStaticIp() == null || entity.getStaticIp().isBlank()) && pyBrokerAccountRepository != null) {
-                    pyBrokerAccountRepository.findByClientIdIgnoreCase(cid.trim()).ifPresent(acc -> {
+                    pyBrokerAccountRepository.findByClientIdIgnoreCase(cleanCid).ifPresent(acc -> {
                         if (acc.getBrokerRegisteredIp() != null && !acc.getBrokerRegisteredIp().isBlank()) {
                             entity.setStaticIp(acc.getBrokerRegisteredIp().split(":")[0]);
                         }
@@ -969,6 +990,52 @@ public class PyBrokerController {
         }
     }
 
+    @Operation(summary = "Toggle/Update Single Child Account", description = "Atomically persist active/paused status or multiplier for a single child account")
+    @PostMapping("/copy-trading/accounts/toggle")
+    @org.springframework.transaction.annotation.Transactional
+    public ResponseEntity<?> toggleCopyTradingChildAccount(@RequestBody Map<String, Object> payload, @RequestParam(required = false) Long pyId) {
+        Long authId = resolveAuthenticatedUserId();
+        Long targetPyId = (authId != null && authId > 0) ? authId : pyId;
+        if (targetPyId == null || targetPyId <= 0 || childAccountRepository == null || payload == null) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, "Invalid request"));
+        }
+        String cid = String.valueOf(payload.getOrDefault("clientId", "")).trim();
+        if (cid.isEmpty() || isPlaceholderClientId(cid)) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, "Valid clientId is required"));
+        }
+        var opt = childAccountRepository.findFirstByPyUserIdAndClientIdIgnoreCase(targetPyId, cid);
+        com.py.demataccount.entity.PyCopyTradingChildAccountEntity entity = opt.orElseGet(() -> {
+            com.py.demataccount.entity.PyCopyTradingChildAccountEntity created = new com.py.demataccount.entity.PyCopyTradingChildAccountEntity();
+            created.setPyUserId(targetPyId);
+            created.setClientId(cid.toUpperCase());
+            if (pyBrokerAccountRepository != null) {
+                pyBrokerAccountRepository.findByClientIdIgnoreCase(cid).ifPresent(acc -> {
+                    created.setBroker(acc.getBrokerType() != null ? acc.getBrokerType().name() : "ANGELONE");
+                    created.setName(acc.getUserName() != null ? acc.getUserName() : cid.toUpperCase());
+                });
+            }
+            if (created.getBroker() == null) created.setBroker("ANGELONE");
+            if (created.getName() == null) created.setName(cid.toUpperCase());
+            return created;
+        });
+        if (payload.containsKey("active") || payload.containsKey("isActive")) {
+            Object rawActive = payload.containsKey("active") ? payload.get("active") : payload.get("isActive");
+            boolean isActive = rawActive instanceof Boolean ? (Boolean) rawActive : Boolean.parseBoolean(String.valueOf(rawActive));
+            entity.setActive(isActive);
+        }
+        if (payload.get("multiplier") instanceof Number n) {
+            double m = n.doubleValue();
+            if (m > 0.0 && m <= 50.0) {
+                entity.setMultiplier(m);
+            }
+        }
+        if (payload.get("copyMode") != null) {
+            entity.setCopyMode(payload.get("copyMode").toString().trim());
+        }
+        childAccountRepository.save(entity);
+        return ResponseEntity.ok(ApiResponse.success("Child copy setting saved", entity));
+    }
+
     @Operation(summary = "Delete Child Account", description = "Remove a child account from cross-device persistence")
     @DeleteMapping("/copy-trading/accounts/{clientId}")
     @org.springframework.transaction.annotation.Transactional
@@ -976,7 +1043,7 @@ public class PyBrokerController {
         Long targetPyId = pyId != null && pyId > 0 ? pyId : resolveAuthenticatedUserId();
         if (targetPyId == null || targetPyId <= 0) targetPyId = 1L;
         if (childAccountRepository != null && clientId != null) {
-            childAccountRepository.deleteByPyUserIdAndClientId(targetPyId, clientId.trim());
+            childAccountRepository.deleteByPyUserIdAndClientIdIgnoreCase(targetPyId, clientId.trim());
         }
         return ResponseEntity.ok(ApiResponse.success("Child account removed", clientId));
     }

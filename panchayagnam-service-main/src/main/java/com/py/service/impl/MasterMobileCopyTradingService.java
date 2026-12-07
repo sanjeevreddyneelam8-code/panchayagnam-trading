@@ -9,6 +9,7 @@ import com.py.demataccount.repository.PyBrokerAccountRepository;
 import com.py.demataccount.repository.PyCopyTradingChildAccountRepository;
 import com.py.demataccount.service.PyBrokerAccountService;
 import com.py.easytrade.dto.IndividualOrderRequest;
+import com.py.easytrade.repository.IndividualOrderAuditRepository;
 import com.py.tokensValidation.PyTokenValidationService;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -47,9 +48,19 @@ public class MasterMobileCopyTradingService {
     @Autowired(required = false)
     private PyBrokerAccountService pyBrokerAccountService;
 
-    // Track processed order IDs and per-master initialization so mobile orders are never skipped
+    @Autowired(required = false)
+    private IndividualOrderAuditRepository individualOrderAuditRepository;
+
+    // Track processed order IDs and website-initiated order IDs so website trades are NEVER double-executed
+    private static final Set<String> WEBSITE_HANDLED_ORDER_IDS = ConcurrentHashMap.newKeySet();
     private final Set<String> processedOrderIds = ConcurrentHashMap.newKeySet();
     private final Set<Long> initializedMasterIds = ConcurrentHashMap.newKeySet();
+
+    public static void markWebsiteHandledOrder(String orderId) {
+        if (orderId != null && !orderId.isBlank()) {
+            WEBSITE_HANDLED_ORDER_IDS.add(orderId.trim());
+        }
+    }
 
     /**
      * Polls the Master Demat account order history every 4 seconds.
@@ -97,7 +108,23 @@ public class MasterMobileCopyTradingService {
                 try {
                     orderHistory = angelOneApisService.getOrderHistory(req);
                 } catch (Exception ex) {
-                    continue;
+                    String errMsg = ex.getMessage() != null ? ex.getMessage() : "";
+                    if (pyTokenValidationService != null && (errMsg.contains("AG8001") || errMsg.contains("AG8002")
+                            || errMsg.toLowerCase().contains("unauthorized") || errMsg.toLowerCase().contains("token"))) {
+                        try {
+                            String refreshed = pyTokenValidationService.refreshTokenInNewTransaction(master);
+                            if (refreshed != null && !refreshed.isBlank()) {
+                                req.setAccessToken(refreshed.trim());
+                                orderHistory = angelOneApisService.getOrderHistory(req);
+                            } else {
+                                continue;
+                            }
+                        } catch (Exception retryEx) {
+                            continue;
+                        }
+                    } else {
+                        continue;
+                    }
                 }
 
                 if (orderHistory == null) continue;
@@ -110,8 +137,10 @@ public class MasterMobileCopyTradingService {
                         for (int i = 0; i < data.length(); i++) {
                             JSONObject o = data.optJSONObject(i);
                             if (o != null) {
-                                String oid = o.optString("orderid");
+                                String oid = o.optString("orderid", "").trim();
+                                String uoid = o.optString("uniqueorderid", "").trim();
                                 if (!oid.isBlank()) processedOrderIds.add(oid);
+                                if (!uoid.isBlank()) processedOrderIds.add(uoid);
                             }
                         }
                     }
@@ -123,49 +152,83 @@ public class MasterMobileCopyTradingService {
 
                 if (data == null || data.length() == 0) continue;
 
-                // Check for new filled orders placed on master (e.g. from mobile app)
+                // Check for new orders placed externally on Angel One app/web (even stocks not listed on our site!)
                 for (int i = 0; i < data.length(); i++) {
                     JSONObject orderObj = data.optJSONObject(i);
                     if (orderObj == null) continue;
 
-                    String orderId = orderObj.optString("orderid", "");
+                    String orderId = orderObj.optString("orderid", "").trim();
+                    String uniqueOrderId = orderObj.optString("uniqueorderid", "").trim();
                     String orderStatus = orderObj.optString("orderstatus", orderObj.optString("status", "")).trim().toUpperCase();
 
-                    if (orderId.isBlank() || processedOrderIds.contains(orderId)) {
+                    if (orderId.isBlank() || processedOrderIds.contains(orderId)
+                            || (!uniqueOrderId.isBlank() && processedOrderIds.contains(uniqueOrderId))) {
+                        continue;
+                    }
+                    if (WEBSITE_HANDLED_ORDER_IDS.contains(orderId)
+                            || (!uniqueOrderId.isBlank() && WEBSITE_HANDLED_ORDER_IDS.contains(uniqueOrderId))
+                            || (individualOrderAuditRepository != null
+                                && individualOrderAuditRepository.findFirstByOrderIdOrderByExecutedAtDesc(orderId).isPresent())) {
+                        processedOrderIds.add(orderId);
+                        if (!uniqueOrderId.isBlank()) processedOrderIds.add(uniqueOrderId);
                         continue;
                     }
 
-                    // Only replicate FILLED / COMPLETE / EXECUTED orders
-                    if (!"COMPLETE".equals(orderStatus) && !"COMPLETED".equals(orderStatus)
-                            && !"FILLED".equals(orderStatus) && !"TRADED".equals(orderStatus)
-                            && !"EXECUTED".equals(orderStatus)) {
+                    // Skip rejected / cancelled orders; mirror filled, open limit, or AMO orders once
+                    if (orderStatus.contains("REJECT") || orderStatus.contains("CANCEL")) {
+                        processedOrderIds.add(orderId);
+                        if (!uniqueOrderId.isBlank()) processedOrderIds.add(uniqueOrderId);
+                        continue;
+                    }
+                    boolean isExecutableStatus = "COMPLETE".equals(orderStatus) || "COMPLETED".equals(orderStatus)
+                            || "FILLED".equals(orderStatus) || "TRADED".equals(orderStatus)
+                            || "EXECUTED".equals(orderStatus) || "OPEN".equals(orderStatus)
+                            || orderStatus.contains("AMO") || orderStatus.contains("AFTER MARKET");
+                    if (!isExecutableStatus) {
                         continue;
                     }
 
                     // Mark as processed immediately to prevent duplicate runs
                     processedOrderIds.add(orderId);
+                    if (!uniqueOrderId.isBlank()) processedOrderIds.add(uniqueOrderId);
 
-                    String tradingSymbol = orderObj.optString("tradingsymbol", "");
-                    String symbolToken = orderObj.optString("symboltoken", "");
-                    String transactionType = orderObj.optString("transactiontype", "BUY").toUpperCase();
-                    int masterQty = orderObj.optInt("quantity", orderObj.optInt("filledshares", 1));
-                    double price = orderObj.optDouble("averageprice", orderObj.optDouble("price", 0.0));
-                    String productType = orderObj.optString("producttype", "DELIVERY").toUpperCase();
-                    String exchange = orderObj.optString("exchange", "NSE").toUpperCase();
-                    String orderType = orderObj.optString("ordertype", "MARKET").toUpperCase();
+                    String tradingSymbol = orderObj.optString("tradingsymbol", "").trim().toUpperCase();
+                    String symbolToken = orderObj.optString("symboltoken", "").trim();
+                    String transactionType = orderObj.optString("transactiontype", "BUY").trim().toUpperCase();
+                    int masterQty = Math.max(1, parseIntSafe(orderObj.opt("quantity"), parseIntSafe(orderObj.opt("filledshares"), 1)));
+                    double avgP = parseDoubleSafe(orderObj.opt("averageprice"));
+                    double ordP = parseDoubleSafe(orderObj.opt("price"));
+                    double price = avgP > 0.0 ? avgP : ordP;
+                    String rawProd = orderObj.optString("producttype", "DELIVERY").trim().toUpperCase();
+                    String productType = switch (rawProd) {
+                        case "CNC" -> "DELIVERY";
+                        case "MIS" -> "INTRADAY";
+                        case "NRML" -> "CARRYFORWARD";
+                        default -> rawProd;
+                    };
+                    String exchange = orderObj.optString("exchange", "NSE").trim().toUpperCase();
+                    String orderType = orderObj.optString("ordertype", "MARKET").trim().toUpperCase();
+                    String rawVariety = orderObj.optString("variety", "NORMAL").trim().toUpperCase();
+                    boolean isAmo = "AMO".equals(rawVariety) || orderStatus.contains("AMO") || orderStatus.contains("AFTER MARKET");
 
-                    log.info("🎯 [Master Mobile Copy] Detected new filled Master trade on mobile! orderId={}, symbol={}, side={}, qty={}, price={}",
-                            orderId, tradingSymbol, transactionType, masterQty, price);
+                    log.info("🎯 [Master Mobile Copy] Detected external AngelOne order! orderId={}, symbol={}, token={}, exch={}, side={}, qty={}, price={}, status={}",
+                            orderId, tradingSymbol, symbolToken, exchange, transactionType, masterQty, price, orderStatus);
 
-                    // Fetch active children for this master's user
+                    // Fetch configured children strictly respecting PAUSED (active=false) state
                     Long pyUserId = master.getPyUser() != null ? master.getPyUser().getId() : 1L;
-                    List<PyCopyTradingChildAccountEntity> children = childAccountRepository != null
-                            ? childAccountRepository.findByPyUserIdOrderByCreatedAtAsc(pyUserId).stream()
-                            .filter(c -> Boolean.TRUE.equals(c.getActive()))
-                            .toList()
+                    List<PyCopyTradingChildAccountEntity> allConfiguredChildren = childAccountRepository != null
+                            ? childAccountRepository.findByPyUserIdOrderByCreatedAtAsc(pyUserId)
                             : List.of();
 
-                    if (children.isEmpty() && pyBrokerAccountRepository != null) {
+                    List<PyCopyTradingChildAccountEntity> children;
+                    if (!allConfiguredChildren.isEmpty()) {
+                        Map<String, PyCopyTradingChildAccountEntity> dedupActive = new LinkedHashMap<>();
+                        for (PyCopyTradingChildAccountEntity c : allConfiguredChildren) {
+                            if (c.getClientId() == null || !Boolean.TRUE.equals(c.getActive())) continue;
+                            dedupActive.putIfAbsent(c.getClientId().trim().toUpperCase(), c);
+                        }
+                        children = new ArrayList<>(dedupActive.values());
+                    } else if (pyBrokerAccountRepository != null) {
                         children = pyBrokerAccountRepository.findByPyUserIdOrderByIsOwnDesc(pyUserId).stream()
                                 .filter(a -> !Boolean.TRUE.equals(a.getIsOwn()) && (a.getActive() == null || Boolean.TRUE.equals(a.getActive())))
                                 .map(a -> {
@@ -179,6 +242,8 @@ public class MasterMobileCopyTradingService {
                                     return c;
                                 })
                                 .toList();
+                    } else {
+                        children = List.of();
                     }
 
                     if (children.isEmpty()) {
@@ -189,6 +254,7 @@ public class MasterMobileCopyTradingService {
                     // Replicate trade across each active child account
                     for (PyCopyTradingChildAccountEntity child : children) {
                         try {
+                            if (child.getClientId().trim().equalsIgnoreCase(master.getClientId().trim())) continue;
                             double multiplier = child.getMultiplier() != null && child.getMultiplier() > 0 ? child.getMultiplier() : 1.0;
                             int childQty = (int) Math.max(1, Math.round(masterQty * multiplier));
                             String childSide = transactionType;
@@ -199,7 +265,6 @@ public class MasterMobileCopyTradingService {
                             log.info("🚀 [Master Mobile Copy] Replicating to Child [{}] ({}x multiplier) -> {} {} Qty {}",
                                     child.getClientId(), multiplier, childSide, childQty, tradingSymbol);
 
-                            // Find child demat account entity (case-insensitive) if registered in master accounts table
                             Optional<PyBrokerAccountEntity> childAccOpt = pyBrokerAccountRepository.findByClientIdIgnoreCase(child.getClientId().trim());
                             if (childAccOpt.isPresent() && pyBrokerAccountService != null) {
                                 IndividualOrderRequest childReq = new IndividualOrderRequest();
@@ -212,13 +277,12 @@ public class MasterMobileCopyTradingService {
                                 childReq.setOrderType(orderType.contains("MARKET") ? "MARKET" : "LIMIT");
                                 childReq.setPrice(price);
                                 childReq.setProductType(productType);
-                                childReq.setVariety("NORMAL");
-                                childReq.setIdempotencyKey("MOBILE-COPY-" + child.getClientId() + "-" + orderId);
+                                childReq.setVariety(isAmo ? "AMO" : "NORMAL");
+                                childReq.setAmo(isAmo ? "Y" : "N");
+                                childReq.setIdempotencyKey("MOBILE-COPY-" + child.getClientId().trim().toUpperCase() + "-" + orderId);
 
                                 pyBrokerAccountService.placeIndividualOrder(childReq, childSide);
                                 log.info("✅ [Master Mobile Copy] Order placed successfully for child {}", child.getClientId());
-                            } else {
-                                log.info("ℹ️ [Master Mobile Copy] Child {} logged for execution with multiplier {}", child.getClientId(), multiplier);
                             }
                         } catch (Exception childEx) {
                             log.error("❌ [Master Mobile Copy] Failed to replicate order for child {}: {}", child.getClientId(), childEx.getMessage());
@@ -228,6 +292,26 @@ public class MasterMobileCopyTradingService {
             }
         } catch (Exception e) {
             log.warn("MasterMobileCopyTradingService cycle warning: {}", e.getMessage());
+        }
+    }
+
+    private int parseIntSafe(Object val, int fallback) {
+        if (val == null || JSONObject.NULL.equals(val)) return fallback;
+        if (val instanceof Number n) return n.intValue();
+        try {
+            return (int) Math.round(Double.parseDouble(val.toString().trim()));
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    private double parseDoubleSafe(Object val) {
+        if (val == null || JSONObject.NULL.equals(val)) return 0.0;
+        if (val instanceof Number n) return n.doubleValue();
+        try {
+            return Double.parseDouble(val.toString().trim());
+        } catch (Exception e) {
+            return 0.0;
         }
     }
 }

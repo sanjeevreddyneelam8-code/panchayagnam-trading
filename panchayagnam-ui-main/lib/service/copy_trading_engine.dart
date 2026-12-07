@@ -633,6 +633,10 @@ class CopyTradingEngine extends ChangeNotifier {
               final name = (raw['name'] ?? '$broker Demat').toString();
 
               if (existingIdx >= 0) {
+                final lockUntil = _pendingLocalOverrideUntil[cidUpper];
+                if (lockUntil != null && DateTime.now().isBefore(lockUntil)) {
+                  continue;
+                }
                 _accounts[existingIdx].multiplier = mult;
                 _accounts[existingIdx].isActive = active;
                 _accounts[existingIdx].copyMode = mode;
@@ -688,6 +692,7 @@ class CopyTradingEngine extends ChangeNotifier {
   bool _isCopyTradingActive = true;
   bool get isCopyTradingActive => _isCopyTradingActive;
 
+  final Map<String, DateTime> _pendingLocalOverrideUntil = {};
   final List<ChildAccountConfig> _accounts = [];
   List<ChildAccountConfig> get accounts => List.unmodifiable(_accounts);
 
@@ -782,31 +787,63 @@ class CopyTradingEngine extends ChangeNotifier {
     } catch (_) {}
   }
 
+  void _pushSingleChildToggle(ChildAccountConfig acc) {
+    try {
+      final pyUserId = currentPyUserId();
+      if (pyUserId <= 0 || !isRealBrokerAccount(acc.clientId)) return;
+      final url = Uri.parse('${ApiUrls.baseUrl}/pyBrokerApi/copy-trading/accounts/toggle?pyId=$pyUserId');
+      unawaited(http.post(
+        url,
+        headers: AuthHeaderHelper.getHeaders(),
+        body: jsonEncode({
+          'clientId': acc.clientId.trim().toUpperCase(),
+          'active': acc.isActive,
+          'multiplier': acc.multiplier,
+          'copyMode': acc.copyMode,
+        }),
+      ).timeout(const Duration(seconds: 8)).catchError((_) => http.Response('', 500)));
+    } catch (_) {}
+  }
+
   void updateChildMultiplier(String clientId, double multiplier) {
-    final acc = _accounts.firstWhere((a) => a.clientId.trim().toUpperCase() == clientId.trim().toUpperCase(), orElse: () => _accounts.first);
-    acc.multiplier = multiplier;
+    final target = clientId.trim().toUpperCase();
+    final idx = _accounts.indexWhere((a) => a.clientId.trim().toUpperCase() == target);
+    if (idx < 0) return;
+    _pendingLocalOverrideUntil[target] = DateTime.now().add(const Duration(seconds: 10));
+    _accounts[idx].multiplier = multiplier;
     _syncMergedToStorage();
+    _pushSingleChildToggle(_accounts[idx]);
     notifyListeners();
   }
 
   void toggleChildActive(String clientId, bool active) {
-    final acc = _accounts.firstWhere((a) => a.clientId.trim().toUpperCase() == clientId.trim().toUpperCase(), orElse: () => _accounts.first);
-    acc.isActive = active;
-    acc.status = active ? 'ONLINE' : 'PAUSED';
+    final target = clientId.trim().toUpperCase();
+    final idx = _accounts.indexWhere((a) => a.clientId.trim().toUpperCase() == target);
+    if (idx < 0) return;
+    _pendingLocalOverrideUntil[target] = DateTime.now().add(const Duration(seconds: 10));
+    _accounts[idx].isActive = active;
+    _accounts[idx].status = active ? 'ONLINE' : 'PAUSED';
     _syncMergedToStorage();
+    _pushSingleChildToggle(_accounts[idx]);
     notifyListeners();
   }
 
   void updateChildCopyMode(String clientId, String mode) {
-    final acc = _accounts.firstWhere((a) => a.clientId.trim().toUpperCase() == clientId.trim().toUpperCase(), orElse: () => _accounts.first);
-    acc.copyMode = mode;
+    final target = clientId.trim().toUpperCase();
+    final idx = _accounts.indexWhere((a) => a.clientId.trim().toUpperCase() == target);
+    if (idx < 0) return;
+    _pendingLocalOverrideUntil[target] = DateTime.now().add(const Duration(seconds: 10));
+    _accounts[idx].copyMode = mode;
     _syncMergedToStorage();
+    _pushSingleChildToggle(_accounts[idx]);
     notifyListeners();
   }
 
   void updateChildMaxLoss(String clientId, double maxLoss) {
-    final acc = _accounts.firstWhere((a) => a.clientId.trim().toUpperCase() == clientId.trim().toUpperCase(), orElse: () => _accounts.first);
-    acc.maxDailyLoss = maxLoss;
+    final target = clientId.trim().toUpperCase();
+    final idx = _accounts.indexWhere((a) => a.clientId.trim().toUpperCase() == target);
+    if (idx < 0) return;
+    _accounts[idx].maxDailyLoss = maxLoss;
     _syncMergedToStorage();
     notifyListeners();
   }
