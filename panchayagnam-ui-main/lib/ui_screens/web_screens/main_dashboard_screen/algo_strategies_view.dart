@@ -713,6 +713,156 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     }
   }
 
+  Future<void> _confirmArmAutoExecute() async {
+    final runningCount = _strategies.where((s) => s.status == 'RUNNING').length;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: const Row(
+          children: [
+            Icon(Icons.auto_mode_rounded, color: Color(0xFF059669)),
+            SizedBox(width: 8),
+            Text('Enable Live Auto-Execute?', style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800)),
+          ],
+        ),
+        content: SizedBox(
+          width: 440,
+          child: Text(
+            'Auto-Execute turns Panchayagnam into a hands-free trading bot:\n\n'
+            '• Every 15 seconds it scans 5m EMA(9/21), VWAP & RSI(14) signals.\n'
+            '• When a RUNNING strategy ($runningCount currently active) matches a BUY or SELL signal, it automatically places a real order on your Master Demat and copies it to active Child Demats (5-min cooldown per strategy).\n\n'
+            'Turn Auto-Execute ON now?',
+            style: const TextStyle(fontSize: 13, height: 1.45, color: Color(0xFF334155)),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep OFF (Manual)')),
+          ElevatedButton.icon(
+            onPressed: () => Navigator.pop(ctx, true),
+            icon: const Icon(Icons.bolt_rounded, size: 16),
+            label: const Text('Turn Auto-Execute ON'),
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _autoExecuteArmed = true);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('🤖 Live Auto-Execute ARMED! Active RUNNING strategies will auto-trade on 5m signals.'),
+        backgroundColor: Color(0xFF059669),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+    _refreshLiveSignals();
+  }
+
+  Future<void> _showScannerOrderConfirmDialog(_LiveSignalSnapshot sig) async {
+    final tradable = _toTradableSymbol(sig.symbol);
+    String side = sig.direction == 'SELL' ? 'SELL' : 'BUY';
+    int qty = 1;
+    final qtyCtrl = TextEditingController(text: '1');
+
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: Row(
+            children: [
+              const Icon(Icons.radar_rounded, color: Color(0xFF047857)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Signal Details: ${sig.symbol} -> $tradable',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 440,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Live Price: ₹${sig.ltp.toStringAsFixed(2)} • Detected Signal: ${sig.direction}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                      const SizedBox(height: 4),
+                      Text(sig.summary, style: const TextStyle(fontSize: 11.5, color: Color(0xFF475569))),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                const Text('Choose Action & Quantity (Master + Active Children):', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    ChoiceChip(
+                      label: Text('BUY', style: TextStyle(fontWeight: FontWeight.bold, color: side == 'BUY' ? Colors.white : const Color(0xFF059669))),
+                      selected: side == 'BUY',
+                      selectedColor: const Color(0xFF059669),
+                      onSelected: (_) => setDlg(() => side = 'BUY'),
+                    ),
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      label: Text('SELL', style: TextStyle(fontWeight: FontWeight.bold, color: side == 'SELL' ? Colors.white : const Color(0xFFDC2626))),
+                      selected: side == 'SELL',
+                      selectedColor: const Color(0xFFDC2626),
+                      onSelected: (_) => setDlg(() => side = 'SELL'),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: TextField(
+                        controller: qtyCtrl,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                        decoration: const InputDecoration(labelText: 'Qty', isDense: true, border: OutlineInputBorder()),
+                        onChanged: (v) => qty = (int.tryParse(v) ?? 1).clamp(1, 99999),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel (Do Not Order)')),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: side == 'BUY' ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                foregroundColor: Colors.white,
+              ),
+              child: Text('Confirm $side $qty $tradable'),
+            ),
+          ],
+        ),
+      ),
+    );
+    qtyCtrl.dispose();
+    if (proceed != true || !mounted) return;
+    await _executeAutoTradeOrder(
+      symbol: tradable,
+      side: side,
+      qty: qty,
+      price: (tradable == 'NIFTYBEES' || tradable == 'BANKBEES') ? 0.0 : sig.ltp,
+      strategyName: 'Live Scanner (${sig.symbol})',
+    );
+  }
+
   @override
   void dispose() {
     CopyTradingEngine().removeListener(_onCopyEngineChanged);
@@ -2850,20 +3000,18 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                 children: [
                   ElevatedButton.icon(
                     onPressed: () {
-                      final next = !_autoExecuteArmed;
-                      setState(() => _autoExecuteArmed = next);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            next
-                                ? '🤖 Live Auto-Execute ARMED! Active RUNNING strategies will automatically fire orders when 5m EMA/VWAP/RSI signals trigger.'
-                                : 'Auto-Execute Loop paused (Manual / 1-Click mode).',
+                      if (_autoExecuteArmed) {
+                        setState(() => _autoExecuteArmed = false);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Auto-Execute Loop paused (Manual mode).'),
+                            backgroundColor: Color(0xFF475569),
+                            behavior: SnackBarBehavior.floating,
                           ),
-                          backgroundColor: next ? const Color(0xFF059669) : const Color(0xFF475569),
-                          behavior: SnackBarBehavior.floating,
-                        ),
-                      );
-                      if (next) _refreshLiveSignals();
+                        );
+                      } else {
+                        _confirmArmAutoExecute();
+                      }
                     },
                     icon: Icon(_autoExecuteArmed ? Icons.auto_mode_rounded : Icons.play_circle_outline_rounded, size: 16),
                     label: Text(
@@ -2907,9 +3055,18 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    'LIVE 5m TECHNICAL SIGNAL SCANNER (EMA 9/21 + RSI 14 + VWAP)',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF047857), letterSpacing: 0.4),
+                  const Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'LIVE 5m TECHNICAL SIGNAL SCANNER (EMA 9/21 + RSI 14 + VWAP)',
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF047857), letterSpacing: 0.4),
+                      ),
+                      Text(
+                        'Click a symbol to review indicators & confirm order',
+                        style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 10),
                   Wrap(
@@ -2923,16 +3080,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                           ? const Color(0xFFECFDF5)
                           : (sig.direction == 'SELL' ? const Color(0xFFFEF2F2) : const Color(0xFFF8FAFC));
                       return InkWell(
-                        onTap: () {
-                          final tradable = sig.symbol == 'NIFTY' ? 'NIFTYBEES' : (sig.symbol == 'BANKNIFTY' ? 'BANKBEES' : sig.symbol);
-                          _executeAutoTradeOrder(
-                            symbol: tradable,
-                            side: sig.direction == 'SELL' ? 'SELL' : 'BUY',
-                            qty: 1,
-                            price: sig.ltp,
-                            strategyName: 'Live Scanner (${sig.symbol})',
-                          );
-                        },
+                        onTap: () => _showScannerOrderConfirmDialog(sig),
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                           decoration: BoxDecoration(

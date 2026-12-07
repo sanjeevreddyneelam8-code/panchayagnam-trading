@@ -1153,9 +1153,18 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                                     : (retryErr.getMessage() != null ? retryErr.getMessage() : errMsg);
                             throw new RuntimeException(retryMsg + " [Motilal OMS gateway is currently offline — common during midnight/weekend maintenance]");
                         }
+                    } else if (lower.contains("100048") || lower.contains("valueplus orders not allowed")) {
+                        String fallbackProd = ("NSE".equalsIgnoreCase(moExchange) || "BSE".equalsIgnoreCase(moExchange))
+                                ? "DELIVERY"
+                                : "NORMAL";
+                        log.warn("Motilal 100048 (ValuePlus not allowed in this session) for {}; retrying with productType={}",
+                                request.getTradingSymbol(), fallbackProd);
+                        placeRequest.setProductType(fallbackProd);
+                        moResponse = motilalClient.placeOrder(getBaseUrl(dematAccount), placeRequest).get();
                     } else if (lower.contains("token") || lower.contains("unauthorized")
                             || lower.contains("expired") || lower.contains("mo800") || lower.contains("mo2006")
-                            || lower.contains("session") || lower.contains("invalid auth")) {
+                            || lower.contains("session expired") || lower.contains("invalid session")
+                            || lower.contains("invalid auth")) {
                         log.warn("Motilal session expired for clientId={}; refreshing token via TOTP and retrying...", dematAccount.getClientId());
                         String freshAccess = pyTokenValidationService.refreshTokenInNewTransaction(dematAccount);
                         if (freshAccess != null && !freshAccess.isBlank()) {
@@ -1842,12 +1851,22 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
             default                                  -> "MARKET";
         };
         orderParams.setOrderType(orderType);
+        java.time.ZonedDateTime istNow = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Kolkata"));
+        java.time.DayOfWeek dow = istNow.getDayOfWeek();
+        int mins = istNow.getHour() * 60 + istNow.getMinute();
+        boolean isLiveHours = dow != java.time.DayOfWeek.SATURDAY && dow != java.time.DayOfWeek.SUNDAY
+                && mins >= (9 * 60 + 15) && mins <= (15 * 60 + 30);
+
         String productType = switch (request.getProductType()) {
             case "DELIVERY"              -> "DELIVERY";
             case "INTRADAY"              -> "VALUEPLUS";
             case "CARRYFORWARD", "MARGIN" -> "NORMAL";
             default                      -> "NORMAL";
         };
+        if (!isLiveHours && "VALUEPLUS".equals(productType)) {
+            String moEx = request.getExchange() != null ? request.getExchange().toUpperCase() : "NSE";
+            productType = ("NSE".equals(moEx) || "BSE".equals(moEx)) ? "DELIVERY" : "NORMAL";
+        }
         orderParams.setProductType(productType);
         orderParams.setOrderDuration("DAY");
         orderParams.setPrice(request.getPrice());
@@ -1855,15 +1874,8 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
         orderParams.setQuantityInLot(request.getQuantity());
         orderParams.setDisclosedQuantity(0);
         boolean isAmo = "Y".equalsIgnoreCase(request.getAmo()) || "AMO".equalsIgnoreCase(request.getVariety());
-        if (isAmo) {
-            java.time.ZonedDateTime istNow = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Kolkata"));
-            java.time.DayOfWeek dow = istNow.getDayOfWeek();
-            int mins = istNow.getHour() * 60 + istNow.getMinute();
-            boolean isLiveHours = dow != java.time.DayOfWeek.SATURDAY && dow != java.time.DayOfWeek.SUNDAY
-                    && mins >= (9 * 60 + 15) && mins <= (15 * 60 + 30);
-            if (isLiveHours) {
-                isAmo = false;
-            }
+        if (isAmo && isLiveHours) {
+            isAmo = false;
         }
         orderParams.setAmoOrder(isAmo ? "Y" : "N");
         orderParams.setGoodTillDate("");
