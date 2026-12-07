@@ -25,6 +25,7 @@ import com.py.brokers.dhan.dto.DhanModifyOrderRequest;
 import com.py.brokers.dhan.dto.DhanOrderParams;
 import com.py.brokers.dhan.dto.DhanPlaceOrderRequest;
 import com.py.brokers.motilal.MotilalAccountService;
+import com.py.brokers.motilal.MotilalScripMasterService;
 import com.py.brokers.motilal.dto.MotilalCancelOrderRequest;
 import com.py.brokers.motilal.dto.MotilalConvertPositionRequest;
 import com.py.brokers.motilal.dto.MotilalModifyOrderRequest;
@@ -108,6 +109,9 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
 
     @Autowired
     private MotilalAccountService motilalAccountService;
+
+    @Autowired
+    private MotilalScripMasterService motilalScripMasterService;
 
     @Autowired
     private ApiRequestHandler apiRequestHandler;
@@ -1035,16 +1039,26 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
 
             // ── MOTILAL ───────────────────────────────────────────────────────
             if (dematAccount.getBrokerType().equals(BrokerType.MOTILAL)) {
-                if (request.getSymbolToken() == null || !request.getSymbolToken().trim().matches("\\d+")) {
-                    throw new RuntimeException("Symbol token unavailable for " + request.getTradingSymbol()
-                            + ". Select an exact exchange scrip/contract from Market Search.");
-                }
-                MotilolOrderParams orderParams = getMotiolOrderParams(request);
-                orderParams.setBuyOrSell(transactionType);
                 String moVendor = (secret.getVenderInfo() != null && !secret.getVenderInfo().isBlank())
                         ? secret.getVenderInfo().trim()
                         : dematAccount.getClientId().trim().toUpperCase();
                 String moAuthToken = dematAccount.getToken() != null ? dematAccount.getToken().getRefreshToken() : "";
+                String moExchange = motilalScripMasterService.toMotilalExchange(request.getExchange());
+                Integer inputToken = (request.getSymbolToken() != null && request.getSymbolToken().trim().matches("\\d+"))
+                        ? Integer.parseInt(request.getSymbolToken().trim())
+                        : null;
+                Integer resolvedMoToken = motilalScripMasterService.resolveScripCode(
+                        moExchange, request.getTradingSymbol(), inputToken,
+                        secret.getApiKey(), secret.getApiSecret(), moVendor, moAuthToken, accessToken, false);
+                if (resolvedMoToken == null || resolvedMoToken <= 0) {
+                    throw new RuntimeException("Symbol token unavailable for " + request.getTradingSymbol()
+                            + ". Select an exact exchange scrip/contract from Market Search.");
+                }
+                request.setSymbolToken(String.valueOf(resolvedMoToken));
+                MotilolOrderParams orderParams = getMotiolOrderParams(request);
+                orderParams.setExchange(moExchange);
+                orderParams.setSymbolToken(resolvedMoToken);
+                orderParams.setBuyOrSell(transactionType);
 
                 if ("MARKET".equals(orderParams.getOrderType())) {
                     double ltp = 0.0;
@@ -1056,8 +1070,8 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                                 moVendor,
                                 moAuthToken,
                                 accessToken,
-                                request.getExchange(),
-                                Long.parseLong(request.getSymbolToken().trim()));
+                                moExchange,
+                                resolvedMoToken.longValue());
                         ltp = ltpData != null ? ltpData.optDouble("ltp", 0.0) / 100.0 : 0.0;
                     } catch (Exception ltpErr) {
                         log.warn("Motilal LTP lookup failed for {}: {}", request.getTradingSymbol(), ltpErr.getMessage());
@@ -1103,7 +1117,30 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                             ? moErr.getCause().getMessage()
                             : (moErr.getMessage() != null ? moErr.getMessage() : "");
                     String lower = errMsg.toLowerCase();
-                    if (lower.contains("100026") || lower.contains("exchange connectivity failed") || lower.contains("mo5000")) {
+                    if (lower.contains("16387") || lower.contains("not allowed to trade")) {
+                        boolean changed = false;
+                        if ("Y".equalsIgnoreCase(placeRequest.getAmoOrder())) {
+                            placeRequest.setAmoOrder("N");
+                            changed = true;
+                        }
+                        Integer refreshedToken = motilalScripMasterService.resolveScripCode(
+                                moExchange, request.getTradingSymbol(), resolvedMoToken,
+                                secret.getApiKey(), secret.getApiSecret(), moVendor, moAuthToken, accessToken, true);
+                        if (refreshedToken != null && !refreshedToken.equals(placeRequest.getSymbolToken())) {
+                            placeRequest.setSymbolToken(refreshedToken);
+                            changed = true;
+                        }
+                        if (changed) {
+                            log.warn("Motilal 16387 retry for {} | exch={} token={} amo={}",
+                                    request.getTradingSymbol(), moExchange, placeRequest.getSymbolToken(), placeRequest.getAmoOrder());
+                            moResponse = motilalClient.placeOrder(getBaseUrl(dematAccount), placeRequest).get();
+                        } else {
+                            throw new RuntimeException(errMsg + String.format(
+                                    " [exch=%s, token=%s, prod=%s, ord=%s, amo=%s]",
+                                    placeRequest.getExchange(), placeRequest.getSymbolToken(),
+                                    placeRequest.getProductType(), placeRequest.getOrderType(), placeRequest.getAmoOrder()));
+                        }
+                    } else if (lower.contains("100026") || lower.contains("exchange connectivity failed") || lower.contains("mo5000")) {
                         log.warn("Motilal transient gateway connectivity error for clientId={}; retrying once after 600ms...", dematAccount.getClientId());
                         try { Thread.sleep(600); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
                         try {
@@ -1816,6 +1853,16 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
         orderParams.setQuantityInLot(request.getQuantity());
         orderParams.setDisclosedQuantity(0);
         boolean isAmo = "Y".equalsIgnoreCase(request.getAmo()) || "AMO".equalsIgnoreCase(request.getVariety());
+        if (isAmo) {
+            java.time.ZonedDateTime istNow = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Kolkata"));
+            java.time.DayOfWeek dow = istNow.getDayOfWeek();
+            int mins = istNow.getHour() * 60 + istNow.getMinute();
+            boolean isLiveHours = dow != java.time.DayOfWeek.SATURDAY && dow != java.time.DayOfWeek.SUNDAY
+                    && mins >= (9 * 60 + 15) && mins <= (15 * 60 + 30);
+            if (isLiveHours) {
+                isAmo = false;
+            }
+        }
         orderParams.setAmoOrder(isAmo ? "Y" : "N");
         orderParams.setGoodTillDate("");
         orderParams.setAlgoId("");

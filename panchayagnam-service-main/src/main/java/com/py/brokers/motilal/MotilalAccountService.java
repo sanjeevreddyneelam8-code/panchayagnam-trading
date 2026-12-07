@@ -197,9 +197,10 @@ public class MotilalAccountService {
             String apiKey, String apiSecret,
             String vendorInfo, String authToken, String accessToken) {
 
-        log.info("Placing Motilal order | exchange={} token={} side={} qty={} price={}",
+        log.info("Placing Motilal order | exchange={} token={} side={} qty={} price={} prod={} ordType={} amo={}",
                 order.getExchange(), order.getSymbolToken(),
-                order.getBuyOrSell(), order.getQuantityInLot(), order.getPrice());
+                order.getBuyOrSell(), order.getQuantityInLot(), order.getPrice(),
+                order.getProductType(), order.getOrderType(), order.getAmoOrder());
 
         JSONObject body = new JSONObject();
         body.put("clientcode", "");
