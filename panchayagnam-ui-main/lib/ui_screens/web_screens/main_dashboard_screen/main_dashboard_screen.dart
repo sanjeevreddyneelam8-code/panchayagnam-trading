@@ -4,6 +4,7 @@ import '../../../reusable_widets/client_knowledge_center_dialog.dart';
 import '../../../reusable_widets/live_market_search_dialog.dart';
 import 'strategy_builder_hub_view.dart';
 import 'trade_market_stockgro_view.dart';
+import 'recommendations_view.dart';
 import 'commodity_market_view.dart';
 import 'dart:async';
 import 'dart:math' as math;
@@ -467,6 +468,7 @@ class _MainDashboardState extends State<MainDashboard> {
         label: 'Market Overview & Radar',
         type: _NavItemType.group,
         children: [
+          _SubNavItem(icon: Icons.dashboard_customize_rounded, label: 'Market Overview & Radar'),
           _SubNavItem(icon: Icons.local_fire_department_rounded, label: 'Alpha Trades'),
           _SubNavItem(icon: Icons.query_stats_rounded, label: 'Market Movers & Shockers'),
           _SubNavItem(icon: Icons.manage_search_rounded, label: 'Quant Scanners'),
@@ -555,6 +557,13 @@ class _MainDashboardState extends State<MainDashboard> {
           ],
         ],
       ),
+
+      // 8. Recommendations (AI Daily Live Predictions: Buy Zone, Stop Loss & Targets)
+      const _NavItem(
+        icon: Icons.tips_and_updates_rounded,
+        label: 'Recommendations',
+        type: _NavItemType.normal,
+      ),
     ];
   }
 
@@ -579,13 +588,15 @@ class _MainDashboardState extends State<MainDashboard> {
     final subIdx = _currentSelection.subIndex ?? 0;
 
     switch (topIdx) {
-      case 0: // 1. Market Overview & Radar (User Request: Put on top)
+      case 0: // 1. Market Overview & Radar (User Request: Put on top, opens Radar first)
         switch (subIdx) {
           case 0:
-            return const TradeMarketStockGroView(initialTabIndex: 1); // Alpha Trades
+            return const TradeMarketStockGroView(initialTabIndex: 0); // Market Overview & Radar
           case 1:
-            return const TradeMarketStockGroView(initialTabIndex: 2); // Market Movers & Shockers
+            return const TradeMarketStockGroView(initialTabIndex: 1); // Alpha Trades
           case 2:
+            return const TradeMarketStockGroView(initialTabIndex: 2); // Market Movers & Shockers
+          case 3:
             return const TradeMarketStockGroView(initialTabIndex: 3); // Quant Scanners
           default:
             return const TradeMarketStockGroView(initialTabIndex: 0);
@@ -746,6 +757,9 @@ class _MainDashboardState extends State<MainDashboard> {
           default:
             return const ChildAccountsTab();
         }
+
+      case 7: // 8. Recommendations (AI Daily Live Predictions)
+        return const RecommendationsView();
 
       default:
         return const AlgoStrategiesView();

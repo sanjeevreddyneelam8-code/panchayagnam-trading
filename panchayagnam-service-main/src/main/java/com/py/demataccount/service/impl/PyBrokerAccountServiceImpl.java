@@ -1143,7 +1143,13 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                                     placeRequest.getProductType(), placeRequest.getOrderType(), placeRequest.getAmoOrder()));
                         }
                     } else if (lower.contains("100026") || lower.contains("exchange connectivity failed") || lower.contains("mo5000")) {
-                        log.warn("Motilal transient gateway connectivity error for clientId={}; retrying once after 600ms...", dematAccount.getClientId());
+                        boolean switchedAmo = false;
+                        if (!isLiveHoursNow() && "N".equalsIgnoreCase(placeRequest.getAmoOrder())) {
+                            placeRequest.setAmoOrder("Y");
+                            switchedAmo = true;
+                        }
+                        log.warn("Motilal connectivity notice (100026) for clientId={}; retrying (switchedAmo={})...",
+                                dematAccount.getClientId(), switchedAmo);
                         try { Thread.sleep(600); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
                         try {
                             moResponse = motilalClient.placeOrder(getBaseUrl(dematAccount), placeRequest).get();
@@ -1151,7 +1157,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                             String retryMsg = retryErr.getCause() != null && retryErr.getCause().getMessage() != null
                                     ? retryErr.getCause().getMessage()
                                     : (retryErr.getMessage() != null ? retryErr.getMessage() : errMsg);
-                            throw new RuntimeException(retryMsg + " [Motilal OMS gateway is currently offline — common during midnight/weekend maintenance]");
+                            throw new RuntimeException(retryMsg + " [Motilal OMS gateway is currently offline — common during late-night/weekend maintenance]");
                         }
                     } else if (lower.contains("100048") || lower.contains("valueplus orders not allowed")) {
                         String fallbackProd = ("NSE".equalsIgnoreCase(moExchange) || "BSE".equalsIgnoreCase(moExchange))
@@ -1840,6 +1846,14 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
         return orderParams;
     }
 
+    private static boolean isLiveHoursNow() {
+        java.time.ZonedDateTime istNow = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Kolkata"));
+        java.time.DayOfWeek dow = istNow.getDayOfWeek();
+        int mins = istNow.getHour() * 60 + istNow.getMinute();
+        return dow != java.time.DayOfWeek.SATURDAY && dow != java.time.DayOfWeek.SUNDAY
+                && mins >= (9 * 60 + 15) && mins <= (15 * 60 + 30);
+    }
+
     public MotilolOrderParams getMotiolOrderParams(IndividualOrderRequest request) {
         MotilolOrderParams orderParams = new MotilolOrderParams();
         orderParams.setExchange(request.getExchange());
@@ -1851,11 +1865,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
             default                                  -> "MARKET";
         };
         orderParams.setOrderType(orderType);
-        java.time.ZonedDateTime istNow = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Kolkata"));
-        java.time.DayOfWeek dow = istNow.getDayOfWeek();
-        int mins = istNow.getHour() * 60 + istNow.getMinute();
-        boolean isLiveHours = dow != java.time.DayOfWeek.SATURDAY && dow != java.time.DayOfWeek.SUNDAY
-                && mins >= (9 * 60 + 15) && mins <= (15 * 60 + 30);
+        boolean isLiveHours = isLiveHoursNow();
 
         String productType = switch (request.getProductType()) {
             case "DELIVERY"              -> "DELIVERY";
@@ -1873,10 +1883,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
         orderParams.setTriggerPrice(0.0);
         orderParams.setQuantityInLot(request.getQuantity());
         orderParams.setDisclosedQuantity(0);
-        boolean isAmo = "Y".equalsIgnoreCase(request.getAmo()) || "AMO".equalsIgnoreCase(request.getVariety());
-        if (isAmo && isLiveHours) {
-            isAmo = false;
-        }
+        boolean isAmo = !isLiveHours || "Y".equalsIgnoreCase(request.getAmo()) || "AMO".equalsIgnoreCase(request.getVariety());
         orderParams.setAmoOrder(isAmo ? "Y" : "N");
         orderParams.setGoodTillDate("");
         orderParams.setAlgoId("");

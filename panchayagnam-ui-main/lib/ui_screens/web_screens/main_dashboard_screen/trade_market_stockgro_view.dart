@@ -458,13 +458,15 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
 
   final Map<String, Map<String, dynamic>> _optionChainsCache = {};
   bool _fetchingOptionChains = false;
+  DateTime? _lastOiFetchAt;
 
   Future<void> _refreshIndexOptionChains() async {
     if (_fetchingOptionChains || !mounted) return;
     _fetchingOptionChains = true;
+    _lastOiFetchAt = DateTime.now();
     try {
       final svc = LiveMarketDataService();
-      final niftyChain = await svc.fetchOptionChain('NIFTY');
+      final niftyChain = await svc.fetchOptionChain('NIFTY', force: true);
       if (niftyChain != null && mounted) {
         _optionChainsCache['NIFTY'] = niftyChain;
       }
@@ -472,6 +474,7 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
       if (bnfChain != null && mounted) {
         _optionChainsCache['BANKNIFTY'] = bnfChain;
       }
+      if (mounted) setState(() {});
     } catch (_) {
     } finally {
       _fetchingOptionChains = false;
@@ -684,6 +687,9 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
       if (!mounted) return;
       _syncLiveQuotes();
       LiveMarketDataService().fetchNow();
+      if (_lastOiFetchAt == null || DateTime.now().difference(_lastOiFetchAt!).inSeconds >= 30) {
+        _refreshIndexOptionChains();
+      }
       setState(() {
         _now = DateTime.now();
       });
@@ -1411,14 +1417,70 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
   }
 
   Widget _buildInteractiveSectorTreemap(bool isDark, Color cardBg, Color borderCol, Color textMain, Color textSub) {
-    final sectors = [
-      {'name': 'Nifty Metal', 'chg': '+2.45%', 'pct': 0.85, 'isUp': true, 'leader': 'TATASTEEL', 'ltp': 194.50, 'ad': '14 Adv / 1 Dec'},
-      {'name': 'Nifty IT', 'chg': '+1.85%', 'pct': 0.72, 'isUp': true, 'leader': 'PERSISTENT', 'ltp': 5490.00, 'ad': '9 Adv / 1 Dec'},
-      {'name': 'Nifty Auto', 'chg': '+1.40%', 'pct': 0.58, 'isUp': true, 'leader': 'M&M', 'ltp': 3085.00, 'ad': '11 Adv / 4 Dec'},
-      {'name': 'Nifty Realty', 'chg': '+0.95%', 'pct': 0.44, 'isUp': true, 'leader': 'DLF', 'ltp': 842.00, 'ad': '8 Adv / 2 Dec'},
-      {'name': 'Nifty Bank', 'chg': '+0.62%', 'pct': 0.34, 'isUp': true, 'leader': 'HDFCBANK', 'ltp': 1742.00, 'ad': '8 Adv / 4 Dec'},
-      {'name': 'Nifty FMCG', 'chg': '-0.35%', 'pct': 0.25, 'isUp': false, 'leader': 'ITC', 'ltp': 478.20, 'ad': '5 Adv / 10 Dec'},
+    final svc = LiveMarketDataService();
+    final quotes = svc.allQuotes;
+
+    const sectorDefs = [
+      {'name': 'Nifty Bank', 'idxKey': 'BANKNIFTY', 'stocks': ['HDFCBANK', 'ICICIBANK', 'SBIN', 'KOTAKBANK', 'AXISBANK', 'INDUSINDBK']},
+      {'name': 'Nifty IT', 'idxKey': 'NIFTYIT', 'stocks': ['TCS', 'INFY', 'WIPRO', 'HCLTECH', 'TECHM', 'LTIM', 'PERSISTENT', 'COFORGE']},
+      {'name': 'Nifty Auto', 'idxKey': 'NIFTYAUTO', 'stocks': ['MARUTI', 'M&M', 'TATAMOTORS', 'BAJAJ-AUTO', 'HEROMOTOCO', 'EICHERMOT']},
+      {'name': 'Nifty Metal', 'idxKey': 'NIFTYMETAL', 'stocks': ['TATASTEEL', 'JSWSTEEL', 'HINDALCO', 'JINDALSTEL', 'VEDL', 'COALINDIA']},
+      {'name': 'Nifty Pharma', 'idxKey': 'NIFTYPHARMA', 'stocks': ['SUNPHARMA', 'CIPLA', 'DRREDDY', 'DIVISLAB', 'APOLLOHOSP']},
+      {'name': 'Nifty Energy', 'idxKey': 'NIFTYENERGY', 'stocks': ['RELIANCE', 'NTPC', 'ONGC', 'POWERGRID', 'BPCL', 'TATAPOWER', 'IOC']},
+      {'name': 'Nifty FMCG', 'idxKey': 'NIFTYFMCG', 'stocks': ['ITC', 'HINDUNILVR', 'NESTLEIND', 'BRITANNIA', 'TITAN']},
+      {'name': 'Defence & Infra', 'idxKey': '', 'stocks': ['LT', 'HAL', 'BEL', 'BHEL', 'ADANIPORTS', 'ADANIENT']},
     ];
+
+    final List<Map<String, dynamic>> liveSectors = [];
+    for (final def in sectorDefs) {
+      final stocks = (def['stocks'] as List).cast<String>();
+      final idxKey = def['idxKey'] as String;
+      final idxQuote = idxKey.isNotEmpty ? svc.getQuote(idxKey) : null;
+
+      int adv = 0;
+      int dec = 0;
+      double sumChg = 0.0;
+      int cnt = 0;
+      String leader = stocks.first;
+      double leaderLtp = quotes[leader]?.ltp ?? 0.0;
+      double leaderChg = -999.0;
+
+      for (final s in stocks) {
+        final q = quotes[s];
+        if (q == null || q.ltp <= 0) continue;
+        final chg = q.prevClose > 0 ? ((q.ltp - q.prevClose) / q.prevClose) * 100.0 : q.changePct;
+        if (chg >= 0) {
+          adv++;
+        } else {
+          dec++;
+        }
+        sumChg += chg;
+        cnt++;
+        if (chg > leaderChg) {
+          leaderChg = chg;
+          leader = s;
+          leaderLtp = q.ltp;
+        }
+      }
+
+      final double sectorChg = (idxQuote != null && idxQuote.ltp > 0)
+          ? (idxQuote.prevClose > 0 ? ((idxQuote.ltp - idxQuote.prevClose) / idxQuote.prevClose) * 100.0 : idxQuote.changePct)
+          : (cnt > 0 ? sumChg / cnt : 0.0);
+      final bool isUp = sectorChg >= 0;
+      final double barVal = (sectorChg.abs() / 3.0).clamp(0.12, 1.0);
+
+      liveSectors.add({
+        'name': def['name'] as String,
+        'chgVal': sectorChg,
+        'chg': '${isUp ? '+' : ''}${sectorChg.toStringAsFixed(2)}%',
+        'pct': barVal,
+        'isUp': isUp,
+        'leader': leader,
+        'leaderChg': leaderChg > -900 ? leaderChg : sectorChg,
+        'ltp': leaderLtp,
+        'ad': cnt > 0 ? '$adv Adv / $dec Dec' : 'Syncing live quotes...',
+      });
+    }
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -1429,7 +1491,17 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('Sector Performance Heatmap', style: TextStyle(color: textMain, fontSize: 15, fontWeight: FontWeight.w900)),
+              Row(
+                children: [
+                  Text('Sector Performance Heatmap', style: TextStyle(color: textMain, fontSize: 15, fontWeight: FontWeight.w900)),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(color: const Color(0xFF10B981).withOpacity(0.14), borderRadius: BorderRadius.circular(4)),
+                    child: Text(quotes.isNotEmpty ? 'LIVE' : 'SYNCING', style: const TextStyle(color: Color(0xFF10B981), fontSize: 9.5, fontWeight: FontWeight.w900)),
+                  ),
+                ],
+              ),
               const Text('Click Sector Leader to Trade', style: TextStyle(color: Color(0xFF10B981), fontSize: 10.5, fontWeight: FontWeight.bold)),
             ],
           ),
@@ -1437,7 +1509,7 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
           Wrap(
             spacing: 10,
             runSpacing: 10,
-            children: sectors.map((sec) {
+            children: liveSectors.map((sec) {
               final isUp = sec['isUp'] as bool;
               final col = isUp ? const Color(0xFF10B981) : const Color(0xFFEF4444);
               final leader = sec['leader'] as String;
@@ -1445,7 +1517,7 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
 
               return InkWell(
                 onTap: () {
-                  OrderPlacementTicketDialog.show(context, symbol: leader, side: 'BUY', ltp: ltp, lotSize: 1, category: 'EQUITY');
+                  OrderPlacementTicketDialog.show(context, symbol: leader, side: isUp ? 'BUY' : 'SELL', ltp: ltp, lotSize: 1, category: 'EQUITY');
                 },
                 borderRadius: BorderRadius.circular(10),
                 child: Container(
@@ -1477,7 +1549,10 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
                         ),
                       ),
                       const SizedBox(height: 6),
-                      Text('Top: $leader (₹${ltp.toStringAsFixed(0)})', style: TextStyle(color: textSub, fontSize: 10, fontWeight: FontWeight.w700)),
+                      Text(
+                        ltp > 0 ? 'Top: $leader (₹${ltp.toStringAsFixed(1)})' : 'Top: $leader',
+                        style: TextStyle(color: textSub, fontSize: 10, fontWeight: FontWeight.w700),
+                      ),
                       Text(sec['ad'] as String, style: TextStyle(color: col, fontSize: 9.5, fontWeight: FontWeight.bold)),
                     ],
                   ),
@@ -1491,14 +1566,82 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
   }
 
   Widget _buildSmartMoneyAndOiWallCard(bool isDark, Color cardBg, Color borderCol, Color textMain, Color textSub) {
-    final oiStrikes = [
-      {'strike': '24000', 'ce': 0.25, 'pe': 0.72},
-      {'strike': '24100', 'ce': 0.34, 'pe': 0.88},
-      {'strike': '24150', 'ce': 0.45, 'pe': 0.65},
-      {'strike': '24200', 'ce': 0.56, 'pe': 0.78},
-      {'strike': '24300', 'ce': 0.92, 'pe': 0.35},
-      {'strike': '24400', 'ce': 0.84, 'pe': 0.18},
-    ];
+    final svc = LiveMarketDataService();
+    final quotes = svc.allQuotes;
+    final eqQuotes = quotes.entries.where((e) => !_indexSymbolKeys.contains(e.key) && e.value.ltp > 0).toList();
+    int advCount = 0;
+    int decCount = 0;
+    double upVol = 0.0;
+    double dnVol = 0.0;
+    for (final e in eqQuotes) {
+      final q = e.value;
+      final chg = q.prevClose > 0 ? ((q.ltp - q.prevClose) / q.prevClose) * 100.0 : q.changePct;
+      final turn = q.ltp * (q.volume > 0 ? q.volume : 1000);
+      if (chg >= 0) {
+        advCount++;
+        upVol += turn;
+      } else {
+        decCount++;
+        dnVol += turn;
+      }
+    }
+    final totalVolFlow = upVol + dnVol;
+    final bullishPct = totalVolFlow > 0 ? (upVol / totalVolFlow) * 100.0 : (eqQuotes.isNotEmpty ? (advCount / eqQuotes.length) * 100.0 : 50.0);
+
+    final niftyChain = _optionChainsCache['NIFTY'];
+    final niftySpot = (niftyChain?['spot'] as num?)?.toDouble() ?? svc.getQuote('NIFTY')?.ltp ?? 0.0;
+    final atmStrike = (niftyChain?['atm'] as num?)?.round() ?? (niftySpot > 0 ? ((niftySpot / 50).round() * 50) : 0);
+    final rawStrikes = (niftyChain?['strikes'] is List) ? (niftyChain!['strikes'] as List) : const [];
+
+    final List<Map<String, dynamic>> parsedStrikes = [];
+    double totalPutOi = 0.0;
+    double totalCallOi = 0.0;
+    double maxStrikeOi = 0.0;
+    String strongPutStrike = atmStrike > 0 ? '$atmStrike' : '-';
+    String strongCallStrike = atmStrike > 0 ? '$atmStrike' : '-';
+    double maxPutVal = -1.0;
+    double maxCallVal = -1.0;
+
+    for (final s in rawStrikes) {
+      if (s is! Map) continue;
+      final strikeNum = (s['strike'] as num?)?.round() ?? 0;
+      if (strikeNum <= 0) continue;
+      final ceOi = (s['callOi'] as num?)?.toDouble() ?? 0.0;
+      final peOi = (s['putOi'] as num?)?.toDouble() ?? 0.0;
+      totalCallOi += ceOi;
+      totalPutOi += peOi;
+      if (peOi > maxPutVal) {
+        maxPutVal = peOi;
+        strongPutStrike = '$strikeNum';
+      }
+      if (ceOi > maxCallVal) {
+        maxCallVal = ceOi;
+        strongCallStrike = '$strikeNum';
+      }
+      parsedStrikes.add({
+        'strike': strikeNum,
+        'ceOi': ceOi,
+        'peOi': peOi,
+        'isAtm': s['isAtm'] == true || strikeNum == atmStrike,
+      });
+    }
+
+    // Focus 7 strikes around ATM
+    List<Map<String, dynamic>> displayStrikes = parsedStrikes;
+    if (parsedStrikes.length > 7 && atmStrike > 0) {
+      parsedStrikes.sort((a, b) => (a['strike'] as int).compareTo(b['strike'] as int));
+      int atmIdx = parsedStrikes.indexWhere((r) => (r['strike'] as int) >= atmStrike);
+      if (atmIdx < 0) atmIdx = parsedStrikes.length ~/ 2;
+      final int maxStart = math.max<int>(0, parsedStrikes.length - 7);
+      final int start = (atmIdx - 3).clamp(0, maxStart).toInt();
+      final int end = math.min<int>(parsedStrikes.length, start + 7);
+      displayStrikes = parsedStrikes.sublist(start, end);
+    }
+
+    for (final row in displayStrikes) {
+      maxStrikeOi = math.max(maxStrikeOi, math.max((row['ceOi'] as double), (row['peOi'] as double)));
+    }
+    final double livePcr = totalCallOi > 0 ? (totalPutOi / totalCallOi) : 1.0;
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -1510,23 +1653,54 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text('Smart Money & Strike OI Wall', style: TextStyle(color: textMain, fontSize: 15, fontWeight: FontWeight.w900)),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(color: const Color(0xFF38BDF8).withOpacity(0.15), borderRadius: BorderRadius.circular(4)),
-                child: const Text('FII/DII + NIFTY OI', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 9.5, fontWeight: FontWeight.w900)),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(color: const Color(0xFF38BDF8).withOpacity(0.15), borderRadius: BorderRadius.circular(4)),
+                    child: Text(
+                      parsedStrikes.isNotEmpty ? 'LIVE NIFTY OI' : 'SYNCING OI...',
+                      style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 9.5, fontWeight: FontWeight.w900),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  InkWell(
+                    onTap: _refreshIndexOptionChains,
+                    child: const Padding(
+                      padding: EdgeInsets.all(2),
+                      child: Icon(Icons.refresh_rounded, size: 15, color: Color(0xFF38BDF8)),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
           const SizedBox(height: 12),
 
-          // FII / DII Visual Split
+          // Live Money Flow & Breadth Split
           Row(
             children: [
-              _miniFlowPill('FII Index Fut', '68.4% Long', const Color(0xFF10B981), isDark),
+              _miniFlowPill(
+                'Smart Money Flow',
+                '${bullishPct.toStringAsFixed(1)}% ${bullishPct >= 50 ? 'Long' : 'Short'}',
+                bullishPct >= 50 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                isDark,
+              ),
               const SizedBox(width: 8),
-              _miniFlowPill('DII Flow (MTD)', '+₹38,450 Cr', const Color(0xFF10B981), isDark),
+              _miniFlowPill(
+                'NSE Breadth',
+                '$advCount Adv / $decCount Dec',
+                advCount >= decCount ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                isDark,
+              ),
               const SizedBox(width: 8),
-              _miniFlowPill('Prop Calls', '+42.5K Net', const Color(0xFF38BDF8), isDark),
+              _miniFlowPill(
+                'NIFTY PCR (OI)',
+                parsedStrikes.isNotEmpty ? livePcr.toStringAsFixed(2) : (niftySpot > 0 ? 'ATM $atmStrike' : '--'),
+                livePcr >= 1.0 ? const Color(0xFF10B981) : const Color(0xFF38BDF8),
+                isDark,
+              ),
             ],
           ),
           const SizedBox(height: 14),
@@ -1535,67 +1709,94 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
           const Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('PUT WRITERS (SUPPORT)', style: TextStyle(color: Color(0xFF10B981), fontSize: 9.5, fontWeight: FontWeight.w900)),
+              Text('PUT OI / SUPPORT (LAKHS)', style: TextStyle(color: Color(0xFF10B981), fontSize: 9.5, fontWeight: FontWeight.w900)),
               Text('STRIKE', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 9.5, fontWeight: FontWeight.w900)),
-              Text('CALL WRITERS (RESIST)', style: TextStyle(color: Color(0xFFEF4444), fontSize: 9.5, fontWeight: FontWeight.w900)),
+              Text('CALL OI / RESIST (LAKHS)', style: TextStyle(color: Color(0xFFEF4444), fontSize: 9.5, fontWeight: FontWeight.w900)),
             ],
           ),
           const SizedBox(height: 8),
-          ...oiStrikes.map((row) {
-            final strike = row['strike'] as String;
-            final pe = row['pe'] as double;
-            final ce = row['ce'] as double;
-            final isAtm = strike == '24200';
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: FractionallySizedBox(
-                        widthFactor: pe,
-                        child: Container(
-                          height: 10,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFF10B981),
-                            borderRadius: BorderRadius.horizontal(left: Radius.circular(3)),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Container(
-                    width: 58,
-                    alignment: Alignment.center,
-                    child: Text(
-                      strike,
-                      style: TextStyle(
-                        color: isAtm ? const Color(0xFFF59E0B) : textMain,
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: FractionallySizedBox(
-                        widthFactor: ce,
-                        child: Container(
-                          height: 10,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFFEF4444),
-                            borderRadius: BorderRadius.horizontal(right: Radius.circular(3)),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+          if (displayStrikes.isEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 22),
+              alignment: Alignment.center,
+              child: Text(
+                'Fetching live NIFTY Option Chain OI from NSE / AngelOne...',
+                style: TextStyle(color: textSub, fontSize: 11.5, fontWeight: FontWeight.w600),
               ),
-            );
-          }),
+            )
+          else
+            ...displayStrikes.map((row) {
+              final strike = '${row['strike']}';
+              final peOi = row['peOi'] as double;
+              final ceOi = row['ceOi'] as double;
+              final peFactor = maxStrikeOi > 0 ? (peOi / maxStrikeOi).clamp(0.06, 1.0) : 0.1;
+              final ceFactor = maxStrikeOi > 0 ? (ceOi / maxStrikeOi).clamp(0.06, 1.0) : 0.1;
+              final isAtm = row['isAtm'] == true;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 34,
+                      child: Text(
+                        peOi > 0 ? peOi.toStringAsFixed(1) : '-',
+                        style: const TextStyle(color: Color(0xFF10B981), fontSize: 9.5, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: FractionallySizedBox(
+                          widthFactor: peFactor,
+                          child: Container(
+                            height: 10,
+                            decoration: const BoxDecoration(
+                              color: Color(0xFF10B981),
+                              borderRadius: BorderRadius.horizontal(left: Radius.circular(3)),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Container(
+                      width: 60,
+                      alignment: Alignment.center,
+                      child: Text(
+                        isAtm ? '$strike*' : strike,
+                        style: TextStyle(
+                          color: isAtm ? const Color(0xFFF59E0B) : textMain,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: FractionallySizedBox(
+                          widthFactor: ceFactor,
+                          child: Container(
+                            height: 10,
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFEF4444),
+                              borderRadius: BorderRadius.horizontal(right: Radius.circular(3)),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 34,
+                      child: Text(
+                        ceOi > 0 ? ceOi.toStringAsFixed(1) : '-',
+                        textAlign: TextAlign.right,
+                        style: const TextStyle(color: Color(0xFFEF4444), fontSize: 9.5, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
           const SizedBox(height: 6),
           Container(
             padding: const EdgeInsets.all(10),
@@ -1604,14 +1805,16 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
               borderRadius: BorderRadius.circular(8),
               border: Border.all(color: const Color(0xFF10B981).withOpacity(0.25)),
             ),
-            child: const Row(
+            child: Row(
               children: [
-                Icon(Icons.verified_rounded, color: Color(0xFF10B981), size: 15),
-                SizedBox(width: 8),
+                const Icon(Icons.verified_rounded, color: Color(0xFF10B981), size: 15),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Strong Put Floor at 24,100 vs Call Wall at 24,300 · Breakout above 24,300 opens 24,500.',
-                    style: TextStyle(color: Color(0xFF10B981), fontSize: 10.5, fontWeight: FontWeight.bold),
+                    parsedStrikes.isNotEmpty
+                        ? 'Live Support Put Wall: $strongPutStrike (${maxPutVal.toStringAsFixed(1)}L) · Call Wall Resistance: $strongCallStrike (${maxCallVal.toStringAsFixed(1)}L) · Spot ₹${niftySpot.toStringAsFixed(1)}'
+                        : 'NIFTY Spot ₹${niftySpot.toStringAsFixed(1)} · Breadth $advCount Adv / $decCount Dec (${bullishPct.toStringAsFixed(0)}% money inflow)',
+                    style: const TextStyle(color: Color(0xFF10B981), fontSize: 10.5, fontWeight: FontWeight.bold),
                   ),
                 ),
               ],
