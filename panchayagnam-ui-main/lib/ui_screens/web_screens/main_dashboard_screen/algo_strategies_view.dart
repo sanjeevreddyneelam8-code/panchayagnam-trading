@@ -258,7 +258,79 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     ),
   ];
 
-  final List<MarketplaceTemplate> _marketplaceTemplates = const [
+  final List<MarketplaceTemplate> _marketplaceTemplates = [
+    MarketplaceTemplate(
+      id: 'TT-9340139',
+      title: 'Tradetron #9340139 • NIFTY Supertrend & Short Strangle',
+      category: 'Tradetron Pro • Trend + Theta',
+      description: 'Directional + neutral hybrid for NIFTY 50: uses Supertrend(10,3) & VWAP trend alignment with 20Δ OTM Short Strangle, 25% per-leg SL & 03:15 PM auto square-off.',
+      instrument: 'NIFTY50-OPT',
+      timeframe: '5m / Intraday',
+      indicators: 'Supertrend(10,3) + VWAP + 20Δ Short Strangle (25% SL)',
+      winRate: 76.4,
+      maxDrawdown: 3.8,
+      targetRoi: 58.4,
+      capitalReq: '₹1,65,000',
+      risk: 'LOW-MEDIUM',
+      sharpeRatio: 2.82,
+      calmarRatio: 4.10,
+      tags: ['TRADETRON #9340139', 'NIFTY 50', 'STRANGLE', 'INTRADAY'],
+      monthlyPnl: [6.4, 4.9, -0.8, 7.8, 5.2, 4.5, 8.9, -1.2, 9.4, 5.6, 6.2, 7.1],
+    ),
+    MarketplaceTemplate(
+      id: 'TT-9339171',
+      title: 'Tradetron #9339171 • BANKNIFTY Iron Fly Re-Entry Hedge',
+      category: 'Tradetron Pro • Defined Risk',
+      description: 'At 09:20 AM sells ATM BANKNIFTY Straddle hedged with 300pt OTM wings; shifts tested leg to cost-SL with max 2 re-entries for smooth equity curve.',
+      instrument: 'BANKNIFTY-OPT',
+      timeframe: '1m / Intraday',
+      indicators: '09:20 ATM Short Iron Fly + Cost Trail + Wing Hedge',
+      winRate: 80.2,
+      maxDrawdown: 2.6,
+      targetRoi: 49.8,
+      capitalReq: '₹1,90,000',
+      risk: 'LOW',
+      sharpeRatio: 3.05,
+      calmarRatio: 4.45,
+      tags: ['TRADETRON #9339171', 'BANKNIFTY', 'IRON FLY', 'HEDGED'],
+      monthlyPnl: [5.1, 4.4, 3.2, 6.5, 4.8, 3.9, 6.9, -0.5, 7.4, 4.7, 5.8, 6.1],
+    ),
+    MarketplaceTemplate(
+      id: 'TT-9614150',
+      title: 'Tradetron #9614150 • SENSEX & NIFTY Gamma ORB Scalper',
+      category: 'Tradetron Pro • Momentum Option Buy',
+      description: 'Captures sharp expiry breakouts using 15m Opening Range Breakout (ORB) + RSI(14) > 62 + 2.5x Volume Surge with tight 15% premium trailing stop.',
+      instrument: 'SENSEX-OPT',
+      timeframe: '3m / Expiry Gamma',
+      indicators: '15m ORB High/Low + RSI(14) > 62 + 2.5x Volume Surge',
+      winRate: 69.8,
+      maxDrawdown: 4.9,
+      targetRoi: 71.2,
+      capitalReq: '₹65,000',
+      risk: 'MEDIUM',
+      sharpeRatio: 2.64,
+      calmarRatio: 3.85,
+      tags: ['TRADETRON #9614150', 'SENSEX', 'GAMMA BUY', 'ORB'],
+      monthlyPnl: [8.2, 6.1, -2.4, 9.5, 7.4, -1.5, 11.2, 4.8, 10.6, 5.9, 8.1, 9.2],
+    ),
+    MarketplaceTemplate(
+      id: 'TT-9614146',
+      title: 'Tradetron #9614146 • MCX CrudeOil & Gold Algo Hedger',
+      category: 'Tradetron Pro • MCX Commodities',
+      description: 'Multi-session MCX commodity trend-catcher tracking CrudeOil & Gold futures via EMA(9/21) + Supertrend(10,3) with ATR(14) volatility trailing stop.',
+      instrument: 'CRUDEOIL-FUT',
+      timeframe: '15m / MCX',
+      indicators: 'EMA(9/21) + Supertrend(10,3) + ATR(14) Trailing Stop',
+      winRate: 72.5,
+      maxDrawdown: 4.1,
+      targetRoi: 61.5,
+      capitalReq: '₹1,25,000',
+      risk: 'MEDIUM',
+      sharpeRatio: 2.74,
+      calmarRatio: 3.92,
+      tags: ['TRADETRON #9614146', 'MCX', 'CRUDEOIL', 'COMMODITIES'],
+      monthlyPnl: [5.9, 6.8, -1.6, 7.1, 5.4, 6.2, 8.5, -0.9, 7.9, 6.4, 7.3, 6.9],
+    ),
     MarketplaceTemplate(
       id: 'TMP-001',
       title: '9:20 AM Bank Nifty Short Straddle',
@@ -599,6 +671,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   String _strategyUnderlying(AlgoStrategyModel s) {
     final inst = s.instrument.toUpperCase();
     if (inst.contains('BANKNIFTY')) return 'BANKNIFTY';
+    if (inst.contains('SENSEX')) return 'SENSEX';
+    if (inst.contains('CRUDE')) return 'CRUDEOIL';
+    if (inst.contains('GOLD')) return 'GOLD';
     if (inst.contains('NIFTY')) return 'NIFTY';
     if (inst.contains('RELIANCE')) return 'RELIANCE';
     if (inst.contains('HDFCBANK')) return 'HDFCBANK';
@@ -647,6 +722,13 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     }
     if (up == 'BANK NIFTY' || up == 'BANKNIFTY' || up == 'BANKNIFTY-OPT') {
       return 'BANKBEES';
+    }
+    if (up == 'SENSEX' || up == 'SENSEX-OPT' || up == 'SENSEX-INDEX') {
+      return 'NIFTYBEES';
+    }
+    if (up.startsWith('CRUDEOIL') || up.startsWith('GOLD') || up.startsWith('SILVER') || up.startsWith('NATURALGAS')) {
+      final base = up.split(RegExp(r'[- ]')).first;
+      return '$base FUT';
     }
     return up.replaceAll('-EQ', '').replaceAll('-FUT', '').trim();
   }
@@ -3557,21 +3639,36 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Verified Strategy Marketplace (AlgoTest + Tradetron Grade)', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Color(0xFF111827))),
+                  const Text('Verified Strategy Marketplace (Tradetron Pro + AlgoTest Grade)', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Color(0xFF111827))),
                   const SizedBox(height: 2),
-                  Text('Cryptographically audited algorithms with Sharpe Ratios, Max Drawdowns, and 12-month P&L heatmaps.', style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600)),
+                  Text('Pre-built Tradetron-style multi-leg & trend strategies with Sharpe Ratios, Max Drawdowns, and 12-month P&L heatmaps.', style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600)),
                 ],
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                decoration: BoxDecoration(color: const Color(0xFFECFDF5), borderRadius: BorderRadius.circular(8), border: Border.all(color: const Color(0xFFA7F3D0))),
-                child: const Row(
-                  children: [
-                    Icon(Icons.verified_rounded, color: Color(0xFF059669), size: 15),
-                    SizedBox(width: 5),
-                    Text('Verified Institutional Quality', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF065F46))),
-                  ],
-                ),
+              Row(
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () => _showCustomTradetronBuilderDialog(context),
+                    icon: const Icon(Icons.add_circle_outline_rounded, size: 16),
+                    label: const Text('Add Custom Rule', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF2563EB),
+                      side: const BorderSide(color: Color(0xFF2563EB)),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(color: const Color(0xFFECFDF5), borderRadius: BorderRadius.circular(8), border: Border.all(color: const Color(0xFFA7F3D0))),
+                    child: const Row(
+                      children: [
+                        Icon(Icons.verified_rounded, color: Color(0xFF059669), size: 15),
+                        SizedBox(width: 5),
+                        Text('Verified Institutional Quality', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF065F46))),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -3594,6 +3691,145 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             },
           ),
         ],
+      ),
+    );
+  }
+
+  void _showCustomTradetronBuilderDialog(BuildContext context) {
+    final titleCtrl = TextEditingController();
+    final ttIdCtrl = TextEditingController();
+    final ruleCtrl = TextEditingController(text: 'Supertrend(10,3) + VWAP Breakout • 25% SL • 50% Target');
+    final capCtrl = TextEditingController(text: '₹1,25,000');
+    String selectedInst = 'NIFTY50-OPT';
+    String selectedTf = '5m Intraday';
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDlg) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Row(
+            children: [
+              Icon(Icons.auto_awesome_rounded, color: Color(0xFF2563EB)),
+              SizedBox(width: 8),
+              Text('Create / Import Tradetron Strategy', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+            ],
+          ),
+          content: SizedBox(
+            width: 460,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: ttIdCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Tradetron Strategy ID (optional, e.g. 9340139)',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: titleCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Strategy Name *',
+                      hintText: 'e.g. Nifty Intraday Strangle Pro',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: selectedInst,
+                          decoration: const InputDecoration(labelText: 'Instrument', border: OutlineInputBorder(), isDense: true),
+                          items: const [
+                            DropdownMenuItem(value: 'NIFTY50-OPT', child: Text('NIFTY50-OPT')),
+                            DropdownMenuItem(value: 'BANKNIFTY-OPT', child: Text('BANKNIFTY-OPT')),
+                            DropdownMenuItem(value: 'SENSEX-OPT', child: Text('SENSEX-OPT')),
+                            DropdownMenuItem(value: 'CRUDEOIL-FUT', child: Text('CRUDEOIL-FUT')),
+                            DropdownMenuItem(value: 'RELIANCE-EQ', child: Text('RELIANCE-EQ')),
+                          ],
+                          onChanged: (v) => setDlg(() => selectedInst = v!),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: selectedTf,
+                          decoration: const InputDecoration(labelText: 'Timeframe', border: OutlineInputBorder(), isDense: true),
+                          items: const [
+                            DropdownMenuItem(value: '1m Intraday', child: Text('1m Intraday')),
+                            DropdownMenuItem(value: '5m Intraday', child: Text('5m Intraday')),
+                            DropdownMenuItem(value: '15m Intraday', child: Text('15m Intraday')),
+                            DropdownMenuItem(value: 'Positional', child: Text('Positional')),
+                          ],
+                          onChanged: (v) => setDlg(() => selectedTf = v!),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: ruleCtrl,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                      labelText: 'Entry / Exit Rule Logic',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: capCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Capital Required',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton.icon(
+              onPressed: () {
+                final title = titleCtrl.text.trim().isNotEmpty
+                    ? titleCtrl.text.trim()
+                    : (ttIdCtrl.text.trim().isNotEmpty ? 'Tradetron #${ttIdCtrl.text.trim()} Custom Strategy' : 'Custom Algo Strategy');
+                final idTag = ttIdCtrl.text.trim().isNotEmpty ? 'TT-${ttIdCtrl.text.trim()}' : 'CUST-${DateTime.now().millisecondsSinceEpoch % 10000}';
+                final newTmpl = MarketplaceTemplate(
+                  id: idTag,
+                  title: title,
+                  category: 'Custom Tradetron Rule',
+                  description: ruleCtrl.text.trim(),
+                  instrument: selectedInst,
+                  timeframe: selectedTf,
+                  indicators: ruleCtrl.text.trim(),
+                  winRate: 72.0,
+                  maxDrawdown: 4.0,
+                  targetRoi: 48.0,
+                  capitalReq: capCtrl.text.trim().isNotEmpty ? capCtrl.text.trim() : '₹1,00,000',
+                  risk: 'MEDIUM',
+                  tags: [idTag, selectedInst, 'CUSTOM'],
+                );
+                setState(() {
+                  _marketplaceTemplates.insert(0, newTmpl);
+                });
+                Navigator.pop(ctx);
+                _showDeployModal(newTmpl);
+              },
+              icon: const Icon(Icons.check_rounded, size: 16),
+              label: const Text('Add & Configure'),
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -3756,34 +3992,59 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           ),
           const Spacer(),
 
-          // 1-Click Multi-Broker Deployment Action
+          // 1-Click Multi-Broker Deployment & Live Signal Execution
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text('Cap: ${t.capitalReq}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF64748B))),
-              ElevatedButton.icon(
-                onPressed: () async {
-                  final engine = CopyTradingEngine();
-                  final result = await engine.replicateTrade(
-                    symbol: t.instrument,
-                    side: 'BUY',
-                    baseQty: 50,
-                    price: 180.0,
-                    orderType: 'MARKET',
-                    productType: 'INTRADAY (MIS)',
-                  );
-                  if (context.mounted) {
-                    CopyTradeReceiptDialog.show(context, result);
-                  }
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF059669),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                ),
-                icon: const Icon(Icons.flash_on_rounded, size: 14),
-                label: Text('Deploy (${CopyTradingEngine().totalAccountsCount} Brokers)', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  OutlinedButton(
+                    onPressed: () => _showDeployModal(t),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF0F172A),
+                      side: const BorderSide(color: Color(0xFFCBD5E1)),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                    ),
+                    child: const Text('Configure', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                  ),
+                  const SizedBox(width: 6),
+                  ElevatedButton.icon(
+                    onPressed: () async {
+                      final cleanSym = _toTradableSymbol(t.instrument);
+                      final isMcx = cleanSym.contains('CRUDEOIL') || cleanSym.contains('GOLD') || cleanSym.contains('SILVER') || cleanSym.contains('NATURALGAS');
+                      final livePx = await _resolveLiveLtp(cleanSym, hintPrice: 0.0);
+                      final qty = cleanSym.contains('CRUDEOIL') ? 100 : (cleanSym.contains('GOLD') ? 100 : 1);
+                      final engine = CopyTradingEngine()..syncWithStorage();
+                      if (engine.accounts.length <= 1) {
+                        await engine.fetchServerChildAccountsAndBalances();
+                      }
+                      final result = await engine.replicateTrade(
+                        symbol: cleanSym,
+                        side: t.category.contains('Straddle') || t.category.contains('Defined Risk') || t.category.contains('Selling') ? 'BUY' : 'BUY',
+                        baseQty: qty,
+                        price: livePx,
+                        orderType: 'MARKET',
+                        productType: isMcx ? 'CARRYFORWARD' : 'INTRADAY (MIS)',
+                        lotSize: qty,
+                        exchange: isMcx ? 'MCX' : 'NSE',
+                      );
+                      if (context.mounted) {
+                        CopyTradeReceiptDialog.show(context, result);
+                      }
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF059669),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                    ),
+                    icon: const Icon(Icons.flash_on_rounded, size: 14),
+                    label: Text('Deploy (${CopyTradingEngine().totalAccountsCount})', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                  ),
+                ],
               ),
             ],
           ),
