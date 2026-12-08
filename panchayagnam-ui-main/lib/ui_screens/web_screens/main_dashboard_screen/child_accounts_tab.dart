@@ -215,6 +215,7 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
   }) {
     final broker = _resolveBrokerApi(account['broker'] as String);
     final motilal = _isMotilal(broker);
+    final keepSecret = motilal || broker == 'PROFITMART';
 
     return AddDematAccountEvent(
       id: account['id'],
@@ -232,7 +233,7 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
       nickName: account['name'] ?? '',
       actionType: actionType,
       active: active,
-      apiSecretKey: motilal ? (account['apiSecretKey'] ?? '') : null,
+      apiSecretKey: keepSecret ? (account['apiSecretKey'] ?? '') : null,
       vendorInfo: motilal
           ? ((account['vendorInfo']?.toString().isNotEmpty == true)
           ? account['vendorInfo'].toString()

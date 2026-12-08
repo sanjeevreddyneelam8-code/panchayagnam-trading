@@ -67,14 +67,14 @@ public class ProfitmartOAuthService {
         }
 
         String vendorCode = secret.getApiKey();       // vendor_code registered with Profitmart
-        String redirectUrl = secret.getRedirectUrl();  // https://dev.anchayam.com/api/callback/profitmart
+        String redirectUrl = secret.getRedirectUrl();  // https://api.panchayagnam.com/profitmart/oauth/callback
         String brokerAccId = brokerAccount.getClientId();    // used as state param
 
         if (vendorCode == null || vendorCode.isBlank()) {
-            throw new RuntimeException("apiKey (vendor_code) not set for clientId: " + profitMarClientId);
+            vendorCode = brokerAccId + "_U";
         }
         if (redirectUrl == null || redirectUrl.isBlank()) {
-            throw new RuntimeException("redirectUrl not set for clientId: " + profitMarClientId);
+            redirectUrl = "https://api.panchayagnam.com/profitmart/oauth/callback";
         }
 
         // 3. Build login URL

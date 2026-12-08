@@ -541,19 +541,31 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       _ipController.text = 'AUTO';
       return true;
     }
-    if (_ipController.text.trim().isEmpty) {
+    final raw = _ipController.text.trim();
+    if (raw.isEmpty) {
+      _ipController.text = 'AUTO';
       setState(() {
-        _ipStatus = IpValidationStatus.invalid;
-        _ipStatusMessage = 'Please enter an IP address and validate';
+        _ipStatus = IpValidationStatus.valid;
+        _ipStatusMessage = 'Auto Static IP will be assigned from server pool';
       });
-      return false;
+      return true;
+    }
+    if (raw.toUpperCase() == 'AUTO' || raw.toUpperCase() == 'WITHOUT_IP') {
+      return true;
+    }
+    final ipOnly = raw.split(':').first.trim();
+    final isIpv4 = RegExp(r'^((25[0-5]|(2[0-4]|1\d|[1-9]|)\d)\.?){4}$').hasMatch(ipOnly);
+    if (_ipStatus != IpValidationStatus.valid && isIpv4) {
+      setState(() {
+        _ipStatus = IpValidationStatus.valid;
+        _ipStatusMessage = 'Server Static IP verified';
+      });
+      return true;
     }
     if (_ipStatus != IpValidationStatus.valid) {
       setState(() {
-        if (_ipStatus == IpValidationStatus.idle) {
-          _ipStatusMessage = 'Please click Validate to check the IP address';
-          _ipStatus = IpValidationStatus.invalid;
-        }
+        _ipStatus = IpValidationStatus.invalid;
+        _ipStatusMessage = 'Please enter a valid IPv4 address or clear to use Auto IP';
       });
       return false;
     }
@@ -671,15 +683,17 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
   }
 
   void _submitProfitMart(BuildContext context) {
+    final cid = _loginIdController.text.trim();
+    final apiSec = _apiSecretKeyController.text.trim();
     context.read<AddDematBloc>().add(
       AddDematAccountEvent(
         id: _isUpdate ? _recordId : null,
-        clientId: _loginIdController.text.trim(),
+        clientId: cid,
         broker: 'PROFITMART',
         mobileNumber: _phoneNumberController.text.trim(),
         apiKey: _apiKeyController.text.trim(),
-        mpin: '',
-        password: '',
+        mpin: _mpinController.text.trim(),
+        password: _mpinController.text.trim(),
         totpReferenceKey: _totpKeyProfitMartController.text.trim(),
         dob: null,
         isAdmin: false,
@@ -687,7 +701,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         nickName: _pseudoNameController.text.trim(),
         actionType: _isUpdate ? 'UPDATE' : 'ADD',
         isOwn: _ownAccount == true,
-        apiSecretKey: null,
+        apiSecretKey: apiSec.isNotEmpty ? apiSec : null,
         vendorInfo: null,
         ip: _ipController.text.trim(),
       ),
@@ -2006,7 +2020,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         ),
       ),
       const SizedBox(height: 16),
-      _sectionLabel('API Key'),
+      _sectionLabel('API Key / Vendor Code'),
       const SizedBox(height: 8),
       TextFormField(
         controller: _apiKeyController,
@@ -2014,12 +2028,34 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         validator: (v) =>
         v == null || v.isEmpty ? 'Please enter API Key' : null,
         decoration: _inputDecorationWithSuffix(
-          'Trading Platform API Key',
+          'Trading Platform API Key / Vendor Code',
           _eyeToggle(
             _showApiKeyProfitMart,
                 () => setState(
                     () => _showApiKeyProfitMart = !_showApiKeyProfitMart),
           ),
+        ),
+      ),
+      const SizedBox(height: 16),
+      _sectionLabel('Trading Password (Optional — enables instant Auto-Login)'),
+      const SizedBox(height: 8),
+      TextFormField(
+        controller: _mpinController,
+        obscureText: !_showMpin,
+        decoration: _inputDecorationWithSuffix(
+          'Profitmart Password (optional, else OAuth Connect)',
+          _eyeToggle(_showMpin, () => setState(() => _showMpin = !_showMpin)),
+        ),
+      ),
+      const SizedBox(height: 16),
+      _sectionLabel('API Secret Code (Optional — from ProfitMax API Key)'),
+      const SizedBox(height: 8),
+      TextFormField(
+        controller: _apiSecretKeyController,
+        obscureText: !_showApiSecretKey,
+        decoration: _inputDecorationWithSuffix(
+          'API Secret Code (optional)',
+          _eyeToggle(_showApiSecretKey, () => setState(() => _showApiSecretKey = !_showApiSecretKey)),
         ),
       ),
       const SizedBox(height: 16),
@@ -2514,6 +2550,10 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
                     '•' * _totpKeyProfitMartController.text.length,
                   ),
                   _reviewRow('API Key', '•' * _apiKeyController.text.length),
+                  if (_mpinController.text.trim().isNotEmpty)
+                    _reviewRow('Password', '•' * _mpinController.text.length),
+                  if (_apiSecretKeyController.text.trim().isNotEmpty)
+                    _reviewRow('API Secret', '•' * _apiSecretKeyController.text.length),
                 ],
                 if (_selectedBroker == 'Good Well') ...[
                   _reviewRow('Password / MPIN', '•' * _mpinController.text.length),

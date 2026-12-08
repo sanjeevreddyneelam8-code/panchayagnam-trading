@@ -54,7 +54,11 @@ public class BrokerTokenSecretManager {
         secret.setVenderInfo(resolveVendorInfo(request));
         secret.setTwoFa(resolveTwoFa(request));
         secret.setMobileNo(trimOrNull(request.getMobileNumber()));
-        secret.setRedirectUrl(trimOrNull(request.getRedirectUri()));
+        String redir = trimOrNull(request.getRedirectUri());
+        if (redir == null && request.getBrokerType() == BrokerType.PROFITMART) {
+            redir = "https://api.panchayagnam.com/profitmart/oauth/callback";
+        }
+        secret.setRedirectUrl(redir);
         return secret;
     }
 
@@ -72,6 +76,12 @@ public class BrokerTokenSecretManager {
         secret.setVenderInfo(resolveVendorInfo(request));
         secret.setTwoFa(resolveTwoFa(request));
         secret.setMobileNo(trimOrNull(request.getMobileNumber()));
+        String redir = trimOrNull(request.getRedirectUri());
+        if (redir != null) {
+            secret.setRedirectUrl(redir);
+        } else if (secret.getRedirectUrl() == null && request.getBrokerType() == BrokerType.PROFITMART) {
+            secret.setRedirectUrl("https://api.panchayagnam.com/profitmart/oauth/callback");
+        }
     }
 
     /**

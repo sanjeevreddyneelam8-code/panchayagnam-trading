@@ -43,8 +43,11 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
   late int _selectedCommodityIdx;
   String _selectedCategory = 'ALL'; // ALL | Energy | Bullion | Base Metals | Agri & Spices
   String _selectedExchange = 'MCX'; // MCX | NSE
-  String _selectedExpiry = 'Nov'; // Nov | Dec | Jan
+  String _selectedExpiry = 'Dec'; // Dec | Jan | Feb
   String _optionTypeMode = 'CALL'; // CALL | PUT | BOTH
+  final Map<String, List<Map<String, dynamic>>> _liveMcxOptionChains = {};
+  final Map<String, String> _liveMcxOptionExpiries = {};
+  final Map<String, int> _liveMcxOptionLots = {};
   String _strikeFilter = '';
   String _commodityFilter = '';
   int _calcLots = 1;
@@ -678,12 +681,38 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
     }
   }
 
+  Future<void> _fetchLiveMcxOptionChain(String sym, {bool force = false}) async {
+    final key = sym.trim().toUpperCase();
+    final data = await LiveMarketDataService().fetchOptionChain(key, force: force);
+    if (!mounted || data == null) return;
+    final raw = data['strikes'];
+    if (raw is! List || raw.isEmpty) return;
+
+    final list = <Map<String, dynamic>>[];
+    for (final s in raw) {
+      if (s is! Map) continue;
+      list.add(Map<String, dynamic>.from(s));
+    }
+    if (list.isNotEmpty && mounted) {
+      setState(() {
+        _liveMcxOptionChains[key] = list;
+        final exp = (data['expiry'] ?? '').toString().trim();
+        if (exp.isNotEmpty) _liveMcxOptionExpiries[key] = exp;
+        final lSz = (data['lotSize'] as num?)?.toInt();
+        if (lSz != null && lSz > 0) _liveMcxOptionLots[key] = lSz;
+      });
+    }
+  }
+
   void _startLiveTicks() {
     _tickTimer?.cancel();
+    _fetchLiveMcxOptionChain(_commodities[_selectedCommodityIdx]['symbol'] as String, force: true);
     _tickTimer = Timer.periodic(const Duration(seconds: 2), (_) {
       if (!mounted) return;
       _syncLiveCommodities();
       LiveMarketDataService().fetchCommoditiesNow(force: true);
+      final activeSym = _commodities[_selectedCommodityIdx]['symbol'] as String;
+      _fetchLiveMcxOptionChain(activeSym);
     });
   }
 
@@ -712,31 +741,35 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
 
   String _expiryFutDate([String? exp]) {
     switch (exp ?? _selectedExpiry) {
-      case 'Dec':
-        return '18-Dec-26';
       case 'Jan':
         return '20-Jan-27';
+      case 'Feb':
+        return '18-Feb-27';
       default:
-        return '19-Nov-26';
+        return '18-Dec-26';
     }
   }
 
   String _expiryOptDate([String? exp]) {
+    final activeSym = _commodities[_selectedCommodityIdx]['symbol'] as String;
+    if (exp == null && (_selectedExpiry == 'Dec') && (_liveMcxOptionExpiries[activeSym]?.isNotEmpty ?? false)) {
+      return _liveMcxOptionExpiries[activeSym]!;
+    }
     switch (exp ?? _selectedExpiry) {
-      case 'Dec':
-        return '16-Dec-26';
       case 'Jan':
         return '18-Jan-27';
+      case 'Feb':
+        return '16-Feb-27';
       default:
-        return '17-Nov-26';
+        return '16-Dec-26';
     }
   }
 
   double _expiryMultiplier([String? exp]) {
     switch (exp ?? _selectedExpiry) {
-      case 'Dec':
-        return 1.006;
       case 'Jan':
+        return 1.006;
+      case 'Feb':
         return 1.012;
       default:
         return 1.0;
@@ -745,19 +778,66 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
 
   List<Map<String, dynamic>> _buildStrikesForCommodity(Map<String, dynamic> c) {
     final sym = c['symbol'] as String;
+    final liveStrikes = _liveMcxOptionChains[sym.toUpperCase()];
     final spot = (c['spot'] as num).toDouble() * _expiryMultiplier();
     final step = c['step'] as int;
     final atm = c['atm'] as int;
     final ivBase = (c['ivBase'] as num).toDouble();
     final presets = c['presetCalls'] as Map<int, double>;
 
+    if (liveStrikes != null && liveStrikes.isNotEmpty && _selectedExpiry == 'Dec') {
+      final mapped = <Map<String, dynamic>>[];
+      for (final item in liveStrikes) {
+        final strikeNum = (item['strike'] as num?)?.toInt() ?? 0;
+        if (strikeNum <= 0) continue;
+        final ceLtp = (item['callLtp'] as num?)?.toDouble() ?? 0.0;
+        final peLtp = (item['putLtp'] as num?)?.toDouble() ?? 0.0;
+        if (ceLtp <= 0 && peLtp <= 0) continue;
+        final ceChg = (item['callChange'] as num?)?.toDouble() ?? 0.0;
+        final ceChgPct = (item['callChangePct'] as num?)?.toDouble() ?? 0.0;
+        final peChg = (item['putChange'] as num?)?.toDouble() ?? 0.0;
+        final peChgPct = (item['putChangePct'] as num?)?.toDouble() ?? 0.0;
+        final ceOi = (item['callOi'] as num?)?.toDouble() ?? 0.0;
+        final peOi = (item['putOi'] as num?)?.toDouble() ?? 0.0;
+        final ceVol = (item['callVolume'] as num?)?.toInt() ?? 0;
+        final peVol = (item['putVolume'] as num?)?.toInt() ?? 0;
+        final isAtm = item['isAtm'] == true || (strikeNum - spot).abs() < (step * 0.5);
+        final distSteps = (strikeNum - spot) / math.max(1, step);
+        final ceDelta = double.parse((1.0 / (1.0 + math.exp(distSteps * 0.65))).toStringAsFixed(2));
+        final peDelta = double.parse((ceDelta - 1.0).toStringAsFixed(2));
+        mapped.add({
+          'symbol': sym,
+          'strike': strikeNum,
+          'ceMoneyness': isAtm ? 'ATM' : (strikeNum < spot ? 'ITM' : 'OTM'),
+          'peMoneyness': isAtm ? 'ATM' : (strikeNum > spot ? 'ITM' : 'OTM'),
+          'ceLtp': ceLtp,
+          'ceChg': ceChg,
+          'ceChgPct': ceChgPct,
+          'ceDelta': ceDelta,
+          'ceOi': ceOi > 0 ? '${ceOi.toStringAsFixed(1)}L' : '1.0L',
+          'ceOiNorm': (ceOi / 45.0).clamp(0.12, 1.0),
+          'ceVol': ceVol >= 1000 ? '${(ceVol / 1000).toStringAsFixed(1)}K' : '$ceVol',
+          'ceIv': '${ivBase.toStringAsFixed(1)}%',
+          'peLtp': peLtp,
+          'peChg': peChg,
+          'peChgPct': peChgPct,
+          'peDelta': peDelta,
+          'peOi': peOi > 0 ? '${peOi.toStringAsFixed(1)}L' : '1.0L',
+          'peOiNorm': (peOi / 45.0).clamp(0.12, 1.0),
+          'peVol': peVol >= 1000 ? '${(peVol / 1000).toStringAsFixed(1)}K' : '$peVol',
+          'peIv': '${(ivBase + 0.5).toStringAsFixed(1)}%',
+        });
+      }
+      if (mapped.isNotEmpty) return mapped;
+    }
+
     final rows = <Map<String, dynamic>>[];
     for (int offset = -3; offset <= 4; offset++) {
       final strike = atm + (offset * step);
       final ceIntrinsic = math.max(0.0, spot - strike);
       final ceDistFactor = math.max(0.15, 1.0 - (offset.abs() * 0.14));
-      final baseTimeVal = spot * 0.026 * ceDistFactor * (_selectedExpiry == 'Dec' ? 1.18 : (_selectedExpiry == 'Jan' ? 1.34 : 1.0));
-      final cePreset = (_selectedExpiry == 'Nov' && _selectedExchange == 'MCX') ? presets[strike] : null;
+      final baseTimeVal = spot * 0.026 * ceDistFactor * (_selectedExpiry == 'Jan' ? 1.18 : (_selectedExpiry == 'Feb' ? 1.34 : 1.0));
+      final cePreset = (_selectedExpiry == 'Dec' && _selectedExchange == 'MCX') ? presets[strike] : null;
       final ceLtp = cePreset != null
           ? double.parse(cePreset.toStringAsFixed(2))
           : double.parse((ceIntrinsic + baseTimeVal).toStringAsFixed(2));
@@ -1401,7 +1481,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
               Text('Expiry', style: TextStyle(color: textMain, fontSize: 13.5, fontWeight: FontWeight.w800)),
               const SizedBox(width: 12),
               _segmentedToggle(
-                options: const ['Nov', 'Dec', 'Jan'],
+                options: const ['Dec', 'Jan', 'Feb'],
                 selected: _selectedExpiry,
                 isDark: isDark,
                 onSelect: (v) => setState(() => _selectedExpiry = v),
@@ -1474,7 +1554,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
     required List<double> spark,
     required double buyPressure,
   }) {
-    final futContract = '$sym $_selectedExpiry FUT ($_selectedExchange)';
+    final futContract = '$sym FUT';
     final bid = spot - math.max(0.5, spot * 0.00015);
     final ask = spot + math.max(0.5, spot * 0.00015);
     final rangePos = ((spot - low) / math.max(0.5, high - low)).clamp(0.06, 0.94);
@@ -1672,14 +1752,33 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                           builder: (context, _) {
                             final count = CopyTradingEngine().totalAccountsCount;
                             return OutlinedButton.icon(
-                              onPressed: () {
+                              onPressed: () async {
                                 if (!CopyTradingEngine().hasConnectedAccount) {
                                   OrderPlacementTicketDialog.show(context, symbol: futContract, side: 'BUY', ltp: spot, lotSize: lot, category: 'COMMODITY');
                                   return;
                                 }
-                                CopyTradingEngine().replicateTrade(symbol: futContract, side: 'BUY', baseQty: lot, price: spot);
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text('⚡ Replicated $futContract across all $count Connected Brokers!'), backgroundColor: const Color(0xFF059669)),
+                                final messenger = ScaffoldMessenger.of(context);
+                                final receipt = await CopyTradingEngine().replicateTrade(
+                                  symbol: futContract,
+                                  side: 'BUY',
+                                  baseQty: lot,
+                                  price: 0.0,
+                                  orderType: 'MARKET',
+                                  productType: 'CARRYFORWARD',
+                                  lotSize: lot,
+                                  exchange: 'MCX',
+                                );
+                                if (!mounted) return;
+                                final filled = receipt.totalAccountsFilled;
+                                final total = receipt.totalAccountsTargeted;
+                                final firstErr = receipt.legs.where((l) => l.status == 'REJECTED').map((l) => '${l.clientId}: ${l.message}').firstOrNull ?? '';
+                                messenger.showSnackBar(
+                                  SnackBar(
+                                    content: Text(filled > 0
+                                        ? '⚡ $futContract filled on $filled/$total brokers${firstErr.isNotEmpty ? ' ($firstErr)' : ''}'
+                                        : '❌ $futContract rejected ($firstErr)'),
+                                    backgroundColor: filled > 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                                  ),
                                 );
                               },
                               icon: const Icon(Icons.flash_on_rounded, size: 14, color: Color(0xFF10B981)),
@@ -1753,7 +1852,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
     required double marginPerLot,
     required String unit,
   }) {
-    final months = ['Nov', 'Dec', 'Jan'];
+    final months = ['Dec', 'Jan', 'Feb'];
     final tickValueTotal = tickPerPoint * _calcLots;
     final totalMargin = marginPerLot * _calcLots;
 
@@ -2079,7 +2178,8 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
     final iv = (isCall ? row['ceIv'] : row['peIv']) as String;
     final isUp = chg >= 0;
     final optType = isCall ? 'CE' : 'PE';
-    final fullContract = '$sym $strike $optType ($_selectedExpiry $_selectedExchange)';
+    final fullContract = '$sym $strike $optType';
+    final effectiveLot = _liveMcxOptionLots[sym.toUpperCase()] ?? lot;
 
     Color mFg = const Color(0xFF64748B);
     Color mBg = const Color(0xFF64748B).withOpacity(0.14);
@@ -2165,7 +2265,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
 
           InkWell(
             onTap: () {
-              OrderPlacementTicketDialog.show(context, symbol: fullContract, side: 'BUY', ltp: ltp, lotSize: lot, category: 'COMMODITY');
+              OrderPlacementTicketDialog.show(context, symbol: fullContract, side: 'BUY', ltp: ltp, lotSize: effectiveLot, category: 'COMMODITY');
             },
             borderRadius: BorderRadius.circular(5),
             child: Container(
@@ -2179,7 +2279,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
           const SizedBox(width: 6),
           InkWell(
             onTap: () {
-              OrderPlacementTicketDialog.show(context, symbol: fullContract, side: 'SELL', ltp: ltp, lotSize: lot, category: 'COMMODITY');
+              OrderPlacementTicketDialog.show(context, symbol: fullContract, side: 'SELL', ltp: ltp, lotSize: effectiveLot, category: 'COMMODITY');
             },
             borderRadius: BorderRadius.circular(5),
             child: Container(
@@ -2194,15 +2294,33 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
           Tooltip(
             message: 'Replicate across all ${CopyTradingEngine().totalAccountsCount} connected brokers',
             child: InkWell(
-              onTap: () {
+              onTap: () async {
                 if (!CopyTradingEngine().hasConnectedAccount) {
-                  OrderPlacementTicketDialog.show(context, symbol: fullContract, side: 'BUY', ltp: ltp, lotSize: lot, category: 'COMMODITY');
+                  OrderPlacementTicketDialog.show(context, symbol: fullContract, side: 'BUY', ltp: ltp, lotSize: effectiveLot, category: 'COMMODITY');
                   return;
                 }
-                final count = CopyTradingEngine().totalAccountsCount;
-                CopyTradingEngine().replicateTrade(symbol: fullContract, side: 'BUY', baseQty: lot, price: ltp);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('⚡ Replicated $fullContract across all $count Connected Brokers!'), backgroundColor: const Color(0xFF059669)),
+                final messenger = ScaffoldMessenger.of(context);
+                final receipt = await CopyTradingEngine().replicateTrade(
+                  symbol: fullContract,
+                  side: 'BUY',
+                  baseQty: effectiveLot,
+                  price: ltp,
+                  orderType: 'MARKET',
+                  productType: 'CARRYFORWARD',
+                  lotSize: effectiveLot,
+                  exchange: 'MCX',
+                );
+                if (!mounted) return;
+                final filled = receipt.totalAccountsFilled;
+                final total = receipt.totalAccountsTargeted;
+                final firstErr = receipt.legs.where((l) => l.status == 'REJECTED').map((l) => '${l.clientId}: ${l.message}').firstOrNull ?? '';
+                messenger.showSnackBar(
+                  SnackBar(
+                    content: Text(filled > 0
+                        ? '⚡ $fullContract filled on $filled/$total brokers${firstErr.isNotEmpty ? ' ($firstErr)' : ''}'
+                        : '❌ $fullContract rejected ($firstErr)'),
+                    backgroundColor: filled > 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                  ),
                 );
               },
               borderRadius: BorderRadius.circular(5),
@@ -2321,7 +2439,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                           ElevatedButton(
                             onPressed: () {
                               Navigator.pop(ctx);
-                              OrderPlacementTicketDialog.show(context, symbol: '$sym $_selectedExpiry FUT', side: 'BUY', ltp: spot, lotSize: lot, category: 'COMMODITY');
+                              OrderPlacementTicketDialog.show(context, symbol: '$sym FUT', side: 'BUY', ltp: spot, lotSize: lot, category: 'COMMODITY');
                             },
                             style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669)),
                             child: const Text('BUY FUT', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12)),
@@ -2330,7 +2448,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                           ElevatedButton(
                             onPressed: () {
                               Navigator.pop(ctx);
-                              OrderPlacementTicketDialog.show(context, symbol: '$sym $_selectedExpiry FUT', side: 'SELL', ltp: spot, lotSize: lot, category: 'COMMODITY');
+                              OrderPlacementTicketDialog.show(context, symbol: '$sym FUT', side: 'SELL', ltp: spot, lotSize: lot, category: 'COMMODITY');
                             },
                             style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
                             child: const Text('SELL FUT', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12)),

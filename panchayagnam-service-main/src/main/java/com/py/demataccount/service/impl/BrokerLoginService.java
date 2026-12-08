@@ -121,12 +121,17 @@ public class BrokerLoginService {
         String factor2 = resolveFactor2(request);
 
         if (!password.isBlank() && !factor2.isBlank()) {
+            String cidUpper = request.getClientId() != null ? request.getClientId().trim().toUpperCase() : "";
             String vendorCode = (request.getVendorInfo() != null && !request.getVendorInfo().isBlank())
                     ? request.getVendorInfo().trim()
-                    : request.getApiKey();
+                    : ((request.getApiKey() != null && !request.getApiKey().isBlank())
+                        ? request.getApiKey().trim()
+                        : cidUpper + "_U");
             String apiSecret = (request.getApiSecretKey() != null && !request.getApiSecretKey().isBlank())
                     ? request.getApiSecretKey().trim()
-                    : request.getApiKey();
+                    : ((request.getApiKey() != null && !request.getApiKey().isBlank())
+                        ? request.getApiKey().trim()
+                        : vendorCode);
             return profitmartClient.loginWithCredentials(
                     brokerType,
                     request.getClientId(),

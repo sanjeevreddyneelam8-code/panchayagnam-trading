@@ -751,6 +751,17 @@ class CopyTradingEngine extends ChangeNotifier {
     }
     _syncMergedToStorage();
     notifyListeners();
+
+    try {
+      final pyUserId = currentPyUserId();
+      if (pyUserId > 0 && target.isNotEmpty) {
+        unawaited(http.post(
+          Uri.parse('${ApiUrls.baseUrl}/pyBrokerApi/copy-trading/accounts/set-master?pyId=$pyUserId&clientId=${Uri.encodeComponent(target)}'),
+          headers: AuthHeaderHelper.getHeaders(),
+          body: jsonEncode({'clientId': target}),
+        ).timeout(const Duration(seconds: 8)).catchError((_) => http.Response('', 500)));
+      }
+    } catch (_) {}
   }
 
   void deleteAccount(String clientId) {
@@ -1145,24 +1156,31 @@ class CopyTradingEngine extends ChangeNotifier {
                   ? 'CARRYFORWARD'
                   : 'DELIVERY'));
 
-      // Clean and map symbol
+      // Clean and map symbol (strict regex prevents RELIANCE/BAJFINANCE/PETRONET matching CE/PE)
       String resolvedSymbol = symbol.trim().toUpperCase();
       String resolvedExchange = (exchangeOverride != null && exchangeOverride.trim().isNotEmpty)
           ? exchangeOverride.trim().toUpperCase()
           : 'NSE';
 
-      if (resolvedSymbol.contains('CE') || resolvedSymbol.contains('PE') || resolvedSymbol.contains('FUT')) {
+      final bool isOptionSym = RegExp(r'(?:^|\s|\d)(CE|PE)$').hasMatch(resolvedSymbol) ||
+          RegExp(r'\d+(CE|PE)$').hasMatch(resolvedSymbol);
+      final bool isFutureSym = resolvedSymbol.endsWith('FUT') ||
+          RegExp(r'\bFUT\b').hasMatch(resolvedSymbol);
+      final bool isMcxUnderlying = resolvedSymbol.startsWith('CRUDE') ||
+          resolvedSymbol.startsWith('GOLD') ||
+          resolvedSymbol.startsWith('SILVER') ||
+          resolvedSymbol.startsWith('NATURALGAS') ||
+          resolvedSymbol.startsWith('COPPER') ||
+          resolvedSymbol.startsWith('ZINC') ||
+          resolvedSymbol.startsWith('ALUMINIUM') ||
+          resolvedSymbol.startsWith('LEAD') ||
+          resolvedSymbol.startsWith('NICKEL');
+
+      if (isOptionSym || isFutureSym) {
         if (exchangeOverride == null || exchangeOverride.trim().isEmpty) {
           resolvedExchange = (resolvedSymbol.startsWith('SENSEX') || resolvedSymbol.startsWith('BANKEX'))
               ? 'BFO'
-              : (resolvedSymbol.startsWith('CRUDE') ||
-                      resolvedSymbol.startsWith('GOLD') ||
-                      resolvedSymbol.startsWith('SILVER') ||
-                      resolvedSymbol.startsWith('NATURALGAS') ||
-                      resolvedSymbol.startsWith('COPPER') ||
-                      resolvedSymbol.startsWith('ZINC')
-                  ? 'MCX'
-                  : 'NFO');
+              : (isMcxUnderlying ? 'MCX' : 'NFO');
         }
       } else if (resolvedSymbol == 'NIFTY 50' || resolvedSymbol == 'NIFTY') {
         resolvedSymbol = 'NIFTYBEES-EQ';
@@ -1187,8 +1205,10 @@ class CopyTradingEngine extends ChangeNotifier {
         }
       }
 
-      final isOpt = resolvedSymbol.contains('CE') || resolvedSymbol.contains('PE');
-      final resolvedOrderType = isOpt ? 'LIMIT' : (orderType.toUpperCase().contains('MARKET') ? 'MARKET' : 'LIMIT');
+      final isOpt = isOptionSym;
+      final resolvedOrderType = (orderType.toUpperCase().contains('MARKET'))
+          ? 'MARKET'
+          : (isOpt ? 'LIMIT' : 'LIMIT');
       final isMotilal = account.broker.toUpperCase().contains('MOTILAL');
       final resolvedPrice = (resolvedOrderType == 'MARKET' && !isMotilal) ? 0.0 : price;
 

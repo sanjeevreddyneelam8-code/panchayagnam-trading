@@ -333,11 +333,11 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
     if (_isCommodity) {
       _selectedExchange = 'MCX';
       _productType = 'CARRYFORWARD';
-      _orderType = 'LIMIT';
+      _orderType = 'MARKET';
     } else if (_isFnO) {
       _selectedExchange = isBfo ? 'BFO' : 'NFO';
       _productType = 'CARRYFORWARD';
-      _orderType = 'LIMIT';
+      _orderType = upperSym.contains('FUT') ? 'MARKET' : 'LIMIT';
     } else {
       _selectedExchange = 'NSE';
       _productType = 'DELIVERY'; // Default to normal Delivery for Cash Equity
@@ -570,11 +570,16 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
             ? '$canonicalBaseSym-EQ'
             : widget.symbol);
 
-    // NSE & Angel One require LIMIT orders for Options (MARKET orders are rejected by exchange)
-    final apiOrderType = _isFnO ? 'LIMIT' : _orderType;
-    final apiPrice = _isFnO
-        ? (_currentLtp > 0 ? _currentLtp : _limitPrice)
-        : (_orderType == 'MARKET' ? 0.0 : _limitPrice);
+    // Respect user choice; only index/stock Options default to LIMIT (while MCX Commodities & Futures execute smoothly via MARKET when chosen)
+    final upperApiSym = widget.symbol.toUpperCase();
+    final isEquityOpt = _isFnO &&
+        !_isCommodity &&
+        (RegExp(r'(?:^|\s|\d)(CE|PE)$').hasMatch(upperApiSym) ||
+            RegExp(r'\d+(CE|PE)$').hasMatch(upperApiSym));
+    final apiOrderType = (isEquityOpt && _orderType != 'MARKET') ? 'LIMIT' : _orderType;
+    final apiPrice = apiOrderType == 'MARKET'
+        ? 0.0
+        : (_currentLtp > 0 && _limitPrice <= 0 ? _currentLtp : _limitPrice);
 
     String apiProductType;
     if (!_isFnO && !_isCommodity) {
@@ -665,8 +670,8 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
             side: _side,
             baseQty: _quantity,
             price: effectivePrice,
-            orderType: _orderType,
-            productType: _productType,
+            orderType: apiOrderType,
+            productType: apiProductType,
             lotSize: _effectiveLotSize,
             exchange: resolvedExchange,
             symbolToken: resolvedToken,

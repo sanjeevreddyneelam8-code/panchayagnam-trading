@@ -173,15 +173,103 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
     @Autowired(required = false)
     private com.py.brokers.angel.client.service.AngelOneScripMasterService scripMasterService;
 
+    private final java.util.concurrent.ConcurrentHashMap<String, String> norenSymbolCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private String resolveProfitmartNorenSymbol(BrokerType brokerType, String userId, String accessToken,
+                                                String exchange, String tradingSymbol) {
+        if (tradingSymbol == null || tradingSymbol.isBlank()) return "";
+        String ex = (exchange != null && !exchange.isBlank()) ? exchange.trim().toUpperCase() : "NSE";
+        String raw = tradingSymbol.trim().toUpperCase().replaceAll("\\s*\\([^)]*\\)\\s*$", "").trim();
+        boolean isDerivEx = "NFO".equals(ex) || "BFO".equals(ex) || "MCX".equals(ex);
+        if (!isDerivEx) {
+            if ("NSE".equals(ex) && !raw.endsWith("-EQ") && !raw.endsWith("-BE") && !raw.contains(" ")) {
+                return raw + "-EQ";
+            }
+            return raw;
+        }
+        String cacheKey = brokerType.name() + ":" + ex + ":" + raw;
+        String cached = norenSymbolCache.get(cacheKey);
+        if (cached != null && !cached.isBlank()) return cached;
+
+        // Parse underlying, optional strike, CE/PE/FUT from formats like NIFTY29DEC26FUT, CRUDEOIL16DEC267550CE, NIFTY 25300 CE
+        String compact = raw.replaceAll("\\s+", "");
+        String optType = compact.endsWith("CE") ? "CE" : (compact.endsWith("PE") ? "PE" : "");
+        boolean isFut = compact.endsWith("FUT") || raw.contains(" FUT");
+        String queryText = raw;
+        String targetStrike = "";
+        java.util.regex.Matcher mOpt = java.util.regex.Pattern
+                .compile("^([A-Z&-]+?)(?:\\d{1,2}[A-Z]{3}\\d{2,4})?(\\d+)(CE|PE)$")
+                .matcher(compact);
+        if (mOpt.matches()) {
+            String u = mOpt.group(1);
+            targetStrike = mOpt.group(2);
+            optType = mOpt.group(3);
+            queryText = u + " " + targetStrike + " " + optType;
+        } else if (isFut) {
+            String u = compact.replaceFirst("(?:\\d{1,2}[A-Z]{3}\\d{2,4})?FUT$", "");
+            if (!u.isBlank()) queryText = u + " FUT";
+        }
+
+        try {
+            JSONObject res = profitmartClient.searchScrip(brokerType, userId, accessToken, ex, queryText).get();
+            org.json.JSONArray vals = res != null ? res.optJSONArray("values") : null;
+            if ((vals == null || vals.length() == 0) && !queryText.equals(raw.split("\\s+")[0])) {
+                res = profitmartClient.searchScrip(brokerType, userId, accessToken, ex,
+                        mOpt.matches() ? mOpt.group(1) + " " + targetStrike : compact.replaceFirst("(?:\\d{1,2}[A-Z]{3}\\d{2,4})?FUT$", "")).get();
+                vals = res != null ? res.optJSONArray("values") : null;
+            }
+            if (vals != null && vals.length() > 0) {
+                for (int i = 0; i < vals.length(); i++) {
+                    JSONObject v = vals.optJSONObject(i);
+                    if (v == null) continue;
+                    String tsym = v.optString("tsym", "").trim();
+                    String optt = v.optString("optt", "").trim().toUpperCase();
+                    String inst = v.optString("instname", "").trim().toUpperCase();
+                    if (!optType.isEmpty()) {
+                        if ((optType.equals(optt) || tsym.toUpperCase().contains(optType + targetStrike) || tsym.toUpperCase().endsWith(optType))
+                                && (targetStrike.isEmpty() || tsym.contains(targetStrike))) {
+                            norenSymbolCache.put(cacheKey, tsym);
+                            return tsym;
+                        }
+                    } else if (isFut && inst.startsWith("FUT")) {
+                        norenSymbolCache.put(cacheKey, tsym);
+                        return tsym;
+                    }
+                }
+                String first = vals.optJSONObject(0).optString("tsym", "").trim();
+                if (!first.isEmpty()) {
+                    norenSymbolCache.put(cacheKey, first);
+                    return first;
+                }
+            }
+        } catch (Exception exSearch) {
+            log.debug("Noren SearchScrip skipped for {}: {}", raw, exSearch.getMessage());
+        }
+        // Fallback: convert AngelOne CE/PE/FUT pattern (e.g. NIFTY10DEC2625300CE -> NIFTY10DEC26C25300, NIFTY30DEC26FUT -> NIFTY30DEC26F)
+        if (mOpt.matches()) {
+            java.util.regex.Matcher mExp = java.util.regex.Pattern
+                    .compile("^([A-Z&-]+?)(\\d{1,2}[A-Z]{3}\\d{2})(\\d+)(CE|PE)$")
+                    .matcher(compact);
+            if (mExp.matches()) {
+                return mExp.group(1) + mExp.group(2) + (mExp.group(4).startsWith("C") ? "C" : "P") + mExp.group(3);
+            }
+        }
+        return raw;
+    }
+
     private void resolveSymbolAndTokenIfMissing(IndividualOrderRequest request) {
         if (request == null || request.getTradingSymbol() == null || request.getTradingSymbol().isBlank()) {
             return;
         }
-        String rawSym = request.getTradingSymbol().trim().toUpperCase();
+        String rawSym = request.getTradingSymbol().trim().toUpperCase()
+                .replaceAll("\\s*\\([^)]*\\)\\s*$", "")
+                .trim();
+        request.setTradingSymbol(rawSym);
         String ex = request.getExchange() != null ? request.getExchange().trim().toUpperCase() : "NSE";
-        boolean isDerivative = rawSym.endsWith("CE") || rawSym.endsWith("PE") || rawSym.contains(" CE")
-                || rawSym.contains(" PE") || rawSym.contains("FUT") || "NFO".equals(ex)
-                || "BFO".equals(ex) || "MCX".equals(ex);
+        boolean isOption = rawSym.matches(".*(?:^|\\s|\\d)(CE|PE)$");
+        boolean isFuture = rawSym.endsWith("FUT") || rawSym.matches(".*\\bFUT\\b.*");
+        boolean isDerivative = isOption || isFuture || "NFO".equals(ex) || "BFO".equals(ex) || "MCX".equals(ex);
 
         // Cash equities: ALWAYS authoritatively verify symbol + token against OpenAPIScripMaster / built-in map
         // so stale client tokens (e.g. NHPC 13270 -> 17400, REC -> RECLTD 15355) never trigger AB1019.
@@ -210,6 +298,62 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
             }
         }
 
+        // Resolve Options & Futures against AngelOne OpenAPIScripMaster when token missing OR formatted with spaces
+        if (scripMasterService != null && isDerivative) {
+            try {
+                String compact = rawSym.replaceAll("\\s+", "");
+                com.py.brokers.angel.client.service.AngelOneScripMasterService.ScripEntry exact =
+                        scripMasterService.findBySymbol(compact);
+                if (exact != null && exact.token != null && !exact.token.isBlank()) {
+                    request.setTradingSymbol(exact.symbol);
+                    request.setSymbolToken(exact.token);
+                    if (exact.exchange != null && !exact.exchange.isBlank()) {
+                        request.setExchange(exact.exchange);
+                    }
+                    return;
+                }
+                if (isOption) {
+                    java.util.regex.Matcher m = java.util.regex.Pattern
+                            .compile("^([A-Z&-]+?)\\s*(?:(\\d{1,2}[A-Z]{3}\\d{2,4})\\s*)?(\\d+(?:\\.\\d+)?)\\s*(CE|PE)$")
+                            .matcher(rawSym);
+                    if (m.find()) {
+                        String underlying = m.group(1).trim();
+                        String prefExp = m.group(2);
+                        int strikeInt = (int) Math.round(Double.parseDouble(m.group(3)));
+                        String optType = m.group(4);
+                        var optEntry = scripMasterService.findNearestOption(underlying, prefExp, strikeInt, optType);
+                        if (optEntry != null && optEntry.token != null && !optEntry.token.isBlank()) {
+                            request.setTradingSymbol(optEntry.symbol);
+                            request.setSymbolToken(optEntry.token);
+                            if (optEntry.exchange != null && !optEntry.exchange.isBlank()) {
+                                request.setExchange(optEntry.exchange);
+                            }
+                            return;
+                        }
+                    }
+                }
+                if (isFuture || "MCX".equals(ex)) {
+                    String base = compact
+                            .replaceFirst("(?:NOV|DEC|JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT)?FUT$", "")
+                            .replaceFirst("\\d{1,2}[A-Z]{3}\\d{2,4}$", "")
+                            .trim();
+                    if (!base.isEmpty()) {
+                        var futEntry = scripMasterService.findNearestFuture(ex, base);
+                        if (futEntry != null && futEntry.token != null && !futEntry.token.isBlank()) {
+                            request.setTradingSymbol(futEntry.symbol);
+                            request.setSymbolToken(futEntry.token);
+                            if (futEntry.exchange != null && !futEntry.exchange.isBlank()) {
+                                request.setExchange(futEntry.exchange);
+                            }
+                            return;
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                log.debug("Derivative ScripMaster resolution failed for {}: {}", rawSym, e.getMessage());
+            }
+        }
+
         if (request.getSymbolToken() != null && !request.getSymbolToken().isBlank()) {
             return;
         }
@@ -221,19 +365,13 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
             return;
         }
 
-        // Check AngelOne OpenAPIScripMaster for F&O / MCX / remaining instruments
+        // Check AngelOne OpenAPIScripMaster for remaining instruments
         if (scripMasterService != null) {
             try {
                 com.py.brokers.angel.client.service.AngelOneScripMasterService.ScripEntry entry =
                         scripMasterService.findBySymbol(rawSym);
                 if (entry == null && (rawSym.endsWith("-EQ") || !rawSym.contains(" "))) {
                     entry = scripMasterService.findEquity(ex, rawSym);
-                }
-                if (entry == null && (rawSym.endsWith("FUT") || "MCX".equals(ex))) {
-                    String base = rawSym.replace("FUT", "").replaceAll("\\d{2}[A-Z]{3}\\d{2}$", "").trim();
-                    if (!base.isEmpty()) {
-                        entry = scripMasterService.findNearestFuture(ex, base);
-                    }
                 }
                 if (entry != null && entry.token != null && !entry.token.isBlank()) {
                     request.setSymbolToken(entry.token);
@@ -929,9 +1067,9 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 String productType = request.getProductType() != null ? request.getProductType().trim().toUpperCase() : "DELIVERY";
                 String tradingSymbol = request.getTradingSymbol() != null ? request.getTradingSymbol().trim().toUpperCase() : "";
 
-                // RMS Safeguard: For Cash market equities, CARRYFORWARD/NRML is not allowed. Map to DELIVERY.
-                boolean isOptSym = tradingSymbol.endsWith("CE") || tradingSymbol.endsWith("PE") || tradingSymbol.contains(" CE") || tradingSymbol.contains(" PE");
-                boolean isFutSym = tradingSymbol.endsWith("FUT") || tradingSymbol.contains("FUT");
+                // RMS Safeguard: Cash equities cannot use CARRYFORWARD/NRML; Derivatives (NFO/BFO/MCX) cannot use DELIVERY/CNC.
+                boolean isOptSym = tradingSymbol.matches(".*(?:^|\\s|\\d)(CE|PE)$");
+                boolean isFutSym = tradingSymbol.endsWith("FUT") || tradingSymbol.matches(".*\\bFUT\\b.*");
                 boolean isCommSym = "MCX".equalsIgnoreCase(exchange);
 
                 if (!isOptSym && !isFutSym && !isCommSym) {
@@ -943,10 +1081,11 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                     } else if ("MIS".equalsIgnoreCase(productType)) {
                         productType = "INTRADAY";
                     }
-                } else if (exchange.equals("NSE") || exchange.equals("BSE") || tradingSymbol.endsWith("-EQ") || tradingSymbol.endsWith(" EQ")) {
-                    if ("CARRYFORWARD".equals(productType) || "NRML".equals(productType) || "CNC".equals(productType)) {
-                        productType = "DELIVERY";
-                    } else if ("MIS".equals(productType)) {
+                } else {
+                    if ("DELIVERY".equalsIgnoreCase(productType) || "CNC".equalsIgnoreCase(productType)
+                            || "NRML".equalsIgnoreCase(productType) || "MARGIN".equalsIgnoreCase(productType)) {
+                        productType = "CARRYFORWARD";
+                    } else if ("MIS".equalsIgnoreCase(productType)) {
                         productType = "INTRADAY";
                     }
                 }
@@ -1222,25 +1361,35 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                     case "STOPLOSS_MKT", "STOPLOSS_MARKET" -> "SL-MKT";
                     default -> "MKT";
                 };
-                String productType = switch (request.getProductType() != null ? request.getProductType().toUpperCase() : "INTRADAY") {
-                    case "DELIVERY", "CNC" -> "C";
+                String rawProdType = request.getProductType() != null ? request.getProductType().toUpperCase() : "INTRADAY";
+                String norenExch = request.getExchange() != null ? request.getExchange().trim().toUpperCase() : "NSE";
+                boolean isNorenDeriv = "NFO".equals(norenExch) || "BFO".equals(norenExch) || "MCX".equals(norenExch);
+                String productType = switch (rawProdType) {
+                    case "DELIVERY", "CNC" -> isNorenDeriv ? "M" : "C";
                     case "CARRYFORWARD", "NRML", "MARGIN" -> "M";
                     case "COVER" -> "H";
                     case "BRACKET" -> "B";
                     default -> "I";
                 };
 
+                String norenSymbol = resolveProfitmartNorenSymbol(
+                        dematAccount.getBrokerType(),
+                        dematAccount.getClientId(),
+                        accessToken,
+                        norenExch,
+                        request.getTradingSymbol());
+
                 JSONObject response = profitmartClient.placeOrder(
                         dematAccount.getBrokerType(),
                         dematAccount.getClientId(),
                         accessToken,
-                        request.getExchange(),
-                        request.getTradingSymbol(),
+                        norenExch,
+                        norenSymbol,
                         tranType,
                         request.getQuantity(),
                         0,
                         priceType,
-                        request.getPrice() != null ? request.getPrice() : 0.0,
+                        "MKT".equals(priceType) ? 0.0 : (request.getPrice() != null ? request.getPrice() : 0.0),
                         null,
                         productType,
                         "DAY",

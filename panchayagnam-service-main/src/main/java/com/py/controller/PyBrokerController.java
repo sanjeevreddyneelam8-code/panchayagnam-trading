@@ -1036,6 +1036,41 @@ public class PyBrokerController {
         return ResponseEntity.ok(ApiResponse.success("Child copy setting saved", entity));
     }
 
+    @Operation(summary = "Set Copy-Trading Master Account", description = "Persist selected Master account (Profitmart, AngelOne, etc.) in py_broker_master_accounts so mobile & web copy replication follow the active Master")
+    @PostMapping("/copy-trading/accounts/set-master")
+    @org.springframework.transaction.annotation.Transactional
+    public ResponseEntity<?> setCopyTradingMasterAccount(@RequestBody(required = false) Map<String, Object> payload,
+                                                         @RequestParam(required = false) Long pyId,
+                                                         @RequestParam(required = false) String clientId) {
+        Long authId = resolveAuthenticatedUserId();
+        Long targetPyId = (authId != null && authId > 0) ? authId : pyId;
+        String rawCid = clientId != null && !clientId.isBlank()
+                ? clientId
+                : (payload != null ? String.valueOf(payload.getOrDefault("clientId", "")) : "");
+        String targetCid = rawCid.trim().toUpperCase();
+        if (targetPyId == null || targetPyId <= 0 || targetCid.isEmpty() || pyBrokerAccountRepository == null) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, "Valid pyId and clientId are required"));
+        }
+        var ownedAccounts = pyBrokerAccountRepository.findByPyUserIdOrderByIsOwnDesc(targetPyId);
+        boolean matched = false;
+        for (var acc : ownedAccounts) {
+            if (acc.getClientId() == null) continue;
+            boolean isTarget = acc.getClientId().trim().toUpperCase().equals(targetCid);
+            if (isTarget) matched = true;
+            acc.setIsOwn(isTarget);
+            pyBrokerAccountRepository.save(acc);
+        }
+        if (matched && childAccountRepository != null) {
+            var oldMasterRows = childAccountRepository.findByPyUserIdOrderByCreatedAtAsc(targetPyId).stream()
+                    .filter(c -> c.getClientId() != null && c.getClientId().trim().equalsIgnoreCase(targetCid))
+                    .toList();
+            if (!oldMasterRows.isEmpty()) {
+                childAccountRepository.deleteAll(oldMasterRows);
+            }
+        }
+        return ResponseEntity.ok(ApiResponse.success("Master account updated to " + targetCid, Map.of("masterClientId", targetCid)));
+    }
+
     @Operation(summary = "Delete Child Account", description = "Remove a child account from cross-device persistence")
     @DeleteMapping("/copy-trading/accounts/{clientId}")
     @org.springframework.transaction.annotation.Transactional

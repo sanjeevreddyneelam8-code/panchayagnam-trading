@@ -167,8 +167,13 @@ public class ProfitmartMicroserviceClient {
     // ─── SEARCH SCRIP ────────────────────────────────────────────────────────
     public CompletableFuture<JSONObject> searchScrip(String baseUrl, String userId, String susertoken,
                                                      String exchange, String searchText) {
+        return searchScrip(BrokerType.PROFITMART, userId, susertoken, exchange, searchText);
+    }
+
+    public CompletableFuture<JSONObject> searchScrip(BrokerType brokerType, String userId, String susertoken,
+                                                     String exchange, String searchText) {
         return CompletableFuture.supplyAsync(() ->
-                norenOmsBrokerService.searchScrip(BrokerType.PROFITMART, userId, susertoken, exchange, searchText));
+                norenOmsBrokerService.searchScrip(brokerType, userId, susertoken, exchange, searchText));
     }
 
     // ─── QUOTES ──────────────────────────────────────────────────────────────

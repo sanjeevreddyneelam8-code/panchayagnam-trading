@@ -968,8 +968,10 @@ public class PyGroupOrderService {
         };
 
         // ── prd mapping per API spec ──────────────────────────────────────────
+        String rawGrpExch = stock.getExchange() != null ? stock.getExchange().trim().toUpperCase() : "NSE";
+        boolean isGrpDerivEx = "NFO".equals(rawGrpExch) || "BFO".equals(rawGrpExch) || "MCX".equals(rawGrpExch);
         String productType = switch (request.getProductType() != null ? request.getProductType().toUpperCase() : "INTRADAY") {
-            case "DELIVERY", "CNC" -> "C";   // CNC / Delivery
+            case "DELIVERY", "CNC" -> isGrpDerivEx ? "M" : "C";   // Derivatives cannot use C
             case "INTRADAY", "MIS" -> "I";   // MIS / Intraday
             case "CARRYFORWARD", "NRML", "MARGIN" -> "M";   // CF / Normal margin
             case "COVER"           -> "H";   // Cover Order
@@ -977,22 +979,63 @@ public class PyGroupOrderService {
             default                -> "I";
         };
 
-        double price        = stock.getPrice() != null ? stock.getPrice() : 0.0;
+        double price        = "MKT".equals(priceType) ? 0.0 : (stock.getPrice() != null ? stock.getPrice() : 0.0);
         double triggerPrice = 0.0;
         int    discloseQty  = 0;
         String retention    = "DAY";
         String remarks      = "";
         String amo          = null;
 
-        log.info("{} group order | symbol={} qty={} tranType={} priceType={} prd={}",
-                account.getBrokerType(), stock.getTradingSymbol(), quantity,
+        String norenSymbol = stock.getTradingSymbol() != null ? stock.getTradingSymbol().trim().toUpperCase() : "";
+        if (!isGrpDerivEx && "NSE".equals(rawGrpExch) && !norenSymbol.endsWith("-EQ") && !norenSymbol.endsWith("-BE") && !norenSymbol.contains(" ")) {
+            norenSymbol = norenSymbol + "-EQ";
+        } else if (isGrpDerivEx) {
+            try {
+                String compact = norenSymbol.replaceAll("\\s+", "");
+                String query = compact;
+                String targetStrike = "";
+                String optT = compact.endsWith("CE") ? "CE" : (compact.endsWith("PE") ? "PE" : "");
+                boolean isFut = compact.endsWith("FUT");
+                java.util.regex.Matcher mOpt = java.util.regex.Pattern
+                        .compile("^([A-Z&-]+?)(?:\\d{1,2}[A-Z]{3}\\d{2,4})?(\\d+)(CE|PE)$")
+                        .matcher(compact);
+                if (mOpt.matches()) {
+                    targetStrike = mOpt.group(2);
+                    optT = mOpt.group(3);
+                    query = mOpt.group(1) + " " + targetStrike + " " + optT;
+                } else if (isFut) {
+                    query = compact.replaceFirst("(?:\\d{1,2}[A-Z]{3}\\d{2,4})?FUT$", "") + " FUT";
+                }
+                JSONObject sRes = profitmartMicroserviceClient.searchScrip(account.getBrokerType(), userId, susertoken, rawGrpExch, query).get();
+                org.json.JSONArray vals = sRes != null ? sRes.optJSONArray("values") : null;
+                if (vals != null && vals.length() > 0) {
+                    for (int idx = 0; idx < vals.length(); idx++) {
+                        JSONObject item = vals.optJSONObject(idx);
+                        if (item == null) continue;
+                        String tsym = item.optString("tsym", "").trim();
+                        String optt = item.optString("optt", "").trim().toUpperCase();
+                        String inst = item.optString("instname", "").trim().toUpperCase();
+                        if (!optT.isEmpty() && (optT.equals(optt) || tsym.contains(targetStrike))) {
+                            norenSymbol = tsym;
+                            break;
+                        } else if (isFut && inst.startsWith("FUT")) {
+                            norenSymbol = tsym;
+                            break;
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+
+        log.info("{} group order | symbol={} resolvedNoren={} qty={} tranType={} priceType={} prd={}",
+                account.getBrokerType(), stock.getTradingSymbol(), norenSymbol, quantity,
                 tranType, priceType, productType);
 
         JSONObject response = profitmartMicroserviceClient.placeOrder(
                 account.getBrokerType(),
                 userId, susertoken,
-                stock.getExchange(),
-                stock.getTradingSymbol(),
+                rawGrpExch,
+                norenSymbol,
                 tranType,
                 quantity,
                 discloseQty,

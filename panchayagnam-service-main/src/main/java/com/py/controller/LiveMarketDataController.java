@@ -858,9 +858,30 @@ public class LiveMarketDataController {
             return fetchLiveOptionChainFromGroww(underlying);
         }
 
-        // 1. Get live spot price
-        Map<String, Map<String, Object>> spotMap = fetchAllLiveQuotes(List.of(underlying));
-        Map<String, Object> spotQuote = spotMap.get(underlying);
+        // 1. Get live spot price (NSE/BSE indices/stocks OR MCX commodities)
+        boolean isMcxUnderlying = DEFAULT_COMMODITIES.contains(underlying)
+                || underlying.startsWith("CRUDE")
+                || underlying.startsWith("GOLD")
+                || underlying.startsWith("SILVER")
+                || underlying.startsWith("NATURALGAS")
+                || underlying.startsWith("COPPER")
+                || underlying.startsWith("ZINC");
+        Map<String, Object> spotQuote = null;
+        if (!isMcxUnderlying) {
+            Map<String, Map<String, Object>> spotMap = fetchAllLiveQuotes(List.of(underlying));
+            spotQuote = spotMap.get(underlying);
+        }
+        if (spotQuote == null && isMcxUnderlying) {
+            if (cachedCommodityQuotes.isEmpty() || (System.currentTimeMillis() - lastCommodityCacheMs > CACHE_TTL_MS)) {
+                Map<String, Map<String, Object>> mcxFresh = fetchMcxCommoditiesLive();
+                if (!mcxFresh.isEmpty()) cachedCommodityQuotes.putAll(mcxFresh);
+            }
+            spotQuote = cachedCommodityQuotes.get(underlying);
+            if (spotQuote == null) {
+                Map<String, Map<String, Object>> yMcx = fetchLiveCommoditiesFromYahoo();
+                spotQuote = yMcx.get(underlying);
+            }
+        }
         if (spotQuote == null) {
             return fetchLiveOptionChainFromGroww(underlying);
         }
@@ -868,11 +889,15 @@ public class LiveMarketDataController {
         double spotChange = ((Number) spotQuote.getOrDefault("change", 0.0)).doubleValue();
         double spotChangePct = ((Number) spotQuote.getOrDefault("changePct", 0.0)).doubleValue();
 
-        String exchange = ("SENSEX".equals(underlying) || "BANKEX".equals(underlying)) ? "BFO" : "NFO";
+        String exchange = isMcxUnderlying
+                ? "MCX"
+                : (("SENSEX".equals(underlying) || "BANKEX".equals(underlying)) ? "BFO" : "NFO");
         double step = switch (underlying) {
             case "BANKNIFTY", "SENSEX", "BANKEX" -> 100.0;
             case "MIDCPNIFTY" -> 25.0;
-            case "NIFTY", "FINNIFTY" -> 50.0;
+            case "NIFTY", "FINNIFTY", "CRUDEOIL", "CRUDEOILM" -> 50.0;
+            case "GOLD", "GOLDM", "SILVER" -> 500.0;
+            case "NATURALGAS" -> 5.0;
             default -> spot > 3000 ? 50.0 : (spot > 1000 ? 20.0 : (spot > 500 ? 10.0 : 5.0));
         };
         double atm = Math.round(spot / step) * step;
@@ -882,6 +907,10 @@ public class LiveMarketDataController {
             case "FINNIFTY" -> 60;
             case "MIDCPNIFTY" -> 120;
             case "SENSEX" -> 20;
+            case "CRUDEOIL" -> 100;
+            case "NATURALGAS" -> 1250;
+            case "GOLD" -> 100;
+            case "SILVER" -> 30;
             default -> 1;
         };
 
