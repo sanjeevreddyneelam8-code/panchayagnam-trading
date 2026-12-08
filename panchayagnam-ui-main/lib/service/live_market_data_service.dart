@@ -67,10 +67,10 @@ class LiveMarketDataService extends ChangeNotifier {
   int _backoffSeconds = 4;
   String _serverOutboundIp = '200.97.177.140';
 
-  static const Duration _quotesPollInterval = Duration(seconds: 4);
-  static const Duration _minQuotesCooldown = Duration(seconds: 2);
-  static const Duration _minCommoditiesCooldown = Duration(seconds: 6);
-  static const Duration _minOptionChainCooldown = Duration(seconds: 6);
+  static const Duration _quotesPollInterval = Duration(seconds: 2);
+  static const Duration _minQuotesCooldown = Duration(seconds: 1);
+  static const Duration _minCommoditiesCooldown = Duration(milliseconds: 1500);
+  static const Duration _minOptionChainCooldown = Duration(seconds: 2);
 
   bool get isLiveConnected => _isLiveConnected;
   DateTime? get lastUpdated => _lastUpdated;

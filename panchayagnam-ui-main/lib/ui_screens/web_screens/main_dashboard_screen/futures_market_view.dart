@@ -73,6 +73,7 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
   Timer? _tickTimer;
   final math.Random _random = math.Random();
   final Map<String, double> _liveLtpOverrides = {};
+  final Map<String, double> _lastSeenLtp = {};
   final Map<String, bool> _tickFlashGreen = {};
   final Map<String, bool> _tickFlashRed = {};
 
@@ -90,11 +91,42 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
     _initFuturesUniverse();
     LiveMarketDataService().addListener(_onLiveMarketUpdate);
     LiveMarketDataService().start();
+    LiveMarketDataService().fetchNow(force: true);
     _startLiveTickSimulation();
   }
 
   void _onLiveMarketUpdate() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    bool anyFlash = false;
+    final List<String> flashedSyms = [];
+    for (final c in _allFutures) {
+      final newLtp = _getLiveLtp(c);
+      final prev = _lastSeenLtp[c.symbol];
+      _lastSeenLtp[c.symbol] = newLtp;
+      if (prev != null && newLtp != prev) {
+        anyFlash = true;
+        flashedSyms.add(c.symbol);
+        if (newLtp > prev) {
+          _tickFlashGreen[c.symbol] = true;
+          _tickFlashRed[c.symbol] = false;
+        } else {
+          _tickFlashRed[c.symbol] = true;
+          _tickFlashGreen[c.symbol] = false;
+        }
+      }
+    }
+    setState(() {});
+    if (anyFlash) {
+      Future.delayed(const Duration(milliseconds: 550), () {
+        if (!mounted) return;
+        setState(() {
+          for (final sym in flashedSyms) {
+            _tickFlashGreen[sym] = false;
+            _tickFlashRed[sym] = false;
+          }
+        });
+      });
+    }
   }
 
   @override
@@ -791,10 +823,10 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
   }
 
   void _startLiveTickSimulation() {
-    _tickTimer = Timer.periodic(const Duration(seconds: 3), (timer) {
+    _tickTimer?.cancel();
+    _tickTimer = Timer.periodic(const Duration(seconds: 2), (timer) {
       if (!mounted) return;
-      LiveMarketDataService().fetchNow();
-      setState(() {});
+      LiveMarketDataService().fetchNow(force: true);
     });
   }
 
@@ -1201,11 +1233,14 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
             separatorBuilder: (_, __) => Divider(height: 1, color: borderCol),
             itemBuilder: (ctx, i) {
               final contract = contracts[i];
+              final cleanSym = contract.symbol.replaceAll(' FUT', '').trim();
+              final quote = LiveMarketDataService().getQuote(cleanSym);
               final ltp = _getLiveLtp(contract);
               final spotLtp = _getSpotLtp(contract);
               final basis = ltp - spotLtp;
-              final change = ltp - contract.prevClose;
-              final changePct = (change / contract.prevClose) * 100;
+              final hasLiveQuote = quote != null && quote.ltp > 0;
+              final change = hasLiveQuote ? quote.change : (ltp - contract.prevClose);
+              final changePct = hasLiveQuote ? quote.changePct : ((change / contract.prevClose) * 100);
               final isPositive = change >= 0;
               final contractVal = ltp * contract.lotSize;
               final isFlashingGreen = _tickFlashGreen[contract.symbol] == true;
@@ -1279,13 +1314,23 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          Text(
-                            _currencyFmt.format(ltp),
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w900,
-                              color: isPositive ? const Color(0xFF16A34A) : const Color(0xFFDC2626),
-                            ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                isPositive ? Icons.arrow_drop_up_rounded : Icons.arrow_drop_down_rounded,
+                                size: 20,
+                                color: isPositive ? const Color(0xFF16A34A) : const Color(0xFFDC2626),
+                              ),
+                              Text(
+                                _currencyFmt.format(ltp),
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w900,
+                                  color: isPositive ? const Color(0xFF16A34A) : const Color(0xFFDC2626),
+                                ),
+                              ),
+                            ],
                           ),
                           Text(
                             '${isPositive ? '+' : ''}${change.toStringAsFixed(2)} (${isPositive ? '+' : ''}${changePct.toStringAsFixed(2)}%)',

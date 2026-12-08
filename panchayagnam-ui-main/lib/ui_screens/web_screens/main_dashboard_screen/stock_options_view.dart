@@ -127,6 +127,9 @@ class _StockOptionsViewState extends State<StockOptionsView> {
 
   // Master list of stocks synced with live Angel One feed
   late List<StockWatchItem> _allStocks;
+  Timer? _liveTimer;
+  final Map<String, List<StockOptionStrike>> _liveOptionChains = {};
+  final Map<String, String> _liveExpiries = {};
 
   @override
   void initState() {
@@ -135,7 +138,15 @@ class _StockOptionsViewState extends State<StockOptionsView> {
     _selectedStock = _allStocks.first;
     LiveMarketDataService().addListener(_syncLiveStockPrices);
     LiveMarketDataService().start();
+    LiveMarketDataService().fetchNow(force: true);
     _syncLiveStockPrices();
+    _liveTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      if (!mounted) return;
+      LiveMarketDataService().fetchNow(force: true);
+      if (_currentViewMode == 1) {
+        _fetchLiveStockOptionChain(_selectedStock.symbol, force: true);
+      }
+    });
     _searchCtrl.addListener(() {
       setState(() {
         _searchQuery = _searchCtrl.text.trim().toLowerCase();
@@ -143,9 +154,62 @@ class _StockOptionsViewState extends State<StockOptionsView> {
     });
   }
 
+  String _formatVolShort(int vol) {
+    if (vol >= 10000000) return '${(vol / 10000000).toStringAsFixed(2)}Cr';
+    if (vol >= 100000) return '${(vol / 100000).toStringAsFixed(2)}L';
+    if (vol >= 1000) return '${(vol / 1000).toStringAsFixed(1)}K';
+    return '$vol';
+  }
+
+  Future<void> _fetchLiveStockOptionChain(String symbol, {bool force = false}) async {
+    final sym = symbol.trim().toUpperCase();
+    final data = await LiveMarketDataService().fetchOptionChain(sym, force: force);
+    if (!mounted || data == null) return;
+    final rawStrikes = data['strikes'];
+    if (rawStrikes is! List || rawStrikes.isEmpty) return;
+
+    final liveStrikes = <StockOptionStrike>[];
+    for (final item in rawStrikes) {
+      if (item is! Map) continue;
+      final strike = (item['strike'] as num?)?.toDouble() ?? 0.0;
+      if (strike <= 0) continue;
+      liveStrikes.add(StockOptionStrike(
+        strike: strike,
+        isAtm: item['isAtm'] == true,
+        callLtp: (item['callLtp'] as num?)?.toDouble() ?? 0.0,
+        callChangePercent: (item['callChangePct'] as num?)?.toDouble() ?? 0.0,
+        callVolume: _formatVolShort((item['callVolume'] as num?)?.toInt() ?? 0),
+        callOi: (item['callOi'] as num?)?.toDouble() ?? 0.0,
+        callIv: 22.0,
+        putLtp: (item['putLtp'] as num?)?.toDouble() ?? 0.0,
+        putChangePercent: (item['putChangePct'] as num?)?.toDouble() ?? 0.0,
+        putVolume: _formatVolShort((item['putVolume'] as num?)?.toInt() ?? 0),
+        putOi: (item['putOi'] as num?)?.toDouble() ?? 0.0,
+        putIv: 23.0,
+      ));
+    }
+
+    if (liveStrikes.isNotEmpty && mounted) {
+      final liveExp = (data['expiry'] ?? '').toString().trim();
+      setState(() {
+        _liveOptionChains[sym] = liveStrikes;
+        if (liveExp.isNotEmpty) {
+          _liveExpiries[sym] = liveExp;
+          if (!_expiryDates.contains(liveExp)) {
+            _expiryDates.insert(0, liveExp);
+          }
+          if (_selectedStock.symbol.toUpperCase() == sym) {
+            _selectedExpiry = liveExp;
+          }
+        }
+      });
+    }
+  }
+
   @override
   void dispose() {
     LiveMarketDataService().removeListener(_syncLiveStockPrices);
+    _liveTimer?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -514,13 +578,25 @@ class _StockOptionsViewState extends State<StockOptionsView> {
                                 children: [
                                   Text(
                                     NumberFormat('#,##,##0.00').format(_niftySpot),
-                                    style: const TextStyle(color: Color(0xFFEF4444), fontSize: 12.5, fontWeight: FontWeight.w800),
+                                    style: TextStyle(
+                                      color: _niftyChange >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
                                   ),
                                   const SizedBox(width: 4),
-                                  const Icon(Icons.arrow_drop_down, color: Color(0xFFEF4444), size: 16),
+                                  Icon(
+                                    _niftyChange >= 0 ? Icons.arrow_drop_up : Icons.arrow_drop_down,
+                                    color: _niftyChange >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                                    size: 18,
+                                  ),
                                   Text(
-                                    '$_niftyChange ($_niftyChangePct%)',
-                                    style: const TextStyle(color: Color(0xFFEF4444), fontSize: 10.5, fontWeight: FontWeight.w600),
+                                    '${_niftyChange >= 0 ? "+" : ""}${_niftyChange.toStringAsFixed(2)} (${_niftyChange >= 0 ? "+" : ""}${_niftyChangePct.toStringAsFixed(2)}%)',
+                                    style: TextStyle(
+                                      color: _niftyChange >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
                                 ],
                               ),
@@ -567,13 +643,25 @@ class _StockOptionsViewState extends State<StockOptionsView> {
                                 children: [
                                   Text(
                                     NumberFormat('#,##,##0.00').format(_sensexSpot),
-                                    style: const TextStyle(color: Color(0xFFEF4444), fontSize: 12.5, fontWeight: FontWeight.w800),
+                                    style: TextStyle(
+                                      color: _sensexChange >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
                                   ),
                                   const SizedBox(width: 4),
-                                  const Icon(Icons.arrow_drop_down, color: Color(0xFFEF4444), size: 16),
+                                  Icon(
+                                    _sensexChange >= 0 ? Icons.arrow_drop_up : Icons.arrow_drop_down,
+                                    color: _sensexChange >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                                    size: 18,
+                                  ),
                                   Text(
-                                    '$_sensexChange ($_sensexChangePct%)',
-                                    style: const TextStyle(color: Color(0xFFEF4444), fontSize: 10.5, fontWeight: FontWeight.w600),
+                                    '${_sensexChange >= 0 ? "+" : ""}${_sensexChange.toStringAsFixed(2)} (${_sensexChange >= 0 ? "+" : ""}${_sensexChangePct.toStringAsFixed(2)}%)',
+                                    style: TextStyle(
+                                      color: _sensexChange >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
                                 ],
                               ),
@@ -730,6 +818,7 @@ class _StockOptionsViewState extends State<StockOptionsView> {
                             _selectedStock = stock;
                             _currentViewMode = 1; // Switch to Image 4 Option Chain!
                           });
+                          _fetchLiveStockOptionChain(stock.symbol, force: true);
                         },
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -974,6 +1063,7 @@ class _StockOptionsViewState extends State<StockOptionsView> {
                             _selectedStock = stock;
                             _currentViewMode = 1; // Switch to Stock Option Chain (Image 4)!
                           });
+                          _fetchLiveStockOptionChain(stock.symbol, force: true);
                         },
                         icon: const Icon(Icons.link_rounded, size: 16, color: Color(0xFF2563EB)),
                         label: const Text('Option Chain', style: TextStyle(color: Color(0xFF2563EB), fontSize: 11.5, fontWeight: FontWeight.bold)),
@@ -1135,7 +1225,11 @@ class _StockOptionsViewState extends State<StockOptionsView> {
     Color textSub,
     bool isDark,
   ) {
-    final strikes = _generateStrikesForStock(_selectedStock);
+    final symKey = _selectedStock.symbol.trim().toUpperCase();
+    final liveList = _liveOptionChains[symKey];
+    final strikes = (liveList != null && liveList.isNotEmpty)
+        ? liveList
+        : _generateStrikesForStock(_selectedStock);
     final isPos = _selectedStock.isPositive;
     final accent = isPos ? const Color(0xFF10B981) : const Color(0xFFEF4444);
 
@@ -1219,9 +1313,25 @@ class _StockOptionsViewState extends State<StockOptionsView> {
                             ],
                           ),
                           const SizedBox(height: 2),
-                          Text(
-                            '${_niftySpot.toStringAsFixed(2)} ($_niftyChange, $_niftyChangePct%)',
-                            style: const TextStyle(color: Color(0xFFEF4444), fontSize: 10.5, fontWeight: FontWeight.w700),
+                          Row(
+                            children: [
+                              Icon(
+                                _niftyChange >= 0 ? Icons.arrow_drop_up_rounded : Icons.arrow_drop_down_rounded,
+                                size: 16,
+                                color: _niftyChange >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                              ),
+                              Flexible(
+                                child: Text(
+                                  '${_niftySpot.toStringAsFixed(2)} (${_niftyChange >= 0 ? "+" : ""}${_niftyChange.toStringAsFixed(2)}, ${_niftyChange >= 0 ? "+" : ""}${_niftyChangePct.toStringAsFixed(2)}%)',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: _niftyChange >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -1296,7 +1406,13 @@ class _StockOptionsViewState extends State<StockOptionsView> {
               ),
               Expanded(
                 flex: 2,
-                child: Text('Call LTP', textAlign: TextAlign.right, style: TextStyle(color: textSub, fontSize: 11, fontWeight: FontWeight.bold)),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: const [
+                    Icon(Icons.arrow_drop_up_rounded, color: Color(0xFF16A34A), size: 18),
+                    Text('Call LTP (CE)', style: TextStyle(color: Color(0xFF16A34A), fontSize: 11, fontWeight: FontWeight.w800)),
+                  ],
+                ),
               ),
               Expanded(
                 flex: 2,
@@ -1304,7 +1420,13 @@ class _StockOptionsViewState extends State<StockOptionsView> {
               ),
               Expanded(
                 flex: 2,
-                child: Text('Put LTP', textAlign: TextAlign.left, style: TextStyle(color: textSub, fontSize: 11, fontWeight: FontWeight.bold)),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.start,
+                  children: const [
+                    Icon(Icons.arrow_drop_down_rounded, color: Color(0xFFDC2626), size: 18),
+                    Text('Put LTP (PE)', style: TextStyle(color: Color(0xFFDC2626), fontSize: 11, fontWeight: FontWeight.w800)),
+                  ],
+                ),
               ),
               Expanded(
                 flex: 2,
@@ -1345,9 +1467,18 @@ class _StockOptionsViewState extends State<StockOptionsView> {
                             style: const TextStyle(color: Color(0xFF92400E), fontSize: 11, fontWeight: FontWeight.w900),
                           ),
                           const SizedBox(width: 8),
+                          Icon(
+                            isPos ? Icons.arrow_drop_up_rounded : Icons.arrow_drop_down_rounded,
+                            size: 16,
+                            color: isPos ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                          ),
                           Text(
-                            '${_selectedStock.change.toStringAsFixed(2)} (${_selectedStock.changePercent.toStringAsFixed(2)}%)',
-                            style: const TextStyle(color: Color(0xFFDC2626), fontSize: 11, fontWeight: FontWeight.w800),
+                            '${isPos ? "+" : ""}${_selectedStock.change.toStringAsFixed(2)} (${isPos ? "+" : ""}${_selectedStock.changePercent.toStringAsFixed(2)}%)',
+                            style: TextStyle(
+                              color: isPos ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
                         ],
                       ),
@@ -1402,13 +1533,23 @@ class _StockOptionsViewState extends State<StockOptionsView> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.end,
                               children: [
-                                Text(
-                                  '₹${s.callLtp.toStringAsFixed(2)}',
-                                  style: const TextStyle(color: Color(0xFFDC2626), fontSize: 12.5, fontWeight: FontWeight.w800),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.arrow_drop_up_rounded, color: Color(0xFF16A34A), size: 17),
+                                    Text(
+                                      '₹${s.callLtp.toStringAsFixed(2)}',
+                                      style: const TextStyle(color: Color(0xFF16A34A), fontSize: 12.5, fontWeight: FontWeight.w800),
+                                    ),
+                                  ],
                                 ),
                                 Text(
-                                  '${s.callChangePercent.toStringAsFixed(2)}%',
-                                  style: const TextStyle(color: Color(0xFFDC2626), fontSize: 9.5),
+                                  '${s.callChangePercent >= 0 ? "+" : ""}${s.callChangePercent.toStringAsFixed(2)}%',
+                                  style: TextStyle(
+                                    color: s.callChangePercent >= 0 ? const Color(0xFF16A34A) : const Color(0xFFDC2626),
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                               ],
                             ),
@@ -1466,13 +1607,23 @@ class _StockOptionsViewState extends State<StockOptionsView> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(
-                                  '₹${s.putLtp.toStringAsFixed(2)}',
-                                  style: const TextStyle(color: Color(0xFF059669), fontSize: 12.5, fontWeight: FontWeight.w800),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.arrow_drop_down_rounded, color: Color(0xFFDC2626), size: 17),
+                                    Text(
+                                      '₹${s.putLtp.toStringAsFixed(2)}',
+                                      style: const TextStyle(color: Color(0xFFDC2626), fontSize: 12.5, fontWeight: FontWeight.w800),
+                                    ),
+                                  ],
                                 ),
                                 Text(
-                                  '+${s.putChangePercent.toStringAsFixed(2)}%',
-                                  style: const TextStyle(color: Color(0xFF059669), fontSize: 9.5),
+                                  '${s.putChangePercent >= 0 ? "+" : ""}${s.putChangePercent.toStringAsFixed(2)}%',
+                                  style: TextStyle(
+                                    color: s.putChangePercent >= 0 ? const Color(0xFF16A34A) : const Color(0xFFDC2626),
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                               ],
                             ),
@@ -1577,109 +1728,10 @@ class _StockOptionsViewState extends State<StockOptionsView> {
     );
   }
 
-  // Generates strike data around stock price with real NSE exchange strike intervals
+  // Generates dynamic strike fallback around live stock price while Angel One live chain loads
   List<StockOptionStrike> _generateStrikesForStock(StockWatchItem stock) {
-    if (stock.symbol == 'IOC') {
-      // Real NSE F&O strikes for IOC (2.5 strike step interval)
-      return const [
-        StockOptionStrike(
-          strike: 137.5,
-          callLtp: 9.15,
-          callChangePercent: -22.45,
-          callVolume: '14.20L',
-          callOi: 24.5,
-          callIv: 24.2,
-          putLtp: 0.65,
-          putChangePercent: 42.10,
-          putVolume: '8.40L',
-          putOi: 16.2,
-          putIv: 25.8,
-        ),
-        StockOptionStrike(
-          strike: 140.0,
-          callLtp: 6.85,
-          callChangePercent: -28.30,
-          callVolume: '28.50L',
-          callOi: 42.0,
-          callIv: 23.5,
-          putLtp: 1.15,
-          putChangePercent: 38.60,
-          putVolume: '18.90L',
-          putOi: 22.4,
-          putIv: 25.1,
-        ),
-        StockOptionStrike(
-          strike: 142.5,
-          callLtp: 4.60,
-          callChangePercent: -34.80,
-          callVolume: '45.10L',
-          callOi: 65.8,
-          callIv: 22.8,
-          putLtp: 1.85,
-          putChangePercent: 36.40,
-          putVolume: '32.10L',
-          putOi: 29.5,
-          putIv: 24.6,
-        ),
-        StockOptionStrike(
-          strike: 145.0,
-          isAtm: true, // ATM strike (spot ~145.95)
-          callLtp: 2.75,
-          callChangePercent: -41.20,
-          callVolume: '85.60L',
-          callOi: 98.4,
-          callIv: 22.1,
-          putLtp: 2.85,
-          putChangePercent: 39.80,
-          putVolume: '46.20L',
-          putOi: 38.7,
-          putIv: 24.0,
-        ),
-        StockOptionStrike(
-          strike: 147.5,
-          callLtp: 1.45,
-          callChangePercent: -47.50,
-          callVolume: '54.20L',
-          callOi: 72.1,
-          callIv: 21.4,
-          putLtp: 4.25,
-          putChangePercent: 37.20,
-          putVolume: '21.50L',
-          putOi: 18.6,
-          putIv: 23.4,
-        ),
-        StockOptionStrike(
-          strike: 150.0,
-          callLtp: 0.75,
-          callChangePercent: -52.80,
-          callVolume: '96.40L',
-          callOi: 120.5,
-          callIv: 20.8,
-          putLtp: 6.10,
-          putChangePercent: 34.50,
-          putVolume: '12.40L',
-          putOi: 11.2,
-          putIv: 22.9,
-        ),
-        StockOptionStrike(
-          strike: 152.5,
-          callLtp: 0.40,
-          callChangePercent: -58.20,
-          callVolume: '32.10L',
-          callOi: 48.0,
-          callIv: 20.2,
-          putLtp: 8.30,
-          putChangePercent: 32.10,
-          putVolume: '6.80L',
-          putOi: 6.5,
-          putIv: 22.3,
-        ),
-      ];
-    }
-
-    // Dynamic generation for any other stock
-    final double spot = stock.ltp;
-    final double step = spot > 10000 ? 500 : (spot > 3000 ? 50 : (spot > 500 ? 20 : (spot > 200 ? 5 : 1)));
+    final double spot = stock.ltp > 0 ? stock.ltp : 145.0;
+    final double step = spot > 10000 ? 500 : (spot > 3000 ? 50 : (spot > 500 ? 20 : (spot > 200 ? 5 : 2.5)));
     final int atm = (spot / step).round();
 
     final List<StockOptionStrike> list = [];

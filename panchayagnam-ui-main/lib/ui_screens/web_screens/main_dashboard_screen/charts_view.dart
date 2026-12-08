@@ -177,7 +177,7 @@ class _ChartsViewState extends State<ChartsView> {
   String _chartType = 'Candles'; // Candles, Line, Area
   bool _showEma = true;
   bool _showVolume = true;
-  bool _useTradingViewEngine = true;
+  int _chartEngineMode = 0; // 0 = TradingView Full Pro (tv.js), 1 = Spot Lightweight, 2 = Built-in Canvas
   bool _tvDarkTheme = true;
   int _tvViewNonce = 0;
   html.IFrameElement? _tvIframe;
@@ -263,6 +263,7 @@ class _ChartsViewState extends State<ChartsView> {
   }
 
   void _pushLiveTickToTradingView(ChartCandle last) {
+    if (_chartEngineMode != 1) return;
     try {
       final win = _tvIframe?.contentWindow;
       if (win == null) return;
@@ -405,6 +406,120 @@ class _ChartsViewState extends State<ChartsView> {
         _tvViewNonce++;
       });
     }
+  }
+
+  String _mapToTradingViewWidgetSymbol() {
+    final clean = _selectedInstrument.name.replaceAll(' ', '').toUpperCase();
+    switch (clean) {
+      case 'NIFTY50':
+        return 'NSE:NIFTYBEES';
+      case 'BANKNIFTY':
+        return 'NSE:BANKBEES';
+      case 'FINNIFTY':
+        return 'NSE:NIFTYBEES';
+      case 'SENSEX':
+        return 'BSE:SENSEX';
+      case 'TMPV':
+      case 'TATAMOTORS':
+        return 'NSE:TATAMOTORS';
+      case 'ETERNAL':
+      case 'ZOMATO':
+        return 'NSE:ETERNAL';
+      default:
+        return 'NSE:$clean';
+    }
+  }
+
+  String _mapToTradingViewInterval() {
+    switch (_timeframe) {
+      case '5m':
+        return '5';
+      case '15m':
+        return '15';
+      case '1h':
+        return '60';
+      case '1D':
+      default:
+        return 'D';
+    }
+  }
+
+  String _mapToTradingViewStyle() {
+    switch (_chartType) {
+      case 'Line':
+        return '2';
+      case 'Area':
+        return '3';
+      case 'Candles':
+      default:
+        return '1';
+    }
+  }
+
+  String _buildTradingViewProHtml() {
+    final tvSym = _mapToTradingViewWidgetSymbol();
+    final tvInterval = _mapToTradingViewInterval();
+    final tvStyle = _mapToTradingViewStyle();
+    final tvTheme = _tvDarkTheme ? 'dark' : 'light';
+    final bgHex = _tvDarkTheme ? '#131722' : '#ffffff';
+    final gridHex = _tvDarkTheme ? 'rgba(42, 46, 57, 0.35)' : 'rgba(240, 243, 250, 0.8)';
+    final studies = <String>[
+      if (_showEma) 'MASimple@tv-basicstudies',
+      'RSI@tv-basicstudies',
+    ];
+
+    return '''
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body, #tv_container, #tv_widget { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:$bgHex; }
+  #tv_fallback { display:none; color:${_tvDarkTheme ? '#d1d4dc' : '#1e293b'}; font-family:-apple-system,BlinkMacSystemFont,Roboto,sans-serif; text-align:center; padding-top:120px; font-size:14px; font-weight:600; }
+</style>
+</head>
+<body>
+<div id="tv_container">
+  <div id="tv_widget"></div>
+  <div id="tv_fallback">Unable to load TradingView CDN — switch to "Spot Live" or "Canvas" in the toolbar above.</div>
+</div>
+<script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
+<script type="text/javascript">
+  (function() {
+    if (typeof TradingView === 'undefined') {
+      document.getElementById('tv_fallback').style.display = 'block';
+      return;
+    }
+    new TradingView.widget({
+      autosize: true,
+      symbol: ${jsonEncode(tvSym)},
+      interval: ${jsonEncode(tvInterval)},
+      timezone: "Asia/Kolkata",
+      theme: ${jsonEncode(tvTheme)},
+      style: ${jsonEncode(tvStyle)},
+      locale: "in",
+      toolbar_bg: ${jsonEncode(bgHex)},
+      gridColor: ${jsonEncode(gridHex)},
+      enable_publishing: false,
+      allow_symbol_change: true,
+      hide_top_toolbar: false,
+      hide_side_toolbar: false,
+      withdateranges: true,
+      details: false,
+      hotlist: false,
+      calendar: false,
+      save_image: true,
+      show_popup_button: true,
+      popup_width: "1200",
+      popup_height: "750",
+      studies: ${jsonEncode(studies)},
+      container_id: "tv_widget"
+    });
+  })();
+</script>
+</body>
+</html>
+''';
   }
 
   String _buildTradingViewHtml() {
@@ -613,8 +728,9 @@ class _ChartsViewState extends State<ChartsView> {
   }
 
   Widget _buildTradingViewWidget() {
-    final viewId = 'py-tv-chart-${_selectedInstrument.tradingSymbol}-$_timeframe-$_chartType-$_showEma-$_showVolume-$_tvDarkTheme-$_tvViewNonce';
-    final htmlDoc = _buildTradingViewHtml();
+    final isPro = _chartEngineMode == 0;
+    final viewId = 'py-tv-${isPro ? 'pro' : 'lite'}-${_selectedInstrument.tradingSymbol}-$_timeframe-$_chartType-$_showEma-$_showVolume-$_tvDarkTheme-$_tvViewNonce';
+    final htmlDoc = isPro ? _buildTradingViewProHtml() : _buildTradingViewHtml();
     // ignore: undefined_prefixed_name
     ui_web.platformViewRegistry.registerViewFactory(viewId, (int viewIdNum) {
       final iframe = html.IFrameElement()
@@ -1018,15 +1134,20 @@ class _ChartsViewState extends State<ChartsView> {
                     visualDensity: VisualDensity.compact,
                   ),
                   const SizedBox(width: 8),
-                  FilterChip(
-                    label: Text(_useTradingViewEngine ? 'TradingView Chart' : 'Built-in Canvas', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
-                    selected: _useTradingViewEngine,
-                    onSelected: (val) => setState(() => _useTradingViewEngine = val),
-                    selectedColor: const Color(0xFFDCFCE7),
-                    checkmarkColor: const Color(0xFF059669),
-                    visualDensity: VisualDensity.compact,
+                  SegmentedButton<int>(
+                    segments: const [
+                      ButtonSegment(value: 0, label: Text('TradingView Pro', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
+                      ButtonSegment(value: 1, label: Text('Spot Live', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700))),
+                      ButtonSegment(value: 2, label: Text('Canvas', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700))),
+                    ],
+                    selected: {_chartEngineMode},
+                    onSelectionChanged: (set) => setState(() => _chartEngineMode = set.first),
+                    style: ButtonStyle(
+                      visualDensity: VisualDensity.compact,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
                   ),
-                  if (_useTradingViewEngine) ...[
+                  if (_chartEngineMode != 2) ...[
                     const SizedBox(width: 6),
                     IconButton(
                       icon: Icon(_tvDarkTheme ? Icons.light_mode_rounded : Icons.dark_mode_rounded, size: 18, color: const Color(0xFF475569)),
@@ -1051,7 +1172,7 @@ class _ChartsViewState extends State<ChartsView> {
 
             // ── Main Chart Canvas Container ──────────────────────────────
             Container(
-              height: 540,
+              height: 640,
               width: double.infinity,
               decoration: BoxDecoration(
                 color: Colors.white,
@@ -1158,7 +1279,7 @@ class _ChartsViewState extends State<ChartsView> {
                               ],
                             ),
                           )
-                        : _useTradingViewEngine
+                        : _chartEngineMode != 2
                             ? ClipRRect(
                                 borderRadius: BorderRadius.circular(8),
                                 child: _buildTradingViewWidget(),

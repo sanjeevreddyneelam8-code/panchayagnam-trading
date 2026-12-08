@@ -270,9 +270,9 @@ class _OptionsChainViewState extends State<OptionsChainView> {
     }
   }
 
-  Future<void> _fetchLiveOptionChain() async {
+  Future<void> _fetchLiveOptionChain({bool force = false}) async {
     final target = _underlying;
-    final data = await LiveMarketDataService().fetchOptionChain(target);
+    final data = await LiveMarketDataService().fetchOptionChain(target, force: force);
     if (!mounted || target != _underlying || data == null) return;
     final rawStrikes = data['strikes'];
     if (rawStrikes is! List || rawStrikes.isEmpty) return;
@@ -343,9 +343,9 @@ class _OptionsChainViewState extends State<OptionsChainView> {
 
   void _startLivePriceTicker() {
     _liveTicker?.cancel();
-    _liveTicker = Timer.periodic(const Duration(seconds: 25), (_) {
+    _liveTicker = Timer.periodic(const Duration(seconds: 3), (_) {
       if (!mounted) return;
-      _fetchLiveOptionChain();
+      _fetchLiveOptionChain(force: true);
     });
   }
 
@@ -965,14 +965,25 @@ class _OptionsChainViewState extends State<OptionsChainView> {
                     borderRadius: const BorderRadius.only(topLeft: Radius.circular(12)),
                   ),
                   child: Center(
-                    child: Text(
-                      'CALL OPTIONS (CE)',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                        color: isDark ? const Color(0xFF86EFAC) : const Color(0xFF166534),
-                        letterSpacing: 0.5,
-                      ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.arrow_drop_up_rounded,
+                          size: 20,
+                          color: isDark ? const Color(0xFF4ADE80) : const Color(0xFF16A34A),
+                        ),
+                        const SizedBox(width: 2),
+                        Text(
+                          'CALL OPTIONS (CE)',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: isDark ? const Color(0xFF86EFAC) : const Color(0xFF166534),
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -1004,14 +1015,25 @@ class _OptionsChainViewState extends State<OptionsChainView> {
                     borderRadius: const BorderRadius.only(topRight: Radius.circular(12)),
                   ),
                   child: Center(
-                    child: Text(
-                      'PUT OPTIONS (PE)',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                        color: isDark ? const Color(0xFFFCA5A5) : const Color(0xFF991B1B),
-                        letterSpacing: 0.5,
-                      ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.arrow_drop_down_rounded,
+                          size: 20,
+                          color: isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626),
+                        ),
+                        const SizedBox(width: 2),
+                        Text(
+                          'PUT OPTIONS (PE)',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: isDark ? const Color(0xFFFCA5A5) : const Color(0xFF991B1B),
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -1163,10 +1185,22 @@ class _OptionsChainViewState extends State<OptionsChainView> {
                                 // 2. Call Change %
                                 Expanded(
                                   flex: 2,
-                                  child: Text(
-                                    '${s.callChange >= 0 ? '+' : ''}${s.callChangePercent.toStringAsFixed(1)}%',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: callChgColor),
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(
+                                        s.callChange >= 0 ? Icons.arrow_drop_up_rounded : Icons.arrow_drop_down_rounded,
+                                        size: 16,
+                                        color: callChgColor,
+                                      ),
+                                      Flexible(
+                                        child: Text(
+                                          '${s.callChange >= 0 ? '+' : ''}${s.callChangePercent.toStringAsFixed(1)}%',
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: callChgColor),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                                 // 3. Call IV / Delta
@@ -1189,10 +1223,19 @@ class _OptionsChainViewState extends State<OptionsChainView> {
                                       color: isCallItm ? (isDark ? const Color(0xFF2D2E16) : const Color(0xFFFEF3C7)) : Colors.transparent,
                                       borderRadius: BorderRadius.circular(4),
                                     ),
-                                    child: Text(
-                                      '₹${s.callLtp.toStringAsFixed(2)}',
-                                      textAlign: TextAlign.center,
-                                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w900, color: Color(0xFF16A34A)),
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(Icons.arrow_drop_up_rounded, size: 16, color: Color(0xFF16A34A)),
+                                        Flexible(
+                                          child: Text(
+                                            '₹${s.callLtp.toStringAsFixed(2)}',
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w900, color: Color(0xFF16A34A)),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ),
@@ -1376,10 +1419,19 @@ class _OptionsChainViewState extends State<OptionsChainView> {
                                       color: isPutItm ? (isDark ? const Color(0xFF33161C) : const Color(0xFFFEF3C7)) : Colors.transparent,
                                       borderRadius: BorderRadius.circular(4),
                                     ),
-                                    child: Text(
-                                      '₹${s.putLtp.toStringAsFixed(2)}',
-                                      textAlign: TextAlign.center,
-                                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w900, color: Color(0xFFDC2626)),
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(Icons.arrow_drop_down_rounded, size: 16, color: Color(0xFFDC2626)),
+                                        Flexible(
+                                          child: Text(
+                                            '₹${s.putLtp.toStringAsFixed(2)}',
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w900, color: Color(0xFFDC2626)),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ),
@@ -1397,10 +1449,22 @@ class _OptionsChainViewState extends State<OptionsChainView> {
                                 // 10. Put Change %
                                 Expanded(
                                   flex: 2,
-                                  child: Text(
-                                    '${s.putChange >= 0 ? '+' : ''}${s.putChangePercent.toStringAsFixed(1)}%',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: putChgColor),
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(
+                                        s.putChange >= 0 ? Icons.arrow_drop_up_rounded : Icons.arrow_drop_down_rounded,
+                                        size: 16,
+                                        color: putChgColor,
+                                      ),
+                                      Flexible(
+                                        child: Text(
+                                          '${s.putChange >= 0 ? '+' : ''}${s.putChangePercent.toStringAsFixed(1)}%',
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: putChgColor),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                                 // 11. Put OI

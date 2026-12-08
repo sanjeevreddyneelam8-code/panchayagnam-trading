@@ -680,10 +680,10 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
 
   void _startLiveTicks() {
     _tickTimer?.cancel();
-    _tickTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+    _tickTimer = Timer.periodic(const Duration(seconds: 2), (_) {
       if (!mounted) return;
       _syncLiveCommodities();
-      LiveMarketDataService().fetchCommoditiesNow();
+      LiveMarketDataService().fetchCommoditiesNow(force: true);
     });
   }
 

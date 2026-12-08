@@ -235,7 +235,7 @@ public class LiveMarketDataController {
     private volatile long lastCacheEpochMs = 0L;
     private volatile String lastSource = "LIVE_NSE";
     private volatile long growwBlockedUntilMs = 0L;
-    private static final long CACHE_TTL_MS = 3500L;
+    private static final long CACHE_TTL_MS = 1500L;
 
     // MCX commodity active future token cache (refreshed every 6 hours)
     private final Map<String, String[]> mcxTokenCache = new ConcurrentHashMap<>(); // sym -> [token, tradingsymbol]
@@ -683,7 +683,7 @@ public class LiveMarketDataController {
         String sym = underlying.trim().toUpperCase();
         long now = System.currentTimeMillis();
         Long lastTs = optionChainResponseCacheTime.get(sym);
-        if (lastTs != null && (now - lastTs) < 5000L && optionChainResponseCache.containsKey(sym)) {
+        if (lastTs != null && (now - lastTs) < 2000L && optionChainResponseCache.containsKey(sym)) {
             return ResponseEntity.ok(optionChainResponseCache.get(sym));
         }
 
