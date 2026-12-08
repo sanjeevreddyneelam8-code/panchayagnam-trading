@@ -67,6 +67,7 @@ class _CashMarketViewState extends State<CashMarketView> {
   final TextEditingController _searchCtrl = TextEditingController();
   String _searchQuery = '';
   int _activeSectorIndex = 0;
+  String _sortBy = 'LTP_DESC'; // Default: Higher LTP to Lower LTP
   final NumberFormat _currencyFmt = NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 2);
   final NumberFormat _numFmt = NumberFormat('#,##,###');
 
@@ -1484,10 +1485,17 @@ class _CashMarketViewState extends State<CashMarketView> {
           return sec.contains(sectorName.toUpperCase());
       }
     }).toList();
-    if (_searchQuery.length >= 2 && _remoteStocks.isNotEmpty) {
-      return [...localMatches, ..._remoteStocks];
+    final List<CashStockItem> combined = (_searchQuery.length >= 2 && _remoteStocks.isNotEmpty)
+        ? [...localMatches, ..._remoteStocks]
+        : localMatches;
+    if (_sortBy == 'LTP_DESC') {
+      combined.sort((a, b) => _getLiveLtp(b).compareTo(_getLiveLtp(a)));
+    } else if (_sortBy == 'LTP_ASC') {
+      combined.sort((a, b) => _getLiveLtp(a).compareTo(_getLiveLtp(b)));
+    } else if (_sortBy == 'CHG_DESC') {
+      combined.sort((a, b) => _getLiveChangePct(b).compareTo(_getLiveChangePct(a)));
     }
-    return localMatches;
+    return combined;
   }
 
   void _openCashOrderTicket(CashStockItem stock, String side) {
@@ -1769,6 +1777,31 @@ class _CashMarketViewState extends State<CashMarketView> {
                     contentPadding: const EdgeInsets.symmetric(vertical: 12),
                   ),
                   onChanged: _onSearchInputChanged,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Container(
+              height: 44,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              decoration: BoxDecoration(
+                color: cardBg,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: borderCol),
+              ),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  value: _sortBy,
+                  dropdownColor: cardBg,
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: textMain),
+                  items: const [
+                    DropdownMenuItem(value: 'LTP_DESC', child: Text('Sort: LTP High → Low')),
+                    DropdownMenuItem(value: 'LTP_ASC', child: Text('Sort: LTP Low → High')),
+                    DropdownMenuItem(value: 'CHG_DESC', child: Text('Sort: Top Gainers %')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => _sortBy = v);
+                  },
                 ),
               ),
             ),

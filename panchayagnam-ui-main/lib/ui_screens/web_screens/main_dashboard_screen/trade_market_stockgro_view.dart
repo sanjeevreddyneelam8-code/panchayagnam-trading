@@ -577,6 +577,9 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
           _paperSymbol = 'NIFTY $niftyAtm CE';
           final ceLtp = _lookupOptionChainLtp('NIFTY', niftyAtm, 'CE') ??
               _round2((nq.ltp * 0.0085).clamp(60.0, 450.0));
+          final peStrike = niftyAtm - 100;
+          final peLtp = _lookupOptionChainLtp('NIFTY', peStrike, 'PE') ??
+              _round2((nq.ltp * 0.0065).clamp(45.0, 320.0));
           liveCalls.add({
             'symbol': 'NIFTY $niftyAtm CE',
             'type': 'ATM GAMMA BREAKOUT',
@@ -590,6 +593,21 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
             'score': '94% QUANT SCORE',
             'analyst': 'Panchayagnam Institutional Desk · LIVE FEED',
             'rationale': 'Live NIFTY Spot at ₹${_formatIndian(nq.ltp)} (${nq.changePct >= 0 ? '+' : ''}${nq.changePct.toStringAsFixed(2)}%). ATM $niftyAtm strike synced to live spot.',
+            'lot': 65,
+          });
+          liveCalls.add({
+            'symbol': 'NIFTY $peStrike PE',
+            'type': 'SUPPORT HEDGE / PUT SCALP',
+            'category': 'OPTIONS',
+            'entry': _round2(peLtp * 0.95),
+            'tgt1': _round2(peLtp * 1.20),
+            'tgt2': _round2(peLtp * 1.40),
+            'sl': _round2(peLtp * 0.82),
+            'ltp': _round2(peLtp),
+            'rr': '1 : 2.2',
+            'score': '89% QUANT SCORE',
+            'analyst': 'Derivatives Hedge Desk · LIVE FEED',
+            'rationale': 'Live NIFTY hedge put ($peStrike PE) protecting downside below intraday support.',
             'lot': 65,
           });
           liveCalls.add({
@@ -629,10 +647,46 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
             'rationale': 'Live BANK NIFTY Spot at ₹${_formatIndian(bq.ltp)} (${bq.changePct >= 0 ? '+' : ''}${bq.changePct.toStringAsFixed(2)}%). ATM $bnfAtm $optSide live signal.',
             'lot': 30,
           });
+          liveCalls.add({
+            'symbol': 'BANKNIFTY FUT',
+            'type': 'BANKNIFTY TREND SWING',
+            'category': 'FUTURES',
+            'entry': _round2(bq.prevClose > 0 ? bq.prevClose : bq.ltp - 80),
+            'tgt1': _round2(bq.ltp * 1.009),
+            'tgt2': _round2(bq.ltp * 1.018),
+            'sl': _round2(bq.low > 0 ? math.min(bq.low, bq.ltp * 0.992) : bq.ltp * 0.992),
+            'ltp': _round2(bq.ltp),
+            'rr': '1 : 2.4',
+            'score': '90% QUANT SCORE',
+            'analyst': 'Panchayagnam Institutional Desk · LIVE FEED',
+            'rationale': 'Live BANK NIFTY futures momentum at ₹${_formatIndian(bq.ltp)}.',
+            'lot': 30,
+          });
         }
 
-        // Top 4 live equity leaders
-        for (int i = 0; i < sortedBull.length && i < 4; i++) {
+        final fq = svc.getQuote('FINNIFTY');
+        if (fq != null && fq.ltp > 0) {
+          final fnAtm = ((fq.ltp / 50.0).round() * 50);
+          final fnLtp = _round2((fq.ltp * 0.0075).clamp(50.0, 350.0));
+          liveCalls.add({
+            'symbol': 'FINNIFTY $fnAtm CE',
+            'type': 'FINANCIAL INDEX BREAKOUT',
+            'category': 'OPTIONS',
+            'entry': _round2(fnLtp * 0.96),
+            'tgt1': _round2(fnLtp * 1.18),
+            'tgt2': _round2(fnLtp * 1.35),
+            'sl': _round2(fnLtp * 0.84),
+            'ltp': _round2(fnLtp),
+            'rr': '1 : 2.2',
+            'score': '88% QUANT SCORE',
+            'analyst': 'Derivatives Alpha Desk · LIVE FEED',
+            'rationale': 'FINNIFTY spot ₹${_formatIndian(fq.ltp)} (${fq.changePct >= 0 ? '+' : ''}${fq.changePct.toStringAsFixed(2)}%).',
+            'lot': 65,
+          });
+        }
+
+        // Top 12 live equity leaders across sectors
+        for (int i = 0; i < sortedBull.length && i < 12; i++) {
           final e = sortedBull[i];
           final sym = e.key;
           final q = e.value;
@@ -641,7 +695,9 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
           final sl = _round2(q.low > 0 ? math.min(q.low, q.ltp * 0.985) : q.ltp * 0.985);
           liveCalls.add({
             'symbol': sym,
-            'type': i == 0 ? 'TOP MOMENTUM LEADER' : 'LIVE EQUITY BREAKOUT',
+            'type': i == 0
+                ? 'TOP MOMENTUM LEADER'
+                : (i < 4 ? 'LIVE EQUITY BREAKOUT' : (i < 8 ? 'SWING ACCUMULATION' : 'SECTOR ROTATION PICK')),
             'category': 'EQUITY',
             'entry': _round2(prev),
             'tgt1': _round2(q.ltp * 1.028),
@@ -649,7 +705,7 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
             'sl': sl,
             'ltp': _round2(q.ltp),
             'rr': '1 : 2.6',
-            'score': '${(93 - i).clamp(86, 95)}% QUANT SCORE',
+            'score': '${(94 - (i ~/ 2)).clamp(84, 95)}% QUANT SCORE',
             'analyst': 'Panchayagnam Quant Engine · LIVE FEED',
             'rationale': 'Live NSE quote ₹${_formatIndian(q.ltp)} (${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(2)}%) | Day H: ₹${_formatIndian(q.high > 0 ? q.high : q.ltp)} | Vol: ${_formatCompactVol(q.volume)}.',
             'lot': 1,

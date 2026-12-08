@@ -1062,6 +1062,21 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 orderParams.setSymbolToken(resolvedMoToken);
                 orderParams.setBuyOrSell(transactionType);
 
+                // Motilal expects `quantityinlot` = number of lots (not shares) on NSEFO/BSEFO/MCX
+                if ("NSEFO".equalsIgnoreCase(moExchange) || "BSEFO".equalsIgnoreCase(moExchange) || "MCX".equalsIgnoreCase(moExchange)) {
+                    int lotSz = motilalScripMasterService.resolveLotSize(moExchange, resolvedMoToken);
+                    int reqQty = orderParams.getQuantityInLot() != null ? orderParams.getQuantityInLot() : 1;
+                    if (lotSz > 1 && reqQty >= lotSz && (reqQty % lotSz) == 0) {
+                        int convertedLots = reqQty / lotSz;
+                        orderParams.setQuantityInLot(convertedLots);
+                        log.info("Motilal F&O qty shares->lots | symbol={} shares={} lotSize={} -> lots={}",
+                                request.getTradingSymbol(), reqQty, lotSz, convertedLots);
+                    }
+                    if ("DELIVERY".equalsIgnoreCase(orderParams.getProductType())) {
+                        orderParams.setProductType("NORMAL");
+                    }
+                }
+
                 if ("MARKET".equals(orderParams.getOrderType())) {
                     double ltp = 0.0;
                     try {

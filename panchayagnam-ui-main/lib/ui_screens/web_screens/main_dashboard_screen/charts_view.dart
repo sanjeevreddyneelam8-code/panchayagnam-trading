@@ -2,13 +2,16 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:html' as html;
 import 'dart:math' as math;
+import 'dart:ui_web' as ui_web;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart' show DateFormat;
 import '../../../constants/api_url_constants.dart';
 import '../../../constants/auth_header_helper.dart';
 import '../../../models/ScripInfo.dart';
+import '../../../reusable_widets/order_placement_ticket_dialog.dart';
 import '../../../service/live_market_data_service.dart';
+import '../../../service/theme_mode_service.dart';
 
 /// Real OHLC Candle model for technical chart rendering
 class ChartCandle {
@@ -174,6 +177,10 @@ class _ChartsViewState extends State<ChartsView> {
   String _chartType = 'Candles'; // Candles, Line, Area
   bool _showEma = true;
   bool _showVolume = true;
+  bool _useTradingViewEngine = true;
+  bool _tvDarkTheme = true;
+  int _tvViewNonce = 0;
+  html.IFrameElement? _tvIframe;
 
   List<ChartCandle> _candles = [];
   bool _isLoading = false;
@@ -242,15 +249,34 @@ class _ChartsViewState extends State<ChartsView> {
         final newHigh = q.high > 0 ? math.max(last.high, q.high) : math.max(last.high, _currentLtp);
         final newLow = q.low > 0 ? math.min(last.low, q.low) : math.min(last.low, _currentLtp);
 
-        _candles[_candles.length - 1] = last.copyWith(
+        final updatedLast = last.copyWith(
           close: _currentLtp,
           high: newHigh,
           low: newLow,
           volume: q.volume > 0 ? q.volume : last.volume,
         );
+        _candles[_candles.length - 1] = updatedLast;
         _lastFetchTime = DateTime.now();
+        _pushLiveTickToTradingView(updatedLast);
       });
     }
+  }
+
+  void _pushLiveTickToTradingView(ChartCandle last) {
+    try {
+      final win = _tvIframe?.contentWindow;
+      if (win == null) return;
+      final istSec = (last.timestamp.millisecondsSinceEpoch ~/ 1000) + 19800;
+      win.postMessage(jsonEncode({
+        'type': 'tick',
+        'time': istSec,
+        'open': last.open,
+        'high': last.high,
+        'low': last.low,
+        'close': last.close,
+        'volume': last.volume,
+      }), '*');
+    } catch (_) {}
   }
 
   void _startLivePriceTicker() {
@@ -376,8 +402,231 @@ class _ChartsViewState extends State<ChartsView> {
       setState(() {
         _isLoading = false;
         _lastFetchTime = DateTime.now();
+        _tvViewNonce++;
       });
     }
+  }
+
+  String _buildTradingViewHtml() {
+    // Prepare strictly ascending unique timestamps shifted to IST (+05:30) for Lightweight Charts axis
+    final Map<int, Map<String, dynamic>> dedup = {};
+    for (final c in _candles) {
+      final tSec = (c.timestamp.millisecondsSinceEpoch ~/ 1000) + 19800;
+      dedup[tSec] = {
+        'time': tSec,
+        'open': c.open,
+        'high': c.high,
+        'low': c.low,
+        'close': c.close,
+        'volume': c.volume,
+      };
+    }
+    final sortedTimes = dedup.keys.toList()..sort();
+    final candleData = <Map<String, dynamic>>[];
+    final lineData = <Map<String, dynamic>>[];
+    final volData = <Map<String, dynamic>>[];
+    final emaData = <Map<String, dynamic>>[];
+
+    double ema = 0.0;
+    const k = 2.0 / 21.0;
+    for (int i = 0; i < sortedTimes.length; i++) {
+      final t = sortedTimes[i];
+      final m = dedup[t]!;
+      final o = (m['open'] as num).toDouble();
+      final h = (m['high'] as num).toDouble();
+      final l = (m['low'] as num).toDouble();
+      final cl = (m['close'] as num).toDouble();
+      final v = (m['volume'] as num).toDouble();
+
+      candleData.add({'time': t, 'open': o, 'high': h, 'low': l, 'close': cl});
+      lineData.add({'time': t, 'value': cl});
+      volData.add({
+        'time': t,
+        'value': v,
+        'color': cl >= o ? 'rgba(38, 166, 154, 0.45)' : 'rgba(239, 83, 80, 0.45)',
+      });
+      ema = i == 0 ? cl : (cl * k) + (ema * (1 - k));
+      emaData.add({'time': t, 'value': double.parse(ema.toStringAsFixed(2))});
+    }
+
+    final dark = _tvDarkTheme;
+    final bgHex = dark ? '#131722' : '#ffffff';
+    final textHex = dark ? '#d1d4dc' : '#131722';
+    final gridHex = dark ? 'rgba(42, 46, 57, 0.55)' : 'rgba(197, 203, 206, 0.4)';
+    final borderHex = dark ? '#2a2e39' : '#e0e3eb';
+    final legendBg = dark ? 'rgba(19, 23, 34, 0.82)' : 'rgba(255, 255, 255, 0.85)';
+
+    return '''
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:$bgHex; font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif; }
+  #tv-wrap { position:relative; width:100%; height:100%; }
+  #tv-chart { width:100%; height:100%; }
+  #tv-legend {
+    position:absolute; top:10px; left:14px; z-index:20;
+    background:$legendBg; padding:6px 10px; border-radius:6px;
+    border:1px solid $borderHex; color:$textHex; font-size:12px; font-weight:600;
+    display:flex; flex-wrap:wrap; gap:10px; align-items:center; pointer-events:none;
+  }
+  .tag-green { color:#26a69a; }
+  .tag-red { color:#ef5350; }
+  .tag-ema { color:#f59e0b; }
+</style>
+<script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+</head>
+<body>
+<div id="tv-wrap">
+  <div id="tv-legend">
+    <span style="font-weight:800;">${_selectedInstrument.name} · $_timeframe</span>
+    <span id="leg-ohlc">Loading chart...</span>
+    ${_showEma ? '<span class="tag-ema" id="leg-ema">EMA(20)</span>' : ''}
+  </div>
+  <div id="tv-chart"></div>
+</div>
+<script>
+  (function() {
+    var container = document.getElementById('tv-chart');
+    var legOhlc = document.getElementById('leg-ohlc');
+    var legEma = document.getElementById('leg-ema');
+    if (typeof LightweightCharts === 'undefined') {
+      legOhlc.textContent = 'TradingView CDN blocked — switch to Built-in Canvas in toolbar';
+      return;
+    }
+    var chart = LightweightCharts.createChart(container, {
+      layout: { background: { type: 'solid', color: '$bgHex' }, textColor: '$textHex' },
+      grid: { vertLines: { color: '$gridHex' }, horzLines: { color: '$gridHex' } },
+      crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+      rightPriceScale: { borderColor: '$borderHex' },
+      timeScale: {
+        borderColor: '$borderHex',
+        timeVisible: ${_timeframe != '1D'},
+        secondsVisible: false,
+      },
+      localization: { locale: 'en-IN' }
+    });
+
+    var chartType = '$_chartType';
+    var candles = ${jsonEncode(candleData)};
+    var lines = ${jsonEncode(lineData)};
+    var vols = ${jsonEncode(volData)};
+    var emas = ${jsonEncode(emaData)};
+
+    var mainSeries;
+    if (chartType === 'Line') {
+      mainSeries = chart.addLineSeries({ color: '#2962FF', lineWidth: 2 });
+      mainSeries.setData(lines);
+    } else if (chartType === 'Area') {
+      mainSeries = chart.addAreaSeries({
+        topColor: 'rgba(38, 166, 154, 0.4)',
+        bottomColor: 'rgba(38, 166, 154, 0.02)',
+        lineColor: '#26a69a',
+        lineWidth: 2,
+      });
+      mainSeries.setData(lines);
+    } else {
+      mainSeries = chart.addCandlestickSeries({
+        upColor: '#26a69a',
+        downColor: '#ef5350',
+        borderVisible: false,
+        wickUpColor: '#26a69a',
+        wickDownColor: '#ef5350',
+      });
+      mainSeries.setData(candles);
+    }
+
+    var volSeries = null;
+    if (${_showVolume ? 'true' : 'false'}) {
+      volSeries = chart.addHistogramSeries({
+        priceFormat: { type: 'volume' },
+        priceScaleId: '',
+      });
+      volSeries.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+      volSeries.setData(vols);
+    }
+
+    var emaSeries = null;
+    if (${_showEma ? 'true' : 'false'}) {
+      emaSeries = chart.addLineSeries({ color: '#f59e0b', lineWidth: 1.8, title: 'EMA 20' });
+      emaSeries.setData(emas);
+    }
+
+    function updateLegend(bar, emaVal) {
+      if (!bar) return;
+      if (bar.open !== undefined) {
+        var cls = bar.close >= bar.open ? 'tag-green' : 'tag-red';
+        legOhlc.innerHTML = 'O <span class="' + cls + '">' + bar.open.toFixed(2) + '</span> ' +
+          'H <span class="' + cls + '">' + bar.high.toFixed(2) + '</span> ' +
+          'L <span class="' + cls + '">' + bar.low.toFixed(2) + '</span> ' +
+          'C <span class="' + cls + '">' + bar.close.toFixed(2) + '</span>';
+      } else if (bar.value !== undefined) {
+        legOhlc.innerHTML = 'Price <span class="tag-green">' + bar.value.toFixed(2) + '</span>';
+      }
+      if (legEma && emaVal && emaVal.value !== undefined) {
+        legEma.textContent = 'EMA(20): ' + emaVal.value.toFixed(2);
+      }
+    }
+
+    if (candles.length > 0) {
+      updateLegend(candles[candles.length - 1], emas[emas.length - 1]);
+    }
+
+    chart.subscribeCrosshairMove(function(param) {
+      if (!param || !param.time) {
+        if (candles.length > 0) updateLegend(candles[candles.length - 1], emas[emas.length - 1]);
+        return;
+      }
+      var bar = param.seriesData.get(mainSeries);
+      var ev = emaSeries ? param.seriesData.get(emaSeries) : null;
+      if (bar) updateLegend(bar, ev);
+    });
+
+    chart.timeScale().fitContent();
+
+    window.addEventListener('resize', function() {
+      chart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
+    });
+
+    window.addEventListener('message', function(evt) {
+      try {
+        var msg = typeof evt.data === 'string' ? JSON.parse(evt.data) : evt.data;
+        if (msg && msg.type === 'tick' && candles.length > 0) {
+          var lastTime = candles[candles.length - 1].time;
+          if (chartType === 'Candles') {
+            mainSeries.update({ time: lastTime, open: msg.open, high: msg.high, low: msg.low, close: msg.close });
+          } else {
+            mainSeries.update({ time: lastTime, value: msg.close });
+          }
+          if (volSeries && msg.volume) {
+            volSeries.update({ time: lastTime, value: msg.volume, color: msg.close >= msg.open ? 'rgba(38, 166, 154, 0.45)' : 'rgba(239, 83, 80, 0.45)' });
+          }
+        }
+      } catch (_) {}
+    });
+  })();
+</script>
+</body>
+</html>
+''';
+  }
+
+  Widget _buildTradingViewWidget() {
+    final viewId = 'py-tv-chart-${_selectedInstrument.tradingSymbol}-$_timeframe-$_chartType-$_showEma-$_showVolume-$_tvDarkTheme-$_tvViewNonce';
+    final htmlDoc = _buildTradingViewHtml();
+    // ignore: undefined_prefixed_name
+    ui_web.platformViewRegistry.registerViewFactory(viewId, (int viewIdNum) {
+      final iframe = html.IFrameElement()
+        ..style.border = 'none'
+        ..style.width = '100%'
+        ..style.height = '100%'
+        ..style.borderRadius = '8px'
+        ..srcdoc = htmlDoc;
+      _tvIframe = iframe;
+      return iframe;
+    });
+    return HtmlElementView(key: ValueKey(viewId), viewType: viewId);
   }
 
   /// Generates authentic, realistic continuous OHLC candles starting strictly at 09:15 AM IST market open
@@ -472,30 +721,20 @@ class _ChartsViewState extends State<ChartsView> {
   }
 
   void _executeQuickTrade(String side) {
-    final qty = _selectedInstrument.lotSize * _tradeLots;
-    final totalVal = _currentLtp * qty;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            Icon(
-              side == 'BUY' ? Icons.check_circle_rounded : Icons.offline_bolt_rounded,
-              color: Colors.white,
-              size: 20,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                'Order $side: $qty Qty (${_tradeLots}L) of ${_selectedInstrument.name} @ ₹${_currentLtp.toStringAsFixed(2)} replicated across connected brokers! (₹${totalVal.toStringAsFixed(0)})',
-                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-              ),
-            ),
-          ],
-        ),
-        backgroundColor: side == 'BUY' ? const Color(0xFF059669) : const Color(0xFFDC2626),
-        duration: const Duration(seconds: 3),
-        behavior: SnackBarBehavior.floating,
-      ),
+    final clean = _selectedInstrument.name.replaceAll(' ', '').toUpperCase();
+    final tradableSym = clean == 'NIFTY50'
+        ? 'NIFTYBEES'
+        : (clean == 'BANKNIFTY' ? 'BANKBEES' : _selectedInstrument.tradingSymbol);
+    final quoteSym = clean == 'NIFTY50' ? 'NIFTYBEES' : (clean == 'BANKNIFTY' ? 'BANKBEES' : clean);
+    final liveLtp = LiveMarketDataService().getQuote(quoteSym)?.ltp ?? _currentLtp;
+    OrderPlacementTicketDialog.show(
+      context,
+      symbol: tradableSym,
+      token: (tradableSym == 'NIFTYBEES' || tradableSym == 'BANKBEES') ? null : _selectedInstrument.symbolToken,
+      side: side,
+      ltp: liveLtp,
+      lotSize: 1,
+      category: _selectedInstrument.instrumentType == 'EQUITY' ? 'EQUITY' : 'EQUITY',
     );
   }
 
@@ -778,6 +1017,23 @@ class _ChartsViewState extends State<ChartsView> {
                     checkmarkColor: const Color(0xFF2563EB),
                     visualDensity: VisualDensity.compact,
                   ),
+                  const SizedBox(width: 8),
+                  FilterChip(
+                    label: Text(_useTradingViewEngine ? 'TradingView Chart' : 'Built-in Canvas', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+                    selected: _useTradingViewEngine,
+                    onSelected: (val) => setState(() => _useTradingViewEngine = val),
+                    selectedColor: const Color(0xFFDCFCE7),
+                    checkmarkColor: const Color(0xFF059669),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  if (_useTradingViewEngine) ...[
+                    const SizedBox(width: 6),
+                    IconButton(
+                      icon: Icon(_tvDarkTheme ? Icons.light_mode_rounded : Icons.dark_mode_rounded, size: 18, color: const Color(0xFF475569)),
+                      tooltip: _tvDarkTheme ? 'Switch Chart to Light Theme' : 'Switch Chart to TradingView Dark Theme',
+                      onPressed: () => setState(() => _tvDarkTheme = !_tvDarkTheme),
+                    ),
+                  ],
 
                   const SizedBox(width: 10),
 
@@ -902,7 +1158,12 @@ class _ChartsViewState extends State<ChartsView> {
                               ],
                             ),
                           )
-                        : MouseRegion(
+                        : _useTradingViewEngine
+                            ? ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: _buildTradingViewWidget(),
+                              )
+                            : MouseRegion(
                             onHover: (event) {
                               setState(() {
                                 _hoverPos = event.localPosition;

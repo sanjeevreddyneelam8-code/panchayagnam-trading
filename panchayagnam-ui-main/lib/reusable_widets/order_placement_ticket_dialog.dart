@@ -1244,12 +1244,15 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
                                           controller: _priceCtrl,
                                           keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                           textAlign: TextAlign.center,
+                                          cursorColor: const Color(0xFF059669),
                                           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF0F172A)),
                                           decoration: const InputDecoration(
                                             border: InputBorder.none,
                                             isDense: true,
+                                            filled: true,
+                                            fillColor: Colors.white,
                                             prefixText: '₹ ',
-                                            prefixStyle: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF64748B)),
+                                            prefixStyle: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF334155)),
                                           ),
                                           onChanged: (v) {
                                             final val = double.tryParse(v);
@@ -1325,16 +1328,16 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
                               ),
                               const SizedBox(height: 5),
                               Container(
-                                height: 42,
+                                height: 44,
                                 decoration: BoxDecoration(
                                   color: Colors.white,
                                   borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: const Color(0xFFCBD5E1)),
+                                  border: Border.all(color: const Color(0xFF64748B), width: 1.4),
                                 ),
                                 child: Row(
                                   children: [
                                     IconButton(
-                                      icon: const Icon(Icons.remove, size: 16, color: Color(0xFF64748B)),
+                                      icon: const Icon(Icons.remove, size: 18, color: Color(0xFF0F172A)),
                                       onPressed: () => _onQtyChanged(_quantity - _effectiveLotSize),
                                     ),
                                     Expanded(
@@ -1342,8 +1345,18 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
                                         controller: _qtyCtrl,
                                         keyboardType: TextInputType.number,
                                         textAlign: TextAlign.center,
-                                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                                        decoration: const InputDecoration(border: InputBorder.none, isDense: true),
+                                        cursorColor: const Color(0xFF059669),
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w900,
+                                          fontSize: 16,
+                                          color: Color(0xFF0F172A),
+                                        ),
+                                        decoration: const InputDecoration(
+                                          border: InputBorder.none,
+                                          isDense: true,
+                                          filled: true,
+                                          fillColor: Colors.white,
+                                        ),
                                         onChanged: (v) {
                                           final val = int.tryParse(v);
                                           if (val != null) setState(() => _quantity = val);
@@ -1351,7 +1364,7 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
                                       ),
                                     ),
                                     IconButton(
-                                      icon: const Icon(Icons.add, size: 16, color: Color(0xFF64748B)),
+                                      icon: const Icon(Icons.add, size: 18, color: Color(0xFF0F172A)),
                                       onPressed: () => _onQtyChanged(_quantity + _effectiveLotSize),
                                     ),
                                   ],
@@ -1380,8 +1393,13 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
                                     Expanded(
                                       child: TextField(
                                         controller: _slCtrl,
+                                        cursorColor: const Color(0xFF059669),
+                                        style: const TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w700, fontSize: 13),
                                         decoration: InputDecoration(
                                           labelText: 'Stop Loss Trigger (SL)',
+                                          labelStyle: const TextStyle(color: Color(0xFF475569), fontSize: 12),
+                                          filled: true,
+                                          fillColor: Colors.white,
                                           contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
                                         ),
@@ -1391,8 +1409,13 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
                                     Expanded(
                                       child: TextField(
                                         controller: _targetCtrl,
+                                        cursorColor: const Color(0xFF059669),
+                                        style: const TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w700, fontSize: 13),
                                         decoration: InputDecoration(
                                           labelText: 'Target (GTT)',
+                                          labelStyle: const TextStyle(color: Color(0xFF475569), fontSize: 12),
+                                          filled: true,
+                                          fillColor: Colors.white,
                                           contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
                                         ),
