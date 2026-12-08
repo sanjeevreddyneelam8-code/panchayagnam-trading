@@ -826,6 +826,10 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
           'peOiNorm': (peOi / 45.0).clamp(0.12, 1.0),
           'peVol': peVol >= 1000 ? '${(peVol / 1000).toStringAsFixed(1)}K' : '$peVol',
           'peIv': '${(ivBase + 0.5).toStringAsFixed(1)}%',
+          'callSymbol': (item['callSymbol'] ?? '$sym $strikeNum CE').toString(),
+          'callToken': (item['callToken'] ?? '').toString(),
+          'putSymbol': (item['putSymbol'] ?? '$sym $strikeNum PE').toString(),
+          'putToken': (item['putToken'] ?? '').toString(),
         });
       }
       if (mapped.isNotEmpty) return mapped;
@@ -2178,7 +2182,10 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
     final iv = (isCall ? row['ceIv'] : row['peIv']) as String;
     final isUp = chg >= 0;
     final optType = isCall ? 'CE' : 'PE';
-    final fullContract = '$sym $strike $optType';
+    final fullContract = (isCall ? row['callSymbol'] : row['putSymbol'])?.toString().isNotEmpty == true
+        ? (isCall ? row['callSymbol'] : row['putSymbol']).toString()
+        : '$sym $strike $optType';
+    final optionToken = (isCall ? row['callToken'] : row['putToken'])?.toString() ?? '';
     final effectiveLot = _liveMcxOptionLots[sym.toUpperCase()] ?? lot;
 
     Color mFg = const Color(0xFF64748B);
@@ -2265,7 +2272,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
 
           InkWell(
             onTap: () {
-              OrderPlacementTicketDialog.show(context, symbol: fullContract, side: 'BUY', ltp: ltp, lotSize: effectiveLot, category: 'COMMODITY');
+              OrderPlacementTicketDialog.show(context, symbol: fullContract, token: optionToken.isNotEmpty ? optionToken : null, side: 'BUY', ltp: ltp, lotSize: effectiveLot, category: 'COMMODITY');
             },
             borderRadius: BorderRadius.circular(5),
             child: Container(
@@ -2279,7 +2286,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
           const SizedBox(width: 6),
           InkWell(
             onTap: () {
-              OrderPlacementTicketDialog.show(context, symbol: fullContract, side: 'SELL', ltp: ltp, lotSize: effectiveLot, category: 'COMMODITY');
+              OrderPlacementTicketDialog.show(context, symbol: fullContract, token: optionToken.isNotEmpty ? optionToken : null, side: 'SELL', ltp: ltp, lotSize: effectiveLot, category: 'COMMODITY');
             },
             borderRadius: BorderRadius.circular(5),
             child: Container(
@@ -2296,19 +2303,21 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
             child: InkWell(
               onTap: () async {
                 if (!CopyTradingEngine().hasConnectedAccount) {
-                  OrderPlacementTicketDialog.show(context, symbol: fullContract, side: 'BUY', ltp: ltp, lotSize: effectiveLot, category: 'COMMODITY');
+                  OrderPlacementTicketDialog.show(context, symbol: fullContract, token: optionToken.isNotEmpty ? optionToken : null, side: 'BUY', ltp: ltp, lotSize: effectiveLot, category: 'COMMODITY');
                   return;
                 }
                 final messenger = ScaffoldMessenger.of(context);
+                final snappedLtp = ((ltp * 20.0).round() / 20.0);
                 final receipt = await CopyTradingEngine().replicateTrade(
                   symbol: fullContract,
                   side: 'BUY',
                   baseQty: effectiveLot,
-                  price: ltp,
-                  orderType: 'MARKET',
+                  price: snappedLtp,
+                  orderType: 'LIMIT',
                   productType: 'CARRYFORWARD',
                   lotSize: effectiveLot,
                   exchange: 'MCX',
+                  symbolToken: optionToken.isNotEmpty ? optionToken : null,
                 );
                 if (!mounted) return;
                 final filled = receipt.totalAccountsFilled;

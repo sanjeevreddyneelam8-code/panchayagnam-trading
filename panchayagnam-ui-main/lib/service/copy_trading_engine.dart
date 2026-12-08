@@ -1206,11 +1206,14 @@ class CopyTradingEngine extends ChangeNotifier {
       }
 
       final isOpt = isOptionSym;
-      final resolvedOrderType = (orderType.toUpperCase().contains('MARKET'))
-          ? 'MARKET'
-          : (isOpt ? 'LIMIT' : 'LIMIT');
+      final resolvedOrderType = isOpt
+          ? 'LIMIT'
+          : (orderType.toUpperCase().contains('MARKET') ? 'MARKET' : 'LIMIT');
       final isMotilal = account.broker.toUpperCase().contains('MOTILAL');
-      final resolvedPrice = (resolvedOrderType == 'MARKET' && !isMotilal) ? 0.0 : price;
+      final double rawPrice = (resolvedOrderType == 'MARKET' && !isMotilal) ? 0.0 : price;
+      final resolvedPrice = (resolvedOrderType == 'LIMIT' && (isOpt || isFutureSym || isMcxUnderlying) && rawPrice > 0)
+          ? ((rawPrice * 20.0).round() / 20.0)
+          : rawPrice;
 
       final resp = await http.post(
         Uri.parse(endpoint),

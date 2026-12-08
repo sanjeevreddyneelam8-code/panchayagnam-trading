@@ -176,6 +176,33 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
     private final java.util.concurrent.ConcurrentHashMap<String, String> norenSymbolCache =
             new java.util.concurrent.ConcurrentHashMap<>();
 
+    private double fetchAngelOneLiveLtp(String apiKey, String accessToken, String exchange, String symbolToken) {
+        if (apiRequestHandler == null || apiKey == null || accessToken == null || symbolToken == null || symbolToken.isBlank()) {
+            return 0.0;
+        }
+        try {
+            JSONObject exTokens = new JSONObject();
+            exTokens.put(exchange, new JSONArray().put(symbolToken));
+            JSONObject payload = new JSONObject();
+            payload.put("mode", "LTP");
+            payload.put("exchangeTokens", exTokens);
+            JSONObject resp = apiRequestHandler.postRequest(apiKey, routes.get("api.market.data"), payload, accessToken);
+            JSONObject data = resp != null ? resp.optJSONObject("data") : null;
+            JSONArray fetched = data != null ? data.optJSONArray("fetched") : null;
+            if (fetched != null && fetched.length() > 0) {
+                return fetched.getJSONObject(0).optDouble("ltp", 0.0);
+            }
+        } catch (Throwable e) {
+            log.debug("fetchAngelOneLiveLtp skipped for {}:{}: {}", exchange, symbolToken, e.getMessage());
+        }
+        return 0.0;
+    }
+
+    private double snapTickPrice(double price) {
+        if (price <= 0) return 0.0;
+        return Math.round(price * 20.0) / 20.0;
+    }
+
     private String resolveProfitmartNorenSymbol(BrokerType brokerType, String userId, String accessToken,
                                                 String exchange, String tradingSymbol) {
         if (tradingSymbol == null || tradingSymbol.isBlank()) return "";
@@ -1100,6 +1127,28 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
 
                 String orderTypeToUse = request.getOrderType() != null ? request.getOrderType().trim().toUpperCase() : "LIMIT";
                 Double priceToUse = "MARKET".equalsIgnoreCase(orderTypeToUse) ? 0.0 : request.getPrice();
+
+                // Options across NFO / BFO / MCX require LIMIT orders on AngelOne (and MCX rejects stale/unrounded prices outside circuit)
+                if (isOptSym) {
+                    if ("MARKET".equalsIgnoreCase(orderTypeToUse) || priceToUse == null || priceToUse <= 0.0) {
+                        orderTypeToUse = "LIMIT";
+                        double liveOptLtp = fetchAngelOneLiveLtp(secret.getApiKey(), accessToken, exchange, tokenToUse);
+                        if (liveOptLtp > 0.0) {
+                            priceToUse = liveOptLtp;
+                        }
+                    } else if ("MCX".equalsIgnoreCase(exchange)) {
+                        double liveOptLtp = fetchAngelOneLiveLtp(secret.getApiKey(), accessToken, exchange, tokenToUse);
+                        if (liveOptLtp > 0.0 && Math.abs(priceToUse - liveOptLtp) > (liveOptLtp * 0.15)) {
+                            log.info("MCX option limit price {} adjusted toward live LTP {} for {}", priceToUse, liveOptLtp, tradingSymbol);
+                            priceToUse = liveOptLtp;
+                        }
+                    }
+                    if (priceToUse != null && priceToUse > 0.0) {
+                        priceToUse = snapTickPrice(priceToUse);
+                    }
+                } else if ("LIMIT".equalsIgnoreCase(orderTypeToUse) && (isFutSym || isCommSym) && priceToUse != null && priceToUse > 0.0) {
+                    priceToUse = snapTickPrice(priceToUse);
+                }
 
                 String angelSymbol = tradingSymbol;
                 if (!isOptSym && !isFutSym && !isCommSym && "NSE".equalsIgnoreCase(exchange)

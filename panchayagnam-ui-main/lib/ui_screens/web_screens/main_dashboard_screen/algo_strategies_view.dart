@@ -883,6 +883,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     bool showDialogPopup = true,
   }) async {
     final engine = CopyTradingEngine()..syncWithStorage();
+    if (engine.accounts.length <= 1) {
+      await engine.fetchServerChildAccountsAndBalances();
+    }
     if (!engine.hasConnectedAccount) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -972,6 +975,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
   Future<void> _simulateStrategySignal(AlgoStrategyModel strategy, {bool showDialogPopup = true}) async {
     final engine = CopyTradingEngine()..syncWithStorage();
+    if (engine.accounts.length <= 1) {
+      await engine.fetchServerChildAccountsAndBalances();
+    }
     if (!engine.hasConnectedAccount) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(

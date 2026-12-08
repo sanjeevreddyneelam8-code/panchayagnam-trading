@@ -329,11 +329,14 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
 
     final upperSym = widget.symbol.toUpperCase();
     final isBfo = upperSym.startsWith('SENSEX') || upperSym.startsWith('BANKEX');
+    final isOptContract = RegExp(r'(?:^|\s|\d)(CE|PE)$').hasMatch(upperSym) ||
+        RegExp(r'\d+(CE|PE)$').hasMatch(upperSym);
 
     if (_isCommodity) {
       _selectedExchange = 'MCX';
       _productType = 'CARRYFORWARD';
-      _orderType = 'MARKET';
+      // MCX Options (CE/PE) require LIMIT orders on exchange; MCX Futures default to MARKET
+      _orderType = isOptContract ? 'LIMIT' : 'MARKET';
     } else if (_isFnO) {
       _selectedExchange = isBfo ? 'BFO' : 'NFO';
       _productType = 'CARRYFORWARD';
@@ -426,18 +429,18 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
     final effectivePrice = _orderType == 'MARKET' ? _currentLtp : _limitPrice;
     final totalValue = effectivePrice * _quantity;
 
-    if (_isFnO) {
+    if (_isFnO || _isCommodity) {
       if (_isOption) {
         if (_side == 'BUY') {
           return totalValue; // Option buy = 100% premium paid upfront
         } else {
           final lots = (_quantity / _effectiveLotSize).ceil().clamp(1, 1000);
-          final baseMarginPerLot = 115000.0;
+          final baseMarginPerLot = _isCommodity ? 85000.0 : 115000.0;
           return _productType == 'INTRADAY' ? (baseMarginPerLot * lots * 0.5) : (baseMarginPerLot * lots);
         }
       } else {
         final lots = (_quantity / _effectiveLotSize).ceil().clamp(1, 1000);
-        final baseMarginPerLot = 125000.0;
+        final baseMarginPerLot = _isCommodity ? 95000.0 : 125000.0;
         final approxVal = totalValue > 0 ? totalValue : (baseMarginPerLot * lots);
         return _productType == 'INTRADAY' ? (approxVal * 0.075) : (approxVal * 0.14);
       }
@@ -570,16 +573,19 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
             ? '$canonicalBaseSym-EQ'
             : widget.symbol);
 
-    // Respect user choice; only index/stock Options default to LIMIT (while MCX Commodities & Futures execute smoothly via MARKET when chosen)
     final upperApiSym = widget.symbol.toUpperCase();
-    final isEquityOpt = _isFnO &&
-        !_isCommodity &&
-        (RegExp(r'(?:^|\s|\d)(CE|PE)$').hasMatch(upperApiSym) ||
-            RegExp(r'\d+(CE|PE)$').hasMatch(upperApiSym));
-    final apiOrderType = (isEquityOpt && _orderType != 'MARKET') ? 'LIMIT' : _orderType;
-    final apiPrice = apiOrderType == 'MARKET'
+    final isOptionContractApi = RegExp(r'(?:^|\s|\d)(CE|PE)$').hasMatch(upperApiSym) ||
+        RegExp(r'\d+(CE|PE)$').hasMatch(upperApiSym);
+    // All Exchange Options (NFO/BFO/MCX) require LIMIT orders on exchange; Futures & Cash support MARKET or LIMIT
+    final apiOrderType = ((_isFnO || _isCommodity) && isOptionContractApi)
+        ? 'LIMIT'
+        : _orderType;
+    final rawPrice = apiOrderType == 'MARKET'
         ? 0.0
-        : (_currentLtp > 0 && _limitPrice <= 0 ? _currentLtp : _limitPrice);
+        : (_limitPrice > 0 ? _limitPrice : _currentLtp);
+    final apiPrice = (apiOrderType == 'LIMIT' && (_isFnO || _isCommodity) && rawPrice > 0)
+        ? ((rawPrice * 20.0).round() / 20.0)
+        : rawPrice;
 
     String apiProductType;
     if (!_isFnO && !_isCommodity) {

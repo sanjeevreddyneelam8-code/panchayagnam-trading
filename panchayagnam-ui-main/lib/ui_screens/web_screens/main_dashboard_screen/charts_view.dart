@@ -176,8 +176,9 @@ class _ChartsViewState extends State<ChartsView> {
   String _timeframe = '15m'; // 5m, 15m, 1h, 1D
   String _chartType = 'Candles'; // Candles, Line, Area
   bool _showEma = true;
+  bool _showBb = false;
   bool _showVolume = true;
-  int _chartEngineMode = 0; // 0 = TradingView Full Pro (tv.js), 1 = Spot Lightweight, 2 = Built-in Canvas
+  int _chartEngineMode = 0; // 0 = TradingView Lightweight Pro (Live AngelOne + Drawing Tools), 1 = Built-in Canvas
   bool _tvDarkTheme = true;
   int _tvViewNonce = 0;
   html.IFrameElement? _tvIframe;
@@ -263,7 +264,7 @@ class _ChartsViewState extends State<ChartsView> {
   }
 
   void _pushLiveTickToTradingView(ChartCandle last) {
-    if (_chartEngineMode != 1) return;
+    if (_chartEngineMode != 0) return;
     try {
       final win = _tvIframe?.contentWindow;
       if (win == null) return;
@@ -541,6 +542,8 @@ class _ChartsViewState extends State<ChartsView> {
     final lineData = <Map<String, dynamic>>[];
     final volData = <Map<String, dynamic>>[];
     final emaData = <Map<String, dynamic>>[];
+    final bbUpperData = <Map<String, dynamic>>[];
+    final bbLowerData = <Map<String, dynamic>>[];
 
     double ema = 0.0;
     const k = 2.0 / 21.0;
@@ -562,14 +565,31 @@ class _ChartsViewState extends State<ChartsView> {
       });
       ema = i == 0 ? cl : (cl * k) + (ema * (1 - k));
       emaData.add({'time': t, 'value': double.parse(ema.toStringAsFixed(2))});
+
+      final startWin = i >= 19 ? i - 19 : 0;
+      double sumWin = 0.0;
+      final winCount = i - startWin + 1;
+      for (int w = startWin; w <= i; w++) {
+        sumWin += (dedup[sortedTimes[w]]!['close'] as num).toDouble();
+      }
+      final mean = sumWin / winCount;
+      double sqDiff = 0.0;
+      for (int w = startWin; w <= i; w++) {
+        final d = (dedup[sortedTimes[w]]!['close'] as num).toDouble() - mean;
+        sqDiff += d * d;
+      }
+      final stdDev = math.sqrt(sqDiff / winCount);
+      bbUpperData.add({'time': t, 'value': double.parse((mean + 2 * stdDev).toStringAsFixed(2))});
+      bbLowerData.add({'time': t, 'value': double.parse((mean - 2 * stdDev).toStringAsFixed(2))});
     }
 
     final dark = _tvDarkTheme;
     final bgHex = dark ? '#131722' : '#ffffff';
+    final panelHex = dark ? '#1e222d' : '#f8fafc';
     final textHex = dark ? '#d1d4dc' : '#131722';
     final gridHex = dark ? 'rgba(42, 46, 57, 0.55)' : 'rgba(197, 203, 206, 0.4)';
     final borderHex = dark ? '#2a2e39' : '#e0e3eb';
-    final legendBg = dark ? 'rgba(19, 23, 34, 0.82)' : 'rgba(255, 255, 255, 0.85)';
+    final legendBg = dark ? 'rgba(19, 23, 34, 0.85)' : 'rgba(255, 255, 255, 0.88)';
 
     return '''
 <!DOCTYPE html>
@@ -577,9 +597,23 @@ class _ChartsViewState extends State<ChartsView> {
 <head>
 <meta charset="utf-8">
 <style>
-  html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:$bgHex; font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif; }
-  #tv-wrap { position:relative; width:100%; height:100%; }
+  html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:$bgHex; font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif; user-select:none; }
+  #tv-shell { display:flex; width:100%; height:100%; }
+  #tv-draw-bar {
+    width:44px; min-width:44px; height:100%; background:$panelHex; border-right:1px solid $borderHex;
+    display:flex; flex-direction:column; align-items:center; padding:8px 0; gap:6px; z-index:30;
+  }
+  .draw-btn {
+    width:32px; height:32px; border-radius:6px; border:1px solid transparent; background:transparent;
+    color:$textHex; cursor:pointer; display:flex; align-items:center; justify-content:center; font-size:15px;
+    transition:all 0.15s;
+  }
+  .draw-btn:hover { background:${dark ? '#2a2e39' : '#e2e8f0'}; }
+  .draw-btn.active { background:#2962FF; color:#ffffff; border-color:#2962FF; }
+  #tv-wrap { position:relative; flex:1; height:100%; overflow:hidden; }
   #tv-chart { width:100%; height:100%; }
+  #tv-draw-canvas { position:absolute; inset:0; z-index:15; pointer-events:none; }
+  #tv-draw-canvas.drawing { pointer-events:auto; cursor:crosshair; }
   #tv-legend {
     position:absolute; top:10px; left:14px; z-index:20;
     background:$legendBg; padding:6px 10px; border-radius:6px;
@@ -589,25 +623,40 @@ class _ChartsViewState extends State<ChartsView> {
   .tag-green { color:#26a69a; }
   .tag-red { color:#ef5350; }
   .tag-ema { color:#f59e0b; }
+  .tag-bb { color:#60a5fa; }
 </style>
 <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 </head>
 <body>
-<div id="tv-wrap">
-  <div id="tv-legend">
-    <span style="font-weight:800;">${_selectedInstrument.name} · $_timeframe</span>
-    <span id="leg-ohlc">Loading chart...</span>
-    ${_showEma ? '<span class="tag-ema" id="leg-ema">EMA(20)</span>' : ''}
+<div id="tv-shell">
+  <div id="tv-draw-bar">
+    <button class="draw-btn active" id="tool-cursor" title="Crosshair / Pan" onclick="setDrawTool('cursor')">✛</button>
+    <button class="draw-btn" id="tool-trend" title="Trend Line" onclick="setDrawTool('trend')">╱</button>
+    <button class="draw-btn" id="tool-hline" title="Horizontal Price Line" onclick="setDrawTool('hline')">―</button>
+    <button class="draw-btn" id="tool-rect" title="Zone / Box" onclick="setDrawTool('rect')">▭</button>
+    <button class="draw-btn" title="Fit Chart" onclick="fitChartView()">⛶</button>
+    <button class="draw-btn" title="Clear Drawings" onclick="clearDrawings()" style="margin-top:auto;color:#ef5350;">🗑</button>
   </div>
-  <div id="tv-chart"></div>
+  <div id="tv-wrap">
+    <div id="tv-legend">
+      <span style="font-weight:800;">${_selectedInstrument.name} · $_timeframe</span>
+      <span id="leg-ohlc">Live Spot Feed</span>
+      ${_showEma ? '<span class="tag-ema" id="leg-ema">EMA(20)</span>' : ''}
+      ${_showBb ? '<span class="tag-bb">BB(20,2)</span>' : ''}
+    </div>
+    <canvas id="tv-draw-canvas"></canvas>
+    <div id="tv-chart"></div>
+  </div>
 </div>
 <script>
   (function() {
     var container = document.getElementById('tv-chart');
+    var canvas = document.getElementById('tv-draw-canvas');
+    var ctx = canvas.getContext('2d');
     var legOhlc = document.getElementById('leg-ohlc');
     var legEma = document.getElementById('leg-ema');
     if (typeof LightweightCharts === 'undefined') {
-      legOhlc.textContent = 'TradingView CDN blocked — switch to Built-in Canvas in toolbar';
+      legOhlc.textContent = 'Chart CDN blocked — switch to Canvas mode above';
       return;
     }
     var chart = LightweightCharts.createChart(container, {
@@ -628,6 +677,8 @@ class _ChartsViewState extends State<ChartsView> {
     var lines = ${jsonEncode(lineData)};
     var vols = ${jsonEncode(volData)};
     var emas = ${jsonEncode(emaData)};
+    var bbUp = ${jsonEncode(bbUpperData)};
+    var bbLo = ${jsonEncode(bbLowerData)};
 
     var mainSeries;
     if (chartType === 'Line') {
@@ -668,6 +719,13 @@ class _ChartsViewState extends State<ChartsView> {
       emaSeries.setData(emas);
     }
 
+    if (${_showBb ? 'true' : 'false'}) {
+      var bbUpperSeries = chart.addLineSeries({ color: 'rgba(96, 165, 250, 0.85)', lineWidth: 1.2, title: 'BB Upper' });
+      var bbLowerSeries = chart.addLineSeries({ color: 'rgba(96, 165, 250, 0.85)', lineWidth: 1.2, title: 'BB Lower' });
+      bbUpperSeries.setData(bbUp);
+      bbLowerSeries.setData(bbLo);
+    }
+
     function updateLegend(bar, emaVal) {
       if (!bar) return;
       if (bar.open !== undefined) {
@@ -698,11 +756,105 @@ class _ChartsViewState extends State<ChartsView> {
       if (bar) updateLegend(bar, ev);
     });
 
-    chart.timeScale().fitContent();
+    // ── Interactive Drawing Overlay (Trendline, Horizontal Price, Box) ──
+    var activeTool = 'cursor';
+    var drawings = [];
+    var draft = null;
 
-    window.addEventListener('resize', function() {
+    function syncCanvasSize() {
+      canvas.width = container.clientWidth;
+      canvas.height = container.clientHeight;
       chart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
+      redraw();
+    }
+
+    function toChartPoint(x, y) {
+      var time = chart.timeScale().coordinateToTime(x);
+      var price = mainSeries.coordinateToPrice(y);
+      return { x: x, y: y, time: time, price: price };
+    }
+
+    function toScreenPoint(pt) {
+      var sx = pt.time !== undefined && pt.time !== null ? chart.timeScale().timeToCoordinate(pt.time) : pt.x;
+      var sy = pt.price !== undefined && pt.price !== null ? mainSeries.priceToCoordinate(pt.price) : pt.y;
+      return { x: sx !== null ? sx : pt.x, y: sy !== null ? sy : pt.y };
+    }
+
+    function redraw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      var all = draft ? drawings.concat([draft]) : drawings;
+      for (var i = 0; i < all.length; i++) {
+        var d = all[i];
+        var p1 = toScreenPoint(d.p1);
+        var p2 = toScreenPoint(d.p2);
+        ctx.strokeStyle = d.type === 'hline' ? '#f59e0b' : '#38bdf8';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        if (d.type === 'hline') {
+          ctx.moveTo(0, p1.y);
+          ctx.lineTo(canvas.width, p1.y);
+          ctx.stroke();
+          if (d.p1.price !== null && d.p1.price !== undefined) {
+            ctx.fillStyle = '#f59e0b';
+            ctx.font = 'bold 11px sans-serif';
+            ctx.fillText('₹' + d.p1.price.toFixed(2), 14, p1.y - 5);
+          }
+        } else if (d.type === 'rect') {
+          ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+          ctx.fillRect(p1.x, p1.y, p2.x - p1.x, p2.y - p1.y);
+          ctx.strokeRect(p1.x, p1.y, p2.x - p1.x, p2.y - p1.y);
+        } else {
+          ctx.moveTo(p1.x, p1.y);
+          ctx.lineTo(p2.x, p2.y);
+          ctx.stroke();
+        }
+      }
+    }
+
+    window.setDrawTool = function(tool) {
+      activeTool = tool;
+      ['cursor', 'trend', 'hline', 'rect'].forEach(function(t) {
+        var btn = document.getElementById('tool-' + t);
+        if (btn) btn.classList.toggle('active', t === tool);
+      });
+      canvas.classList.toggle('drawing', tool !== 'cursor');
+    };
+    window.clearDrawings = function() { drawings = []; draft = null; redraw(); };
+    window.fitChartView = function() { chart.timeScale().fitContent(); setTimeout(redraw, 50); };
+
+    canvas.addEventListener('mousedown', function(e) {
+      if (activeTool === 'cursor') return;
+      var r = canvas.getBoundingClientRect();
+      var pt = toChartPoint(e.clientX - r.left, e.clientY - r.top);
+      if (activeTool === 'hline') {
+        drawings.push({ type: 'hline', p1: pt, p2: pt });
+        window.setDrawTool('cursor');
+        redraw();
+        return;
+      }
+      draft = { type: activeTool, p1: pt, p2: pt };
+      redraw();
     });
+
+    canvas.addEventListener('mousemove', function(e) {
+      if (!draft) return;
+      var r = canvas.getBoundingClientRect();
+      draft.p2 = toChartPoint(e.clientX - r.left, e.clientY - r.top);
+      redraw();
+    });
+
+    window.addEventListener('mouseup', function() {
+      if (!draft) return;
+      drawings.push(draft);
+      draft = null;
+      window.setDrawTool('cursor');
+      redraw();
+    });
+
+    chart.timeScale().subscribeVisibleTimeRangeChange(redraw);
+    chart.timeScale().fitContent();
+    setTimeout(syncCanvasSize, 40);
+    window.addEventListener('resize', syncCanvasSize);
 
     window.addEventListener('message', function(evt) {
       try {
@@ -717,6 +869,7 @@ class _ChartsViewState extends State<ChartsView> {
           if (volSeries && msg.volume) {
             volSeries.update({ time: lastTime, value: msg.volume, color: msg.close >= msg.open ? 'rgba(38, 166, 154, 0.45)' : 'rgba(239, 83, 80, 0.45)' });
           }
+          redraw();
         }
       } catch (_) {}
     });
@@ -727,10 +880,9 @@ class _ChartsViewState extends State<ChartsView> {
 ''';
   }
 
-  Widget _buildTradingViewWidget() {
-    final isPro = _chartEngineMode == 0;
-    final viewId = 'py-tv-${isPro ? 'pro' : 'lite'}-${_selectedInstrument.tradingSymbol}-$_timeframe-$_chartType-$_showEma-$_showVolume-$_tvDarkTheme-$_tvViewNonce';
-    final htmlDoc = isPro ? _buildTradingViewProHtml() : _buildTradingViewHtml();
+  Widget _buildTradingViewWidget({String suffix = 'main'}) {
+    final viewId = 'py-tv-live-$suffix-${_selectedInstrument.tradingSymbol}-$_timeframe-$_chartType-$_showEma-$_showBb-$_showVolume-$_tvDarkTheme-$_tvViewNonce';
+    final htmlDoc = _buildTradingViewHtml();
     // ignore: undefined_prefixed_name
     ui_web.platformViewRegistry.registerViewFactory(viewId, (int viewIdNum) {
       final iframe = html.IFrameElement()
@@ -743,6 +895,63 @@ class _ChartsViewState extends State<ChartsView> {
       return iframe;
     });
     return HtmlElementView(key: ValueKey(viewId), viewType: viewId);
+  }
+
+  void _openFullScreenChartDialog() {
+    showDialog(
+      context: context,
+      barrierColor: Colors.black87,
+      builder: (ctx) => Dialog.fullscreen(
+        backgroundColor: _tvDarkTheme ? const Color(0xFF131722) : Colors.white,
+        child: Scaffold(
+          backgroundColor: _tvDarkTheme ? const Color(0xFF131722) : Colors.white,
+          body: Column(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                decoration: BoxDecoration(
+                  color: _tvDarkTheme ? const Color(0xFF1E222D) : const Color(0xFFF8FAFC),
+                  border: Border(bottom: BorderSide(color: _tvDarkTheme ? const Color(0xFF2A2E39) : const Color(0xFFE2E8F0))),
+                ),
+                child: Row(
+                  children: [
+                    Text(
+                      '${_selectedInstrument.name}  •  ₹${_currentLtp.toStringAsFixed(2)}  •  $_timeframe',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w900,
+                        color: _tvDarkTheme ? Colors.white : const Color(0xFF0F172A),
+                      ),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      icon: Icon(Icons.fullscreen_exit_rounded, color: _tvDarkTheme ? Colors.white : const Color(0xFF0F172A)),
+                      tooltip: 'Exit Full Screen',
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: _chartEngineMode == 0
+                    ? _buildTradingViewWidget(suffix: 'fs_${DateTime.now().millisecondsSinceEpoch}')
+                    : CustomPaint(
+                        painter: _PanchayagnamCandlestickPainter(
+                          candles: _candles,
+                          chartType: _chartType,
+                          showEma: _showEma,
+                          showVolume: _showVolume,
+                          hoverPos: _hoverPos,
+                          currentLtp: _currentLtp,
+                          onHoverCandleChanged: (_) {},
+                        ),
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   /// Generates authentic, realistic continuous OHLC candles starting strictly at 09:15 AM IST market open
@@ -1126,6 +1335,15 @@ class _ChartsViewState extends State<ChartsView> {
                   ),
                   const SizedBox(width: 8),
                   FilterChip(
+                    label: const Text('BB(20)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                    selected: _showBb,
+                    onSelected: (val) => setState(() => _showBb = val),
+                    selectedColor: const Color(0xFFE0F2FE),
+                    checkmarkColor: const Color(0xFF0284C7),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  const SizedBox(width: 8),
+                  FilterChip(
                     label: const Text('Volume', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
                     selected: _showVolume,
                     onSelected: (val) => setState(() => _showVolume = val),
@@ -1136,9 +1354,8 @@ class _ChartsViewState extends State<ChartsView> {
                   const SizedBox(width: 8),
                   SegmentedButton<int>(
                     segments: const [
-                      ButtonSegment(value: 0, label: Text('TradingView Pro', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
-                      ButtonSegment(value: 1, label: Text('Spot Live', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700))),
-                      ButtonSegment(value: 2, label: Text('Canvas', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700))),
+                      ButtonSegment(value: 0, label: Text('Pro Live Chart', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
+                      ButtonSegment(value: 1, label: Text('Canvas', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700))),
                     ],
                     selected: {_chartEngineMode},
                     onSelectionChanged: (set) => setState(() => _chartEngineMode = set.first),
@@ -1147,16 +1364,21 @@ class _ChartsViewState extends State<ChartsView> {
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
                   ),
-                  if (_chartEngineMode != 2) ...[
+                  if (_chartEngineMode == 0) ...[
                     const SizedBox(width: 6),
                     IconButton(
                       icon: Icon(_tvDarkTheme ? Icons.light_mode_rounded : Icons.dark_mode_rounded, size: 18, color: const Color(0xFF475569)),
-                      tooltip: _tvDarkTheme ? 'Switch Chart to Light Theme' : 'Switch Chart to TradingView Dark Theme',
+                      tooltip: _tvDarkTheme ? 'Switch Chart to Light Theme' : 'Switch Chart to Dark Theme',
                       onPressed: () => setState(() => _tvDarkTheme = !_tvDarkTheme),
                     ),
                   ],
+                  IconButton(
+                    icon: const Icon(Icons.fullscreen_rounded, size: 22, color: Color(0xFF2563EB)),
+                    tooltip: 'Open Full Screen Chart',
+                    onPressed: _openFullScreenChartDialog,
+                  ),
 
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 6),
 
                   // Refresh Button
                   IconButton(
@@ -1172,7 +1394,7 @@ class _ChartsViewState extends State<ChartsView> {
 
             // ── Main Chart Canvas Container ──────────────────────────────
             Container(
-              height: 640,
+              height: math.max(580.0, MediaQuery.of(context).size.height - 230.0),
               width: double.infinity,
               decoration: BoxDecoration(
                 color: Colors.white,
@@ -1279,7 +1501,7 @@ class _ChartsViewState extends State<ChartsView> {
                               ],
                             ),
                           )
-                        : _chartEngineMode != 2
+                        : _chartEngineMode == 0
                             ? ClipRRect(
                                 borderRadius: BorderRadius.circular(8),
                                 child: _buildTradingViewWidget(),

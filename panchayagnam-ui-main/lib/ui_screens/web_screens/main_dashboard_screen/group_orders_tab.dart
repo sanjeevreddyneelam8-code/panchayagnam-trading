@@ -6405,14 +6405,19 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
               const SizedBox(width: 12),
               OutlinedButton.icon(
                 onPressed: () async {
-                  final engine = CopyTradingEngine();
+                  final engine = CopyTradingEngine()..syncWithStorage();
+                  if (engine.accounts.length <= 1) {
+                    await engine.fetchServerChildAccountsAndBalances();
+                  }
+                  final niftyBeesLtp = LiveMarketDataService().getQuote('NIFTYBEES')?.ltp ?? 270.0;
                   final result = await engine.replicateTrade(
-                    symbol: 'NIFTY 24200 CE',
+                    symbol: 'NIFTYBEES-EQ',
                     side: 'BUY',
-                    baseQty: 50,
-                    price: 135.0,
+                    baseQty: 1,
+                    price: niftyBeesLtp,
                     orderType: 'MARKET',
                     productType: 'INTRADAY (MIS)',
+                    exchange: 'NSE',
                   );
                   if (context.mounted) {
                     CopyTradeReceiptDialog.show(context, result);
@@ -9187,8 +9192,8 @@ class _ModernCopyOrderDialogState extends State<_ModernCopyOrderDialog> {
   late String _side;
   String _selectedSymbol = 'RELIANCE';
   final TextEditingController _symbolCtrl = TextEditingController(text: 'RELIANCE');
-  final TextEditingController _baseQtyCtrl = TextEditingController(text: '25');
-  final TextEditingController _priceCtrl = TextEditingController(text: '2940.50');
+  final TextEditingController _baseQtyCtrl = TextEditingController(text: '1');
+  final TextEditingController _priceCtrl = TextEditingController(text: '1325.00');
   String _productType = 'INTRADAY (MIS)';
   String _orderType = 'MARKET';
   double _multiplier = 1.0;
@@ -9261,6 +9266,14 @@ class _ModernCopyOrderDialogState extends State<_ModernCopyOrderDialog> {
       await engine.fetchServerChildAccountsAndBalances();
     }
 
+    final upperSym = _selectedSymbol.trim().toUpperCase();
+    final inferredLot = upperSym.contains('BANKNIFTY')
+        ? 30
+        : (upperSym.contains('NIFTY')
+            ? 65
+            : (upperSym.contains('CRUDEOIL')
+                ? 100
+                : (upperSym.contains('NATURALGAS') ? 1250 : 1)));
     final receipt = await engine.replicateTrade(
       symbol: _selectedSymbol,
       side: _side,
@@ -9268,7 +9281,7 @@ class _ModernCopyOrderDialogState extends State<_ModernCopyOrderDialog> {
       price: price,
       orderType: _orderType,
       productType: _productType,
-      lotSize: _selectedSymbol.contains('BANK') ? 15 : (_selectedSymbol.contains('NIFTY') ? 25 : 1),
+      lotSize: inferredLot,
       replicateToChildren: true,
     );
 
