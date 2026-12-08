@@ -1430,7 +1430,7 @@ class HoldingsView extends StatefulWidget {
 }
 
 class _HoldingsViewState extends State<HoldingsView> {
-  int _portfolioViewTab = 0; // 0: Client Portfolios (AlgoDelta Matrix), 1: Scrip Delivery Holdings
+  int _portfolioViewTab = 0; // 0: Client Portfolios (Matrix), 1: Scrip Delivery Holdings
   String _searchQuery = '';
   String _selectedSector = 'All';
   String _selectedDemat = 'All Demats (8 Combined)';
@@ -1649,7 +1649,7 @@ class _HoldingsViewState extends State<HoldingsView> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'AlgoDelta-style real client portfolio, live broker margins, overall P&L, day returns, and stock holdings per client.',
+                        'Live multi-client portfolio, broker margins, overall P&L, day returns, and stock holdings per client.',
                         style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
                       ),
                     ],
@@ -1697,7 +1697,7 @@ class _HoldingsViewState extends State<HoldingsView> {
             ),
             const SizedBox(height: 16),
 
-            // ── Primary View Mode Switcher: AlgoDelta Console vs Scrip Holdings ──
+            // ── Primary View Mode Switcher: Client Portfolio Console vs Scrip Holdings ──
             Container(
               margin: const EdgeInsets.only(bottom: 18),
               padding: const EdgeInsets.all(4),
@@ -1726,7 +1726,7 @@ class _HoldingsViewState extends State<HoldingsView> {
                             Icon(Icons.badge_rounded, size: 18, color: _portfolioViewTab == 0 ? const Color(0xFF059669) : const Color(0xFF64748B)),
                             const SizedBox(width: 8),
                             Text(
-                              'AlgoDelta Client Portfolio & Margins (${CopyTradingEngine().accounts.length} Clients)',
+                              'Client Portfolio & Margins (${CopyTradingEngine().accounts.length} Clients)',
                               style: TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w800,
@@ -1775,8 +1775,8 @@ class _HoldingsViewState extends State<HoldingsView> {
             const SizedBox(height: 18),
 
             if (_portfolioViewTab == 0) ...[
-              // ── Tab 0: AlgoDelta Client Portfolio & Real Margin Matrix ──
-              _buildAlgoDeltaClientPortfolioSection(),
+              // ── Tab 0: Client Portfolio & Real Margin Matrix ──
+              _buildClientPortfolioSection(),
             ] else ...[
               // ── Tab 1: Consolidated Delivery Scrip Holdings ──
               _buildConsolidatedScripsSection(filtered, totalCurrent, totalInvested, totalPnl, totalPnlPct),
@@ -1787,7 +1787,7 @@ class _HoldingsViewState extends State<HoldingsView> {
     );
   }
 
-  Widget _buildAlgoDeltaClientPortfolioSection() {
+  Widget _buildClientPortfolioSection() {
     final engine = CopyTradingEngine();
     final allAccounts = engine.accounts;
     final accounts = _selectedClientFilter == 'ALL'
@@ -1821,7 +1821,7 @@ class _HoldingsViewState extends State<HoldingsView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // 4 AlgoDelta Summary KPI Cards
+        // 4 Portfolio Summary KPI Cards
         LayoutBuilder(
           builder: (ctx, constraints) {
             final isWide = constraints.maxWidth > 900;
@@ -1901,7 +1901,7 @@ class _HoldingsViewState extends State<HoldingsView> {
         ),
         const SizedBox(height: 14),
 
-        // AlgoDelta Real Client Portfolio Table
+        // Real Client Portfolio Table
         Container(
           decoration: BoxDecoration(
             color: Colors.white,
@@ -4831,7 +4831,7 @@ class _SettingsViewState extends State<SettingsView> with SingleTickerProviderSt
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
-            children: ['Bloomberg Terminal Dark', 'Tradetron Clean Light', 'Cyber Mint Dark', 'AutoTrader Slate'].map((th) {
+            children: ['Bloomberg Terminal Dark', 'Panchayagnam Clean Light', 'Cyber Mint Dark', 'AutoTrader Slate'].map((th) {
               final isSel = _selectedTheme == th;
               return ChoiceChip(
                 label: Text(th, style: TextStyle(fontSize: 12, fontWeight: isSel ? FontWeight.bold : FontWeight.w500, color: isSel ? Colors.white : const Color(0xFF475569))),

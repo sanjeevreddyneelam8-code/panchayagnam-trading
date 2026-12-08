@@ -251,7 +251,7 @@ class WalletService {
     }
   }
 
-  /// AlgoDelta Rule Check:
+  /// Panchayagnam Wallet Rule Check:
   /// Owner can add unlimited Demat accounts without adding money to wallet.
   /// Regular clients MUST have at least ₹500 in their wallet to add a Demat account + get Static IP.
   bool canAddDematAccount() {

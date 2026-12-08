@@ -482,22 +482,44 @@ public class LiveMarketDataController {
                 }
             }
 
-            // 2. Fallback: Direct Groww + local token lookup for exact/partial symbol query
-            if (items.isEmpty() && "NSE".equals(ex)) {
-                String cleanQ = getNormalizedEquityTicker(query);
-                Map<String, Object> qData = fetchGrowwSingle(cleanQ);
-                if (qData != null) {
-                    String tok = getTokenForSymbol(cleanQ);
-                    Map<String, Object> item = new LinkedHashMap<>();
-                    item.put("symbol", cleanQ);
-                    item.put("tradingSymbol", cleanQ + "-EQ");
-                    item.put("token", tok != null ? tok : "");
-                    item.put("exchange", "NSE");
-                    item.put("ltp", parseDoubleSafe(qData.get("ltp")));
-                    item.put("prevClose", parseDoubleSafe(qData.get("prevClose")));
-                    item.put("change", parseDoubleSafe(qData.get("change")));
-                    item.put("changePct", parseDoubleSafe(qData.get("changePct")));
-                    items.add(item);
+            // 2. Fallback: Match DEFAULT_SYMBOLS (100+ NSE Equities/Indices) + Direct Groww lookup
+            if (items.size() < 15 && "NSE".equals(ex)) {
+                for (String sym : DEFAULT_SYMBOLS) {
+                    if (items.size() >= 20) break;
+                    if (sym.contains(query) && seen.add("NSE:" + sym + "-EQ")) {
+                        Map<String, Object> qData = cachedDefaultQuotes.get(sym);
+                        if (qData == null) {
+                            qData = fetchGrowwSingle(sym);
+                        }
+                        String tok = getTokenForSymbol(sym);
+                        Map<String, Object> item = new LinkedHashMap<>();
+                        item.put("symbol", sym);
+                        item.put("tradingSymbol", NSE_INDICES.contains(sym) ? sym : sym + "-EQ");
+                        item.put("token", tok != null ? tok : "");
+                        item.put("exchange", "NSE");
+                        item.put("ltp", qData != null ? parseDoubleSafe(qData.get("ltp")) : 0.0);
+                        item.put("prevClose", qData != null ? parseDoubleSafe(qData.get("prevClose")) : 0.0);
+                        item.put("change", qData != null ? parseDoubleSafe(qData.get("change")) : 0.0);
+                        item.put("changePct", qData != null ? parseDoubleSafe(qData.get("changePct")) : 0.0);
+                        items.add(item);
+                    }
+                }
+                if (items.isEmpty()) {
+                    String cleanQ = getNormalizedEquityTicker(query);
+                    Map<String, Object> qData = fetchGrowwSingle(cleanQ);
+                    if (qData != null) {
+                        String tok = getTokenForSymbol(cleanQ);
+                        Map<String, Object> item = new LinkedHashMap<>();
+                        item.put("symbol", cleanQ);
+                        item.put("tradingSymbol", cleanQ + "-EQ");
+                        item.put("token", tok != null ? tok : "");
+                        item.put("exchange", "NSE");
+                        item.put("ltp", parseDoubleSafe(qData.get("ltp")));
+                        item.put("prevClose", parseDoubleSafe(qData.get("prevClose")));
+                        item.put("change", parseDoubleSafe(qData.get("change")));
+                        item.put("changePct", parseDoubleSafe(qData.get("changePct")));
+                        items.add(item);
+                    }
                 }
             }
         }
@@ -1374,7 +1396,7 @@ public class LiveMarketDataController {
             case "NIFTYFMCG" -> "^CNXFMCG";
             case "BANKEX" -> "BSE-BANK.BO";
             case "REC" -> "RECLTD.NS";
-            case "TATAMOTORS" -> "TMPV.NS";
+            case "TATAMOTORS" -> "TATAMOTORS.NS";
             case "ZOMATO" -> "ETERNAL.NS";
             default -> {
                 if (s.startsWith("^") || s.endsWith(".NS") || s.endsWith(".BO")) {

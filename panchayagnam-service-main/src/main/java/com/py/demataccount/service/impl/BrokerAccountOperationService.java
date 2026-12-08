@@ -83,7 +83,7 @@ public class BrokerAccountOperationService {
                     + ". Please use UPDATE to modify credentials.");
         }
 
-        // ── Wallet check (AlgoDelta Rule: ₹500 / Demat + Static IP slot; Owner exempt) ──
+        // ── Wallet check (Panchayagnam Wallet Rule: ₹500 / Demat + Static IP slot; Owner exempt) ──
         if (pyWalletService != null && !pyWalletService.hasSufficientBalanceForSlot(pyUser)) {
             return ApiResponse.error(402,
                     "Insufficient wallet balance (₹" + String.format("%.2f", pyUser.getWalletBalance())

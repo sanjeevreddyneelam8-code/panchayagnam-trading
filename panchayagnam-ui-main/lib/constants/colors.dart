@@ -20,7 +20,7 @@ class AppColors {
   static const Color sidebarIcon    = Color(0xFF94A3B8); // clean slate icon
   static const Color sidebarHover   = Color(0xFF0C2B24);
 
-  // ── Page / Card Backgrounds (Tradetron / Stocks Developer standard) ───────
+  // ── Page / Card Backgrounds (Panchayagnam Institutional standard) ───────
   static const Color scaffold       = Color(0xFFF8FAFC); // clean slate-light
   static const Color backgroundColor = scaffold;
   static const Color cardBg         = Color(0xFFFFFFFF);

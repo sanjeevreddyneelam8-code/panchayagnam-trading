@@ -8,9 +8,9 @@ import '../service/live_market_data_service.dart';
 import 'order_placement_ticket_dialog.dart';
 
 /// LiveMarketSearchDialog
-/// Unified Angel One + Tradetron + Zerodha Kite inspired Universal Search Terminal.
+/// Unified Angel One + Panchayagnam + Zerodha Kite inspired Universal Search Terminal.
 /// Features real-time 1-second streaming quotes, flash indicators, Bid/Ask spread,
-/// OI/Volume stats, segment tabs (NSE, NFO F&O, Tradetron Algos, Indices, MCX),
+/// OI/Volume stats, segment tabs (NSE, NFO F&O, Panchayagnam Algos, Indices, MCX),
 /// and 1-click Buy/Sell/Chart/Option-Chain/Deploy execution.
 class LiveMarketSearchDialog extends StatefulWidget {
   final double niftyPrice;
@@ -75,7 +75,7 @@ class _LiveMarketSearchDialogState extends State<LiveMarketSearchDialog> {
   Timer? _remoteDebounce;
 
   String _query = '';
-  int _activeTab = 0; // 0: All, 1: F&O, 2: Equities, 3: Tradetron Algos, 4: Indices, 5: MCX, 6: Star Traders
+  int _activeTab = 0; // 0: All, 1: F&O, 2: Equities, 3: Panchayagnam Algos, 4: Indices, 5: MCX, 6: Star Traders
   DateTime _now = DateTime.now();
   bool _isSearchingRemote = false;
   List<Map<String, dynamic>> _remoteResults = [];
@@ -407,11 +407,11 @@ class _LiveMarketSearchDialogState extends State<LiveMarketSearchDialog> {
         'flash': 0,
       },
 
-      // ── 3. Tradetron-Style Automated Algo Strategies ───────────────────────
+      // ── 3. Panchayagnam Pro Automated Algo Strategies ───────────────────────
       {
         'symbol': '9:20 AM Short Straddle Pro',
         'exchange': 'ALGO',
-        'type': 'Tradetron Template · Intraday Non-Directional · Margin ₹1.5L',
+        'type': 'Panchayagnam Algo • Intraday Non-Directional · Margin ₹1.5L',
         'roi': 44.2,
         'liveMtm': 4120.0,
         'subscribers': '2,840 Live',
@@ -423,7 +423,7 @@ class _LiveMarketSearchDialogState extends State<LiveMarketSearchDialog> {
       {
         'symbol': 'Weekly Iron Condor Delta Hedged',
         'exchange': 'ALGO',
-        'type': 'Tradetron Template · Expiry Theta Decay · Margin ₹1.2L',
+        'type': 'Panchayagnam Algo • Expiry Theta Decay · Margin ₹1.2L',
         'roi': 31.8,
         'liveMtm': 2850.0,
         'subscribers': '1,920 Live',
@@ -811,7 +811,7 @@ class _LiveMarketSearchDialogState extends State<LiveMarketSearchDialog> {
                   ),
                 ),
 
-                // ── 2. Angel One + Tradetron Style Command Input ─────────────
+                // ── 2. Angel One + Panchayagnam Style Command Input ─────────────
                 Container(
                   padding: const EdgeInsets.fromLTRB(18, 12, 18, 10),
                   child: Row(
@@ -831,7 +831,7 @@ class _LiveMarketSearchDialogState extends State<LiveMarketSearchDialog> {
                           autofocus: true,
                           style: TextStyle(color: textMain, fontSize: 14.5, fontWeight: FontWeight.w700),
                           decoration: InputDecoration(
-                            hintText: 'Search Scrip, Strike (NIFTY 24200 CE), MCX (CRUDEOIL), or Tradetron Algo (9:20 Straddle)...',
+                            hintText: 'Search Scrip, Strike (NIFTY 24200 CE), MCX (CRUDEOIL), or Algo Strategy (9:20 Straddle)...',
                             hintStyle: TextStyle(color: textSub, fontSize: 12.5),
                             border: InputBorder.none,
                             isDense: true,
@@ -912,7 +912,7 @@ class _LiveMarketSearchDialogState extends State<LiveMarketSearchDialog> {
                         const SizedBox(width: 6),
                         _buildSegmentTab('📊 NSE Equities', 2, isDark),
                         const SizedBox(width: 6),
-                        _buildSegmentTab('🤖 Tradetron Algos', 3, isDark),
+                        _buildSegmentTab('🤖 Algo Strategies', 3, isDark),
                         const SizedBox(width: 6),
                         _buildSegmentTab('📈 Indices', 4, isDark),
                         const SizedBox(width: 6),
@@ -948,7 +948,7 @@ class _LiveMarketSearchDialogState extends State<LiveMarketSearchDialog> {
                             final kind = item['kind'] as String;
 
                             if (kind == 'algo') {
-                              return _buildTradetronAlgoRow(item, isDark, textMain, textSub);
+                              return _buildPanchayagnamAlgoRow(item, isDark, textMain, textSub);
                             }
                             if (kind == 'trader') {
                               return _buildStarTraderRow(item, isDark, textMain, textSub);
@@ -1237,7 +1237,7 @@ class _LiveMarketSearchDialogState extends State<LiveMarketSearchDialog> {
     );
   }
 
-  Widget _buildTradetronAlgoRow(Map<String, dynamic> item, bool isDark, Color textMain, Color textSub) {
+  Widget _buildPanchayagnamAlgoRow(Map<String, dynamic> item, bool isDark, Color textMain, Color textSub) {
     final sym = item['symbol'] as String;
     final typ = item['type'] as String;
     final roi = (item['roi'] as num).toDouble();
@@ -1302,7 +1302,7 @@ class _LiveMarketSearchDialogState extends State<LiveMarketSearchDialog> {
               widget.onOpenAutoTrading();
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
-                  content: Text('⚡ Deploying Tradetron Strategy "$sym" across connected $count-Broker Engine!'),
+                  content: Text('⚡ Deploying Panchayagnam Strategy "$sym" across connected $count-Broker Engine!'),
                   backgroundColor: const Color(0xFF059669),
                 ),
               );

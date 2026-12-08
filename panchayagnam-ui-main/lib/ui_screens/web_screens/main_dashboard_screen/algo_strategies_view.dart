@@ -260,9 +260,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
   final List<MarketplaceTemplate> _marketplaceTemplates = [
     MarketplaceTemplate(
-      id: 'TT-9340139',
-      title: 'Tradetron #9340139 • NIFTY Supertrend & Short Strangle',
-      category: 'Tradetron Pro • Trend + Theta',
+      id: 'PY-9340139',
+      title: 'Panchayagnam Alpha • NIFTY Supertrend & Short Strangle',
+      category: 'Panchayagnam Pro • Trend + Theta',
       description: 'Directional + neutral hybrid for NIFTY 50: uses Supertrend(10,3) & VWAP trend alignment with 20Δ OTM Short Strangle, 25% per-leg SL & 03:15 PM auto square-off.',
       instrument: 'NIFTY50-OPT',
       timeframe: '5m / Intraday',
@@ -274,13 +274,13 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       risk: 'LOW-MEDIUM',
       sharpeRatio: 2.82,
       calmarRatio: 4.10,
-      tags: ['TRADETRON #9340139', 'NIFTY 50', 'STRANGLE', 'INTRADAY'],
+      tags: ['PANCHAYAGNAM PRO', 'NIFTY 50', 'STRANGLE', 'INTRADAY'],
       monthlyPnl: [6.4, 4.9, -0.8, 7.8, 5.2, 4.5, 8.9, -1.2, 9.4, 5.6, 6.2, 7.1],
     ),
     MarketplaceTemplate(
-      id: 'TT-9339171',
-      title: 'Tradetron #9339171 • BANKNIFTY Iron Fly Re-Entry Hedge',
-      category: 'Tradetron Pro • Defined Risk',
+      id: 'PY-9339171',
+      title: 'Panchayagnam Quant • BANKNIFTY Iron Fly Re-Entry Hedge',
+      category: 'Panchayagnam Pro • Defined Risk',
       description: 'At 09:20 AM sells ATM BANKNIFTY Straddle hedged with 300pt OTM wings; shifts tested leg to cost-SL with max 2 re-entries for smooth equity curve.',
       instrument: 'BANKNIFTY-OPT',
       timeframe: '1m / Intraday',
@@ -292,13 +292,13 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       risk: 'LOW',
       sharpeRatio: 3.05,
       calmarRatio: 4.45,
-      tags: ['TRADETRON #9339171', 'BANKNIFTY', 'IRON FLY', 'HEDGED'],
+      tags: ['PANCHAYAGNAM PRO', 'BANKNIFTY', 'IRON FLY', 'HEDGED'],
       monthlyPnl: [5.1, 4.4, 3.2, 6.5, 4.8, 3.9, 6.9, -0.5, 7.4, 4.7, 5.8, 6.1],
     ),
     MarketplaceTemplate(
-      id: 'TT-9614150',
-      title: 'Tradetron #9614150 • SENSEX & NIFTY Gamma ORB Scalper',
-      category: 'Tradetron Pro • Momentum Option Buy',
+      id: 'PY-9614150',
+      title: 'Panchayagnam Pulse • SENSEX & NIFTY Gamma ORB Scalper',
+      category: 'Panchayagnam Pro • Momentum Option Buy',
       description: 'Captures sharp expiry breakouts using 15m Opening Range Breakout (ORB) + RSI(14) > 62 + 2.5x Volume Surge with tight 15% premium trailing stop.',
       instrument: 'SENSEX-OPT',
       timeframe: '3m / Expiry Gamma',
@@ -310,13 +310,13 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       risk: 'MEDIUM',
       sharpeRatio: 2.64,
       calmarRatio: 3.85,
-      tags: ['TRADETRON #9614150', 'SENSEX', 'GAMMA BUY', 'ORB'],
+      tags: ['PANCHAYAGNAM PRO', 'SENSEX', 'GAMMA BUY', 'ORB'],
       monthlyPnl: [8.2, 6.1, -2.4, 9.5, 7.4, -1.5, 11.2, 4.8, 10.6, 5.9, 8.1, 9.2],
     ),
     MarketplaceTemplate(
-      id: 'TT-9614146',
-      title: 'Tradetron #9614146 • MCX CrudeOil & Gold Algo Hedger',
-      category: 'Tradetron Pro • MCX Commodities',
+      id: 'PY-9614146',
+      title: 'Panchayagnam Commodity • MCX CrudeOil & Gold Algo Hedger',
+      category: 'Panchayagnam Pro • MCX Commodities',
       description: 'Multi-session MCX commodity trend-catcher tracking CrudeOil & Gold futures via EMA(9/21) + Supertrend(10,3) with ATR(14) volatility trailing stop.',
       instrument: 'CRUDEOIL-FUT',
       timeframe: '15m / MCX',
@@ -328,7 +328,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       risk: 'MEDIUM',
       sharpeRatio: 2.74,
       calmarRatio: 3.92,
-      tags: ['TRADETRON #9614146', 'MCX', 'CRUDEOIL', 'COMMODITIES'],
+      tags: ['PANCHAYAGNAM PRO', 'MCX', 'CRUDEOIL', 'COMMODITIES'],
       monthlyPnl: [5.9, 6.8, -1.6, 7.1, 5.4, 6.2, 8.5, -0.9, 7.9, 6.4, 7.3, 6.9],
     ),
     MarketplaceTemplate(
@@ -3478,7 +3478,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 1. Morning Broker Auth Daemon Banner (Tradetron Killer: Zero Morning Token Friction)
+          // 1. Morning Broker Auth Daemon Banner (Zero Morning Token Friction)
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             decoration: BoxDecoration(
@@ -3639,15 +3639,15 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Verified Strategy Marketplace (Tradetron Pro + AlgoTest Grade)', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Color(0xFF111827))),
+                  const Text('Verified Panchayagnam Strategy Marketplace', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Color(0xFF111827))),
                   const SizedBox(height: 2),
-                  Text('Pre-built Tradetron-style multi-leg & trend strategies with Sharpe Ratios, Max Drawdowns, and 12-month P&L heatmaps.', style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600)),
+                  Text('Pre-built multi-leg & trend strategies with Sharpe Ratios, Max Drawdowns, and 12-month P&L heatmaps.', style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600)),
                 ],
               ),
               Row(
                 children: [
                   OutlinedButton.icon(
-                    onPressed: () => _showCustomTradetronBuilderDialog(context),
+                    onPressed: () => _showCustomStrategyBuilderDialog(context),
                     icon: const Icon(Icons.add_circle_outline_rounded, size: 16),
                     label: const Text('Add Custom Rule', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
                     style: OutlinedButton.styleFrom(
@@ -3695,7 +3695,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     );
   }
 
-  void _showCustomTradetronBuilderDialog(BuildContext context) {
+  void _showCustomStrategyBuilderDialog(BuildContext context) {
     final titleCtrl = TextEditingController();
     final ttIdCtrl = TextEditingController();
     final ruleCtrl = TextEditingController(text: 'Supertrend(10,3) + VWAP Breakout • 25% SL • 50% Target');
@@ -3712,7 +3712,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             children: [
               Icon(Icons.auto_awesome_rounded, color: Color(0xFF2563EB)),
               SizedBox(width: 8),
-              Text('Create / Import Tradetron Strategy', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+              Text('Create Custom Algo Strategy', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
             ],
           ),
           content: SizedBox(
@@ -3724,7 +3724,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                   TextField(
                     controller: ttIdCtrl,
                     decoration: const InputDecoration(
-                      labelText: 'Tradetron Strategy ID (optional, e.g. 9340139)',
+                      labelText: 'Strategy Code (optional, e.g. PY-101)',
                       border: OutlineInputBorder(),
                       isDense: true,
                     ),
@@ -3801,12 +3801,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               onPressed: () {
                 final title = titleCtrl.text.trim().isNotEmpty
                     ? titleCtrl.text.trim()
-                    : (ttIdCtrl.text.trim().isNotEmpty ? 'Tradetron #${ttIdCtrl.text.trim()} Custom Strategy' : 'Custom Algo Strategy');
-                final idTag = ttIdCtrl.text.trim().isNotEmpty ? 'TT-${ttIdCtrl.text.trim()}' : 'CUST-${DateTime.now().millisecondsSinceEpoch % 10000}';
+                    : (ttIdCtrl.text.trim().isNotEmpty ? 'Panchayagnam #${ttIdCtrl.text.trim()} Custom Strategy' : 'Custom Algo Strategy');
+                final idTag = ttIdCtrl.text.trim().isNotEmpty ? 'PY-${ttIdCtrl.text.trim()}' : 'CUST-${DateTime.now().millisecondsSinceEpoch % 10000}';
                 final newTmpl = MarketplaceTemplate(
                   id: idTag,
                   title: title,
-                  category: 'Custom Tradetron Rule',
+                  category: 'Custom Panchayagnam Rule',
                   description: ruleCtrl.text.trim(),
                   instrument: selectedInst,
                   timeframe: selectedTf,

@@ -1347,7 +1347,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
         context,
         requiredAmount: WalletService.costPerDematSlot,
         customMessage:
-            'AlgoDelta Multi-Broker Rule: First add amount on wallet then only it will allow to add demat account (₹500 / account / month). Current balance: ₹${WalletService.instance.balance.toStringAsFixed(2)}',
+            'Panchayagnam Multi-Broker Rule: First add amount on wallet then only it will allow to add demat account (₹500 / account / month). Current balance: ₹${WalletService.instance.balance.toStringAsFixed(2)}',
         onRechargeSuccess: () {
           _openAddBrokerAccountDialog(context);
         },
@@ -1818,7 +1818,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     ),
                     const SizedBox(height: 12),
 
-                    // AlgoDelta-style Connect with IP? + Loop Slot Preview inside Broker Account dialog
+                    // Panchayagnam Connect with IP? + Loop Slot Preview inside Broker Account dialog
                     Container(
                       padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(
@@ -1996,14 +1996,14 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                   }
                   setDlgState(() => dialogError = null);
 
-                  // AlgoDelta Rule: Verify client has funds in wallet (deduct only after registration succeeds)
+                  // Panchayagnam Rule: Verify client has funds in wallet (deduct only after registration succeeds)
                   if (!WalletService.instance.canAddDematAccount()) {
                     Navigator.pop(ctx);
                     WalletRechargeDialog.show(
                       context,
                       requiredAmount: WalletService.costPerDematSlot,
                       customMessage:
-                          'AlgoDelta Rule: Insufficient wallet balance to connect this Demat account. Please add ₹500 to your wallet first.',
+                          'Panchayagnam Wallet Rule: Insufficient wallet balance to connect this Demat account. Please add ₹500 to your wallet first.',
                       onRechargeSuccess: () => _openAddBrokerAccountDialog(context),
                     );
                     return;
@@ -3362,7 +3362,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
               ),
               const SizedBox(height: 20),
 
-              // AlgoDelta Multi-Broker Wallet Rule Status Bar
+              // Panchayagnam Multi-Broker Wallet Rule Status Bar
               ValueListenableBuilder<double>(
                 valueListenable: WalletService.instance.balanceNotifier,
                 builder: (context, balance, _) {
@@ -3395,7 +3395,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                               Row(
                                 children: [
                                   Text(
-                                    isOwner ? '👑 OWNER PRIVILEGE (BHASKAR S)' : 'ALGODELTA CLIENT WALLET RULE',
+                                    isOwner ? '👑 OWNER PRIVILEGE (BHASKAR S)' : 'PANCHAYAGNAM CLIENT WALLET RULE',
                                     style: TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w900,
@@ -5812,7 +5812,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                                 context,
                                 requiredAmount: WalletService.costPerDematSlot,
                                 customMessage:
-                                    'AlgoDelta Rule: First add amount on wallet then only Demat accounts can be connected (₹500 / account).',
+                                    'Panchayagnam Rule: First add amount on wallet then only Demat accounts can be connected (₹500 / account).',
                               );
                               return;
                             }
@@ -12472,7 +12472,7 @@ class _AutoTraderCreateAccountFormState extends State<_AutoTraderCreateAccountFo
         context,
         requiredAmount: WalletService.costPerDematSlot,
         customMessage:
-            'AlgoDelta Multi-Broker Rule: First add amount on wallet then only it will allow to add demat account (₹500 / account / month). Current balance: ₹${WalletService.instance.balance.toStringAsFixed(2)}',
+            'Panchayagnam Multi-Broker Rule: First add amount on wallet then only it will allow to add demat account (₹500 / account / month). Current balance: ₹${WalletService.instance.balance.toStringAsFixed(2)}',
         onRechargeSuccess: () {
           _submit();
         },
@@ -12565,7 +12565,7 @@ class _AutoTraderCreateAccountFormState extends State<_AutoTraderCreateAccountFo
         context,
         requiredAmount: WalletService.costPerDematSlot,
         customMessage:
-            'AlgoDelta Multi-Broker Rule: First add amount on wallet then only it will allow to add demat account (₹500 / account / month). Current balance: ₹${WalletService.instance.balance.toStringAsFixed(2)}',
+            'Panchayagnam Multi-Broker Rule: First add amount on wallet then only it will allow to add demat account (₹500 / account / month). Current balance: ₹${WalletService.instance.balance.toStringAsFixed(2)}',
         onRechargeSuccess: () {
           _validateAccount();
         },
@@ -12924,7 +12924,7 @@ class _AutoTraderCreateAccountFormState extends State<_AutoTraderCreateAccountFo
           ),
           const SizedBox(height: 14),
 
-          // Static IP Inside Demat Account (AlgoDelta-style wallet slot + loop pool IP)
+          // Static IP Inside Demat Account (wallet slot + loop pool IP)
           ValueListenableBuilder<double>(
             valueListenable: WalletService.instance.balanceNotifier,
             builder: (context, bal, _) {

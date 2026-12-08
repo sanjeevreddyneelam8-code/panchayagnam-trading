@@ -338,7 +338,7 @@ class _WalletRechargeDialogState extends State<WalletRechargeDialog> {
                                 border: Border.all(color: const Color(0xFFBFDBFE)),
                               ),
                               child: const Text(
-                                'AlgoDelta Rule',
+                                'Panchayagnam Wallet Rule',
                                 style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF1D4ED8)),
                               ),
                             ),
@@ -347,7 +347,7 @@ class _WalletRechargeDialogState extends State<WalletRechargeDialog> {
                         const SizedBox(height: 3),
                         Text(
                           widget.customMessage ??
-                              'Like AlgoDelta, Demat accounts require sufficient wallet balance. One client can connect multiple accounts by adding ₹500 / account / month.',
+                              'Demat accounts require sufficient wallet balance on Panchayagnam. One client can connect multiple accounts by adding ₹500 / account / month.',
                           style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
                         ),
                       ],

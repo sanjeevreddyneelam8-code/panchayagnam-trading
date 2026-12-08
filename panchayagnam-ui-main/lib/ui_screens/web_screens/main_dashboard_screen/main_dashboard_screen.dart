@@ -1019,7 +1019,7 @@ class _MainDashboardState extends State<MainDashboard> {
 
           const SizedBox(width: 10),
 
-          // Compact Global Live Search Box (Angel One + Tradetron Live Discovery)
+          // Compact Global Live Search Box (Angel One + Panchayagnam Live Discovery)
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 188, minWidth: 135),
             child: InkWell(
@@ -1228,7 +1228,7 @@ class _MainDashboardState extends State<MainDashboard> {
 
                   const SizedBox(width: 6),
 
-                  // AlgoDelta-style Wallet Credit Chip (with live Owner Pending UTR Badge)
+                  // Panchayagnam Wallet Credit Chip (with live Owner Pending UTR Badge)
                   ValueListenableBuilder<double>(
                     valueListenable: WalletService.instance.balanceNotifier,
                     builder: (context, bal, _) {
@@ -1822,7 +1822,7 @@ class _MainDashboardState extends State<MainDashboard> {
     );
   }
 
-  // ─── Pro Live Universal Search (Angel One + Tradetron Live Quotes) ──────
+  // ─── Pro Live Universal Search (Angel One + Panchayagnam Live Quotes) ──────
   void _showQuickSearchDialog(BuildContext context) {
     LiveMarketSearchDialog.show(
       context,

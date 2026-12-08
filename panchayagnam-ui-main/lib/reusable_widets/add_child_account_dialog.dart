@@ -578,7 +578,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         context,
         requiredAmount: WalletService.costPerDematSlot,
         customMessage:
-            'AlgoDelta Rule: ₹500 wallet balance is required per Demat account & Static IP slot. Current wallet: ₹${WalletService.instance.balance.toStringAsFixed(2)}.',
+            'Panchayagnam Wallet Rule: ₹500 wallet balance is required per Demat account & Static IP slot. Current wallet: ₹${WalletService.instance.balance.toStringAsFixed(2)}.',
         onRechargeSuccess: () {
           if (mounted) setState(() {});
         },
@@ -1217,7 +1217,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
     if (isError) borderColor = const Color(0xFFDC2626);
 
     return [
-      // AlgoDelta-style "Connect with IP?" Switch inside Add Demat / Broker Account
+      // "Connect with IP?" Switch inside Add Demat / Broker Account
       Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(

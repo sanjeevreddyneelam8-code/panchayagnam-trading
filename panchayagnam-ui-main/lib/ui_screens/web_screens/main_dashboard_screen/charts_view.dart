@@ -61,115 +61,45 @@ class ChartsView extends StatefulWidget {
 
 class _ChartsViewState extends State<ChartsView> {
   // 12 Major Indian Benchmark and Bluechip Instruments
-  final List<ScripInfo> _chartInstruments = const [
-    ScripInfo(
-      tradingSymbol: 'NIFTY-50',
-      exchange: 'NSE',
-      symbolToken: '99926000',
-      instrumentType: 'INDEX',
-      lotSize: 25,
-      name: 'NIFTY 50',
-      tickSize: 0.05,
-    ),
-    ScripInfo(
-      tradingSymbol: 'BANKNIFTY',
-      exchange: 'NSE',
-      symbolToken: '99926009',
-      instrumentType: 'INDEX',
-      lotSize: 15,
-      name: 'BANK NIFTY',
-      tickSize: 0.05,
-    ),
-    ScripInfo(
-      tradingSymbol: 'SENSEX',
-      exchange: 'BSE',
-      symbolToken: '99919000',
-      instrumentType: 'INDEX',
-      lotSize: 10,
-      name: 'SENSEX',
-      tickSize: 0.05,
-    ),
-    ScripInfo(
-      tradingSymbol: 'FINNIFTY',
-      exchange: 'NSE',
-      symbolToken: '99926037',
-      instrumentType: 'INDEX',
-      lotSize: 25,
-      name: 'FINNIFTY',
-      tickSize: 0.05,
-    ),
-    ScripInfo(
-      tradingSymbol: 'RELIANCE-EQ',
-      exchange: 'NSE',
-      symbolToken: '2885',
-      instrumentType: 'EQUITY',
-      lotSize: 1,
-      name: 'RELIANCE',
-      tickSize: 0.05,
-    ),
-    ScripInfo(
-      tradingSymbol: 'TCS-EQ',
-      exchange: 'NSE',
-      symbolToken: '11536',
-      instrumentType: 'EQUITY',
-      lotSize: 1,
-      name: 'TCS',
-      tickSize: 0.05,
-    ),
-    ScripInfo(
-      tradingSymbol: 'HDFCBANK-EQ',
-      exchange: 'NSE',
-      symbolToken: '1333',
-      instrumentType: 'EQUITY',
-      lotSize: 1,
-      name: 'HDFCBANK',
-      tickSize: 0.05,
-    ),
-    ScripInfo(
-      tradingSymbol: 'INFY-EQ',
-      exchange: 'NSE',
-      symbolToken: '1594',
-      instrumentType: 'EQUITY',
-      lotSize: 1,
-      name: 'INFY',
-      tickSize: 0.05,
-    ),
-    ScripInfo(
-      tradingSymbol: 'ICICIBANK-EQ',
-      exchange: 'NSE',
-      symbolToken: '4963',
-      instrumentType: 'EQUITY',
-      lotSize: 1,
-      name: 'ICICIBANK',
-      tickSize: 0.05,
-    ),
-    ScripInfo(
-      tradingSymbol: 'SBIN-EQ',
-      exchange: 'NSE',
-      symbolToken: '3045',
-      instrumentType: 'EQUITY',
-      lotSize: 1,
-      name: 'SBIN',
-      tickSize: 0.05,
-    ),
-    ScripInfo(
-      tradingSymbol: 'TATAMOTORS-EQ',
-      exchange: 'NSE',
-      symbolToken: '3456',
-      instrumentType: 'EQUITY',
-      lotSize: 1,
-      name: 'TATAMOTORS',
-      tickSize: 0.05,
-    ),
-    ScripInfo(
-      tradingSymbol: 'BHARTIARTL-EQ',
-      exchange: 'NSE',
-      symbolToken: '10604',
-      instrumentType: 'EQUITY',
-      lotSize: 1,
-      name: 'BHARTIARTL',
-      tickSize: 0.05,
-    ),
+  final List<ScripInfo> _chartInstruments = [
+    ScripInfo(tradingSymbol: 'NIFTY-50', exchange: 'NSE', symbolToken: '99926000', instrumentType: 'INDEX', lotSize: 25, name: 'NIFTY 50', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'BANKNIFTY', exchange: 'NSE', symbolToken: '99926009', instrumentType: 'INDEX', lotSize: 15, name: 'BANK NIFTY', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'SENSEX', exchange: 'BSE', symbolToken: '99919000', instrumentType: 'INDEX', lotSize: 10, name: 'SENSEX', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'FINNIFTY', exchange: 'NSE', symbolToken: '99926037', instrumentType: 'INDEX', lotSize: 25, name: 'FINNIFTY', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'RELIANCE-EQ', exchange: 'NSE', symbolToken: '2885', instrumentType: 'EQUITY', lotSize: 1, name: 'RELIANCE', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'TCS-EQ', exchange: 'NSE', symbolToken: '11536', instrumentType: 'EQUITY', lotSize: 1, name: 'TCS', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'HDFCBANK-EQ', exchange: 'NSE', symbolToken: '1333', instrumentType: 'EQUITY', lotSize: 1, name: 'HDFCBANK', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'INFY-EQ', exchange: 'NSE', symbolToken: '1594', instrumentType: 'EQUITY', lotSize: 1, name: 'INFY', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'ICICIBANK-EQ', exchange: 'NSE', symbolToken: '4963', instrumentType: 'EQUITY', lotSize: 1, name: 'ICICIBANK', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'SBIN-EQ', exchange: 'NSE', symbolToken: '3045', instrumentType: 'EQUITY', lotSize: 1, name: 'SBIN', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'TATAMOTORS-EQ', exchange: 'NSE', symbolToken: '3456', instrumentType: 'EQUITY', lotSize: 1, name: 'TATAMOTORS', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'BHARTIARTL-EQ', exchange: 'NSE', symbolToken: '10604', instrumentType: 'EQUITY', lotSize: 1, name: 'BHARTIARTL', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'ITC-EQ', exchange: 'NSE', symbolToken: '1660', instrumentType: 'EQUITY', lotSize: 1, name: 'ITC', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'AXISBANK-EQ', exchange: 'NSE', symbolToken: '5900', instrumentType: 'EQUITY', lotSize: 1, name: 'AXISBANK', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'KOTAKBANK-EQ', exchange: 'NSE', symbolToken: '1922', instrumentType: 'EQUITY', lotSize: 1, name: 'KOTAKBANK', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'LT-EQ', exchange: 'NSE', symbolToken: '11483', instrumentType: 'EQUITY', lotSize: 1, name: 'LT', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'BAJFINANCE-EQ', exchange: 'NSE', symbolToken: '317', instrumentType: 'EQUITY', lotSize: 1, name: 'BAJFINANCE', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'MARUTI-EQ', exchange: 'NSE', symbolToken: '10999', instrumentType: 'EQUITY', lotSize: 1, name: 'MARUTI', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'WIPRO-EQ', exchange: 'NSE', symbolToken: '3787', instrumentType: 'EQUITY', lotSize: 1, name: 'WIPRO', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'SUNPHARMA-EQ', exchange: 'NSE', symbolToken: '3351', instrumentType: 'EQUITY', lotSize: 1, name: 'SUNPHARMA', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'ADANIENT-EQ', exchange: 'NSE', symbolToken: '25', instrumentType: 'EQUITY', lotSize: 1, name: 'ADANIENT', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'HAL-EQ', exchange: 'NSE', symbolToken: '2303', instrumentType: 'EQUITY', lotSize: 1, name: 'HAL', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'BEL-EQ', exchange: 'NSE', symbolToken: '383', instrumentType: 'EQUITY', lotSize: 1, name: 'BEL', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'IOC-EQ', exchange: 'NSE', symbolToken: '1624', instrumentType: 'EQUITY', lotSize: 1, name: 'IOC', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'NTPC-EQ', exchange: 'NSE', symbolToken: '11630', instrumentType: 'EQUITY', lotSize: 1, name: 'NTPC', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'POWERGRID-EQ', exchange: 'NSE', symbolToken: '14977', instrumentType: 'EQUITY', lotSize: 1, name: 'POWERGRID', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'ONGC-EQ', exchange: 'NSE', symbolToken: '2475', instrumentType: 'EQUITY', lotSize: 1, name: 'ONGC', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'JSWSTEEL-EQ', exchange: 'NSE', symbolToken: '11723', instrumentType: 'EQUITY', lotSize: 1, name: 'JSWSTEEL', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'COALINDIA-EQ', exchange: 'NSE', symbolToken: '20374', instrumentType: 'EQUITY', lotSize: 1, name: 'COALINDIA', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'TATASTEEL-EQ', exchange: 'NSE', symbolToken: '3499', instrumentType: 'EQUITY', lotSize: 1, name: 'TATASTEEL', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'CIPLA-EQ', exchange: 'NSE', symbolToken: '694', instrumentType: 'EQUITY', lotSize: 1, name: 'CIPLA', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'DRREDDY-EQ', exchange: 'NSE', symbolToken: '881', instrumentType: 'EQUITY', lotSize: 1, name: 'DRREDDY', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'TRENT-EQ', exchange: 'NSE', symbolToken: '1964', instrumentType: 'EQUITY', lotSize: 1, name: 'TRENT', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'ASIANPAINT-EQ', exchange: 'NSE', symbolToken: '236', instrumentType: 'EQUITY', lotSize: 1, name: 'ASIANPAINT', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'TITAN-EQ', exchange: 'NSE', symbolToken: '3506', instrumentType: 'EQUITY', lotSize: 1, name: 'TITAN', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'HINDUNILVR-EQ', exchange: 'NSE', symbolToken: '1394', instrumentType: 'EQUITY', lotSize: 1, name: 'HINDUNILVR', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'ULTRACEMCO-EQ', exchange: 'NSE', symbolToken: '11532', instrumentType: 'EQUITY', lotSize: 1, name: 'ULTRACEMCO', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'MCX-EQ', exchange: 'NSE', symbolToken: '31181', instrumentType: 'EQUITY', lotSize: 1, name: 'MCX', tickSize: 0.05),
   ];
 
   late ScripInfo _selectedInstrument;
@@ -198,18 +128,44 @@ class _ChartsViewState extends State<ChartsView> {
 
   // Reference Benchmark Base Prices
   static final Map<String, double> _basePrices = {
-    'NIFTY 50': 24150.50,
-    'BANK NIFTY': 51820.00,
-    'SENSEX': 79402.20,
-    'FINNIFTY': 23410.00,
-    'RELIANCE': 2940.50,
+    'NIFTY 50': 25935.35,
+    'BANK NIFTY': 64155.65,
+    'SENSEX': 84250.20,
+    'FINNIFTY': 26120.00,
+    'RELIANCE': 1327.10,
     'TCS': 4120.00,
-    'HDFCBANK': 1650.00,
-    'INFY': 1785.40,
-    'ICICIBANK': 1245.80,
-    'SBIN': 815.30,
-    'TATAMOTORS': 965.40,
+    'HDFCBANK': 1770.00,
+    'INFY': 1828.90,
+    'ICICIBANK': 1285.80,
+    'SBIN': 825.30,
+    'TATAMOTORS': 785.40,
     'BHARTIARTL': 1610.20,
+    'ITC': 468.50,
+    'AXISBANK': 1152.00,
+    'KOTAKBANK': 1765.00,
+    'LT': 3590.00,
+    'BAJFINANCE': 6890.00,
+    'MARUTI': 11420.00,
+    'WIPRO': 565.00,
+    'SUNPHARMA': 1810.00,
+    'ADANIENT': 2520.00,
+    'HAL': 4380.00,
+    'BEL': 308.00,
+    'IOC': 138.00,
+    'NTPC': 372.00,
+    'POWERGRID': 324.00,
+    'ONGC': 254.00,
+    'JSWSTEEL': 985.00,
+    'COALINDIA': 418.00,
+    'TATASTEEL': 148.00,
+    'CIPLA': 1495.00,
+    'DRREDDY': 1235.00,
+    'TRENT': 6840.00,
+    'ASIANPAINT': 2480.00,
+    'TITAN': 3320.00,
+    'HINDUNILVR': 2410.00,
+    'ULTRACEMCO': 11250.00,
+    'MCX': 6150.00,
   };
 
   @override
@@ -336,6 +292,11 @@ class _ChartsViewState extends State<ChartsView> {
         if (parsed.isNotEmpty) {
           _candles = parsed;
           _currentLtp = q != null && q.ltp > 0 ? q.ltp : parsed.last.close;
+          if (q == null || q.ltp <= 0) {
+            final refOpen = parsed.first.open;
+            _dayChange = _currentLtp - refOpen;
+            _dayChangePct = refOpen > 0 ? (_dayChange / refOpen) * 100.0 : 0.0;
+          }
           backendSuccess = true;
         }
       }
@@ -855,6 +816,9 @@ class _ChartsViewState extends State<ChartsView> {
     chart.timeScale().fitContent();
     setTimeout(syncCanvasSize, 40);
     window.addEventListener('resize', syncCanvasSize);
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(syncCanvasSize).observe(container);
+    }
 
     window.addEventListener('message', function(evt) {
       try {
@@ -1063,180 +1027,236 @@ class _ChartsViewState extends State<ChartsView> {
     );
   }
 
+  void _selectChartInstrument(ScripInfo scrip, {double? knownLtp}) {
+    final upperName = scrip.name.trim().toUpperCase();
+    final existingIdx = _chartInstruments.indexWhere((e) => e.name.toUpperCase() == upperName);
+    late ScripInfo target;
+    if (existingIdx >= 0) {
+      target = _chartInstruments[existingIdx];
+    } else {
+      _chartInstruments.insert(math.min(4, _chartInstruments.length), scrip);
+      target = scrip;
+    }
+    if (knownLtp != null && knownLtp > 0) {
+      _basePrices[target.name] = knownLtp;
+    }
+    setState(() => _selectedInstrument = target);
+    _loadCandlesForSelected();
+  }
+
+  void _openIndianStockSearchDialog() {
+    final searchCtrl = TextEditingController();
+    Timer? debounce;
+    List<Map<String, dynamic>> remoteMatches = [];
+    bool searching = false;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDlg) {
+          final q = searchCtrl.text.trim().toUpperCase();
+          final localMatches = _chartInstruments.where((s) {
+            if (q.isEmpty) return true;
+            return s.name.toUpperCase().contains(q) || s.tradingSymbol.toUpperCase().contains(q);
+          }).toList();
+
+          return AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            titlePadding: const EdgeInsets.fromLTRB(18, 16, 18, 8),
+            contentPadding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
+            title: const Row(
+              children: [
+                Icon(Icons.search_rounded, color: Color(0xFF059669)),
+                SizedBox(width: 8),
+                Text('Search Any Indian Stock (NSE / BSE)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+              ],
+            ),
+            content: SizedBox(
+              width: 480,
+              height: 410,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: searchCtrl,
+                    autofocus: true,
+                    decoration: InputDecoration(
+                      hintText: 'Type symbol e.g. SUZLON, IRCTC, TRENT, HAL, ITC, RELIANCE...',
+                      prefixIcon: const Icon(Icons.candlestick_chart_rounded, size: 18),
+                      suffixIcon: searching
+                          ? const Padding(padding: EdgeInsets.all(12), child: SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)))
+                          : null,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      isDense: true,
+                    ),
+                    onSubmitted: (val) {
+                      final sym = val.trim().toUpperCase().replaceAll('-EQ', '').replaceAll(' ', '');
+                      if (sym.length >= 2) {
+                        Navigator.pop(ctx);
+                        _selectChartInstrument(ScripInfo(
+                          tradingSymbol: '$sym-EQ',
+                          exchange: 'NSE',
+                          symbolToken: '',
+                          instrumentType: 'EQUITY',
+                          lotSize: 1,
+                          name: sym,
+                          tickSize: 0.05,
+                        ));
+                      }
+                    },
+                    onChanged: (val) {
+                      setDlg(() {});
+                      debounce?.cancel();
+                      final clean = val.trim();
+                      if (clean.length >= 2) {
+                        debounce = Timer(const Duration(milliseconds: 260), () async {
+                          if (!ctx.mounted) return;
+                          setDlg(() => searching = true);
+                          final hits = await LiveMarketDataService().searchInstruments(clean, exchange: 'NSE');
+                          if (ctx.mounted) {
+                            setDlg(() {
+                              remoteMatches = hits;
+                              searching = false;
+                            });
+                          }
+                        });
+                      } else {
+                        setDlg(() {
+                          remoteMatches = [];
+                          searching = false;
+                        });
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  if (q.length >= 2)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          final sym = q.replaceAll('-EQ', '').replaceAll(' ', '');
+                          Navigator.pop(ctx);
+                          _selectChartInstrument(ScripInfo(
+                            tradingSymbol: '$sym-EQ',
+                            exchange: 'NSE',
+                            symbolToken: '',
+                            instrumentType: 'EQUITY',
+                            lotSize: 1,
+                            name: sym,
+                            tickSize: 0.05,
+                          ));
+                        },
+                        icon: const Icon(Icons.show_chart_rounded, size: 16),
+                        label: Text('Open NSE:$q Live Chart', style: const TextStyle(fontWeight: FontWeight.w700)),
+                      ),
+                    ),
+                  Expanded(
+                    child: ListView(
+                      children: [
+                        if (remoteMatches.isNotEmpty) ...[
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 4),
+                            child: Text('LIVE NSE RESULTS', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF059669))),
+                          ),
+                          ...remoteMatches.map((item) {
+                            final sym = (item['symbol'] ?? '').toString().toUpperCase();
+                            final tradSym = (item['tradingSymbol'] ?? '$sym-EQ').toString().toUpperCase();
+                            final exch = (item['exchange'] ?? 'NSE').toString().toUpperCase();
+                            final tok = (item['token'] ?? '').toString();
+                            final ltp = (item['ltp'] as num?)?.toDouble() ?? 0.0;
+                            return ListTile(
+                              dense: true,
+                              leading: CircleAvatar(
+                                radius: 15,
+                                backgroundColor: const Color(0xFFECFDF5),
+                                child: Text(sym.isNotEmpty ? sym[0] : 'N', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF059669))),
+                              ),
+                              title: Text(sym, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                              subtitle: Text('$exch • $tradSym', style: const TextStyle(fontSize: 11)),
+                              trailing: ltp > 0 ? Text('₹${ltp.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)) : const Icon(Icons.arrow_forward_ios_rounded, size: 13),
+                              onTap: () {
+                                Navigator.pop(ctx);
+                                _selectChartInstrument(
+                                  ScripInfo(
+                                    tradingSymbol: tradSym,
+                                    exchange: exch,
+                                    symbolToken: tok,
+                                    instrumentType: 'EQUITY',
+                                    lotSize: 1,
+                                    name: sym,
+                                    tickSize: 0.05,
+                                  ),
+                                  knownLtp: ltp,
+                                );
+                              },
+                            );
+                          }),
+                          const Divider(),
+                        ],
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 4),
+                          child: Text('POPULAR INDIAN STOCKS & INDICES', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF64748B))),
+                        ),
+                        ...localMatches.map((item) {
+                          final qte = LiveMarketDataService().getQuote(item.name) ?? LiveMarketDataService().getQuote(item.tradingSymbol.replaceAll('-EQ', ''));
+                          final ltp = (qte != null && qte.ltp > 0) ? qte.ltp : (_basePrices[item.name] ?? 0.0);
+                          return ListTile(
+                            dense: true,
+                            leading: CircleAvatar(
+                              radius: 15,
+                              backgroundColor: item.instrumentType == 'INDEX' ? const Color(0xFFE0E7FF) : const Color(0xFFECFDF5),
+                              child: Text(item.name[0], style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: item.instrumentType == 'INDEX' ? const Color(0xFF3730A3) : const Color(0xFF059669))),
+                            ),
+                            title: Text(item.name, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                            subtitle: Text('${item.exchange} ${item.instrumentType}', style: const TextStyle(fontSize: 11)),
+                            trailing: ltp > 0 ? Text('₹${ltp.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)) : null,
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              _selectChartInstrument(item, knownLtp: ltp);
+                            },
+                          );
+                        }),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isPos = _dayChange >= 0;
     final changeColor = isPos ? const Color(0xFF16A34A) : const Color(0xFFDC2626);
+    final activeCandle = _hoverCandle ?? (_candles.isNotEmpty ? _candles.last : null);
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // ── Top Header Bar ───────────────────────────────────────────
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const Text(
-                          'Panchayagnam Interactive Charts',
-                          style: TextStyle(
-                            fontSize: 22,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF0F172A),
-                            letterSpacing: -0.5,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFDCFCE7),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(color: const Color(0xFF86EFAC)),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(
-                                width: 7,
-                                height: 7,
-                                decoration: const BoxDecoration(
-                                  color: Color(0xFF16A34A),
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              const Text(
-                                'REAL-TIME DATA STREAM',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w800,
-                                  color: Color(0xFF166534),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'High-fidelity OHLC candlesticks, 20 EMA overlay, volume profiles, and sub-15ms multi-broker execution.',
-                      style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
-                    ),
-                  ],
-                ),
-
-                // Fast Order Action Bar
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
-                      ),
-                      child: Row(
-                        children: [
-                          const Text('Lots: ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF64748B))),
-                          IconButton(
-                            icon: const Icon(Icons.remove, size: 14),
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                            onPressed: _tradeLots > 1 ? () => setState(() => _tradeLots--) : null,
-                          ),
-                          Text('$_tradeLots', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                          IconButton(
-                            icon: const Icon(Icons.add, size: 14),
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                            onPressed: () => setState(() => _tradeLots++),
-                          ),
-                          const SizedBox(width: 6),
-                          DropdownButtonHideUnderline(
-                            child: DropdownButton<String>(
-                              value: _productType,
-                              items: const [
-                                DropdownMenuItem(value: 'MIS', child: Text('MIS (Intraday)', style: TextStyle(fontSize: 11.5))),
-                                DropdownMenuItem(value: 'NRML', child: Text('NRML (Carry)', style: TextStyle(fontSize: 11.5))),
-                              ],
-                              onChanged: (v) {
-                                if (v != null) setState(() => _productType = v);
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    ElevatedButton.icon(
-                      onPressed: () => _executeQuickTrade('BUY'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF059669),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
-                        elevation: 1,
-                      ),
-                      icon: const Icon(Icons.arrow_upward_rounded, size: 16),
-                      label: Text('BUY ${_selectedInstrument.name.split('-')[0]}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                    ),
-                    const SizedBox(width: 8),
-                    ElevatedButton.icon(
-                      onPressed: () => _executeQuickTrade('SELL'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFDC2626),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
-                        elevation: 1,
-                      ),
-                      icon: const Icon(Icons.arrow_downward_rounded, size: 16),
-                      label: Text('SELL ${_selectedInstrument.name.split('-')[0]}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                    ),
-                    const SizedBox(width: 8),
-                    ElevatedButton.icon(
-                      onPressed: () {
-                        final sym = _selectedInstrument.name.replaceAll(' ', '').toUpperCase();
-                        final tvSym = sym == 'NIFTY50' ? 'NSE:NIFTY' : (sym == 'BANKNIFTY' ? 'NSE:BANKNIFTY' : 'NSE:$sym');
-                        html.window.open('https://in.tradingview.com/chart/?symbol=$tvSym', '_blank');
-                      },
-                      icon: const Icon(Icons.open_in_new_rounded, size: 15, color: Colors.white),
-                      label: const Text('TradingView Live Chart ↗', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.white)),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF2563EB),
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // ── Single Compact Full-Width Control & Quote Bar ──────────────
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
             ),
-
-            const SizedBox(height: 16),
-
-            // ── Instrument Chips & Timeframe Selector Bar ──────────────────
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
-              ),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
-                  // Instrument Dropdown
+                  // Instrument Dropdown (38+ Indian Indices & NSE Stocks)
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                    height: 34,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
                     decoration: BoxDecoration(
                       color: const Color(0xFFF1F5F9),
                       borderRadius: BorderRadius.circular(7),
@@ -1245,28 +1265,27 @@ class _ChartsViewState extends State<ChartsView> {
                     child: DropdownButtonHideUnderline(
                       child: DropdownButton<ScripInfo>(
                         value: _selectedInstrument,
+                        isDense: true,
                         items: _chartInstruments.map((item) {
                           return DropdownMenuItem<ScripInfo>(
                             value: item,
                             child: Row(
+                              mainAxisSize: MainAxisSize.min,
                               children: [
-                                Text(
-                                  item.name,
-                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                                ),
-                                const SizedBox(width: 6),
+                                Text(item.name, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800)),
+                                const SizedBox(width: 5),
                                 Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
                                   decoration: BoxDecoration(
-                                    color: item.instrumentType == 'INDEX' ? const Color(0xFFE0E7FF) : const Color(0xFFEDE9FE),
+                                    color: item.instrumentType == 'INDEX' ? const Color(0xFFE0E7FF) : const Color(0xFFECFDF5),
                                     borderRadius: BorderRadius.circular(4),
                                   ),
                                   child: Text(
-                                    '${item.exchange} ${item.instrumentType}',
+                                    item.exchange,
                                     style: TextStyle(
-                                      fontSize: 9.5,
+                                      fontSize: 9,
                                       fontWeight: FontWeight.w800,
-                                      color: item.instrumentType == 'INDEX' ? const Color(0xFF3730A3) : const Color(0xFF6D28D9),
+                                      color: item.instrumentType == 'INDEX' ? const Color(0xFF3730A3) : const Color(0xFF047857),
                                     ),
                                   ),
                                 ),
@@ -1284,265 +1303,262 @@ class _ChartsViewState extends State<ChartsView> {
                     ),
                   ),
 
-                  const SizedBox(width: 14),
+                  const SizedBox(width: 6),
+
+                  // Search Any Indian Stock Button
+                  SizedBox(
+                    height: 34,
+                    child: OutlinedButton.icon(
+                      onPressed: _openIndianStockSearchDialog,
+                      icon: const Icon(Icons.search_rounded, size: 15),
+                      label: const Text('Stocks', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF0F172A),
+                        side: const BorderSide(color: Color(0xFFCBD5E1)),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(width: 10),
+
+                  // Live LTP & Change Pill
+                  Text(
+                    '₹${_currentLtp.toStringAsFixed(2)}',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: changeColor, letterSpacing: -0.3),
+                  ),
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(color: changeColor.withOpacity(0.12), borderRadius: BorderRadius.circular(5)),
+                    child: Text(
+                      '${isPos ? '+' : ''}${_dayChangePct.toStringAsFixed(2)}%',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: changeColor),
+                    ),
+                  ),
+
+                  const SizedBox(width: 10),
 
                   // Timeframe Segmented Control
                   SegmentedButton<String>(
                     segments: const [
-                      ButtonSegment(value: '5m', label: Text('5m', style: TextStyle(fontSize: 12))),
-                      ButtonSegment(value: '15m', label: Text('15m', style: TextStyle(fontSize: 12))),
-                      ButtonSegment(value: '1h', label: Text('1h', style: TextStyle(fontSize: 12))),
-                      ButtonSegment(value: '1D', label: Text('1D', style: TextStyle(fontSize: 12))),
+                      ButtonSegment(value: '5m', label: Text('5m', style: TextStyle(fontSize: 11))),
+                      ButtonSegment(value: '15m', label: Text('15m', style: TextStyle(fontSize: 11))),
+                      ButtonSegment(value: '1h', label: Text('1h', style: TextStyle(fontSize: 11))),
+                      ButtonSegment(value: '1D', label: Text('1D', style: TextStyle(fontSize: 11))),
                     ],
                     selected: {_timeframe},
                     onSelectionChanged: (set) {
                       setState(() => _timeframe = set.first);
                       _loadCandlesForSelected();
                     },
-                    style: ButtonStyle(
+                    style: const ButtonStyle(
                       visualDensity: VisualDensity.compact,
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
                   ),
 
-                  const SizedBox(width: 14),
+                  const SizedBox(width: 8),
 
                   // Chart Style Toggle
                   SegmentedButton<String>(
                     segments: const [
-                      ButtonSegment(value: 'Candles', icon: Icon(Icons.candlestick_chart, size: 14), label: Text('Candles', style: TextStyle(fontSize: 11.5))),
-                      ButtonSegment(value: 'Line', icon: Icon(Icons.show_chart, size: 14), label: Text('Line', style: TextStyle(fontSize: 11.5))),
-                      ButtonSegment(value: 'Area', icon: Icon(Icons.area_chart, size: 14), label: Text('Area', style: TextStyle(fontSize: 11.5))),
+                      ButtonSegment(value: 'Candles', icon: Icon(Icons.candlestick_chart, size: 13), label: Text('Candles', style: TextStyle(fontSize: 11))),
+                      ButtonSegment(value: 'Line', icon: Icon(Icons.show_chart, size: 13), label: Text('Line', style: TextStyle(fontSize: 11))),
+                      ButtonSegment(value: 'Area', icon: Icon(Icons.area_chart, size: 13), label: Text('Area', style: TextStyle(fontSize: 11))),
                     ],
                     selected: {_chartType},
                     onSelectionChanged: (set) => setState(() => _chartType = set.first),
-                    style: ButtonStyle(
+                    style: const ButtonStyle(
                       visualDensity: VisualDensity.compact,
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
                   ),
 
-                  const Spacer(),
+                  const SizedBox(width: 8),
 
-                  // Indicators: EMA & Volume Toggles
+                  // Indicators
                   FilterChip(
-                    label: const Text('EMA 20', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                    label: const Text('EMA20', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700)),
                     selected: _showEma,
                     onSelected: (val) => setState(() => _showEma = val),
                     selectedColor: const Color(0xFFFEF3C7),
                     checkmarkColor: const Color(0xFFD97706),
                     visualDensity: VisualDensity.compact,
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 4),
                   FilterChip(
-                    label: const Text('BB(20)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                    label: const Text('BB', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700)),
                     selected: _showBb,
                     onSelected: (val) => setState(() => _showBb = val),
                     selectedColor: const Color(0xFFE0F2FE),
                     checkmarkColor: const Color(0xFF0284C7),
                     visualDensity: VisualDensity.compact,
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 4),
                   FilterChip(
-                    label: const Text('Volume', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                    label: const Text('Vol', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700)),
                     selected: _showVolume,
                     onSelected: (val) => setState(() => _showVolume = val),
                     selectedColor: const Color(0xFFEFF6FF),
                     checkmarkColor: const Color(0xFF2563EB),
                     visualDensity: VisualDensity.compact,
                   ),
+
                   const SizedBox(width: 8),
+
+                  // Fast BUY / SELL Buttons
+                  SizedBox(
+                    height: 32,
+                    child: ElevatedButton(
+                      onPressed: () => _executeQuickTrade('BUY'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF059669),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 11),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                      ),
+                      child: const Text('BUY', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11)),
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  SizedBox(
+                    height: 32,
+                    child: ElevatedButton(
+                      onPressed: () => _executeQuickTrade('SELL'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFFDC2626),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 11),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                      ),
+                      child: const Text('SELL', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11)),
+                    ),
+                  ),
+
+                  const SizedBox(width: 8),
+
                   SegmentedButton<int>(
                     segments: const [
-                      ButtonSegment(value: 0, label: Text('Pro Live Chart', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
-                      ButtonSegment(value: 1, label: Text('Canvas', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700))),
+                      ButtonSegment(value: 0, label: Text('Pro Live', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800))),
+                      ButtonSegment(value: 1, label: Text('Canvas', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700))),
                     ],
                     selected: {_chartEngineMode},
                     onSelectionChanged: (set) => setState(() => _chartEngineMode = set.first),
-                    style: ButtonStyle(
+                    style: const ButtonStyle(
                       visualDensity: VisualDensity.compact,
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
                   ),
-                  if (_chartEngineMode == 0) ...[
-                    const SizedBox(width: 6),
+
+                  if (_chartEngineMode == 0)
                     IconButton(
                       icon: Icon(_tvDarkTheme ? Icons.light_mode_rounded : Icons.dark_mode_rounded, size: 18, color: const Color(0xFF475569)),
-                      tooltip: _tvDarkTheme ? 'Switch Chart to Light Theme' : 'Switch Chart to Dark Theme',
+                      tooltip: _tvDarkTheme ? 'Light Chart Theme' : 'Dark Chart Theme',
+                      visualDensity: VisualDensity.compact,
                       onPressed: () => setState(() => _tvDarkTheme = !_tvDarkTheme),
                     ),
-                  ],
                   IconButton(
-                    icon: const Icon(Icons.fullscreen_rounded, size: 22, color: Color(0xFF2563EB)),
-                    tooltip: 'Open Full Screen Chart',
+                    icon: const Icon(Icons.fullscreen_rounded, size: 20, color: Color(0xFF2563EB)),
+                    tooltip: 'Expand Over Full Window',
+                    visualDensity: VisualDensity.compact,
                     onPressed: _openFullScreenChartDialog,
                   ),
-
-                  const SizedBox(width: 6),
-
-                  // Refresh Button
                   IconButton(
-                    icon: const Icon(Icons.refresh_rounded, size: 20, color: Color(0xFF475569)),
+                    icon: const Icon(Icons.refresh_rounded, size: 18, color: Color(0xFF475569)),
                     tooltip: 'Refresh Candlesticks',
+                    visualDensity: VisualDensity.compact,
                     onPressed: _isLoading ? null : _loadCandlesForSelected,
                   ),
                 ],
               ),
             ),
+          ),
 
-            const SizedBox(height: 16),
-
-            // ── Main Chart Canvas Container ──────────────────────────────
+          // ── Compact Single-Line OHLC Status Strip ───────────────────────
+          if (activeCandle != null)
             Container(
-              height: math.max(580.0, MediaQuery.of(context).size.height - 230.0),
-              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.03),
-                    blurRadius: 12,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
+                color: _tvDarkTheme ? const Color(0xFF0F172A) : Colors.white,
+                border: Border(bottom: BorderSide(color: _tvDarkTheme ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0))),
               ),
-              padding: const EdgeInsets.all(18),
-              child: Column(
+              child: Row(
                 children: [
-                  // Chart Header Bar with Live LTP & OHLC Stats
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Row(
-                        children: [
-                          Text(
-                            _selectedInstrument.name,
-                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: Color(0xFF0F172A)),
-                          ),
-                          const SizedBox(width: 10),
-                          Text(
-                            '₹${_currentLtp.toStringAsFixed(2)}',
-                            style: TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.w900,
-                              color: changeColor,
-                              letterSpacing: -0.5,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
-                            decoration: BoxDecoration(
-                              color: changeColor.withOpacity(0.12),
-                              borderRadius: BorderRadius.circular(5),
-                            ),
-                            child: Text(
-                              '${isPos ? '+' : ''}${_dayChange.toStringAsFixed(2)} (${isPos ? '+' : ''}${_dayChangePct.toStringAsFixed(2)}%)',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w800,
-                                color: changeColor,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 16),
-                          Text(
-                            '• Interval: $_timeframe | Lot: ${_selectedInstrument.lotSize}',
-                            style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-                          ),
-                        ],
-                      ),
-
-                      // OHLC Badges
-                      if (_candles.isNotEmpty) ...[
-                        Row(
-                          children: [
-                            _miniOhlcStat('O', (_hoverCandle ?? _candles.last).open),
-                            const SizedBox(width: 6),
-                            _miniOhlcStat('H', (_hoverCandle ?? _candles.last).high),
-                            const SizedBox(width: 6),
-                            _miniOhlcStat('L', (_hoverCandle ?? _candles.last).low),
-                            const SizedBox(width: 6),
-                            _miniOhlcStat(
-                              'C',
-                              (_hoverCandle ?? _candles.last).close,
-                              isClose: true,
-                              isBullish: (_hoverCandle ?? _candles.last).isBullish,
-                            ),
-                            const SizedBox(width: 6),
-                            _miniOhlcStat('V', (_hoverCandle ?? _candles.last).volume.toDouble(), isVolume: true),
-                          ],
-                        ),
-                      ],
-                    ],
+                  Text(
+                    '${_selectedInstrument.exchange}:${_selectedInstrument.name} • $_timeframe',
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: _tvDarkTheme ? Colors.white : const Color(0xFF0F172A)),
                   ),
-
-                  const Divider(height: 20, color: Color(0xFFE2E8F0)),
-
-                  // Canvas Area
-                  Expanded(
-                    child: _isLoading
-                        ? Center(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                SizedBox(
-                                  width: 28,
-                                  height: 28,
-                                  child: CircularProgressIndicator(color: const Color(0xFF2563EB), strokeWidth: 2.5),
-                                ),
-                                const SizedBox(height: 12),
-                                Text(
-                                  'Loading Candlesticks for ${_selectedInstrument.name} ($_timeframe)...',
-                                  style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
-                                ),
-                              ],
-                            ),
-                          )
-                        : _chartEngineMode == 0
-                            ? ClipRRect(
-                                borderRadius: BorderRadius.circular(8),
-                                child: _buildTradingViewWidget(),
-                              )
-                            : MouseRegion(
-                            onHover: (event) {
-                              setState(() {
-                                _hoverPos = event.localPosition;
-                              });
-                            },
-                            onExit: (_) {
-                              setState(() {
-                                _hoverPos = null;
-                                _hoverCandle = null;
-                              });
-                            },
-                            child: CustomPaint(
-                              painter: _PanchayagnamCandlestickPainter(
-                                candles: _candles,
-                                chartType: _chartType,
-                                showEma: _showEma,
-                                showVolume: _showVolume,
-                                hoverPos: _hoverPos,
-                                currentLtp: _currentLtp,
-                                onHoverCandleChanged: (c) {
-                                  if (_hoverCandle != c) {
-                                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                                      if (mounted) setState(() => _hoverCandle = c);
-                                    });
-                                  }
-                                },
-                              ),
-                              size: Size.infinite,
-                            ),
-                          ),
-                  ),
+                  const SizedBox(width: 10),
+                  _miniOhlcStat('O', activeCandle.open),
+                  const SizedBox(width: 5),
+                  _miniOhlcStat('H', activeCandle.high),
+                  const SizedBox(width: 5),
+                  _miniOhlcStat('L', activeCandle.low),
+                  const SizedBox(width: 5),
+                  _miniOhlcStat('C', activeCandle.close, isClose: true, isBullish: activeCandle.isBullish),
+                  const SizedBox(width: 5),
+                  _miniOhlcStat('V', activeCandle.volume.toDouble(), isVolume: true),
+                  const Spacer(),
+                  if (_lastFetchTime != null)
+                    Text(
+                      'Updated ${DateFormat('HH:mm:ss').format(_lastFetchTime!)} IST',
+                      style: TextStyle(fontSize: 10.5, color: _tvDarkTheme ? const Color(0xFF94A3B8) : Colors.grey.shade600),
+                    ),
                 ],
               ),
             ),
-          ],
-        ),
+
+          // ── Full-Page Expanded Interactive Chart Canvas ────────────────
+          Expanded(
+            child: _isLoading
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(
+                          width: 30,
+                          height: 30,
+                          child: CircularProgressIndicator(color: Color(0xFF2563EB), strokeWidth: 2.5),
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          'Loading Candlesticks for ${_selectedInstrument.name} ($_timeframe)...',
+                          style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+                        ),
+                      ],
+                    ),
+                  )
+                : _chartEngineMode == 0
+                    ? _buildTradingViewWidget()
+                    : MouseRegion(
+                        onHover: (event) => setState(() => _hoverPos = event.localPosition),
+                        onExit: (_) => setState(() {
+                          _hoverPos = null;
+                          _hoverCandle = null;
+                        }),
+                        child: CustomPaint(
+                          painter: _PanchayagnamCandlestickPainter(
+                            candles: _candles,
+                            chartType: _chartType,
+                            showEma: _showEma,
+                            showVolume: _showVolume,
+                            hoverPos: _hoverPos,
+                            currentLtp: _currentLtp,
+                            onHoverCandleChanged: (c) {
+                              if (_hoverCandle != c) {
+                                WidgetsBinding.instance.addPostFrameCallback((_) {
+                                  if (mounted) setState(() => _hoverCandle = c);
+                                });
+                              }
+                            },
+                          ),
+                          size: Size.infinite,
+                        ),
+                      ),
+          ),
+        ],
       ),
     );
   }
