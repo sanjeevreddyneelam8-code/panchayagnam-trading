@@ -20,6 +20,16 @@ class _SaveIpScreenState extends State<SaveIpScreen>
   List<String> _savedPoolIps = [];
   bool _loadingPool = false;
 
+  final _proxyIpCtrl = TextEditingController(text: '62.93.164.201');
+  final _proxyPortCtrl = TextEditingController();
+  final _proxyUserCtrl = TextEditingController();
+  final _proxyPassCtrl = TextEditingController();
+  String _proxyType = 'HTTP';
+  bool _savingProxy = false;
+  bool _proxyActive = false;
+  String? _probedOutboundIp;
+  String? _proxyStatusMsg;
+
   late final AnimationController _pageController;
   late final Animation<double> _pageFade;
   late final Animation<Offset> _pageSlide;
@@ -47,14 +57,84 @@ class _SaveIpScreenState extends State<SaveIpScreen>
     setState(() => _loadingPool = true);
     try {
       final resp = await IpRepository().fetchAllIps();
+      final proxyMeta = await IpRepository().fetchIpProxies();
       if (mounted) {
         setState(() {
           _savedPoolIps = List<String>.from(resp.data);
+          if (proxyMeta != null) {
+            _proxyActive = proxyMeta['profitmartProxyActive'] == true;
+            _probedOutboundIp = proxyMeta['profitmartOutboundIp']?.toString();
+            final list = proxyMeta['proxies'] as List?;
+            if (list != null) {
+              for (final item in list) {
+                if (item is Map && item['proxyPort'] != null) {
+                  _proxyIpCtrl.text = (item['ipAddress'] ?? '62.93.164.201').toString();
+                  _proxyPortCtrl.text = item['proxyPort'].toString();
+                  _proxyUserCtrl.text = (item['proxyUsername'] ?? '').toString();
+                  _proxyType = (item['proxyType'] ?? 'HTTP').toString().toUpperCase().startsWith('SOCKS') ? 'SOCKS' : 'HTTP';
+                  break;
+                }
+              }
+            }
+          }
           _loadingPool = false;
         });
       }
     } catch (_) {
       if (mounted) setState(() => _loadingPool = false);
+    }
+  }
+
+  Future<void> _saveProxyConfig() async {
+    final ip = _proxyIpCtrl.text.trim();
+    final port = int.tryParse(_proxyPortCtrl.text.trim());
+    if (ip.isEmpty || port == null || port <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter Proxy IP (e.g. 62.93.164.201) and valid Port from Proxy-Seller'), backgroundColor: Color(0xFFDC2626)),
+      );
+      return;
+    }
+    setState(() {
+      _savingProxy = true;
+      _proxyStatusMsg = null;
+    });
+    try {
+      final res = await IpRepository().saveIpProxy(
+        ipAddress: ip,
+        proxyPort: port,
+        proxyUsername: _proxyUserCtrl.text.trim(),
+        proxyPassword: _proxyPassCtrl.text,
+        proxyType: _proxyType,
+      );
+      final data = res['data'] is Map ? Map<String, dynamic>.from(res['data'] as Map) : <String, dynamic>{};
+      final active = data['profitmartProxyActive'] == true;
+      final probed = data['profitmartOutboundIp']?.toString();
+      final msg = (res['message'] ?? 'Proxy updated').toString();
+      if (mounted) {
+        setState(() {
+          _proxyActive = active;
+          _probedOutboundIp = probed;
+          _proxyStatusMsg = msg;
+          _savingProxy = false;
+        });
+        await _loadSavedPool();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(msg),
+            backgroundColor: (probed != null && probed == ip) ? const Color(0xFF059669) : const Color(0xFFD97706),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _savingProxy = false;
+          _proxyStatusMsg = e.toString().replaceFirst('Exception: ', '');
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(_proxyStatusMsg!), backgroundColor: const Color(0xFFDC2626)),
+        );
+      }
     }
   }
 
@@ -106,6 +186,10 @@ class _SaveIpScreenState extends State<SaveIpScreen>
   @override
   void dispose() {
     for (final c in _controllers) c.dispose();
+    _proxyIpCtrl.dispose();
+    _proxyPortCtrl.dispose();
+    _proxyUserCtrl.dispose();
+    _proxyPassCtrl.dispose();
     _pageController.dispose();
     super.dispose();
   }
@@ -136,6 +220,8 @@ class _SaveIpScreenState extends State<SaveIpScreen>
                   children: [
                     _buildHeader(),
                     const SizedBox(height: 18),
+                    _buildProxySellerCard(),
+                    const SizedBox(height: 18),
                     _buildSavedPoolCard(),
                     const SizedBox(height: 22),
                     _buildIpFieldsCard(state),
@@ -148,6 +234,131 @@ class _SaveIpScreenState extends State<SaveIpScreen>
           ),
         );
       },
+    );
+  }
+
+  Widget _buildProxySellerCard() {
+    final isVerifiedMatch = _proxyActive && _probedOutboundIp == _proxyIpCtrl.text.trim();
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: isVerifiedMatch ? const Color(0xFF10B981) : AppTheme.divider,
+          width: isVerifiedMatch ? 1.5 : 1,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.vpn_lock_rounded, color: Color(0xFF059669), size: 20),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'ProfitMart Proxy-Seller Setup (Configure on Website — No Server Commands Needed)',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: isVerifiedMatch ? const Color(0xFFD1FAE5) : const Color(0xFFFEF3C7),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  isVerifiedMatch
+                      ? 'LIVE: $_probedOutboundIp'
+                      : (_proxyActive ? 'Configured (${_probedOutboundIp ?? "Unverified"})' : 'Not Configured'),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: isVerifiedMatch ? const Color(0xFF065F46) : const Color(0xFF92400E),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Enter the HTTP/HTTPS Port, Username & Password from your proxy-seller.com dashboard for 62.93.164.201. Only ProfitMart uses this proxy; AngelOne & Motilal remain on 200.97.177.140.',
+            style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              SizedBox(
+                width: 170,
+                child: TextField(
+                  controller: _proxyIpCtrl,
+                  decoration: const InputDecoration(labelText: 'Proxy IP', border: OutlineInputBorder(), isDense: true),
+                ),
+              ),
+              SizedBox(
+                width: 110,
+                child: TextField(
+                  controller: _proxyPortCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'HTTP/SOCKS Port', border: OutlineInputBorder(), isDense: true),
+                ),
+              ),
+              SizedBox(
+                width: 170,
+                child: TextField(
+                  controller: _proxyUserCtrl,
+                  decoration: const InputDecoration(labelText: 'Proxy Username', border: OutlineInputBorder(), isDense: true),
+                ),
+              ),
+              SizedBox(
+                width: 170,
+                child: TextField(
+                  controller: _proxyPassCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(labelText: 'Proxy Password', border: OutlineInputBorder(), isDense: true),
+                ),
+              ),
+              DropdownButton<String>(
+                value: _proxyType,
+                items: const [
+                  DropdownMenuItem(value: 'HTTP', child: Text('HTTP / HTTPS')),
+                  DropdownMenuItem(value: 'SOCKS', child: Text('SOCKS5')),
+                ],
+                onChanged: (v) {
+                  if (v != null) setState(() => _proxyType = v);
+                },
+              ),
+              ElevatedButton.icon(
+                onPressed: _savingProxy ? null : _saveProxyConfig,
+                icon: _savingProxy
+                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    : const Icon(Icons.check_circle_outline, size: 16),
+                label: Text(_savingProxy ? 'Testing...' : 'Save & Test Proxy'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF059669),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                ),
+              ),
+            ],
+          ),
+          if (_proxyStatusMsg != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _proxyStatusMsg!,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: isVerifiedMatch ? const Color(0xFF059669) : const Color(0xFFD97706),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 

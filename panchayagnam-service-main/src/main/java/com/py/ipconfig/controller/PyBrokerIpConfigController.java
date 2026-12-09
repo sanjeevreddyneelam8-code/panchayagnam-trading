@@ -42,6 +42,12 @@ public class PyBrokerIpConfigController {
     @Autowired(required = false)
     private PyWalletService walletService;
 
+    @Autowired(required = false)
+    private com.py.ipconfig.repository.PyBrokerIpConfigRepository ipConfigRepository;
+
+    @Autowired(required = false)
+    private com.py.brokers.noren.NorenOmsBrokerService norenOmsBrokerService;
+
     private boolean isSuperAdminCaller() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || !auth.isAuthenticated()) return false;
@@ -206,6 +212,99 @@ public class PyBrokerIpConfigController {
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
             .body(ApiResponse.error(500, "IP validation failed"));
         }
+    }
+
+    @Operation(summary = "List IP pool entries with safe proxy metadata")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @GetMapping("/ip/proxies")
+    public ResponseEntity<ApiResponse<java.util.Map<String, Object>>> getProxyConfigs() {
+        java.util.List<java.util.Map<String, Object>> items = new java.util.ArrayList<>();
+        if (ipConfigRepository != null) {
+            for (var cfg : ipConfigRepository.findAllByOrderByIdAsc()) {
+                java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+                m.put("ipAddress", cfg.getIpAddress());
+                m.put("proxyPort", cfg.getProxyPort());
+                m.put("proxyUsername", cfg.getProxyUsername());
+                m.put("hasPassword", cfg.getProxyPassword() != null && !cfg.getProxyPassword().isBlank());
+                m.put("proxyType", cfg.getProxyType() != null ? cfg.getProxyType() : "HTTP");
+                items.add(m);
+            }
+        }
+        java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("proxies", items);
+        boolean active = norenOmsBrokerService != null && norenOmsBrokerService.isProfitmartProxyActive();
+        out.put("profitmartProxyActive", active);
+        out.put("profitmartOutboundIp", active ? norenOmsBrokerService.probeProfitmartOutboundIp() : null);
+        return responseBuilder.buildSuccess(out, "Fetched proxy configs");
+    }
+
+    @Operation(summary = "Save Proxy-Seller / static proxy credentials from website UI and reload live")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @PostMapping(path = "/ip/proxy/save", consumes = "application/json")
+    public ResponseEntity<ApiResponse<java.util.Map<String, Object>>> saveProxyConfig(
+            @RequestBody java.util.Map<String, Object> payload) {
+        if (ipConfigRepository == null) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(ApiResponse.error(500, "IP repository unavailable"));
+        }
+        String rawIp = payload != null && payload.get("ipAddress") != null ? payload.get("ipAddress").toString().trim() : "";
+        if (!rawIp.matches("^\\d{1,3}(\\.\\d{1,3}){3}$")) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, "Enter a valid IPv4 address (e.g. 62.93.164.201)"));
+        }
+        Integer proxyPort = null;
+        Object rawPort = payload.get("proxyPort");
+        if (rawPort != null && !rawPort.toString().trim().isEmpty()) {
+            try {
+                proxyPort = Integer.parseInt(rawPort.toString().trim());
+            } catch (NumberFormatException nfe) {
+                return ResponseEntity.badRequest().body(ApiResponse.error(400, "Invalid proxy port number"));
+            }
+        }
+        String proxyUser = payload.get("proxyUsername") != null ? payload.get("proxyUsername").toString().trim() : null;
+        String proxyPass = payload.get("proxyPassword") != null ? payload.get("proxyPassword").toString() : null;
+        String proxyType = payload.get("proxyType") != null ? payload.get("proxyType").toString().trim().toUpperCase() : "HTTP";
+        if (!proxyType.equals("SOCKS") && !proxyType.equals("SOCKS5")) {
+            proxyType = "HTTP";
+        } else {
+            proxyType = "SOCKS";
+        }
+
+        var entity = ipConfigRepository.findByIpAddress(rawIp).orElseGet(() -> {
+            var e = new com.py.ipconfig.entity.PyBrokerIpConfigEntity();
+            e.setIpAddress(rawIp);
+            e.setPortNo(8082);
+            return e;
+        });
+        entity.setProxyPort(proxyPort);
+        entity.setProxyUsername(proxyUser != null && !proxyUser.isEmpty() ? proxyUser : null);
+        if (proxyPass != null && !proxyPass.isBlank()) {
+            entity.setProxyPassword(proxyPass);
+        } else if (proxyPort == null) {
+            entity.setProxyPassword(null);
+        }
+        entity.setProxyType(proxyType);
+        ipConfigRepository.save(entity);
+
+        boolean active = false;
+        String probedIp = null;
+        if (norenOmsBrokerService != null) {
+            norenOmsBrokerService.reloadProfitmartProxy();
+            active = norenOmsBrokerService.isProfitmartProxyActive();
+            if (active) {
+                probedIp = norenOmsBrokerService.probeProfitmartOutboundIp();
+            }
+        }
+
+        java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("ipAddress", rawIp);
+        out.put("proxyPort", proxyPort);
+        out.put("proxyType", proxyType);
+        out.put("profitmartProxyActive", active);
+        out.put("profitmartOutboundIp", probedIp);
+        String msg = active && probedIp != null
+                ? "Proxy active! Outbound IP verified as " + probedIp
+                : (active ? "Proxy saved, but live IP probe did not answer (check port/login/password/IP type)" : "Proxy cleared for " + rawIp);
+        return responseBuilder.buildSuccess(out, msg);
     }
 
 }

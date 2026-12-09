@@ -1,6 +1,8 @@
 package com.py.brokers.noren;
 
 import com.py.common.enums.BrokerType;
+import com.py.ipconfig.entity.PyBrokerIpConfigEntity;
+import com.py.ipconfig.repository.PyBrokerIpConfigRepository;
 import jakarta.annotation.PostConstruct;
 import okhttp3.Authenticator;
 import okhttp3.Credentials;
@@ -14,6 +16,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -29,6 +32,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -70,6 +74,9 @@ public class NorenOmsBrokerService {
     @Value("${trading.noren.profitmart-proxy-type:${PROFITMART_PROXY_TYPE:HTTP}}")
     private String profitmartProxyType;
 
+    @Autowired(required = false)
+    private PyBrokerIpConfigRepository ipConfigRepository;
+
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .build();
@@ -77,9 +84,18 @@ public class NorenOmsBrokerService {
     private volatile OkHttpClient profitmartProxyClient;
     private volatile String cachedProfitmartProbeIp;
     private volatile long lastProfitmartProbeMs = 0L;
+    private volatile long lastDbReloadMs = 0L;
 
     @PostConstruct
     public void initProfitmartProxy() {
+        reloadProfitmartProxy();
+    }
+
+    public synchronized void reloadProfitmartProxy() {
+        lastDbReloadMs = System.currentTimeMillis();
+        cachedProfitmartProbeIp = null;
+        lastProfitmartProbeMs = 0L;
+
         String rawUrl = firstNonBlank(profitmartProxyUrl, System.getenv("PROFITMART_PROXY_URL"));
         String host = firstNonBlank(profitmartProxyHost, System.getenv("PROFITMART_PROXY_HOST"));
         String portStr = firstNonBlank(profitmartProxyPort, System.getenv("PROFITMART_PROXY_PORT"));
@@ -123,8 +139,40 @@ public class NorenOmsBrokerService {
             }
         }
 
+        // Fallback to proxy credentials saved via the Website UI (Static IP Pool Manager -> PostgreSQL)
+        if ((host == null || host.isBlank() || port <= 0) && ipConfigRepository != null) {
+            try {
+                List<PyBrokerIpConfigEntity> configs = ipConfigRepository.findAllByOrderByIdAsc();
+                PyBrokerIpConfigEntity chosen = null;
+                for (PyBrokerIpConfigEntity cfg : configs) {
+                    if (cfg.getProxyPort() != null && cfg.getProxyPort() > 0) {
+                        if ("62.93.164.201".equals(cfg.getIpAddress())) {
+                            chosen = cfg;
+                            break;
+                        }
+                        if (chosen == null) {
+                            chosen = cfg;
+                        }
+                    }
+                }
+                if (chosen != null) {
+                    host = chosen.getIpAddress();
+                    port = chosen.getProxyPort();
+                    user = chosen.getProxyUsername();
+                    pass = chosen.getProxyPassword();
+                    String dbType = chosen.getProxyType();
+                    proxyType = (dbType != null && dbType.toUpperCase().startsWith("SOCKS"))
+                            ? Proxy.Type.SOCKS
+                            : Proxy.Type.HTTP;
+                }
+            } catch (Exception e) {
+                log.warn("[PROFITMART-PROXY] Could not load proxy config from DB: {}", e.getMessage());
+            }
+        }
+
         if (host == null || host.isBlank() || port <= 0) {
-            log.info("[PROFITMART-PROXY] No dedicated proxy configured (set PROFITMART_PROXY_URL or PROFITMART_PROXY_HOST/PORT).");
+            this.profitmartProxyClient = null;
+            log.info("[PROFITMART-PROXY] No proxy configured yet (configure on Static IP Pool UI or .env).");
             return;
         }
 
@@ -453,19 +501,24 @@ public class NorenOmsBrokerService {
                 form.append("&jKey=").append(jKey);
             }
 
-            if (profitmartProxyClient != null && url != null && url.toLowerCase().contains("profitmart")) {
-                Request.Builder okBuilder = new Request.Builder()
-                        .url(url)
-                        .post(RequestBody.create(form.toString(), TEXT_PLAIN));
-                if (jKey != null && !jKey.isBlank()) {
-                    okBuilder.header("Authorization", "Bearer " + jKey);
+            if (url != null && url.toLowerCase().contains("profitmart")) {
+                if (profitmartProxyClient == null && (System.currentTimeMillis() - lastDbReloadMs) > 15_000L) {
+                    reloadProfitmartProxy();
                 }
-                try (Response okResp = profitmartProxyClient.newCall(okBuilder.build()).execute()) {
-                    String body = okResp.body() != null ? okResp.body().string().trim() : "{}";
-                    if (okResp.code() >= 400 && !body.startsWith("{") && !body.startsWith("[")) {
-                        throw new RuntimeException("HTTP " + okResp.code() + " from " + url + ": " + body);
+                if (profitmartProxyClient != null) {
+                    Request.Builder okBuilder = new Request.Builder()
+                            .url(url)
+                            .post(RequestBody.create(form.toString(), TEXT_PLAIN));
+                    if (jKey != null && !jKey.isBlank()) {
+                        okBuilder.header("Authorization", "Bearer " + jKey);
                     }
-                    return body;
+                    try (Response okResp = profitmartProxyClient.newCall(okBuilder.build()).execute()) {
+                        String body = okResp.body() != null ? okResp.body().string().trim() : "{}";
+                        if (okResp.code() >= 400 && !body.startsWith("{") && !body.startsWith("[")) {
+                            throw new RuntimeException("HTTP " + okResp.code() + " from " + url + ": " + body);
+                        }
+                        return body;
+                    }
                 }
             }
 

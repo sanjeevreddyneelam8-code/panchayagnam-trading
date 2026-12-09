@@ -75,6 +75,51 @@ class IpRepository {
     }
   }
 
+  // ── Website Proxy Configuration (for Proxy-Seller / 62.93.164.201) ──────────
+  Future<Map<String, dynamic>?> fetchIpProxies() async {
+    try {
+      final uri = Uri.parse('$_baseUrl/pyconfig/ip/proxies');
+      final response = await http
+          .get(uri, headers: AuthHeaderHelper.getHeaders())
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map && decoded['data'] is Map) {
+          return Map<String, dynamic>.from(decoded['data'] as Map);
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<Map<String, dynamic>> saveIpProxy({
+    required String ipAddress,
+    required int proxyPort,
+    required String proxyUsername,
+    required String proxyPassword,
+    required String proxyType,
+  }) async {
+    final uri = Uri.parse('$_baseUrl/pyconfig/ip/proxy/save');
+    final response = await http
+        .post(
+          uri,
+          headers: AuthHeaderHelper.getHeaders(),
+          body: jsonEncode({
+            'ipAddress': ipAddress.trim(),
+            'proxyPort': proxyPort,
+            'proxyUsername': proxyUsername.trim(),
+            'proxyPassword': proxyPassword,
+            'proxyType': proxyType,
+          }),
+        )
+        .timeout(const Duration(seconds: 20));
+    final decoded = jsonDecode(response.body);
+    if (response.statusCode == 200 && decoded is Map) {
+      return Map<String, dynamic>.from(decoded);
+    }
+    throw Exception(decoded is Map ? (decoded['message'] ?? 'Failed (${response.statusCode})') : 'Failed (${response.statusCode})');
+  }
+
   // ── IP Health ───────────────────────────────────────────────────────────────
   Future<IpHealthResponse> checkIpHealth(List<String> ips) async {
     final uri = Uri.parse('$_baseUrl/pyconfig/ip/health');

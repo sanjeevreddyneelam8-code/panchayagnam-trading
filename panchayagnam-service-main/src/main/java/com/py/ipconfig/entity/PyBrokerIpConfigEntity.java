@@ -23,6 +23,18 @@ public class PyBrokerIpConfigEntity {
     @Column(name = "port_no", nullable = true)
     private Integer portNo;
 
+    @Column(name = "proxy_port", nullable = true)
+    private Integer proxyPort;
+
+    @Column(name = "proxy_username", nullable = true, length = 160)
+    private String proxyUsername;
+
+    @Column(name = "proxy_password", nullable = true, length = 255)
+    private String proxyPassword;
+
+    @Column(name = "proxy_type", nullable = true, length = 16)
+    private String proxyType;
+
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
 
