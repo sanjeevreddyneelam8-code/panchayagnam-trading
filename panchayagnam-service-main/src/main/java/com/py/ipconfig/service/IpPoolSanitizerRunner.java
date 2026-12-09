@@ -116,9 +116,13 @@ public class IpPoolSanitizerRunner implements ApplicationRunner {
                         changed = true;
                     }
                 }
+                boolean hasStoredToken = acc.getToken() != null
+                        && acc.getToken().getAccessToken() != null
+                        && !acc.getToken().getAccessToken().isBlank();
                 if ("FAILED".equalsIgnoreCase(acc.getLastLoginStatus())
                         && acc.getLastLoginError() != null
-                        && acc.getLastLoginError().toLowerCase().contains("vendor code")) {
+                        && (acc.getLastLoginError().toLowerCase().contains("vendor code")
+                            || (!hasStoredToken && acc.getLastLoginError().toLowerCase().contains("token refresh failed")))) {
                     acc.setLastLoginStatus("DISCONNECTED");
                     acc.setLastLoginError("Click Link / OAuth Connect to sign in with ProfitMax");
                     changed = true;

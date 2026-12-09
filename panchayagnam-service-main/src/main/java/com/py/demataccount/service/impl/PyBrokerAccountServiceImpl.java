@@ -802,6 +802,12 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
 
     private JSONObject getProfitmartRMS(PyBrokerAccountEntity account) {
         try {
+            boolean hasStoredToken = account.getToken() != null
+                    && StringUtils.isNotBlank(account.getToken().getAccessToken());
+            if (!hasStoredToken || "DISCONNECTED".equalsIgnoreCase(account.getLastLoginStatus())) {
+                log.debug("Profitmart RMS skipped — awaiting OAuth session for clientId={}", account.getClientId());
+                return new JSONObject();
+            }
             String accessToken = pyTokenValidationService.getValidAccessToken(account.getId());
             if (accessToken == null) {
                 log.error("Profitmart RMS skipped — token unavailable for clientId={}", account.getClientId());

@@ -559,7 +559,11 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
   void _triggerAutoBalanceRefresh(List<dynamic> accounts, {bool force = false}) {
     final activeIds = <int>[];
     for (final item in accounts) {
-      if (item.active == true) {
+      final statusUpper = (item.lastLoginStatus ?? '').toString().toUpperCase();
+      final isWaitingOAuth = statusUpper == 'DISCONNECTED' || statusUpper == 'FAILED';
+      final hasToken = item.tokenUpdated == true || statusUpper == 'SUCCESS';
+      final isProfitmart = _resolveBrokerApi(item.brokerType.toString()) == 'PROFITMART';
+      if (item.active == true && !isWaitingOAuth && (!isProfitmart || hasToken)) {
         activeIds.add(item.id as int);
       }
     }
@@ -576,7 +580,14 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
 
   void _syncAllLiveBalances(List<Map<String, dynamic>> accounts) {
     final activeIds = accounts
-        .where((a) => a['status'].toString().toUpperCase() == 'ACTIVE')
+        .where((a) {
+          final isActive = a['status'].toString().toUpperCase() == 'ACTIVE';
+          final loginStatus = (a['lastLoginStatus'] ?? '').toString().toUpperCase();
+          final isWaitingOAuth = loginStatus == 'DISCONNECTED' || loginStatus == 'FAILED';
+          final hasToken = a['tokenUpdated'] == true || loginStatus == 'SUCCESS';
+          final isProfitmart = _resolveBrokerApi((a['broker'] ?? '').toString()) == 'PROFITMART';
+          return isActive && !isWaitingOAuth && (!isProfitmart || hasToken);
+        })
         .map((a) => a['id'] as int)
         .toList();
     _activeAccountIds

@@ -397,7 +397,22 @@ public class PyTokenValidationService {
         try {
             log.info("Refreshing {} token for clientId={}", account.getBrokerType(), account.getClientId());
             PyBrokerSecret secret = account.getSecret();
-            if (secret == null || secret.getPassword() == null || secret.getPassword().isBlank()) {
+            if (secret == null) {
+                recordAwaitingOAuth(account, account.getBrokerType() + " credentials missing — click Link icon to connect.");
+                return null;
+            }
+            // ProfitMax OAuth App Keys cannot be refreshed via Noren QuickAuth without an explicit
+            // legacy Noren Vendor Code; QuickAuth rejects OAuth App Keys with "Invalid Vendor code".
+            boolean hasExplicitVendor = secret.getVenderInfo() != null
+                    && !secret.getVenderInfo().isBlank()
+                    && (secret.getApiKey() == null || !secret.getVenderInfo().trim().equals(secret.getApiKey().trim()));
+            if (account.getBrokerType() == BrokerType.PROFITMART && !hasExplicitVendor) {
+                log.info("PROFITMART clientId={} uses ProfitMax OAuth (no QuickAuth vendorCode) — awaiting OAuth sign-in",
+                        account.getClientId());
+                recordAwaitingOAuth(account, "Click Link icon to sign in via ProfitMax OAuth");
+                return null;
+            }
+            if (secret.getPassword() == null || secret.getPassword().isBlank()) {
                 recordAccountLoginFailure(account, account.getBrokerType() + " password missing — please reconnect.");
                 return null;
             }
@@ -454,10 +469,36 @@ public class PyTokenValidationService {
 
             return saved.getAccessToken();
         } catch (Exception e) {
+            String msg = e.getMessage() != null ? e.getMessage() : "";
+            if (account.getBrokerType() == BrokerType.PROFITMART && msg.toLowerCase().contains("vendor")) {
+                log.warn("PROFITMART QuickAuth rejected vendor code for clientId={} — deferring to ProfitMax OAuth",
+                        account.getClientId());
+                recordAwaitingOAuth(account, "Click Link icon to sign in via ProfitMax OAuth");
+                return null;
+            }
             log.error("{} token refresh failed for clientId={}: {}",
                     account.getBrokerType(), account.getClientId(), e.getMessage());
             recordAccountLoginFailure(account, account.getBrokerType() + " token refresh failed: " + e.getMessage());
             return null;
+        }
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordAwaitingOAuth(PyBrokerAccountEntity account, String reason) {
+        try {
+            PyBrokerAccountEntity dbAccount = pyBrokerAccountRepository
+                    .findById(account.getId())
+                    .orElse(null);
+            if (dbAccount == null) {
+                return;
+            }
+            dbAccount.setLastLoginStatus("DISCONNECTED");
+            dbAccount.setLastLoginError(reason);
+            dbAccount.setLastLoginAttempt(LocalDateTime.now());
+            pyBrokerAccountRepository.save(dbAccount);
+        } catch (Exception ex) {
+            log.error("Failed to record DISCONNECTED OAuth state for clientId={}: {}",
+                    account.getClientId(), ex.getMessage());
         }
     }
 
