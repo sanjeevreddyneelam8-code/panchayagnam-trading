@@ -304,14 +304,6 @@ public class UnifiedOAuthController {
                                     upperClientId + secretToUse + authCode.trim());
                             loginResult = profitmartClient.login(norenType, effectiveClientId, authCode, altChecksum);
                         }
-                    } else if ("PROFITMART".equals(broker)) {
-                        String qs = request.getQueryString();
-                        String msg = "ProfitMax OAuth redirect did not return an authorization code. "
-                                + "Check ProfitMax -> Profile -> API Key: set Redirect URL with NO spaces to "
-                                + resolvePublicApiBase(request) + "/api/v1/oauth/callback/PROFITMART "
-                                + "and verify API Secret matches your active ProfitMax API Key."
-                                + (qs != null && !qs.isBlank() ? " [Callback params: " + qs + "]" : "");
-                        return ResponseEntity.badRequest().body(renderErrorHtml(broker, effectiveClientId, msg));
                     } else {
                         String totpSecret = secret != null ? secret.getTotpSecret() : "";
                         String factor2 = (totpSecret != null && !totpSecret.isBlank())
