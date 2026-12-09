@@ -64,6 +64,9 @@ public class LiveMarketDataController {
     @Autowired(required = false)
     private Environment environment;
 
+    @Autowired(required = false)
+    private com.py.brokers.noren.NorenOmsBrokerService norenOmsBrokerService;
+
     private static final Set<String> NSE_INDICES = Set.of(
             "NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "INDIAVIX",
             "NIFTYIT", "NIFTYAUTO", "NIFTYPHARMA", "NIFTYMETAL", "NIFTYENERGY", "NIFTYFMCG");
@@ -361,6 +364,11 @@ public class LiveMarketDataController {
         body.put("activeProfiles", environment != null ? Arrays.asList(environment.getActiveProfiles()) : List.of());
         body.put("serverOutboundIp", resolveOutboundIp());
         body.put("staticProxyActive", apiRequestHandler != null && apiRequestHandler.isStaticProxyConfigured());
+        boolean pmProxy = norenOmsBrokerService != null && norenOmsBrokerService.isProfitmartProxyActive();
+        body.put("profitmartProxyActive", pmProxy);
+        if (pmProxy) {
+            body.put("profitmartOutboundIp", norenOmsBrokerService.probeProfitmartOutboundIp());
+        }
         return ResponseEntity.ok(body);
     }
 

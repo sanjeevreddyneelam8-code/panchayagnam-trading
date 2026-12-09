@@ -1,6 +1,15 @@
 package com.py.brokers.noren;
 
 import com.py.common.enums.BrokerType;
+import jakarta.annotation.PostConstruct;
+import okhttp3.Authenticator;
+import okhttp3.Credentials;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.Route;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.slf4j.Logger;
@@ -8,7 +17,11 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.net.InetSocketAddress;
+import java.net.PasswordAuthentication;
+import java.net.Proxy;
 import java.net.URI;
+import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -16,16 +29,19 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Direct REST client for Kambala / NorenOMS brokers (Profitmart, Shoonya, Flattrade).
  * Eliminates external localhost microservice dependency by calling each broker's
- * official HTTPS Noren gateway directly.
+ * official HTTPS Noren gateway directly, with optional dedicated static proxy routing
+ * for Profitmart (e.g. proxy-seller.com 62.93.164.201).
  */
 @Service
 public class NorenOmsBrokerService {
 
     private static final Logger log = LoggerFactory.getLogger(NorenOmsBrokerService.class);
+    private static final MediaType TEXT_PLAIN = MediaType.parse("text/plain; charset=utf-8");
 
     @Value("${trading.noren.profitmart-url:https://profitmax.profitmart.in/NorenWClientAPI}")
     private String profitmartBaseUrl;
@@ -36,9 +52,163 @@ public class NorenOmsBrokerService {
     @Value("${trading.noren.flattrade-url:https://piconnect.flattrade.in/PiConnectAPI}")
     private String flattradeBaseUrl;
 
+    @Value("${trading.noren.profitmart-proxy-url:${PROFITMART_PROXY_URL:}}")
+    private String profitmartProxyUrl;
+
+    @Value("${trading.noren.profitmart-proxy-host:${PROFITMART_PROXY_HOST:}}")
+    private String profitmartProxyHost;
+
+    @Value("${trading.noren.profitmart-proxy-port:${PROFITMART_PROXY_PORT:}}")
+    private String profitmartProxyPort;
+
+    @Value("${trading.noren.profitmart-proxy-user:${PROFITMART_PROXY_USER:}}")
+    private String profitmartProxyUser;
+
+    @Value("${trading.noren.profitmart-proxy-pass:${PROFITMART_PROXY_PASS:}}")
+    private String profitmartProxyPass;
+
+    @Value("${trading.noren.profitmart-proxy-type:${PROFITMART_PROXY_TYPE:HTTP}}")
+    private String profitmartProxyType;
+
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .build();
+
+    private volatile OkHttpClient profitmartProxyClient;
+    private volatile String cachedProfitmartProbeIp;
+    private volatile long lastProfitmartProbeMs = 0L;
+
+    @PostConstruct
+    public void initProfitmartProxy() {
+        String rawUrl = firstNonBlank(profitmartProxyUrl, System.getenv("PROFITMART_PROXY_URL"));
+        String host = firstNonBlank(profitmartProxyHost, System.getenv("PROFITMART_PROXY_HOST"));
+        String portStr = firstNonBlank(profitmartProxyPort, System.getenv("PROFITMART_PROXY_PORT"));
+        String user = firstNonBlank(profitmartProxyUser, System.getenv("PROFITMART_PROXY_USER"));
+        String pass = firstNonBlank(profitmartProxyPass, System.getenv("PROFITMART_PROXY_PASS"));
+        String typeStr = firstNonBlank(profitmartProxyType, System.getenv("PROFITMART_PROXY_TYPE"), "HTTP");
+
+        int port = -1;
+        Proxy.Type proxyType = "SOCKS".equalsIgnoreCase(typeStr) || "SOCKS5".equalsIgnoreCase(typeStr)
+                ? Proxy.Type.SOCKS
+                : Proxy.Type.HTTP;
+
+        if (rawUrl != null) {
+            try {
+                URI uri = URI.create(rawUrl.trim());
+                if (uri.getScheme() != null && uri.getScheme().toLowerCase().startsWith("socks")) {
+                    proxyType = Proxy.Type.SOCKS;
+                }
+                if (uri.getHost() != null && !uri.getHost().isBlank()) {
+                    host = uri.getHost().trim();
+                }
+                if (uri.getPort() > 0) {
+                    port = uri.getPort();
+                }
+                String ui = uri.getRawUserInfo();
+                if (ui != null && ui.contains(":")) {
+                    int idx = ui.indexOf(':');
+                    user = URLDecoder.decode(ui.substring(0, idx), StandardCharsets.UTF_8);
+                    pass = URLDecoder.decode(ui.substring(idx + 1), StandardCharsets.UTF_8);
+                }
+            } catch (Exception e) {
+                log.error("Invalid PROFITMART_PROXY_URL: {}", e.getMessage());
+            }
+        }
+
+        if (port <= 0 && portStr != null) {
+            try {
+                port = Integer.parseInt(portStr.trim());
+            } catch (NumberFormatException ignored) {
+                log.warn("Invalid PROFITMART_PROXY_PORT '{}'", portStr);
+            }
+        }
+
+        if (host == null || host.isBlank() || port <= 0) {
+            log.info("[PROFITMART-PROXY] No dedicated proxy configured (set PROFITMART_PROXY_URL or PROFITMART_PROXY_HOST/PORT).");
+            return;
+        }
+
+        OkHttpClient.Builder builder = new OkHttpClient.Builder()
+                .connectTimeout(12, TimeUnit.SECONDS)
+                .readTimeout(18, TimeUnit.SECONDS)
+                .proxy(new Proxy(proxyType, new InetSocketAddress(host.trim(), port)));
+
+        if (user != null && !user.isBlank() && pass != null) {
+            final String u = user.trim();
+            final String p = pass;
+            if (proxyType == Proxy.Type.HTTP) {
+                final String credential = Credentials.basic(u, p);
+                builder.proxyAuthenticator(new Authenticator() {
+                    @Override
+                    public Request authenticate(Route route, Response response) {
+                        if (response.request().header("Proxy-Authorization") != null) {
+                            return null;
+                        }
+                        return response.request().newBuilder()
+                                .header("Proxy-Authorization", credential)
+                                .build();
+                    }
+                });
+            } else {
+                final String targetHost = host.trim();
+                java.net.Authenticator.setDefault(new java.net.Authenticator() {
+                    @Override
+                    protected PasswordAuthentication getPasswordAuthentication() {
+                        if (getRequestorType() == RequestorType.PROXY
+                                && targetHost.equalsIgnoreCase(getRequestingHost())) {
+                            return new PasswordAuthentication(u, p.toCharArray());
+                        }
+                        return null;
+                    }
+                });
+            }
+        }
+
+        this.profitmartProxyClient = builder.build();
+        log.info("[PROFITMART-PROXY] Dedicated {} proxy ACTIVE -> {}:{} (auth={})",
+                proxyType, host.trim(), port, (user != null && !user.isBlank()));
+    }
+
+    public boolean isProfitmartProxyActive() {
+        return profitmartProxyClient != null;
+    }
+
+    public String probeProfitmartOutboundIp() {
+        if (profitmartProxyClient == null) {
+            return null;
+        }
+        long now = System.currentTimeMillis();
+        if (cachedProfitmartProbeIp != null && (now - lastProfitmartProbeMs) < 60_000L) {
+            return cachedProfitmartProbeIp;
+        }
+        try {
+            Request req = new Request.Builder()
+                    .url("https://api.ipify.org")
+                    .get()
+                    .build();
+            try (Response resp = profitmartProxyClient.newCall(req).execute()) {
+                if (resp.isSuccessful() && resp.body() != null) {
+                    String ip = resp.body().string().trim();
+                    if (ip.matches("^\\d+\\.\\d+\\.\\d+\\.\\d+$")) {
+                        cachedProfitmartProbeIp = ip;
+                        lastProfitmartProbeMs = now;
+                        return ip;
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("[PROFITMART-PROXY] Outbound IP probe failed: {}", e.getMessage());
+        }
+        return cachedProfitmartProbeIp;
+    }
+
+    private static String firstNonBlank(String... values) {
+        if (values == null) return null;
+        for (String v : values) {
+            if (v != null && !v.isBlank()) return v.trim();
+        }
+        return null;
+    }
 
     public String resolveGatewayUrl(BrokerType brokerType) {
         if (brokerType == null) {
@@ -281,6 +451,22 @@ public class NorenOmsBrokerService {
             form.append("jData=").append(jData.toString());
             if (jKey != null && !jKey.isBlank()) {
                 form.append("&jKey=").append(jKey);
+            }
+
+            if (profitmartProxyClient != null && url != null && url.toLowerCase().contains("profitmart")) {
+                Request.Builder okBuilder = new Request.Builder()
+                        .url(url)
+                        .post(RequestBody.create(form.toString(), TEXT_PLAIN));
+                if (jKey != null && !jKey.isBlank()) {
+                    okBuilder.header("Authorization", "Bearer " + jKey);
+                }
+                try (Response okResp = profitmartProxyClient.newCall(okBuilder.build()).execute()) {
+                    String body = okResp.body() != null ? okResp.body().string().trim() : "{}";
+                    if (okResp.code() >= 400 && !body.startsWith("{") && !body.startsWith("[")) {
+                        throw new RuntimeException("HTTP " + okResp.code() + " from " + url + ": " + body);
+                    }
+                    return body;
+                }
             }
 
             HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()
