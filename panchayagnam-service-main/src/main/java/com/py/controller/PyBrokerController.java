@@ -123,6 +123,15 @@ public class PyBrokerController {
                 return responseBuilder.buildError(400, "User ID is required");
             }
             validatePyUserAccess(request.getPyUserId());
+            if (pyUserRepository.findById(request.getPyUserId()).isEmpty()) {
+                Optional<PyUser> recoveredUser = findAuthenticatedUserEntity();
+                if (recoveredUser.isPresent()) {
+                    request.setPyUserId(recoveredUser.get().getId());
+                } else {
+                    return responseBuilder.buildError(401,
+                            "Your login session (PY-" + request.getPyUserId() + ") was not found in the active server database. Please click Log Out and sign in again.");
+                }
+            }
             if ((actionType == AccountActionType.UPDATE || actionType == AccountActionType.DELETE) && request.getClientId() != null) {
                 pyBrokerAccountRepository.findByClientId(request.getClientId())
                         .or(() -> pyBrokerAccountRepository.findByClientIdIgnoreCase(request.getClientId().trim()))
@@ -566,6 +575,41 @@ public class PyBrokerController {
                     authenticatedUserId, pyUserId);
             throw new SecurityException("Unauthorized: Cannot access or modify accounts for another user");
         }
+    }
+
+    private Optional<PyUser> findAuthenticatedUserEntity() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || "anonymousUser".equalsIgnoreCase(auth.getName())) {
+            return Optional.empty();
+        }
+        String principal = auth.getName() != null ? auth.getName().trim() : "";
+        if (!principal.isEmpty()) {
+            Optional<PyUser> exact = pyUserRepository.findByPhoneNumber(principal);
+            if (exact.isPresent()) return exact;
+            String digits = principal.replaceAll("[^0-9]", "");
+            if (digits.length() >= 10) {
+                String phone10 = digits.substring(digits.length() - 10);
+                Optional<PyUser> flex = pyUserRepository.findByPhoneNumber(phone10)
+                        .or(() -> pyUserRepository.findByPhoneNumber("+91" + phone10))
+                        .or(() -> pyUserRepository.findByPhoneNumber("91" + phone10));
+                if (flex.isPresent()) return flex;
+            }
+            Optional<PyUser> byEmail = pyUserRepository.findByEmail(principal);
+            if (byEmail.isPresent()) return byEmail;
+        }
+        if (pyJwtUtil != null && RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs) {
+            try {
+                String header = attrs.getRequest().getHeader("Authorization");
+                if (header != null && header.startsWith("Bearer ")) {
+                    Long jwtUid = pyJwtUtil.extractUserId(header.substring(7).trim());
+                    if (jwtUid != null && jwtUid > 0) {
+                        Optional<PyUser> byId = pyUserRepository.findById(jwtUid);
+                        if (byId.isPresent()) return byId;
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+        return Optional.empty();
     }
 
     private Long resolveAuthenticatedUserId() {
