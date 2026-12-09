@@ -122,7 +122,8 @@ public class BrokerLoginService {
 
         if (!password.isBlank() && !factor2.isBlank()) {
             String cidUpper = request.getClientId() != null ? request.getClientId().trim().toUpperCase() : "";
-            String vendorCode = (request.getVendorInfo() != null && !request.getVendorInfo().isBlank())
+            boolean explicitVendorProvided = request.getVendorInfo() != null && !request.getVendorInfo().isBlank();
+            String vendorCode = explicitVendorProvided
                     ? request.getVendorInfo().trim()
                     : ((request.getApiKey() != null && !request.getApiKey().isBlank())
                         ? request.getApiKey().trim()
@@ -132,14 +133,31 @@ public class BrokerLoginService {
                     : ((request.getApiKey() != null && !request.getApiKey().isBlank())
                         ? request.getApiKey().trim()
                         : vendorCode);
-            return profitmartClient.loginWithCredentials(
-                    brokerType,
-                    request.getClientId(),
-                    password,
-                    factor2,
-                    vendorCode,
-                    apiSecret,
-                    "EasyTrade");
+            try {
+                return profitmartClient.loginWithCredentials(
+                        brokerType,
+                        request.getClientId(),
+                        password,
+                        factor2,
+                        vendorCode,
+                        apiSecret,
+                        "EasyTrade");
+            } catch (RuntimeException ex) {
+                String msgLower = ex.getMessage() != null ? ex.getMessage().toLowerCase() : "";
+                if (brokerType == com.py.common.enums.BrokerType.PROFITMART
+                        && !explicitVendorProvided
+                        && msgLower.contains("vendor")) {
+                    // ProfitMax retail API accounts use OAuth (OAuthlogin -> GenAcsTok) instead of legacy QuickAuth vc
+                    log.warn("ProfitMart QuickAuth rejected vc='{}' ({}); deferring clientId={} to ProfitMax OAuth.",
+                            vendorCode, ex.getMessage(), request.getClientId());
+                    JSONObject deferred = new JSONObject();
+                    deferred.put("status", true);
+                    deferred.put("accessToken", "");
+                    deferred.put("oauthRequired", true);
+                    return deferred;
+                }
+                throw ex;
+            }
         }
         JSONObject json = new JSONObject();
         json.put("status", true);

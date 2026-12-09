@@ -117,7 +117,7 @@ public class NorenOmsBrokerService {
     }
 
     /**
-     * Profitmart OAuth GenAcsTok exchange using code + checksum.
+     * Profitmart / Shoonya OAuth GenAcsTok exchange using code + SHA-256 appkey checksum.
      */
     public JSONObject exchangeAuthCode(BrokerType brokerType, String userId, String code, String checksum) {
         JSONObject payload = new JSONObject();
@@ -125,7 +125,9 @@ public class NorenOmsBrokerService {
             payload.put("uid", userId.trim().toUpperCase());
         }
         payload.put("code", code != null ? code.trim() : "");
-        payload.put("checksum", checksum != null ? checksum.trim() : "");
+        String safeChecksum = checksum != null ? checksum.trim() : "";
+        payload.put("appkey", safeChecksum);
+        payload.put("checksum", safeChecksum);
         return postObject(resolveGatewayUrl(brokerType) + "/GenAcsTok", payload, null);
     }
 

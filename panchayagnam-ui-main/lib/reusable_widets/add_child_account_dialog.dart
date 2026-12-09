@@ -2034,23 +2034,6 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         ),
       ),
       const SizedBox(height: 16),
-      _sectionLabel('API Key / Vendor Code'),
-      const SizedBox(height: 8),
-      TextFormField(
-        controller: _apiKeyController,
-        obscureText: !_showApiKeyProfitMart,
-        validator: (v) =>
-        v == null || v.isEmpty ? 'Please enter API Key' : null,
-        decoration: _inputDecorationWithSuffix(
-          'Trading Platform API Key / Vendor Code',
-          _eyeToggle(
-            _showApiKeyProfitMart,
-                () => setState(
-                    () => _showApiKeyProfitMart = !_showApiKeyProfitMart),
-          ),
-        ),
-      ),
-      const SizedBox(height: 16),
       _sectionLabel('Trading Password (Optional — enables instant Auto-Login)'),
       const SizedBox(height: 8),
       TextFormField(
@@ -2062,13 +2045,13 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         ),
       ),
       const SizedBox(height: 16),
-      _sectionLabel('API Secret Code (Optional — from ProfitMax API Key)'),
+      _sectionLabel('Broker API Key / Secret Code (from ProfitMax Profile → API Key)'),
       const SizedBox(height: 8),
       TextFormField(
         controller: _apiSecretKeyController,
         obscureText: !_showApiSecretKey,
         decoration: _inputDecorationWithSuffix(
-          'API Secret Code (optional)',
+          'Paste API Secret Code from ProfitMax (Profile → API Key)',
           _eyeToggle(_showApiSecretKey, () => setState(() => _showApiSecretKey = !_showApiSecretKey)),
         ),
       ),

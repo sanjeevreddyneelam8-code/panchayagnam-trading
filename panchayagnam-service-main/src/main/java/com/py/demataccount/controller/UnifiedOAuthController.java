@@ -24,6 +24,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -153,7 +155,14 @@ public class UnifiedOAuthController {
         return switch (broker) {
             case "ZERODHA" -> "https://kite.zerodha.com/connect/login?v=3&api_key=" + apiKey + "&redirect_params=clientId%3D" + clientId;
             case "UPSTOX" -> "https://api.upstox.com/v2/login/authorization/dialog?response_type=code&client_id=" + apiKey + "&redirect_uri=" + callbackBase + "&state=" + clientId;
-            case "PROFITMART" -> "https://profitmax.profitmart.in/OAuthlogin/authorize/oauth?client_id=" + apiKey + "&response_type=code&redirect_uri=" + callbackBase + "&state=" + clientId;
+            case "PROFITMART" -> {
+                String profitClientId = (apiKey != null && !apiKey.isBlank()) ? apiKey.trim() : clientId;
+                yield "https://profitmax.profitmart.in/OAuthlogin/authorize/oauth?client_id="
+                        + URLEncoder.encode(profitClientId, StandardCharsets.UTF_8)
+                        + "&response_type=code&redirect_uri="
+                        + URLEncoder.encode(callbackBase, StandardCharsets.UTF_8)
+                        + "&state=" + URLEncoder.encode(clientId, StandardCharsets.UTF_8);
+            }
             case "FLATTRADE" -> "https://auth.flattrade.in/?app_key=" + apiKey;
             case "FYERS" -> "https://api-t1.fyers.in/api/v3/generate-authcode?client_id=" + apiKey + "&redirect_uri=" + callbackBase + "&response_type=code&state=" + clientId;
             case "ALICEBLUE" -> "https://ant.aliceblueonline.com/?appcode=" + apiKey;
@@ -254,7 +263,11 @@ public class UnifiedOAuthController {
                     String authCode = code != null ? code : requestToken;
                     String password = secret != null ? secret.getPassword() : "";
                     if (authCode != null && !authCode.isBlank()) {
-                        loginResult = profitmartClient.login(norenType, effectiveClientId, authCode, apiKey);
+                        String oauthClientId = (apiKey != null && !apiKey.isBlank()) ? apiKey.trim() : effectiveClientId.trim().toUpperCase();
+                        String secretToUse = (apiSecret != null && !apiSecret.isBlank()) ? apiSecret.trim() : oauthClientId;
+                        String checksum = com.py.brokers.noren.NorenOmsBrokerService.sha256(
+                                oauthClientId + secretToUse + authCode.trim());
+                        loginResult = profitmartClient.login(norenType, effectiveClientId, authCode, checksum);
                     } else {
                         String totpSecret = secret != null ? secret.getTotpSecret() : "";
                         String factor2 = (totpSecret != null && !totpSecret.isBlank())

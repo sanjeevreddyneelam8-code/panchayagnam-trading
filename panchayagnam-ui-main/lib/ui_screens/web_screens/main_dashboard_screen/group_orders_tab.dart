@@ -2157,13 +2157,23 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                       _loadTradingAccountsFromStorage();
                     });
                   }
+                  if (_lastDematDeferredOAuth || isProfitMart) {
+                    if (_lastDematDeferredOAuth) {
+                      _launchBrokerOAuthConnect(selectedBroker, cid);
+                    }
+                  }
                   final feeNotice = isOwner
                       ? '👑 Owner Privilege: Free slot'
                       : '₹500 deducted from wallet (Remaining: ₹${WalletService.instance.balance.toStringAsFixed(0)})';
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content: Text('✅ $selectedBroker Demat ($cid) connected & synced with broker gateway! $feeNotice'),
+                      content: Text(
+                        _lastDematDeferredOAuth
+                            ? '✅ $selectedBroker ($cid) saved! Complete OAuth sign-in in the ProfitMax/Broker popup window.'
+                            : '✅ $selectedBroker Demat ($cid) connected & synced with broker gateway! $feeNotice',
+                      ),
                       backgroundColor: const Color(0xFF059669),
+                      duration: Duration(seconds: _lastDematDeferredOAuth ? 7 : 4),
                     ),
                   );
                 },
@@ -3608,6 +3618,24 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     const SizedBox(width: 8),
 
                     // Action: Master Trades & Audit Dialog
+                    if (_canonicalBrokerType(master.broker) == 'PROFITMART' ||
+                        _canonicalBrokerType(master.broker) == 'ZERODHA' ||
+                        _canonicalBrokerType(master.broker) == 'UPSTOX' ||
+                        _canonicalBrokerType(master.broker) == 'FLATTRADE') ...[
+                      ElevatedButton.icon(
+                        onPressed: () => _launchBrokerOAuthConnect(master.broker, master.clientId),
+                        icon: const Icon(Icons.open_in_new_rounded, size: 14),
+                        label: const Text('OAuth Login', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF7C3AED),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          elevation: 2,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
                     ElevatedButton.icon(
                       onPressed: () => _openMasterAccountDetailDialog(context, master, engine),
                       icon: const Icon(Icons.query_stats_rounded, size: 15),
@@ -3886,7 +3914,18 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                                   ),
                                 ),
 
-                                // Make Master Quick Action
+                                // OAuth connect shortcut for OAuth brokers (ProfitMart, Zerodha, Upstox, Flattrade)
+                      if (_canonicalBrokerType(child.broker) == 'PROFITMART' ||
+                          _canonicalBrokerType(child.broker) == 'ZERODHA' ||
+                          _canonicalBrokerType(child.broker) == 'UPSTOX' ||
+                          _canonicalBrokerType(child.broker) == 'FLATTRADE')
+                        IconButton(
+                          tooltip: 'Authorize / Reconnect via OAuth',
+                          icon: const Icon(Icons.open_in_new_rounded, color: Color(0xFF7C3AED), size: 19),
+                          onPressed: () => _launchBrokerOAuthConnect(child.broker, child.clientId),
+                        ),
+
+                      // Make Master Quick Action
                                 InkWell(
                                   onTap: () {
                                     engine.setMasterAccount(child.clientId);
@@ -5325,6 +5364,17 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                       ),
                       const SizedBox(width: 8),
 
+                      // OAuth connect shortcut for OAuth brokers (ProfitMart, Zerodha, Upstox, Flattrade)
+                      if (_canonicalBrokerType(child.broker) == 'PROFITMART' ||
+                          _canonicalBrokerType(child.broker) == 'ZERODHA' ||
+                          _canonicalBrokerType(child.broker) == 'UPSTOX' ||
+                          _canonicalBrokerType(child.broker) == 'FLATTRADE')
+                        IconButton(
+                          tooltip: 'Authorize / Reconnect via OAuth',
+                          icon: const Icon(Icons.open_in_new_rounded, color: Color(0xFF7C3AED), size: 19),
+                          onPressed: () => _launchBrokerOAuthConnect(child.broker, child.clientId),
+                        ),
+
                       // Make Master
                       IconButton(
                         tooltip: 'Designate as Master Leader',
@@ -6038,6 +6088,43 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
     return upper;
   }
 
+  bool _lastDematDeferredOAuth = false;
+
+  void _launchBrokerOAuthConnect(String brokerDisplayOrCode, String clientId) {
+    final canon = _canonicalBrokerType(brokerDisplayOrCode);
+    final url = '${ApiUrls.baseUrl}/api/v1/oauth/connect/$canon?clientId=${Uri.encodeComponent(clientId.trim())}';
+    html.window.open(url, 'py_oauth_${clientId.trim()}', 'width=560,height=720');
+    late StreamSubscription<html.MessageEvent> sub;
+    sub = html.window.onMessage.listen((event) async {
+      final data = event.data;
+      if (data is Map && (data['type'] == 'BROKER_CONNECTED' || data['type'] == 'BROKER_AUTH_FAILED')) {
+        await sub.cancel();
+        if (!mounted) return;
+        if (data['type'] == 'BROKER_CONNECTED') {
+          await CopyTradingEngine().fetchServerChildAccountsAndBalances();
+          if (mounted) {
+            setState(() {
+              _loadTradingAccountsFromStorage();
+            });
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('✅ ${data['broker'] ?? canon} (${data['clientId'] ?? clientId}) connected via OAuth!'),
+                backgroundColor: const Color(0xFF059669),
+              ),
+            );
+          }
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('⚠️ OAuth login failed: ${data['error'] ?? 'Authentication rejected'}'),
+              backgroundColor: const Color(0xFFDC2626),
+            ),
+          );
+        }
+      }
+    });
+  }
+
   Future<String?> _registerDematOnBackend({
     required String brokerDisplay,
     required String clientId,
@@ -6078,14 +6165,17 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
           ? vendorInfo.trim()
           : (brokerType == 'MOTILAL' ? clientId.trim().toUpperCase() : null),
     );
+    _lastDematDeferredOAuth = false;
     try {
-      await ServiceClass().addDematAccount(req, 'ADD');
+      final res = await ServiceClass().addDematAccount(req, 'ADD');
+      _lastDematDeferredOAuth = (res.message ?? '').toLowerCase().contains("click 'connect'");
       return null;
     } catch (e) {
       final msg = e.toString().replaceFirst('Exception: ', '');
       if (msg.toLowerCase().contains('already exists') || msg.toLowerCase().contains('use update')) {
         try {
-          await ServiceClass().addDematAccount(req, 'UPDATE');
+          final res = await ServiceClass().addDematAccount(req, 'UPDATE');
+          _lastDematDeferredOAuth = (res.message ?? '').toLowerCase().contains("click 'connect'");
           return null;
         } catch (updateErr) {
           return updateErr.toString().replaceFirst('Exception: ', '');

@@ -105,7 +105,14 @@ public class ProfitmartOAuthService {
                 "Broker account not found for userId: " + dto.getUserId()));
 
         // 2. Call login directly against Profitmart Noren gateway
-        String checkSum = sha256(dto.getUserId() + dto.getSeceretKey() + dto.getCode());
+        String secretToUse = (dto.getSeceretKey() != null && !dto.getSeceretKey().isBlank())
+                ? dto.getSeceretKey().trim()
+                : (brokerAccount.getSecret() != null
+                    ? (brokerAccount.getSecret().getApiSecret() != null && !brokerAccount.getSecret().getApiSecret().isBlank()
+                        ? brokerAccount.getSecret().getApiSecret().trim()
+                        : (brokerAccount.getSecret().getApiKey() != null ? brokerAccount.getSecret().getApiKey().trim() : ""))
+                    : "");
+        String checkSum = sha256(dto.getUserId().trim().toUpperCase() + secretToUse + dto.getCode().trim());
 
         log.info("Profitmart login call | userId={}", dto.getUserId());
 

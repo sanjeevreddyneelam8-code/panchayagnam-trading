@@ -56,7 +56,7 @@ public class BrokerTokenSecretManager {
         secret.setMobileNo(trimOrNull(request.getMobileNumber()));
         String redir = trimOrNull(request.getRedirectUri());
         if (redir == null && request.getBrokerType() == BrokerType.PROFITMART) {
-            redir = "https://api.panchayagnam.com/profitmart/oauth/callback";
+            redir = "https://api.panchayagnam.com/api/v1/oauth/callback/PROFITMART";
         }
         secret.setRedirectUrl(redir);
         return secret;
@@ -80,7 +80,7 @@ public class BrokerTokenSecretManager {
         if (redir != null) {
             secret.setRedirectUrl(redir);
         } else if (secret.getRedirectUrl() == null && request.getBrokerType() == BrokerType.PROFITMART) {
-            secret.setRedirectUrl("https://api.panchayagnam.com/profitmart/oauth/callback");
+            secret.setRedirectUrl("https://api.panchayagnam.com/api/v1/oauth/callback/PROFITMART");
         }
     }
 
