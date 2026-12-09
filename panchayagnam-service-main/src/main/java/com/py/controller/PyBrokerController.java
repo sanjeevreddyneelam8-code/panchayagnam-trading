@@ -277,14 +277,20 @@ public class PyBrokerController {
             @RequestParam(required = false) String clientId) {
         log.info("POST /account/refreshToken | pyBrokerId={} clientId={}", pyBrokerId, clientId);
         try {
-            PyBrokerAccountEntity account;
+            PyBrokerAccountEntity account = null;
             if (pyBrokerId != null && pyBrokerId > 0) {
-                account = pyBrokerAccountRepository.findById(pyBrokerId)
-                        .orElseThrow(() -> new IllegalArgumentException("Broker account not found: " + pyBrokerId));
-            } else if (clientId != null && !clientId.isBlank()) {
-                account = pyBrokerAccountRepository.findByClientIdIgnoreCase(clientId.trim())
-                        .orElseThrow(() -> new IllegalArgumentException("Broker account not found for clientId: " + clientId));
-            } else {
+                account = pyBrokerAccountRepository.findById(pyBrokerId).orElse(null);
+            }
+            if (account == null && clientId != null && !clientId.isBlank()) {
+                account = pyBrokerAccountRepository.findByClientIdIgnoreCase(clientId.trim()).orElse(null);
+            }
+            if (account == null) {
+                if (pyBrokerId != null && pyBrokerId > 0) {
+                    throw new IllegalArgumentException("Broker account not found: " + pyBrokerId);
+                }
+                if (clientId != null && !clientId.isBlank()) {
+                    throw new IllegalArgumentException("Broker account not found for clientId: " + clientId);
+                }
                 return ResponseEntity.badRequest().body(ApiResponse.error(400, "pyBrokerId or clientId is required"));
             }
 

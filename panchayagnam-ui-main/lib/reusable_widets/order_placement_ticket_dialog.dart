@@ -317,11 +317,15 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
   void initState() {
     super.initState();
     final engine = CopyTradingEngine()..syncWithStorage();
-    if (engine.accounts.length <= 1) {
-      engine.fetchServerChildAccountsAndBalances().then((_) {
-        if (mounted) setState(() {});
-      });
-    }
+    engine.fetchServerChildAccountsAndBalances().then((_) {
+      if (mounted) {
+        setState(() {
+          if (engine.accounts.isNotEmpty && _selectedAccountIndex >= engine.accounts.length) {
+            _selectedAccountIndex = 0;
+          }
+        });
+      }
+    });
     final masterIdx = engine.accounts.indexWhere((a) => a.isMaster);
     _selectedAccountIndex = masterIdx >= 0 ? masterIdx : 0;
     if (_selectedAccountIndex >= engine.accounts.length) {

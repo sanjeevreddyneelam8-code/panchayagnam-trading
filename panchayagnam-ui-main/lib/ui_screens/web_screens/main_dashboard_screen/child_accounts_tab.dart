@@ -91,6 +91,7 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
   final Set<int> _silentBalanceIds = {};
   final List<int> _activeAccountIds = [];
   Timer? _liveBalanceTimer;
+  final ScrollController _tableHorzCtrl = ScrollController();
   static final NumberFormat _inrFormat = NumberFormat('#,##,##0.00', 'en_IN');
 
   bool get _isExpired =>
@@ -121,6 +122,7 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
   @override
   void dispose() {
     _liveBalanceTimer?.cancel();
+    _tableHorzCtrl.dispose();
     super.dispose();
   }
 
@@ -1201,212 +1203,232 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
 
         return ClipRRect(
           borderRadius: BorderRadius.circular(10),
-          child: SizedBox(
-            width: double.infinity,
-            child: DataTable(
-              columnSpacing: 8,
-              horizontalMargin: 12,
-              headingRowHeight: 44,
-              dataRowMinHeight: 52,
-              dataRowMaxHeight: 52,
-              dividerThickness: 1,
-              border: TableBorder(
-                horizontalInside: const BorderSide(
-                  color: Color(0xFFE5E7EB),
-                  width: 1,
-                ),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              headingRowColor: WidgetStateProperty.all(const Color(0xFF0F172A)), // Sleek Institutional Dark Slate
-              columns: [
-                const DataColumn(label: _HeaderLabel('Name')),
-                const DataColumn(label: _HeaderLabel('Client Code')),
-                const DataColumn(label: _HeaderLabel('Broker')),
-                if (showPhone) const DataColumn(label: _HeaderLabel('Phone')),
-                const DataColumn(
-                    label: _HeaderLabel('Created Date & Time')),
-                if (showAssigned)
-                  const DataColumn(label: _HeaderLabel('Assigned To')),
-                const DataColumn(label: _HeaderLabel('Static IP')),
-                if (showPortfolio)
-                  const DataColumn(
-                    label: _HeaderLabel('Trade Balance'),
-                    numeric: true,
+          child: Scrollbar(
+            controller: _tableHorzCtrl,
+            thumbVisibility: true,
+            child: SingleChildScrollView(
+              controller: _tableHorzCtrl,
+              scrollDirection: Axis.horizontal,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minWidth: constraints.maxWidth),
+                child: DataTable(
+                  columnSpacing: 14,
+                  horizontalMargin: 12,
+                  headingRowHeight: 44,
+                  dataRowMinHeight: 52,
+                  dataRowMaxHeight: 52,
+                  dividerThickness: 1,
+                  border: TableBorder(
+                    horizontalInside: const BorderSide(
+                      color: Color(0xFFE5E7EB),
+                      width: 1,
+                    ),
+                    borderRadius: BorderRadius.circular(10),
                   ),
-                const DataColumn(label: _HeaderLabel('Status')),
-                const DataColumn(label: _HeaderLabel('Actions')),
-              ],
-              rows: List.generate(accounts.length, (index) {
-                final account = accounts[index];
-                final isInactive =
-                    account['status'].toString().toUpperCase() == 'INACTIVE';
-                final isOwnAccount = account['isOwn'] == true;
-                final clientCode = account['clientCode'] as String;
-                final isPending = _pendingStatusUpdate.contains(clientCode);
-                final accountId = account['id'] as int;
-                final isBalanceLoading =
-                _loadingBalanceIds.contains(accountId);
-                final bool hasRefreshedBalance =
-                _refreshedBalances.containsKey(accountId);
+                  headingRowColor: WidgetStateProperty.all(const Color(0xFF0F172A)), // Sleek Institutional Dark Slate
+                  columns: [
+                    const DataColumn(label: _HeaderLabel('Name')),
+                    const DataColumn(label: _HeaderLabel('Client Code')),
+                    const DataColumn(label: _HeaderLabel('Broker')),
+                    if (showPhone) const DataColumn(label: _HeaderLabel('Phone')),
+                    const DataColumn(
+                        label: _HeaderLabel('Created Date & Time')),
+                    if (showAssigned)
+                      const DataColumn(label: _HeaderLabel('Assigned To')),
+                    const DataColumn(label: _HeaderLabel('Static IP')),
+                    if (showPortfolio)
+                      const DataColumn(
+                        label: _HeaderLabel('Trade Balance'),
+                        numeric: true,
+                      ),
+                    const DataColumn(label: _HeaderLabel('Status')),
+                    const DataColumn(label: _HeaderLabel('Actions')),
+                  ],
+                  rows: List.generate(accounts.length, (index) {
+                    final account = accounts[index];
+                    final rawStatus = (account['status'] ?? 'ACTIVE').toString();
+                    final isInactive = rawStatus.toUpperCase() == 'INACTIVE';
+                    final isOwnAccount = account['isOwn'] == true;
+                    final clientCode = (account['clientCode'] ?? '').toString();
+                    final accountName = (account['name'] ?? clientCode).toString();
+                    final brokerDisplay = (account['broker'] ?? '').toString();
+                    final assignedTo = (account['assignedTo'] ?? '').toString();
+                    final isPending = _pendingStatusUpdate.contains(clientCode);
+                    final accountId = account['id'] is int
+                        ? account['id'] as int
+                        : int.tryParse(account['id']?.toString() ?? '') ?? 0;
+                    final isBalanceLoading =
+                        _loadingBalanceIds.contains(accountId);
+                    final bool hasRefreshedBalance =
+                        _refreshedBalances.containsKey(accountId);
 
-                // ── Token-expired flag (Profitmart only) ──────────────────
-                final broker = _resolveBrokerApi(account['broker'] as String);
-                final bool isProfitmart =
-                broker.toUpperCase().contains('PROFITMART');
-                final bool tokenUpdated = account['tokenUpdated'] == true;
-                // needsReconnect is true only for Profitmart when token is stale
-                final bool needsReconnect = isProfitmart && !tokenUpdated;
+                    // ── Token-expired flag (Profitmart only) ──────────────────
+                    final broker = _resolveBrokerApi(brokerDisplay);
+                    final bool isProfitmart =
+                        broker.toUpperCase().contains('PROFITMART');
+                    final bool tokenUpdated = account['tokenUpdated'] == true;
+                    // needsReconnect is true only for Profitmart when token is stale
+                    final bool needsReconnect = isProfitmart && !tokenUpdated;
 
-                final double displayCash = hasRefreshedBalance
-                    ? _refreshedBalances[accountId]!
-                    : (account['availableCash'] as double? ?? 0.0);
-                final String portfolioDisplay =
-                    '₹ ${_inrFormat.format(displayCash)}';
+                    final double displayCash = hasRefreshedBalance
+                        ? (_refreshedBalances[accountId] ?? 0.0)
+                        : ((account['availableCash'] is num)
+                            ? (account['availableCash'] as num).toDouble()
+                            : 0.0);
+                    final String portfolioDisplay =
+                        '₹ ${_inrFormat.format(displayCash)}';
 
-                // ── Row color: token-expired overrides other states ────────
-                final Color rowColor;
-                if (needsReconnect) {
-                  rowColor = const Color(0xFFFFF5F5);
-                } else if (isInactive) {
-                  rowColor = const Color(0xFFF8FAFC);
-                } else {
-                  rowColor = index.isEven ? Colors.white : const Color(0xFFF8FAFC);
-                }
+                    // ── Row color: token-expired overrides other states ────────
+                    final Color rowColor;
+                    if (needsReconnect) {
+                      rowColor = const Color(0xFFFFF5F5);
+                    } else if (isInactive) {
+                      rowColor = const Color(0xFFF8FAFC);
+                    } else {
+                      rowColor = index.isEven ? Colors.white : const Color(0xFFF8FAFC);
+                    }
 
-                final phone =
-                (account['mobileNumber'] as String?)?.isNotEmpty == true
-                    ? account['mobileNumber'] as String
-                    : '—';
+                    final rawPhone = (account['mobileNumber']?.toString() ?? '').trim();
+                    final phone = rawPhone.isNotEmpty ? rawPhone : '—';
+                    final parsedCreated = DateTime.tryParse(account['created']?.toString() ?? '');
+                    final createdLabel = parsedCreated != null
+                        ? DateFormat('dd MMM yyyy, hh:mm a').format(parsedCreated.toLocal())
+                        : '-';
 
-                final bool actionsDisabled = _isExpired;
-                final bool isConnected = account['lastLoginStatus']?.toString().toUpperCase() == 'SUCCESS';
-                final bool showConnect = !isConnected;
+                    final bool actionsDisabled = _isExpired;
+                    final bool isConnected = account['lastLoginStatus']?.toString().toUpperCase() == 'SUCCESS';
+                    final bool showConnect = !isConnected;
 
-                return DataRow(
-                  color: WidgetStateProperty.all(rowColor),
-                  cells: [
-                    // ── Name ─────────────────────────────────────────────────
-                    DataCell(
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (isOwnAccount) ...[
-                            const Icon(
-                              Icons.star_rounded,
-                              size: 14,
-                              color: Color(0xFFD97706),
-                            ),
-                            const SizedBox(width: 4),
-                          ],
-                          // ── Warning icon when Profitmart token is stale ──
-                          if (needsReconnect) ...[
-                            Tooltip(
-                              message:
-                              'Token expired — please reconnect this Profitmart account',
-                              child: const Icon(
-                                Icons.warning_amber_rounded,
-                                size: 14,
-                                color: Color(0xFFDC2626),
-                              ),
-                            ),
-                            const SizedBox(width: 4),
-                          ],
-                          Flexible(
-                            child: InkWell(
-                              onTap: () => _showAccountDetails(account),
-                              child: Text(
-                                account['name'],
-                                style: const TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppColors.primaryBlue,
-                                  decoration: TextDecoration.underline,
-                                  decorationColor: AppColors.primaryBlue,
+                    return DataRow(
+                      color: WidgetStateProperty.all(rowColor),
+                      cells: [
+                        // ── Name ─────────────────────────────────────────────────
+                        DataCell(
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (isOwnAccount) ...[
+                                const Icon(
+                                  Icons.star_rounded,
+                                  size: 14,
+                                  color: Color(0xFFD97706),
                                 ),
-                                overflow: TextOverflow.visible,
+                                const SizedBox(width: 4),
+                              ],
+                              // ── Warning icon when Profitmart token is stale ──
+                              if (needsReconnect) ...[
+                                Tooltip(
+                                  message:
+                                      'Token expired — please reconnect this Profitmart account',
+                                  child: const Icon(
+                                    Icons.warning_amber_rounded,
+                                    size: 14,
+                                    color: Color(0xFFDC2626),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                              ],
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 150),
+                                child: InkWell(
+                                  onTap: () => _showAccountDetails(account),
+                                  child: Text(
+                                    accountName.isEmpty ? '—' : accountName,
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppColors.primaryBlue,
+                                      decoration: TextDecoration.underline,
+                                      decorationColor: AppColors.primaryBlue,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
                               ),
+                            ],
+                          ),
+                        ),
+                        // ── Client Code ───────────────────────────────────────────
+                        DataCell(
+                          Text(
+                            clientCode.isEmpty ? '—' : clientCode,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: Color(0xFF374151),
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        // ── Broker ────────────────────────────────────────────────
+                        DataCell(
+                          Text(
+                            brokerDisplay.isEmpty ? '—' : brokerDisplay,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: Color(0xFF374151),
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        // ── Phone ─────────────────────────────────────────────────
+                        if (showPhone)
+                          DataCell(
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (phone != '—') ...[
+                                  const Icon(
+                                    Icons.phone_outlined,
+                                    size: 13,
+                                    color: Color(0xFF9CA3AF),
+                                  ),
+                                  const SizedBox(width: 4),
+                                ],
+                                ConstrainedBox(
+                                  constraints: const BoxConstraints(maxWidth: 115),
+                                  child: Text(
+                                    phone,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: phone == '—'
+                                          ? const Color(0xFF9CA3AF)
+                                          : const Color(0xFF374151),
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                        ],
-                      ),
-                    ),
-                    // ── Client Code ───────────────────────────────────────────
-                    DataCell(
-                      Text(
-                        account['clientCode'],
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: Color(0xFF374151),
+                        // ── Created Date ──────────────────────────────────────────
+                        DataCell(
+                          Text(
+                            createdLabel,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: Color(0xFF374151),
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
                         ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    // ── Broker ────────────────────────────────────────────────
-                    DataCell(
-                      Text(
-                        account['broker'],
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: Color(0xFF374151),
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    // ── Phone ─────────────────────────────────────────────────
-                    if (showPhone)
-                      DataCell(
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (phone != '—') ...[
-                              const Icon(
-                                Icons.phone_outlined,
-                                size: 13,
-                                color: Color(0xFF9CA3AF),
-                              ),
-                              const SizedBox(width: 4),
-                            ],
-                            Flexible(
+                        // ── Assigned To ───────────────────────────────────────────
+                        if (showAssigned)
+                          DataCell(
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 165),
                               child: Text(
-                                phone,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: phone == '—'
-                                      ? const Color(0xFF9CA3AF)
-                                      : const Color(0xFF374151),
+                                assignedTo.isEmpty ? '—' : assignedTo,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Color(0xFF374151),
                                 ),
+                                maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
-                          ],
-                        ),
-                      ),
-                    // ── Created Date ──────────────────────────────────────────
-                    DataCell(
-                      Text(
-                        account['created'] != null
-                            ? DateFormat('dd MMM yyyy, hh:mm a').format(
-                          DateTime.parse(account['created']).toLocal(),
-                        )
-                            : '-',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: Color(0xFF374151),
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                    // ── Assigned To ───────────────────────────────────────────
-                    if (showAssigned)
-                      DataCell(
-                        Text(
-                          account['assignedTo'],
-                          style: const TextStyle(
-                            fontSize: 13,
-                            color: Color(0xFF374151),
                           ),
-                        ),
-                      ),
                     // ── Static IP (Inside Linked Broker Account) ──────────────
                     DataCell(
                       Builder(
@@ -1589,7 +1611,7 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
                           color: AppColors.primaryBlue,
                         ),
                       )
-                          : _buildStatusBadge(account['status'], account),
+                          : _buildStatusBadge(rawStatus, account),
                     ),
                     // ── Actions ───────────────────────────────────────────────
                     DataCell(
@@ -1698,6 +1720,8 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
                   ],
                 );
               }),
+                ),
+              ),
             ),
           ),
         );
