@@ -4323,7 +4323,7 @@ class _NotificationsViewState extends State<NotificationsView> {
       'id': 'AL-906',
       'title': 'Dedicated Static Gateway Keep-Alive OK',
       'category': 'NETWORK',
-      'description': 'Dedicated IP 103.159.214.88 ping verified at 8ms to NSE Leased Line Equinix BKC. 0 packets dropped.',
+      'description': 'Dedicated IP 200.97.177.140 ping verified at 8ms to NSE exchange route. 0 packets dropped.',
       'time': '1 hr ago • 13:30:00 IST',
       'latency': '8ms',
       'icon': Icons.lan_rounded,
@@ -4480,7 +4480,7 @@ class _NotificationsViewState extends State<NotificationsView> {
                                 const SizedBox(width: 16),
                                 const Icon(Icons.lan_outlined, size: 14, color: Color(0xFF64748B)),
                                 const SizedBox(width: 4),
-                                const Text('Gateway: 103.159.214.88 (Equinix)', style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
+                                const Text('Gateway: 200.97.177.140 (Multi-Broker)', style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
                               ],
                             ),
                           ],
@@ -4532,8 +4532,8 @@ class _SettingsViewState extends State<SettingsView> with SingleTickerProviderSt
   bool _rejectIlliquid = true;
 
   // Network & Sessions
-  final String _primaryIp = '103.159.214.88';
-  final String _standbyIp = '103.159.214.89';
+  final String _primaryIp = '200.97.177.140';
+  final String _standbyIp = '62.93.164.201';
   String _heartbeatInterval = '100ms (Ultra-Fast)';
   bool _asyncFanOut = true;
   bool _fallbackMaster = true;
@@ -4761,7 +4761,7 @@ class _SettingsViewState extends State<SettingsView> with SingleTickerProviderSt
                     children: [
                       Text('Primary Gateway: $_primaryIp (Equinix Mumbai)', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Color(0xFF0F172A))),
                       const SizedBox(height: 2),
-                      const Text('Standby Failover: 103.159.214.89 • Latency: 8ms to NSE Leased Line', style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
+                      const Text('Profit Mart / Secondary IP: 62.93.164.201 • Multi-Broker Pool Ready', style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
                     ],
                   ),
                 ),

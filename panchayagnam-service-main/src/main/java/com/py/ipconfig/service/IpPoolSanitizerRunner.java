@@ -1,0 +1,132 @@
+package com.py.ipconfig.service;
+
+import com.py.common.enums.BrokerType;
+import com.py.demataccount.entity.PyBrokerAccountEntity;
+import com.py.demataccount.entity.PyCopyTradingChildAccountEntity;
+import com.py.demataccount.repository.PyBrokerAccountRepository;
+import com.py.demataccount.repository.PyCopyTradingChildAccountRepository;
+import com.py.ipconfig.entity.PyBrokerIpConfigEntity;
+import com.py.ipconfig.repository.PyBrokerIpConfigRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.env.Environment;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Ensures the Multi-Broker Static IP Pool contains real VPS/broker IPs
+ * (200.97.177.140 primary for Angel One / Motilal / etc., and 62.93.164.201 for Profit Mart)
+ * and strips legacy/fake sample IPs (13.235.14.89, 103.159.214.x, 178.214.x, 74.220.x)
+ * from both the pool and existing broker account records.
+ */
+@Component
+public class IpPoolSanitizerRunner implements ApplicationRunner {
+
+    private static final Logger log = LoggerFactory.getLogger(IpPoolSanitizerRunner.class);
+
+    public static final String PRIMARY_MULTI_BROKER_IP = "200.97.177.140";
+    public static final String PROFITMART_STATIC_IP = "62.93.164.201";
+
+    private static final Set<String> FAKE_POOL_IPS = Set.of(
+            "13.235.14.89",
+            "103.159.214.88",
+            "103.159.214.89",
+            "178.214.212.207",
+            "74.220.52.132"
+    );
+
+    @Autowired
+    private PyBrokerIpConfigRepository ipConfigRepository;
+
+    @Autowired
+    private PyBrokerAccountRepository brokerAccountRepository;
+
+    @Autowired(required = false)
+    private PyCopyTradingChildAccountRepository childAccountRepository;
+
+    @Autowired(required = false)
+    private Environment environment;
+
+    @Override
+    @Transactional
+    public void run(ApplicationArguments args) {
+        boolean isH2 = environment != null && List.of(environment.getActiveProfiles()).contains("h2");
+        if (isH2) {
+            return;
+        }
+
+        // 1. Remove all fake sample IPs (and local loopback in prod) from py_broker_ip_config
+        List<PyBrokerIpConfigEntity> allConfigs = ipConfigRepository.findAllByOrderByIdAsc();
+        for (PyBrokerIpConfigEntity cfg : allConfigs) {
+            String raw = cfg.getIpAddress() != null ? cfg.getIpAddress().split(":")[0].trim() : "";
+            if (isFakeOrLoopback(raw)) {
+                ipConfigRepository.delete(cfg);
+                log.info("[IP-POOL] Removed fake/legacy IP from pool: {}", raw);
+            }
+        }
+        ipConfigRepository.flush();
+
+        // 2. Ensure the two real multi-broker pool IPs exist in clean order: 200.97.177.140 then 62.93.164.201
+        ensurePoolIp(PRIMARY_MULTI_BROKER_IP);
+        ensurePoolIp(PROFITMART_STATIC_IP);
+
+        // 3. Migrate existing broker accounts off fake IPs:
+        //    - ProfitMart -> 62.93.164.201:8082
+        //    - AngelOne / Motilal / others -> 200.97.177.140:8082
+        List<PyBrokerAccountEntity> accounts = brokerAccountRepository.findAll();
+        for (PyBrokerAccountEntity acc : accounts) {
+            String currentIp = acc.getBrokerRegisteredIp() != null
+                    ? acc.getBrokerRegisteredIp().split(":")[0].trim()
+                    : "";
+            if (isFakeOrLoopback(currentIp) || (acc.getBrokerType() == BrokerType.PROFITMART && PRIMARY_MULTI_BROKER_IP.equals(currentIp))) {
+                String targetIp = acc.getBrokerType() == BrokerType.PROFITMART
+                        ? PROFITMART_STATIC_IP
+                        : PRIMARY_MULTI_BROKER_IP;
+                acc.setBrokerRegisteredIp(targetIp + ":8082");
+                brokerAccountRepository.save(acc);
+                log.info("[IP-POOL] Migrated {} ({}) Static IP: {} -> {}",
+                        acc.getClientId(), acc.getBrokerType(), currentIp.isEmpty() ? "<blank>" : currentIp, targetIp);
+            }
+        }
+
+        // 4. Keep copy-trading child table Static IPs consistent too
+        if (childAccountRepository != null) {
+            List<PyCopyTradingChildAccountEntity> children = childAccountRepository.findAll();
+            for (PyCopyTradingChildAccountEntity child : children) {
+                String current = child.getStaticIp() != null ? child.getStaticIp().split(":")[0].trim() : "";
+                boolean isProfitMart = child.getBroker() != null && child.getBroker().toUpperCase().contains("PROFIT");
+                if (isFakeOrLoopback(current) || (isProfitMart && PRIMARY_MULTI_BROKER_IP.equals(current))) {
+                    String targetIp = isProfitMart ? PROFITMART_STATIC_IP : PRIMARY_MULTI_BROKER_IP;
+                    child.setStaticIp(targetIp);
+                    childAccountRepository.save(child);
+                }
+            }
+        }
+    }
+
+    private void ensurePoolIp(String ip) {
+        if (ipConfigRepository.findByIpAddress(ip).isEmpty()) {
+            PyBrokerIpConfigEntity entity = new PyBrokerIpConfigEntity();
+            entity.setIpAddress(ip);
+            entity.setPortNo(8082);
+            ipConfigRepository.save(entity);
+            log.info("[IP-POOL] Added real multi-broker Static IP to pool: {}", ip);
+        }
+    }
+
+    public static boolean isFakeOrLoopback(String ip) {
+        if (ip == null || ip.isBlank()) return false;
+        String clean = ip.split(":")[0].trim();
+        return FAKE_POOL_IPS.contains(clean)
+                || "127.0.0.1".equals(clean)
+                || clean.startsWith("103.159.")
+                || clean.startsWith("178.214.")
+                || clean.startsWith("74.220.");
+    }
+}

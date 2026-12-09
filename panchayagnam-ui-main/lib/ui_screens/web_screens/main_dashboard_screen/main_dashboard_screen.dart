@@ -3381,7 +3381,7 @@ class _MainDashboardState extends State<MainDashboard> {
                 ],
               ),
               const SizedBox(height: 18),
-              _buildFaqItem('How does sub-20ms parallel execution work across 8 brokers?', 'Orders are dispatched concurrently using non-blocking asynchronous worker threads from our dedicated Equinix datacenter gateway (103.159.214.88) without sequential queuing delays.'),
+              _buildFaqItem('How does sub-20ms parallel execution work across 8 brokers?', 'Orders are dispatched concurrently using non-blocking asynchronous worker threads from our dedicated Static IP gateway (200.97.177.140) without sequential queuing delays.'),
               const SizedBox(height: 10),
               _buildFaqItem('What happens if one child account has insufficient margin?', 'Pre-trade margin checks evaluate funds before dispatch. If a specific follower has a deficit, only that order is rejected with an audible warning, while all other healthy Demats execute smoothly.'),
               const SizedBox(height: 10),
@@ -3464,7 +3464,7 @@ class _MainDashboardState extends State<MainDashboard> {
                   children: [
                     Text('• AES-256-GCM At-Rest Encryption for all Broker Secrets & TOTP Seeds', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
                     SizedBox(height: 6),
-                    Text('• Dedicated Static Whitelisted IP: 103.159.214.88 (Equinix Direct Leased Line)', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
+                    Text('• Dedicated Static Whitelisted IP: 200.97.177.140 / 62.93.164.201 (Multi-Broker Pool)', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
                     SizedBox(height: 6),
                     Text('• Strict Paper Trading Safety Sandbox Active (Prevents accidental live risk)', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF059669))),
                     SizedBox(height: 6),
@@ -3704,7 +3704,7 @@ class _MainDashboardState extends State<MainDashboard> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text('Dedicated Gateway IP: 103.159.214.88', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Color(0xFF0F172A))),
+                        Text('Dedicated Gateway IP: 200.97.177.140', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Color(0xFF0F172A))),
                         Text('WHITELISTED 🟢', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11, color: Color(0xFF059669))),
                       ],
                     ),

@@ -104,22 +104,49 @@ public class PyBrokerIpConfigService {
      * Checks pool 1..last in ID order; if all IPs already have that brokerType, wraps cleanly to least-used IP.
      */
     public synchronized PyBrokerIpConfigEntity allocateNextIpForBroker(BrokerType brokerType) {
-        List<PyBrokerIpConfigEntity> pool = pyBrokerIpConfigRepository.findAllByOrderByIdAsc();
+        List<PyBrokerIpConfigEntity> pool = pyBrokerIpConfigRepository.findAllByOrderByIdAsc()
+                .stream()
+                .filter(c -> !IpPoolSanitizerRunner.isFakeOrLoopback(c.getIpAddress()))
+                .collect(Collectors.toList());
         if (pool.isEmpty()) {
-            String fallbackIp = (defaultOutboundIp != null && !defaultOutboundIp.isBlank())
+            String fallbackIp = (defaultOutboundIp != null && !defaultOutboundIp.isBlank()
+                    && !IpPoolSanitizerRunner.isFakeOrLoopback(defaultOutboundIp))
                     ? extractIpAddress(defaultOutboundIp.trim())
-                    : "200.97.177.140";
-            PyBrokerIpConfigEntity seeded = new PyBrokerIpConfigEntity();
-            seeded.setIpAddress(fallbackIp);
-            seeded.setPortNo(8082);
-            seeded = pyBrokerIpConfigRepository.save(seeded);
-            pool = List.of(seeded);
+                    : IpPoolSanitizerRunner.PRIMARY_MULTI_BROKER_IP;
+            PyBrokerIpConfigEntity seededPrimary = new PyBrokerIpConfigEntity();
+            seededPrimary.setIpAddress(fallbackIp);
+            seededPrimary.setPortNo(8082);
+            seededPrimary = pyBrokerIpConfigRepository.save(seededPrimary);
+
+            PyBrokerIpConfigEntity seededProfit = new PyBrokerIpConfigEntity();
+            seededProfit.setIpAddress(IpPoolSanitizerRunner.PROFITMART_STATIC_IP);
+            seededProfit.setPortNo(8082);
+            seededProfit = pyBrokerIpConfigRepository.save(seededProfit);
+
+            pool = List.of(seededPrimary, seededProfit);
+        }
+
+        // ProfitMart prefers 62.93.164.201 first; AngelOne / Motilal / others prefer 200.97.177.140 first.
+        // Both IPs support multi-broker (1 AngelOne + 1 Motilal + 1 ProfitMart per IP).
+        List<PyBrokerIpConfigEntity> orderedCandidates = new ArrayList<>(pool);
+        if (brokerType == BrokerType.PROFITMART) {
+            orderedCandidates.sort((a, b) -> {
+                boolean aProf = IpPoolSanitizerRunner.PROFITMART_STATIC_IP.equals(extractIpAddress(a.getIpAddress()));
+                boolean bProf = IpPoolSanitizerRunner.PROFITMART_STATIC_IP.equals(extractIpAddress(b.getIpAddress()));
+                return Boolean.compare(bProf, aProf);
+            });
+        } else {
+            orderedCandidates.sort((a, b) -> {
+                boolean aMain = IpPoolSanitizerRunner.PRIMARY_MULTI_BROKER_IP.equals(extractIpAddress(a.getIpAddress()));
+                boolean bMain = IpPoolSanitizerRunner.PRIMARY_MULTI_BROKER_IP.equals(extractIpAddress(b.getIpAddress()));
+                return Boolean.compare(bMain, aMain);
+            });
         }
 
         Map<String, Long> countByIp = countActiveAccountsByIpForBroker(brokerType);
 
-        // Pass 1 (strict 1..last loop): first IP in pool with 0 active accounts of this brokerType
-        for (PyBrokerIpConfigEntity candidate : pool) {
+        // Pass 1 (strict 1..last loop): first IP in orderedCandidates with 0 active accounts of this brokerType
+        for (PyBrokerIpConfigEntity candidate : orderedCandidates) {
             String norm = extractIpAddress(candidate.getIpAddress());
             if (countByIp.getOrDefault(norm, 0L) == 0L) {
                 return candidate;
@@ -127,9 +154,9 @@ public class PyBrokerIpConfigService {
         }
 
         // Pass 2 (wrap-around): all pool IPs already host this brokerType -> pick least-used in loop order
-        PyBrokerIpConfigEntity best = pool.get(0);
+        PyBrokerIpConfigEntity best = orderedCandidates.get(0);
         long minCount = countByIp.getOrDefault(extractIpAddress(best.getIpAddress()), 0L);
-        for (PyBrokerIpConfigEntity candidate : pool) {
+        for (PyBrokerIpConfigEntity candidate : orderedCandidates) {
             long c = countByIp.getOrDefault(extractIpAddress(candidate.getIpAddress()), 0L);
             if (c < minCount) {
                 minCount = c;
@@ -212,7 +239,7 @@ public class PyBrokerIpConfigService {
 
         if (ipAddress == null || !ipAddress.matches("^((25[0-5]|(2[0-4]|1\\d|[1-9]|)\\d)\\.?\\b){4}$")) {
             return ApiResponse.error(400, "IP " + ipAddress
-                    + " is not a valid IPv4 address. Please use a valid IP (e.g. 13.235.14.89).");
+                    + " is not a valid IPv4 address. Please use a valid IP (e.g. 200.97.177.140 or 62.93.164.201).");
         }
 
         // Auto-register valid IPv4 in py_broker_ip_config if not already present
@@ -228,15 +255,11 @@ public class PyBrokerIpConfigService {
             ipConfig = ipConfigOpt.get();
         }
 
-        // Allow shared platform cloud IPs across accounts
-        boolean isSharedCloudIp = "200.97.177.140".equals(ipAddress)
-                || "13.235.14.89".equals(ipAddress)
-                || "178.214.212.207".equals(ipAddress)
-                || "74.220.52.132".equals(ipAddress)
+        // Allow both real multi-broker pool IPs (200.97.177.140 & 62.93.164.201) across accounts
+        boolean isSharedCloudIp = IpPoolSanitizerRunner.PRIMARY_MULTI_BROKER_IP.equals(ipAddress)
+                || IpPoolSanitizerRunner.PROFITMART_STATIC_IP.equals(ipAddress)
                 || "127.0.0.1".equals(ipAddress)
-                || ipAddress.startsWith("200.97.177.")
-                || ipAddress.startsWith("74.220.")
-                || ipAddress.startsWith("178.214.");
+                || ipAddress.startsWith("200.97.177.");
         if (!isSharedCloudIp) {
             // Rule 2: same broker type cannot be assigned to same IP twice (active accounts)
             boolean sameBrokerTypeExists = pyBrokerAccountRepository.existsActiveAccountWithIpAndBrokerType(

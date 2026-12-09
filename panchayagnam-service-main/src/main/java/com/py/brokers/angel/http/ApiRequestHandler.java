@@ -168,7 +168,7 @@ public class ApiRequestHandler {
         if (ip != null && ip.matches("^\\d+\\.\\d+\\.\\d+\\.\\d+$")) {
             return ip;
         }
-        return "13.235.14.89";
+        return "200.97.177.140";
     }
 
     public Request createPostRequest(String apiKey, String url, JSONObject params) {

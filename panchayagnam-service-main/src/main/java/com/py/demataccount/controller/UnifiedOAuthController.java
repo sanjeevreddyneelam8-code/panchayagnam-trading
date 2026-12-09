@@ -186,18 +186,22 @@ public class UnifiedOAuthController {
             @RequestParam(value = "request_token", required = false) String requestToken,
             @RequestParam(value = "code", required = false) String code,
             @RequestParam(value = "state", required = false) String state,
+            @RequestParam(value = "uid", required = false) String uidParam,
             @RequestParam(value = "clientId", required = false) String clientIdParam,
             @RequestParam(value = "status", required = false) String status,
             @RequestParam(value = "action", required = false) String action,
             HttpServletRequest request) {
 
         String broker = brokerName.toUpperCase();
-        log.info("OAuth callback received | broker={} code={} requestToken={} state={} clientIdParam={}",
-                broker, code != null, requestToken != null, state, clientIdParam);
+        log.info("OAuth callback received | broker={} code={} requestToken={} state={} uid={} clientIdParam={}",
+                broker, code != null, requestToken != null, state, uidParam, clientIdParam);
 
         String effectiveClientId = clientIdParam;
         if (effectiveClientId == null || effectiveClientId.isBlank()) {
             effectiveClientId = state;
+        }
+        if (effectiveClientId == null || effectiveClientId.isBlank()) {
+            effectiveClientId = uidParam;
         }
         if (effectiveClientId == null || effectiveClientId.isBlank()) {
             effectiveClientId = pendingConnects.get(broker);
@@ -263,11 +267,18 @@ public class UnifiedOAuthController {
                     String authCode = code != null ? code : requestToken;
                     String password = secret != null ? secret.getPassword() : "";
                     if (authCode != null && !authCode.isBlank()) {
-                        String oauthClientId = (apiKey != null && !apiKey.isBlank()) ? apiKey.trim() : effectiveClientId.trim().toUpperCase();
+                        String upperClientId = effectiveClientId.trim().toUpperCase();
+                        String oauthClientId = (apiKey != null && !apiKey.isBlank()) ? apiKey.trim() : upperClientId;
                         String secretToUse = (apiSecret != null && !apiSecret.isBlank()) ? apiSecret.trim() : oauthClientId;
                         String checksum = com.py.brokers.noren.NorenOmsBrokerService.sha256(
                                 oauthClientId + secretToUse + authCode.trim());
                         loginResult = profitmartClient.login(norenType, effectiveClientId, authCode, checksum);
+                        if ((loginResult == null || !"Ok".equalsIgnoreCase(loginResult.optString("stat", "")))
+                                && !oauthClientId.equalsIgnoreCase(upperClientId)) {
+                            String altChecksum = com.py.brokers.noren.NorenOmsBrokerService.sha256(
+                                    upperClientId + secretToUse + authCode.trim());
+                            loginResult = profitmartClient.login(norenType, effectiveClientId, authCode, altChecksum);
+                        }
                     } else {
                         String totpSecret = secret != null ? secret.getTotpSecret() : "";
                         String factor2 = (totpSecret != null && !totpSecret.isBlank())

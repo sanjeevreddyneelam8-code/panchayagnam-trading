@@ -575,7 +575,7 @@ public class BrokerLoginService {
     // ── IP CONFIG HELPER ──────────────────────────────────────────────────────
     private PyBrokerIpConfigEntity getIpConfig(String ipWithPort) {
         String cleanIp = (ipWithPort == null || ipWithPort.isBlank())
-                ? "13.235.14.89"
+                ? "200.97.177.140"
                 : ipWithPort.split(":")[0].trim();
         return pyBrokerIpConfigRepository
                 .findByIpAddress(cleanIp)

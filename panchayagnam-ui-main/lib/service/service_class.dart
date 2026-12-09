@@ -729,7 +729,7 @@ class ServiceClass {
     }
     return {
       'status': 400,
-      'message': 'Please enter a valid IPv4 address (e.g. 200.97.177.140 or 103.159.214.88).',
+      'message': 'Please enter a valid IPv4 address (e.g. 200.97.177.140 or 62.93.164.201).',
     };
   }
 
