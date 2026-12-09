@@ -1415,7 +1415,8 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
           final isMotilal = selectedBroker == 'Motilal Oswal';
           final isAngel = selectedBroker == 'Angel One';
           final isDhan = selectedBroker == 'Dhan';
-          final isNoren = selectedBroker == 'Profit Mart' ||
+          final isProfitMart = selectedBroker == 'Profit Mart';
+          final isNoren = isProfitMart ||
               selectedBroker == 'Shoonya (Finvasia)' ||
               selectedBroker == 'Flattrade';
           final needsSecret = isMotilal ||
@@ -1725,7 +1726,9 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                               child: Text(
                                 selectedBroker == 'Flattrade'
                                     ? 'Flattrade PiConnect Noren API: Enter your Client ID, API Key, API Secret, and click Connect via OAuth (or enter today\'s Request Code in 2FA).'
-                                    : '$selectedBroker NorenOMS Direct API: Enter Client ID, Password, TOTP Secret Key (or DOB/PAN in 2FA), Vendor Code (API Key), and API Secret Key for live auto-login & order mirroring.',
+                                    : (isProfitMart
+                                        ? 'Profit Mart NorenOMS Direct API: Enter Client ID, Password, TOTP Secret Key (or DOB/PAN in 2FA), and your single API Secret Key from ProfitMax (Profile → API Key).'
+                                        : '$selectedBroker NorenOMS Direct API: Enter Client ID, Password, TOTP Secret Key (or DOB/PAN in 2FA), Vendor Code (API Key), and API Secret Key for live auto-login & order mirroring.'),
                                 style: const TextStyle(fontSize: 11, color: Color(0xFF4C1D95), height: 1.35),
                               ),
                             ),
@@ -1734,29 +1737,33 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                       ),
                     ],
 
-                    // API Key
-                    Text(
-                      isNoren ? 'Broker API Key / Vendor Code' : 'Broker API Key${isDhan ? " (Optional)" : ""}',
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF374151)),
-                    ),
-                    const SizedBox(height: 5),
-                    TextField(
-                      controller: apiKeyCtrl,
-                      decoration: InputDecoration(
-                        hintText: isNoren
-                            ? 'Vendor Code / App Key (or leave blank to default ClientID_U)'
-                            : 'API Key from developer portal',
-                        hintStyle: TextStyle(fontSize: 12, color: Colors.grey.shade400),
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
+                    if (!isProfitMart) ...[
+                      // API Key
+                      Text(
+                        isNoren ? 'Broker API Key / Vendor Code' : 'Broker API Key${isDhan ? " (Optional)" : ""}',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF374151)),
                       ),
-                    ),
-                    const SizedBox(height: 12),
+                      const SizedBox(height: 5),
+                      TextField(
+                        controller: apiKeyCtrl,
+                        decoration: InputDecoration(
+                          hintText: isNoren
+                              ? 'Vendor Code / App Key (or leave blank to default ClientID_U)'
+                              : 'API Key from developer portal',
+                          hintStyle: TextStyle(fontSize: 12, color: Colors.grey.shade400),
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
 
                     if (needsSecret) ...[
                       Text(
-                        isMotilal ? 'Broker API Secret Key (Optional if 1 Key)' : 'Broker API Secret Key',
+                        isMotilal
+                            ? 'Broker API Secret Key (Optional if 1 Key)'
+                            : (isProfitMart ? 'Broker API Key / Secret Code' : 'Broker API Secret Key'),
                         style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF374151)),
                       ),
                       const SizedBox(height: 5),
@@ -1765,9 +1772,11 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                         decoration: InputDecoration(
                           hintText: isMotilal
                               ? 'Leave blank if Motilal gave you only 1 API Key'
-                              : (isNoren
-                                  ? 'Noren API Secret Key (used for SHA-256 appkey signature)'
-                                  : 'API Secret Key from broker developer portal'),
+                              : (isProfitMart
+                                  ? 'Paste API Secret Code from ProfitMax (Profile → API Key)'
+                                  : (isNoren
+                                      ? 'Noren API Secret Key (used for SHA-256 appkey signature)'
+                                      : 'API Secret Key from broker developer portal')),
                           hintStyle: TextStyle(fontSize: 12, color: Colors.grey.shade400),
                           isDense: true,
                           contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
@@ -1796,7 +1805,10 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                         ),
                       ),
                       const SizedBox(height: 12),
-                      Text(isMotilal ? 'Vendor Code (Optional)' : 'Custom Vendor Info (Optional)',
+                      Text(
+                          isMotilal
+                              ? 'Vendor Code (Optional)'
+                              : (isProfitMart ? 'Vendor Code Override (Optional)' : 'Custom Vendor Info (Optional)'),
                           style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF374151))),
                       const SizedBox(height: 5),
                       TextField(
@@ -1804,7 +1816,9 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                         decoration: InputDecoration(
                           hintText: isMotilal
                               ? 'Leave blank to use Client ID (or enter Motilal Vendor ID)'
-                              : 'Optional Vendor Code (vc)',
+                              : (isProfitMart
+                                  ? 'Leave blank to auto-use ClientID_U (only fill if ProfitMart gave a custom vc)'
+                                  : 'Optional Vendor Code (vc)'),
                           hintStyle: TextStyle(fontSize: 12, color: Colors.grey.shade400),
                           isDense: true,
                           contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
@@ -1995,8 +2009,9 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                   }
                   if ((selectedBroker == 'Profit Mart' || selectedBroker == 'Shoonya (Finvasia)') &&
                       mpinCtrl.text.trim().isEmpty &&
+                      apiSecretCtrl.text.trim().isEmpty &&
                       apiKeyCtrl.text.trim().isEmpty) {
-                    setDlgState(() => dialogError = 'Enter Password + TOTP (or API Key for OAuth) for $selectedBroker.');
+                    setDlgState(() => dialogError = 'Enter Password + TOTP + ProfitMax API Secret Code for $selectedBroker.');
                     return;
                   }
                   if (!isAngel && !isMotilal && !isDhan && selectedBroker != 'Profit Mart' && selectedBroker != 'Shoonya (Finvasia)' &&
