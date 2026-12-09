@@ -9,13 +9,14 @@ class AuthHeaderHelper {
       'Accept': 'application/json',
     };
 
-    String token = UserSession().token;
+    String token = '';
+    try {
+      token = (html.window.sessionStorage['auth_token'] ?? '').trim();
+    } catch (_) {
+      // Fallback for non-web environments or storage unavailability
+    }
     if (token.isEmpty) {
-      try {
-        token = html.window.sessionStorage['auth_token'] ?? '';
-      } catch (_) {
-        // Fallback for non-web environments or storage unavailability
-      }
+      token = UserSession().token.trim();
     }
 
     if (token.isNotEmpty) {

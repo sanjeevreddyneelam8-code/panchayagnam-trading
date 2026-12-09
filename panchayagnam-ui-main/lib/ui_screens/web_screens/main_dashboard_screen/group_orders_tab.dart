@@ -6172,7 +6172,9 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
       return null;
     } catch (e) {
       final msg = e.toString().replaceFirst('Exception: ', '');
-      if (msg.toLowerCase().contains('already exists') || msg.toLowerCase().contains('use update')) {
+      final lower = msg.toLowerCase();
+      if ((lower.contains('already exists') || lower.contains('use update')) &&
+          !lower.contains('another')) {
         try {
           final res = await ServiceClass().addDematAccount(req, 'UPDATE');
           _lastDematDeferredOAuth = (res.message ?? '').toLowerCase().contains("click 'connect'");

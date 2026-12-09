@@ -490,6 +490,25 @@ class CopyTradingEngine extends ChangeNotifier {
 
   // ── Per-Login Account & Master Isolation Helpers ───────────────────────────
   static int currentPyUserId() {
+    try {
+      final token = (html.window.sessionStorage['auth_token'] ?? '').trim();
+      final parts = token.split('.');
+      if (parts.length == 3) {
+        final normalized = base64Url.normalize(parts[1]);
+        final payloadJson = utf8.decode(base64Url.decode(normalized));
+        final claims = jsonDecode(payloadJson);
+        if (claims is Map && claims['userId'] != null) {
+          final jwtUid = int.tryParse(claims['userId'].toString()) ?? 0;
+          if (jwtUid > 0) {
+            final stored = (html.window.sessionStorage['user_id'] ?? '').trim();
+            if (stored != jwtUid.toString()) {
+              html.window.sessionStorage['user_id'] = jwtUid.toString();
+            }
+            return jwtUid;
+          }
+        }
+      }
+    } catch (_) {}
     return int.tryParse((html.window.sessionStorage['user_id'] ?? '').trim()) ?? 0;
   }
 

@@ -1,7 +1,7 @@
-import 'dart:html' as html;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../models/add_demat_account_request.dart';
 import '../../repo/add_demat_acc_repository.dart';
+import '../../service/copy_trading_engine.dart';
 import '../../service/service_class.dart';
 part 'add_demat_event.dart';
 part 'add_demat_state.dart';
@@ -22,7 +22,7 @@ class AddDematBloc extends Bloc<AddDematEvent, AddDematAccountState> {
   ) async {
     emit(AddDematAccountLoading());
     try {
-      final int pyId = int.tryParse((html.window.sessionStorage['user_id'] ?? '').trim()) ?? 0;
+      final int pyId = CopyTradingEngine.currentPyUserId();
       if (pyId <= 0) {
         emit(AddDematAccountFailure(error: 'Session expired. Please log in again.'));
         return;

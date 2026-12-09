@@ -72,6 +72,7 @@ public class BrokerAccountOperationService {
     private com.py.service.PySubscriptionLifecycleService subscriptionLifecycleService;
 
     // ── ADD ───────────────────────────────────────────────────────────────────
+    @Transactional
     public ApiResponse<?> addAccount(DematAccountAddRequest request, PyUser pyUser)
             throws SmartAPIException, IOException {
         log.info("Adding broker account | clientId={}, broker={}",
@@ -81,9 +82,30 @@ public class BrokerAccountOperationService {
         Optional<PyBrokerAccountEntity> existing = pyBrokerAccountRepository.findByClientId(request.getClientId())
                 .or(() -> pyBrokerAccountRepository.findByClientIdIgnoreCase(request.getClientId().trim()));
         if (existing.isPresent()) {
-            return ApiResponse.error(409,
-                    "Broker account already exists for clientId: " + request.getClientId()
-                    + ". Please use UPDATE to modify credentials.");
+            PyBrokerAccountEntity existingAcc = existing.get();
+            boolean sameOwner = existingAcc.getPyUser() != null
+                    && pyUser != null
+                    && existingAcc.getPyUser().getId().equals(pyUser.getId());
+            if (sameOwner) {
+                return ApiResponse.error(409,
+                        "Broker account already exists for clientId: " + request.getClientId()
+                        + ". Please use UPDATE to modify credentials.");
+            }
+            boolean hasActiveSession = "SUCCESS".equalsIgnoreCase(existingAcc.getLastLoginStatus())
+                    && existingAcc.getToken() != null
+                    && StringUtils.isNotBlank(existingAcc.getToken().getAccessToken());
+            if (!hasActiveSession) {
+                // Previous record never authenticated (DISCONNECTED/FAILED with no token) — free client_id for the new owner
+                Long prevOwnerId = existingAcc.getPyUser() != null ? existingAcc.getPyUser().getId() : null;
+                log.warn("Releasing unauthenticated stale broker account {} from pyUser={} for pyUser={}",
+                        existingAcc.getClientId(), prevOwnerId, pyUser != null ? pyUser.getId() : null);
+                deleteAccount(existingAcc.getClientId(), prevOwnerId);
+                pyBrokerAccountRepository.flush();
+            } else {
+                return ApiResponse.error(409,
+                        "Demat Client ID " + request.getClientId()
+                        + " is already connected to another Panchayagnam account. Please unlink it there first.");
+            }
         }
 
         // ── Trial / Subscription & Wallet Slot Check (5-day Free Trial allows up to 2 Demat accounts without payment) ──

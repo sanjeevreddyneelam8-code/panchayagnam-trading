@@ -1,4 +1,5 @@
 import 'package:bloc/bloc.dart';
+import '../../app_route/user_session.dart';
 import '../../service/service_class.dart';
 import '../../service/static_ip_service.dart';
 import '../../service/copy_trading_engine.dart';
@@ -247,6 +248,14 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     SessionStorageHelper.setInt('expiresInDays', expiresInDays);
     SessionStorageHelper.setString('expiredFlag', expiredFlag.toString());
     SessionStorageHelper.setString('noOfClients', noOfClients.toString());
+    UserSession().set(
+      token: token,
+      role: role,
+      fullName: fullName,
+      email: email,
+      phoneNumber: phoneNumber,
+      userId: userId,
+    );
     WalletService.instance.syncForCurrentUser();
     CopyTradingEngine().syncForCurrentUser();
     emit(
