@@ -280,6 +280,7 @@ class _MainDashboardState extends State<MainDashboard> {
   @override
   void initState() {
     super.initState();
+    _ensureIframeOverlayStylesheet();
     MainDashboard.onNavigateToBrokersGlobal = _navigateToBrokers;
     _hydrateSession();
     CopyTradingEngine().syncForCurrentUser();
@@ -288,6 +289,35 @@ class _MainDashboardState extends State<MainDashboard> {
     _onLiveMarketQuotesUpdated();
     _startMarketLiveTicker();
     _startOwnerPendingUtrMonitor();
+  }
+
+  void _ensureIframeOverlayStylesheet() {
+    try {
+      if (html.document.getElementById('py-iframe-overlay-style') == null) {
+        final style = html.StyleElement()
+          ..id = 'py-iframe-overlay-style'
+          ..text =
+              'body.py-overlay-open iframe, body.py-dialog-open iframe { pointer-events: none !important; }';
+        html.document.head?.append(style);
+      }
+    } catch (_) {}
+  }
+
+  void _syncIframePointerInterception(bool blockIframe) {
+    try {
+      final body = html.document.body;
+      if (body != null) {
+        if (blockIframe) {
+          body.classes.add('py-overlay-open');
+        } else {
+          body.classes.remove('py-overlay-open');
+        }
+      }
+      final iframes = html.document.querySelectorAll('iframe');
+      for (final el in iframes) {
+        el.style.pointerEvents = blockIframe ? 'none' : 'auto';
+      }
+    } catch (_) {}
   }
 
   void _startOwnerPendingUtrMonitor() {
@@ -343,6 +373,7 @@ class _MainDashboardState extends State<MainDashboard> {
 
   @override
   void dispose() {
+    _syncIframePointerInterception(false);
     if (MainDashboard.onNavigateToBrokersGlobal == _navigateToBrokers) {
       MainDashboard.onNavigateToBrokersGlobal = null;
     }
@@ -4614,6 +4645,7 @@ class _MainDashboardState extends State<MainDashboard> {
     }
 
     final bool isMobile = MediaQuery.of(context).size.width < 820;
+    _syncIframePointerInterception(!isMobile && _openGroupFlyoutIndex != null);
     final double sidebarWidth = isMobile
         ? 0.0
         : (_sidebarCollapsed ? _kCollapsedWidth : _kExpandedWidth);

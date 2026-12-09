@@ -1219,7 +1219,9 @@ public class LiveMarketDataController {
     public ResponseEntity<Map<String, Object>> getLiveCandles(
             @RequestParam String symbol,
             @RequestParam(defaultValue = "NSE") String exchange,
-            @RequestParam(defaultValue = "5m") String timeframe) {
+            @RequestParam(defaultValue = "5m") String timeframe,
+            @RequestParam(required = false) Long endMs,
+            @RequestParam(defaultValue = "600") int limit) {
         Map<String, Object> body = new LinkedHashMap<>();
         try {
             String clean = symbol.trim().toUpperCase()
@@ -1243,16 +1245,17 @@ public class LiveMarketDataController {
                 case "1D", "1d" -> 1440;
                 default -> 5;
             };
-            long endMs = System.currentTimeMillis();
-            long lookbackDays = mins >= 1440 ? 90L : (mins >= 60 ? 20L : 5L);
-            long startMs = endMs - (lookbackDays * 86_400_000L);
+            int safeLimit = Math.max(50, Math.min(limit, 1500));
+            long effectiveEndMs = (endMs != null && endMs > 0) ? endMs : System.currentTimeMillis();
+            long lookbackDays = mins >= 1440 ? 1460L : (mins >= 60 ? 200L : (mins >= 15 ? 60L : (mins >= 5 ? 35L : 5L)));
+            long startMs = effectiveEndMs - (lookbackDays * 86_400_000L);
 
             List<Map<String, Object>> candles = new ArrayList<>();
             long nowMs = System.currentTimeMillis();
             if (nowMs >= growwBlockedUntilMs) {
                 String url = "https://groww.in/v1/api/charting_service/v2/chart/delayed/exchange/"
                         + ex + "/segment/CASH/" + URLEncoder.encode(growwSym, StandardCharsets.UTF_8)
-                        + "?endTimeInMillis=" + endMs
+                        + "?endTimeInMillis=" + effectiveEndMs
                         + "&intervalInMinutes=" + mins
                         + "&startTimeInMillis=" + startMs;
 
@@ -1260,7 +1263,7 @@ public class LiveMarketDataController {
                         .uri(URI.create(url))
                         .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
                         .header("Accept", "application/json")
-                        .timeout(Duration.ofSeconds(4))
+                        .timeout(Duration.ofSeconds(5))
                         .GET()
                         .build();
                 HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
@@ -1268,11 +1271,13 @@ public class LiveMarketDataController {
                     JSONObject json = new JSONObject(resp.body());
                     JSONArray arr = json.optJSONArray("candles");
                     if (arr != null) {
-                        int startIdx = Math.max(0, arr.length() - 90);
-                        for (int i = startIdx; i < arr.length(); i++) {
+                        List<Map<String, Object>> filtered = new ArrayList<>();
+                        for (int i = 0; i < arr.length(); i++) {
                             JSONArray c = arr.optJSONArray(i);
                             if (c == null || c.length() < 5) continue;
                             long tsSec = c.optLong(0, 0L);
+                            long tsMs = tsSec * 1000L;
+                            if (tsMs > effectiveEndMs) continue;
                             double o = c.optDouble(1, 0.0);
                             double h = c.optDouble(2, o);
                             double l = c.optDouble(3, o);
@@ -1280,19 +1285,21 @@ public class LiveMarketDataController {
                             long vol = (c.length() > 5 && !c.isNull(5)) ? c.optLong(5, 0L) : 0L;
                             if (o <= 0 || cl <= 0) continue;
                             Map<String, Object> item = new LinkedHashMap<>();
-                            item.put("ts", tsSec * 1000L);
+                            item.put("ts", tsMs);
                             item.put("open", round2(o));
                             item.put("high", round2(h));
                             item.put("low", round2(l));
                             item.put("close", round2(cl));
                             item.put("volume", vol);
-                            candles.add(item);
+                            filtered.add(item);
                         }
+                        int startIdx = Math.max(0, filtered.size() - safeLimit);
+                        candles = new ArrayList<>(filtered.subList(startIdx, filtered.size()));
                     }
                 }
             }
             if (candles.isEmpty()) {
-                candles = fetchYahooCandles(clean, ex, timeframe);
+                candles = fetchYahooCandles(clean, ex, timeframe, effectiveEndMs, safeLimit);
             }
             body.put("status", candles.isEmpty() ? "UNAVAILABLE" : "SUCCESS");
             body.put("symbol", clean);
@@ -1305,7 +1312,7 @@ public class LiveMarketDataController {
         return ResponseEntity.ok(body);
     }
 
-    private List<Map<String, Object>> fetchYahooCandles(String clean, String exchange, String timeframe) {
+    private List<Map<String, Object>> fetchYahooCandles(String clean, String exchange, String timeframe, long endMs, int safeLimit) {
         List<Map<String, Object>> candles = new ArrayList<>();
         try {
             String yfTicker = toYahooTicker(clean, exchange);
@@ -1317,14 +1324,17 @@ public class LiveMarketDataController {
                 case "1d" -> "1d";
                 default -> "5m";
             };
-            String yfRange = switch (yfInterval) {
-                case "1d" -> "6mo";
-                case "60m" -> "1mo";
-                default -> "5d";
+            long endSec = Math.max(1L, endMs / 1000L);
+            long windowSec = switch (yfInterval) {
+                case "1d" -> 1825L * 86400L;
+                case "60m" -> 700L * 86400L;
+                case "15m", "5m" -> 55L * 86400L;
+                default -> 6L * 86400L;
             };
+            long startSec = Math.max(0L, endSec - windowSec);
             String url = "https://query1.finance.yahoo.com/v8/finance/chart/"
                     + URLEncoder.encode(yfTicker, StandardCharsets.UTF_8)
-                    + "?interval=" + yfInterval + "&range=" + yfRange;
+                    + "?interval=" + yfInterval + "&period1=" + startSec + "&period2=" + endSec;
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create(url))
                     .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
@@ -1352,8 +1362,10 @@ public class LiveMarketDataController {
             if (opens == null || closes == null) return candles;
 
             int len = timestamps.length();
-            int startIdx = Math.max(0, len - 90);
-            for (int i = startIdx; i < len; i++) {
+            List<Map<String, Object>> filtered = new ArrayList<>();
+            for (int i = 0; i < len; i++) {
+                long tsMs = timestamps.optLong(i, 0L) * 1000L;
+                if (tsMs <= 0 || tsMs > endMs) continue;
                 if (opens.isNull(i) || closes.isNull(i)) continue;
                 double o = opens.optDouble(i, 0.0);
                 double cl = closes.optDouble(i, 0.0);
@@ -1362,14 +1374,16 @@ public class LiveMarketDataController {
                 double l = (lows != null && !lows.isNull(i)) ? lows.optDouble(i, Math.min(o, cl)) : Math.min(o, cl);
                 long vol = (vols != null && !vols.isNull(i)) ? vols.optLong(i, 0L) : 0L;
                 Map<String, Object> item = new LinkedHashMap<>();
-                item.put("ts", timestamps.optLong(i, 0L) * 1000L);
+                item.put("ts", tsMs);
                 item.put("open", round2(o));
                 item.put("high", round2(h));
                 item.put("low", round2(l));
                 item.put("close", round2(cl));
                 item.put("volume", vol);
-                candles.add(item);
+                filtered.add(item);
             }
+            int startIdx = Math.max(0, filtered.size() - safeLimit);
+            candles = new ArrayList<>(filtered.subList(startIdx, filtered.size()));
         } catch (Exception e) {
             log.debug("Yahoo candles skipped for {}: {}", clean, e.getMessage());
         }

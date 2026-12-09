@@ -112,6 +112,9 @@ class _ChartsViewState extends State<ChartsView> {
   bool _tvDarkTheme = true;
   int _tvViewNonce = 0;
   html.IFrameElement? _tvIframe;
+  StreamSubscription<html.MessageEvent>? _iframeMsgSub;
+  bool _loadingOlder = false;
+  bool _hasMoreHistory = true;
 
   List<ChartCandle> _candles = [];
   bool _isLoading = false;
@@ -173,6 +176,7 @@ class _ChartsViewState extends State<ChartsView> {
     super.initState();
     _selectedInstrument = _chartInstruments.first;
     _currentLtp = _basePrices[_selectedInstrument.name] ?? 24150.50;
+    _iframeMsgSub = html.window.onMessage.listen(_handleIframeMessage);
     _loadCandlesForSelected();
     LiveMarketDataService().addListener(_syncLiveQuote);
     LiveMarketDataService().start();
@@ -182,9 +186,99 @@ class _ChartsViewState extends State<ChartsView> {
 
   @override
   void dispose() {
+    _setDialogPointerBlock(false);
+    _iframeMsgSub?.cancel();
     LiveMarketDataService().removeListener(_syncLiveQuote);
     _liveTicker?.cancel();
     super.dispose();
+  }
+
+  void _setDialogPointerBlock(bool block) {
+    try {
+      final body = html.document.body;
+      if (body == null) return;
+      if (block) {
+        body.classes.add('py-dialog-open');
+      } else {
+        body.classes.remove('py-dialog-open');
+      }
+    } catch (_) {}
+  }
+
+  void _handleIframeMessage(html.MessageEvent event) {
+    try {
+      dynamic payload = event.data;
+      if (payload is String) {
+        payload = jsonDecode(payload);
+      }
+      if (payload is Map && payload['type'] == 'loadOlder') {
+        final beforeSec = (payload['beforeSec'] as num?)?.toInt();
+        if (beforeSec != null && beforeSec > 0) {
+          _loadOlderCandlesBefore(beforeSec);
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _loadOlderCandlesBefore(int beforeIstSec) async {
+    if (_loadingOlder || !_hasMoreHistory || _candles.isEmpty || !mounted) return;
+    _loadingOlder = true;
+    try {
+      final utcEndMs = ((beforeIstSec - 19800) * 1000) - 1000;
+      final cleanSym = _selectedInstrument.tradingSymbol
+          .replaceAll('-EQ', '')
+          .replaceAll(' ', '')
+          .toUpperCase();
+      final olderRaw = await LiveMarketDataService().fetchCandles(
+        symbol: cleanSym,
+        exchange: _selectedInstrument.exchange,
+        timeframe: _timeframe,
+        endMs: utcEndMs,
+        limit: 600,
+      );
+      if (!mounted) return;
+      final existingFirstMs = _candles.first.timestamp.millisecondsSinceEpoch;
+      final olderCandles = <ChartCandle>[];
+      for (final item in olderRaw) {
+        final tsMs = (item['ts'] as num?)?.toInt() ?? 0;
+        final o = (item['open'] as num?)?.toDouble() ?? 0.0;
+        final h = (item['high'] as num?)?.toDouble() ?? o;
+        final l = (item['low'] as num?)?.toDouble() ?? o;
+        final c = (item['close'] as num?)?.toDouble() ?? o;
+        final v = (item['volume'] as num?)?.toInt() ?? 0;
+        if (tsMs > 0 && tsMs < existingFirstMs && o > 0 && c > 0) {
+          olderCandles.add(ChartCandle(
+            timestamp: DateTime.fromMillisecondsSinceEpoch(tsMs),
+            open: o,
+            high: h,
+            low: l,
+            close: c,
+            volume: v,
+          ));
+        }
+      }
+      if (olderCandles.isEmpty) {
+        _hasMoreHistory = false;
+        return;
+      }
+      final merged = [...olderCandles, ..._candles];
+      _candles = merged;
+      final win = _tvIframe?.contentWindow;
+      if (win != null && _chartEngineMode == 0) {
+        final series = _computeSeriesPayload(merged);
+        win.postMessage(
+          jsonEncode({
+            'type': 'replaceDataPreserveRange',
+            'addedCount': olderCandles.length,
+            ...series,
+          }),
+          '*',
+        );
+      }
+    } catch (_) {
+    } finally {
+      _loadingOlder = false;
+    }
   }
 
   /// Live ticker syncing real NSE/Angel One market ticks continuously into the chart
@@ -247,6 +341,8 @@ class _ChartsViewState extends State<ChartsView> {
 
   /// Load comprehensive verified candles, falling back smoothly to rich continuous data
   Future<void> _loadCandlesForSelected() async {
+    _hasMoreHistory = true;
+    _loadingOlder = false;
     setState(() {
       _isLoading = true;
     });
@@ -484,10 +580,10 @@ class _ChartsViewState extends State<ChartsView> {
 ''';
   }
 
-  String _buildTradingViewHtml() {
+  Map<String, dynamic> _computeSeriesPayload(List<ChartCandle> source) {
     // Prepare strictly ascending unique timestamps shifted to IST (+05:30) for Lightweight Charts axis
     final Map<int, Map<String, dynamic>> dedup = {};
-    for (final c in _candles) {
+    for (final c in source) {
       final tSec = (c.timestamp.millisecondsSinceEpoch ~/ 1000) + 19800;
       dedup[tSec] = {
         'time': tSec,
@@ -544,6 +640,25 @@ class _ChartsViewState extends State<ChartsView> {
       bbLowerData.add({'time': t, 'value': double.parse((mean - 2 * stdDev).toStringAsFixed(2))});
     }
 
+    return {
+      'candles': candleData,
+      'lines': lineData,
+      'vols': volData,
+      'emas': emaData,
+      'bbUp': bbUpperData,
+      'bbLo': bbLowerData,
+    };
+  }
+
+  String _buildTradingViewHtml() {
+    final series = _computeSeriesPayload(_candles);
+    final candleData = series['candles']!;
+    final lineData = series['lines']!;
+    final volData = series['vols']!;
+    final emaData = series['emas']!;
+    final bbUpperData = series['bbUp']!;
+    final bbLowerData = series['bbLo']!;
+
     final dark = _tvDarkTheme;
     final bgHex = dark ? '#131722' : '#ffffff';
     final panelHex = dark ? '#1e222d' : '#f8fafc';
@@ -591,11 +706,15 @@ class _ChartsViewState extends State<ChartsView> {
 <body>
 <div id="tv-shell">
   <div id="tv-draw-bar">
-    <button class="draw-btn active" id="tool-cursor" title="Crosshair / Pan" onclick="setDrawTool('cursor')">✛</button>
+    <button class="draw-btn active" id="tool-cursor" title="Crosshair / Drag Pan Left-Right" onclick="setDrawTool('cursor')">✛</button>
     <button class="draw-btn" id="tool-trend" title="Trend Line" onclick="setDrawTool('trend')">╱</button>
     <button class="draw-btn" id="tool-hline" title="Horizontal Price Line" onclick="setDrawTool('hline')">―</button>
     <button class="draw-btn" id="tool-rect" title="Zone / Box" onclick="setDrawTool('rect')">▭</button>
-    <button class="draw-btn" title="Fit Chart" onclick="fitChartView()">⛶</button>
+    <button class="draw-btn" title="Pan Left (Older History)" onclick="panChartBy(-40)">◀</button>
+    <button class="draw-btn" title="Zoom In" onclick="zoomChart(0.75)">＋</button>
+    <button class="draw-btn" title="Zoom Out" onclick="zoomChart(1.35)">－</button>
+    <button class="draw-btn" title="Fit All History" onclick="fitChartView()">⛶</button>
+    <button class="draw-btn" title="Jump to Latest Live Candle" onclick="jumpToLatest()">⏭</button>
     <button class="draw-btn" title="Clear Drawings" onclick="clearDrawings()" style="margin-top:auto;color:#ef5350;">🗑</button>
   </div>
   <div id="tv-wrap">
@@ -611,6 +730,7 @@ class _ChartsViewState extends State<ChartsView> {
 </div>
 <script>
   (function() {
+    var wrap = document.getElementById('tv-wrap');
     var container = document.getElementById('tv-chart');
     var canvas = document.getElementById('tv-draw-canvas');
     var ctx = canvas.getContext('2d');
@@ -624,11 +744,32 @@ class _ChartsViewState extends State<ChartsView> {
       layout: { background: { type: 'solid', color: '$bgHex' }, textColor: '$textHex' },
       grid: { vertLines: { color: '$gridHex' }, horzLines: { color: '$gridHex' } },
       crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
-      rightPriceScale: { borderColor: '$borderHex' },
+      rightPriceScale: {
+        borderColor: '$borderHex',
+        autoScale: true,
+        scaleMargins: { top: 0.08, bottom: 0.18 },
+      },
       timeScale: {
         borderColor: '$borderHex',
         timeVisible: ${_timeframe != '1D'},
         secondsVisible: false,
+        rightOffset: 8,
+        barSpacing: 9,
+        minBarSpacing: 2,
+        rightBarStaysOnScroll: true,
+        shiftVisibleRangeOnNewBar: false,
+      },
+      handleScroll: {
+        mouseWheel: true,
+        pressedMouseMove: true,
+        horzTouchDrag: true,
+        vertTouchDrag: false,
+      },
+      handleScale: {
+        mouseWheel: true,
+        pinch: true,
+        axisPressedMouseMove: { time: true, price: true },
+        axisDoubleClickReset: true,
       },
       localization: { locale: 'en-IN' }
     });
@@ -680,9 +821,11 @@ class _ChartsViewState extends State<ChartsView> {
       emaSeries.setData(emas);
     }
 
+    var bbUpperSeries = null;
+    var bbLowerSeries = null;
     if (${_showBb ? 'true' : 'false'}) {
-      var bbUpperSeries = chart.addLineSeries({ color: 'rgba(96, 165, 250, 0.85)', lineWidth: 1.2, title: 'BB Upper' });
-      var bbLowerSeries = chart.addLineSeries({ color: 'rgba(96, 165, 250, 0.85)', lineWidth: 1.2, title: 'BB Lower' });
+      bbUpperSeries = chart.addLineSeries({ color: 'rgba(96, 165, 250, 0.85)', lineWidth: 1.2, title: 'BB Upper' });
+      bbLowerSeries = chart.addLineSeries({ color: 'rgba(96, 165, 250, 0.85)', lineWidth: 1.2, title: 'BB Lower' });
       bbUpperSeries.setData(bbUp);
       bbLowerSeries.setData(bbLo);
     }
@@ -782,6 +925,38 @@ class _ChartsViewState extends State<ChartsView> {
     };
     window.clearDrawings = function() { drawings = []; draft = null; redraw(); };
     window.fitChartView = function() { chart.timeScale().fitContent(); setTimeout(redraw, 50); };
+    window.jumpToLatest = function() {
+      var n = candles.length;
+      if (n <= 0) return;
+      chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 90), to: n + 6 });
+      setTimeout(redraw, 50);
+    };
+    window.panChartBy = function(bars) {
+      var r = chart.timeScale().getVisibleLogicalRange();
+      if (!r) return;
+      chart.timeScale().setVisibleLogicalRange({ from: r.from + bars, to: r.to + bars });
+    };
+    window.zoomChart = function(factor) {
+      var r = chart.timeScale().getVisibleLogicalRange();
+      if (!r) return;
+      var span = Math.max(12, Math.min(800, (r.to - r.from) * factor));
+      chart.timeScale().setVisibleLogicalRange({ from: r.to - span, to: r.to });
+    };
+
+    // Horizontal trackpad swipe / Shift+Wheel pans left-right without triggering accidental zoom
+    wrap.addEventListener('wheel', function(e) {
+      var dx = Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : (e.shiftKey ? e.deltaY : 0);
+      if (dx !== 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        var r = chart.timeScale().getVisibleLogicalRange();
+        if (r) {
+          var span = Math.max(12, r.to - r.from);
+          var shiftBars = (dx / Math.max(240, container.clientWidth)) * span * 0.85;
+          chart.timeScale().setVisibleLogicalRange({ from: r.from + shiftBars, to: r.to + shiftBars });
+        }
+      }
+    }, { capture: true, passive: false });
 
     canvas.addEventListener('mousedown', function(e) {
       if (activeTool === 'cursor') return;
@@ -812,8 +987,28 @@ class _ChartsViewState extends State<ChartsView> {
       redraw();
     });
 
+    var requestedBeforeTs = {};
     chart.timeScale().subscribeVisibleTimeRangeChange(redraw);
-    chart.timeScale().fitContent();
+    chart.timeScale().subscribeVisibleLogicalRangeChange(function(range) {
+      if (range && range.from < 20 && candles.length > 0) {
+        var firstTs = candles[0].time;
+        if (!requestedBeforeTs[firstTs]) {
+          requestedBeforeTs[firstTs] = true;
+          try {
+            window.parent.postMessage({ type: 'loadOlder', beforeSec: firstTs }, '*');
+          } catch (_) {}
+        }
+      }
+    });
+
+    if (candles.length > 105) {
+      chart.timeScale().setVisibleLogicalRange({
+        from: candles.length - 92,
+        to: candles.length + 6,
+      });
+    } else {
+      chart.timeScale().fitContent();
+    }
     setTimeout(syncCanvasSize, 40);
     window.addEventListener('resize', syncCanvasSize);
     if (typeof ResizeObserver !== 'undefined') {
@@ -823,7 +1018,33 @@ class _ChartsViewState extends State<ChartsView> {
     window.addEventListener('message', function(evt) {
       try {
         var msg = typeof evt.data === 'string' ? JSON.parse(evt.data) : evt.data;
-        if (msg && msg.type === 'tick' && candles.length > 0) {
+        if (!msg) return;
+        if (msg.type === 'replaceDataPreserveRange' && Array.isArray(msg.candles)) {
+          var prevRange = chart.timeScale().getVisibleLogicalRange();
+          var added = msg.addedCount || 0;
+          candles = msg.candles;
+          lines = msg.lines || lines;
+          vols = msg.vols || vols;
+          emas = msg.emas || emas;
+          bbUp = msg.bbUp || bbUp;
+          bbLo = msg.bbLo || bbLo;
+          mainSeries.setData(chartType === 'Candles' ? candles : lines);
+          if (volSeries) volSeries.setData(vols);
+          if (emaSeries) emaSeries.setData(emas);
+          if (bbUpperSeries && bbLowerSeries) {
+            bbUpperSeries.setData(bbUp);
+            bbLowerSeries.setData(bbLo);
+          }
+          if (prevRange && added > 0) {
+            chart.timeScale().setVisibleLogicalRange({
+              from: prevRange.from + added,
+              to: prevRange.to + added,
+            });
+          }
+          redraw();
+          return;
+        }
+        if (msg.type === 'tick' && candles.length > 0) {
           var lastTime = candles[candles.length - 1].time;
           if (chartType === 'Candles') {
             mainSeries.update({ time: lastTime, open: msg.open, high: msg.high, low: msg.low, close: msg.close });
@@ -935,40 +1156,64 @@ class _ChartsViewState extends State<ChartsView> {
     // Indian stock exchange (NSE/BSE) trading session strictly starts at 09:15 AM IST
     final sessionStart = DateTime(sessionDate.year, sessionDate.month, sessionDate.day, 9, 15);
 
-    Duration step;
+    int stepMins;
     int count;
     switch (tf) {
       case '5m':
-        step = const Duration(minutes: 5);
-        count = 50; // 09:15 through 13:25
+        stepMins = 5;
+        count = 300;
         break;
       case '15m':
-        step = const Duration(minutes: 15);
-        count = 25; // 09:15 through 15:15
+        stepMins = 15;
+        count = 240;
         break;
       case '1h':
-        step = const Duration(hours: 1);
-        count = 7;  // 09:15 through 15:15
+        stepMins = 60;
+        count = 160;
         break;
       case '1D':
       default:
-        step = const Duration(days: 1);
-        count = 45;
+        stepMins = 1440;
+        count = 180;
         break;
     }
 
-    final startTime = (tf == '1D')
-        ? sessionDate.subtract(step * count)
-        : sessionStart;
+    final List<DateTime> timestamps = [];
+    if (tf == '1D') {
+      DateTime cur = sessionDate;
+      while (timestamps.length < count) {
+        if (cur.weekday != DateTime.saturday && cur.weekday != DateTime.sunday) {
+          timestamps.add(cur);
+        }
+        cur = cur.subtract(const Duration(days: 1));
+      }
+      timestamps.sort();
+    } else {
+      DateTime dayCursor = sessionDate;
+      while (timestamps.length < count) {
+        if (dayCursor.weekday != DateTime.saturday && dayCursor.weekday != DateTime.sunday) {
+          final daySlots = <DateTime>[];
+          DateTime slot = DateTime(dayCursor.year, dayCursor.month, dayCursor.day, 9, 15);
+          final closeSlot = DateTime(dayCursor.year, dayCursor.month, dayCursor.day, 15, 30);
+          while (!slot.isAfter(closeSlot)) {
+            if (!slot.isAfter(now)) daySlots.add(slot);
+            slot = slot.add(Duration(minutes: stepMins));
+          }
+          for (int k = daySlots.length - 1; k >= 0 && timestamps.length < count; k--) {
+            timestamps.add(daySlots[k]);
+          }
+        }
+        dayCursor = dayCursor.subtract(const Duration(days: 1));
+      }
+      timestamps.sort();
+    }
 
-    double runningPrice = basePrice * (0.985 + (rand.nextDouble() * 0.015));
+    double runningPrice = basePrice * (0.94 + (rand.nextDouble() * 0.04));
 
-    for (int i = 0; i < count; i++) {
-      final t = (tf == '1D')
-          ? startTime.add(step * (i + 1))
-          : sessionStart.add(step * i);
-      final trendDrift = math.sin((i / count) * math.pi * 2) * (basePrice * 0.002);
-      final volatility = (basePrice * 0.004) * (0.7 + rand.nextDouble() * 0.8);
+    for (int i = 0; i < timestamps.length; i++) {
+      final t = timestamps[i];
+      final trendDrift = math.sin((i / timestamps.length) * math.pi * 4) * (basePrice * 0.0012);
+      final volatility = (basePrice * 0.0035) * (0.7 + rand.nextDouble() * 0.8);
 
       final open = runningPrice;
       final change = (rand.nextDouble() - 0.48) * volatility + trendDrift;
@@ -1016,6 +1261,7 @@ class _ChartsViewState extends State<ChartsView> {
         : (clean == 'BANKNIFTY' ? 'BANKBEES' : _selectedInstrument.tradingSymbol);
     final quoteSym = clean == 'NIFTY50' ? 'NIFTYBEES' : (clean == 'BANKNIFTY' ? 'BANKBEES' : clean);
     final liveLtp = LiveMarketDataService().getQuote(quoteSym)?.ltp ?? _currentLtp;
+    _setDialogPointerBlock(true);
     OrderPlacementTicketDialog.show(
       context,
       symbol: tradableSym,
@@ -1024,7 +1270,7 @@ class _ChartsViewState extends State<ChartsView> {
       ltp: liveLtp,
       lotSize: 1,
       category: _selectedInstrument.instrumentType == 'EQUITY' ? 'EQUITY' : 'EQUITY',
-    );
+    ).whenComplete(() => _setDialogPointerBlock(false));
   }
 
   void _selectChartInstrument(ScripInfo scrip, {double? knownLtp}) {
@@ -1050,6 +1296,7 @@ class _ChartsViewState extends State<ChartsView> {
     List<Map<String, dynamic>> remoteMatches = [];
     bool searching = false;
 
+    _setDialogPointerBlock(true);
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -1228,7 +1475,7 @@ class _ChartsViewState extends State<ChartsView> {
           );
         },
       ),
-    );
+    ).whenComplete(() => _setDialogPointerBlock(false));
   }
 
   @override

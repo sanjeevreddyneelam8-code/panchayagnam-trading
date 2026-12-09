@@ -93,6 +93,35 @@ public class IpPoolSanitizerRunner implements ApplicationRunner {
                 log.info("[IP-POOL] Migrated {} ({}) Static IP: {} -> {}",
                         acc.getClientId(), acc.getBrokerType(), currentIp.isEmpty() ? "<blank>" : currentIp, targetIp);
             }
+            if (acc.getBrokerType() == BrokerType.PROFITMART) {
+                boolean changed = false;
+                if (acc.getSecret() != null) {
+                    String k = acc.getSecret().getApiKey();
+                    String s = acc.getSecret().getApiSecret();
+                    boolean keyPlaceholder = (k == null || k.isBlank()
+                            || k.equalsIgnoreCase(acc.getClientId())
+                            || k.equalsIgnoreCase(acc.getClientId() + "_U"));
+                    if (keyPlaceholder && s != null && !s.isBlank()) {
+                        acc.getSecret().setApiKey(s.trim());
+                        changed = true;
+                    } else if ((s == null || s.isBlank()) && k != null && !k.isBlank()
+                            && !k.equalsIgnoreCase(acc.getClientId()) && !k.equalsIgnoreCase(acc.getClientId() + "_U")) {
+                        acc.getSecret().setApiSecret(k.trim());
+                        changed = true;
+                    }
+                }
+                if ("FAILED".equalsIgnoreCase(acc.getLastLoginStatus())
+                        && acc.getLastLoginError() != null
+                        && acc.getLastLoginError().toLowerCase().contains("vendor code")) {
+                    acc.setLastLoginStatus("DISCONNECTED");
+                    acc.setLastLoginError("Click Link / OAuth Connect to sign in with ProfitMax");
+                    changed = true;
+                }
+                if (changed) {
+                    brokerAccountRepository.save(acc);
+                    log.info("[PROFITMART-SYNC] Synced OAuth credentials/status for {}", acc.getClientId());
+                }
+            }
         }
 
         // 4. Keep copy-trading child table Static IPs consistent too

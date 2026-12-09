@@ -369,7 +369,11 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         data['totpKey'] ?? data['totpReferenceKey'] ?? '';
     _totpKeyGoodWellController.text =
         data['totpKey'] ?? data['totpReferenceKey'] ?? '';
-    _apiSecretKeyController.text = data['apiSecretKey'] ?? '';
+    final existingApiSec = data['apiSecretKey']?.toString() ?? '';
+    final existingApiKey = data['apiKey']?.toString() ?? '';
+    _apiSecretKeyController.text = existingApiSec.isNotEmpty
+        ? existingApiSec
+        : (brokerRaw == 'PROFITMART' ? existingApiKey : '');
 
     // Pre-fill IP if present
     _ipController.text = data['ip'] ?? '';
@@ -699,13 +703,14 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
   void _submitProfitMart(BuildContext context) {
     final cid = _loginIdController.text.trim();
     final apiSec = _apiSecretKeyController.text.trim();
+    final resolvedKey = apiSec.isNotEmpty ? apiSec : _apiKeyController.text.trim();
     context.read<AddDematBloc>().add(
       AddDematAccountEvent(
         id: _isUpdate ? _recordId : null,
         clientId: cid,
         broker: 'PROFITMART',
         mobileNumber: _phoneNumberController.text.trim(),
-        apiKey: _apiKeyController.text.trim(),
+        apiKey: resolvedKey,
         mpin: _mpinController.text.trim(),
         password: _mpinController.text.trim(),
         totpReferenceKey: _totpKeyProfitMartController.text.trim(),
@@ -715,7 +720,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         nickName: _pseudoNameController.text.trim(),
         actionType: _isUpdate ? 'UPDATE' : 'ADD',
         isOwn: _ownAccount == true,
-        apiSecretKey: apiSec.isNotEmpty ? apiSec : null,
+        apiSecretKey: resolvedKey.isNotEmpty ? resolvedKey : null,
         vendorInfo: null,
         ip: _ipController.text.trim(),
       ),

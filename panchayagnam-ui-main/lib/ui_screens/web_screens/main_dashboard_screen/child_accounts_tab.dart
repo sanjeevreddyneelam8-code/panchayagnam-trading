@@ -288,7 +288,10 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
       'ownAccount': account['isOwn'] ?? false,
       'ip': account['ip'] ?? '',
       'portNo': account['portNo'],
-      if (motilal) 'apiSecretKey': account['apiSecretKey'] ?? '',
+      if (motilal || broker == 'PROFITMART')
+        'apiSecretKey': (account['apiSecretKey']?.toString().isNotEmpty == true)
+            ? account['apiSecretKey']
+            : (account['apiKey'] ?? ''),
       if (motilal)
         'vendorInfo': (account['vendorInfo']?.toString().isNotEmpty == true)
             ? account['vendorInfo'].toString()

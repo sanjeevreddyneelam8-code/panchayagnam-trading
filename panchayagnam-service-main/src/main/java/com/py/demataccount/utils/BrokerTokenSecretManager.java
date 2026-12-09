@@ -47,8 +47,14 @@ public class BrokerTokenSecretManager {
      */
     public PyBrokerSecret createSecret(DematAccountAddRequest request) {
         PyBrokerSecret secret = new PyBrokerSecret();
-        secret.setApiKey(trimOrNull(request.getApiKey()));
-        secret.setApiSecret(trimOrNull(request.getApiSecretKey()));
+        String apiKey = trimOrNull(request.getApiKey());
+        String apiSecret = trimOrNull(request.getApiSecretKey());
+        if (request.getBrokerType() == BrokerType.PROFITMART) {
+            if (apiKey == null) apiKey = apiSecret;
+            if (apiSecret == null) apiSecret = apiKey;
+        }
+        secret.setApiKey(apiKey);
+        secret.setApiSecret(apiSecret);
         secret.setTotpSecret(trimOrNull(request.getTotpReferenceKey()));
         secret.setPassword(resolveMpinOrPassword(request));
         secret.setVenderInfo(resolveVendorInfo(request));
@@ -69,8 +75,15 @@ public class BrokerTokenSecretManager {
      * @param request the new data from request
      */
     public void updateSecret(PyBrokerSecret secret, DematAccountAddRequest request) {
-        secret.setApiKey(trimOrNull(request.getApiKey()));
-        secret.setApiSecret(trimOrNull(request.getApiSecretKey()));
+        String apiKey = trimOrNull(request.getApiKey());
+        String apiSecret = trimOrNull(request.getApiSecretKey());
+        if (request.getBrokerType() == BrokerType.PROFITMART) {
+            if (apiKey == null) apiKey = apiSecret != null ? apiSecret : trimOrNull(secret.getApiKey());
+            if (apiSecret == null) apiSecret = apiKey != null ? apiKey : trimOrNull(secret.getApiSecret());
+            if (apiKey == null) apiKey = apiSecret;
+        }
+        secret.setApiKey(apiKey);
+        secret.setApiSecret(apiSecret);
         secret.setPassword(resolveMpinOrPassword(request));
         secret.setTotpSecret(trimOrNull(request.getTotpReferenceKey()));
         secret.setVenderInfo(resolveVendorInfo(request));

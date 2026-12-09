@@ -130,6 +130,23 @@ public class UnifiedOAuthController {
 
         PyBrokerSecret secret = account.getSecret();
         String apiKey = secret != null ? secret.getApiKey() : null;
+        String apiSecret = secret != null ? secret.getApiSecret() : null;
+        if ("PROFITMART".equalsIgnoreCase(brokerName)) {
+            boolean isPlaceholder = apiKey == null || apiKey.isBlank()
+                    || apiKey.equalsIgnoreCase(clientId)
+                    || apiKey.equalsIgnoreCase(clientId + "_U");
+            if (isPlaceholder && apiSecret != null && !apiSecret.isBlank()) {
+                apiKey = apiSecret.trim();
+            }
+            if (apiKey == null || apiKey.isBlank() || apiKey.equalsIgnoreCase(clientId) || apiKey.equalsIgnoreCase(clientId + "_U")) {
+                response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+                response.setContentType("text/html;charset=UTF-8");
+                response.getWriter().write(renderErrorHtml("PROFITMART", clientId,
+                        "ProfitMax API Key / Secret Key is missing for " + clientId
+                                + ". Please click Edit on " + clientId + ", paste your ProfitMax API Secret Code (from ProfitMax -> Profile -> API Key), Save, and then click Connect."));
+                return;
+            }
+        }
 
         pendingConnects.put(brokerName.toUpperCase() + "_" + clientId, clientId);
         pendingConnects.put(brokerName.toUpperCase(), clientId);

@@ -135,7 +135,7 @@ class OrderPlacementTicketDialog extends StatefulWidget {
     this.category = 'EQUITY',
   });
 
-  static void show(
+  static Future<void> show(
     BuildContext context, {
     required String symbol,
     String? token,
@@ -143,14 +143,14 @@ class OrderPlacementTicketDialog extends StatefulWidget {
     required double ltp,
     int lotSize = 1,
     String category = 'EQUITY',
-  }) {
+  }) async {
     final engine = CopyTradingEngine()..syncWithStorage();
     if (!engine.hasConnectedAccount) {
-      _showNoBrokerAccountDialog(context, symbol: symbol);
+      await _showNoBrokerAccountDialog(context, symbol: symbol);
       return;
     }
 
-    showDialog(
+    await showDialog<void>(
       context: context,
       barrierColor: Colors.black.withOpacity(0.6),
       builder: (ctx) => OrderPlacementTicketDialog(
@@ -164,8 +164,8 @@ class OrderPlacementTicketDialog extends StatefulWidget {
     );
   }
 
-  static void _showNoBrokerAccountDialog(BuildContext context, {required String symbol}) {
-    showDialog(
+  static Future<void> _showNoBrokerAccountDialog(BuildContext context, {required String symbol}) {
+    return showDialog<void>(
       context: context,
       barrierDismissible: true,
       builder: (ctx) => AlertDialog(

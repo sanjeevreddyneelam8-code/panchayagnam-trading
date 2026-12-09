@@ -319,10 +319,13 @@ class LiveMarketDataService extends ChangeNotifier {
     required String symbol,
     String exchange = 'NSE',
     String timeframe = '5m',
+    int? endMs,
+    int limit = 600,
   }) async {
     try {
+      final extra = endMs != null ? '&endMs=$endMs' : '';
       final uri = Uri.parse(
-        '${ApiUrls.baseUrl}/api/v1/market/candles?symbol=${Uri.encodeComponent(symbol)}&exchange=${Uri.encodeComponent(exchange)}&timeframe=${Uri.encodeComponent(timeframe)}',
+        '${ApiUrls.baseUrl}/api/v1/market/candles?symbol=${Uri.encodeComponent(symbol)}&exchange=${Uri.encodeComponent(exchange)}&timeframe=${Uri.encodeComponent(timeframe)}&limit=$limit$extra',
       );
       final resp = await http.get(uri).timeout(const Duration(seconds: 10));
       if (resp.statusCode == 200) {
