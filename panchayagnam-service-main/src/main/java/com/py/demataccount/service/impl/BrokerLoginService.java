@@ -145,8 +145,7 @@ public class BrokerLoginService {
             } catch (RuntimeException ex) {
                 String msgLower = ex.getMessage() != null ? ex.getMessage().toLowerCase() : "";
                 if (brokerType == com.py.common.enums.BrokerType.PROFITMART
-                        && !explicitVendorProvided
-                        && msgLower.contains("vendor")) {
+                        && (msgLower.contains("vendor") || msgLower.contains("invalid input"))) {
                     // ProfitMax retail API accounts use OAuth (OAuthlogin -> GenAcsTok) instead of legacy QuickAuth vc
                     log.warn("ProfitMart QuickAuth rejected vc='{}' ({}); deferring clientId={} to ProfitMax OAuth.",
                             vendorCode, ex.getMessage(), request.getClientId());

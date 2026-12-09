@@ -1728,7 +1728,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                                 selectedBroker == 'Flattrade'
                                     ? 'Flattrade PiConnect Noren API: Enter your Client ID, API Key, API Secret, and click Connect via OAuth (or enter today\'s Request Code in 2FA).'
                                     : (isProfitMart
-                                        ? 'Profit Mart NorenOMS Direct API: Enter Client ID, Password, TOTP Secret Key (or DOB/PAN in 2FA), and your single API Secret Key from ProfitMax (Profile → API Key).'
+                                        ? 'ProfitMax OAuth Setup: Enter Client ID & ProfitMax API Secret Code (Profile → API Key). Set Redirect URL in ProfitMax (no spaces) to https://api.panchayagnam.com/api/v1/oauth/callback/PROFITMART, then log in via OAuth popup with DOB (DDMMYYYY) / TOTP.'
                                         : '$selectedBroker NorenOMS Direct API: Enter Client ID, Password, TOTP Secret Key (or DOB/PAN in 2FA), Vendor Code (API Key), and API Secret Key for live auto-login & order mirroring.'),
                                 style: const TextStyle(fontSize: 11, color: Color(0xFF4C1D95), height: 1.35),
                               ),
@@ -1789,7 +1789,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
 
                     if (isMotilal || isNoren) ...[
                       Text(
-                        isMotilal ? '2FA (Date of Birth / PAN)' : '2FA (DOB / PAN / OAuth Code — Optional if TOTP entered)',
+                        isMotilal ? '2FA (Date of Birth / PAN)' : '2FA (DOB DDMMYYYY / PAN / OAuth Code — Optional)',
                         style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF374151)),
                       ),
                       const SizedBox(height: 5),
@@ -1798,7 +1798,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                         decoration: InputDecoration(
                           hintText: isMotilal
                               ? 'DOB (DD/MM/YYYY or YYYY-MM-DD per Motilal) or PAN'
-                              : 'DOB / PAN (or Flattrade request code)',
+                              : 'DOB (DDMMYYYY) / PAN (or Flattrade request code)',
                           hintStyle: TextStyle(fontSize: 12, color: Colors.grey.shade400),
                           isDense: true,
                           contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
@@ -1806,27 +1806,27 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                         ),
                       ),
                       const SizedBox(height: 12),
-                      Text(
-                          isMotilal
-                              ? 'Vendor Code (Optional)'
-                              : (isProfitMart ? 'Vendor Code Override (Optional)' : 'Custom Vendor Info (Optional)'),
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF374151))),
-                      const SizedBox(height: 5),
-                      TextField(
-                        controller: vendorCtrl,
-                        decoration: InputDecoration(
-                          hintText: isMotilal
-                              ? 'Leave blank to use Client ID (or enter Motilal Vendor ID)'
-                              : (isProfitMart
-                                  ? 'Leave blank to auto-use ClientID_U (only fill if ProfitMart gave a custom vc)'
-                                  : 'Optional Vendor Code (vc)'),
-                          hintStyle: TextStyle(fontSize: 12, color: Colors.grey.shade400),
-                          isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
+                      if (!isProfitMart) ...[
+                        Text(
+                            isMotilal
+                                ? 'Vendor Code (Optional)'
+                                : 'Custom Vendor Info (Optional)',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF374151))),
+                        const SizedBox(height: 5),
+                        TextField(
+                          controller: vendorCtrl,
+                          decoration: InputDecoration(
+                            hintText: isMotilal
+                                ? 'Leave blank to use Client ID (or enter Motilal Vendor ID)'
+                                : 'Optional Vendor Code (vc)',
+                            hintStyle: TextStyle(fontSize: 12, color: Colors.grey.shade400),
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 12),
+                        const SizedBox(height: 12),
+                      ],
                     ],
 
                     // Nickname
@@ -6188,14 +6188,15 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
       pyUserId: pyUserId,
       dob: twoFa.trim().isNotEmpty ? twoFa.trim() : null,
       apiSecretKey: apiSecret.trim().isNotEmpty ? apiSecret.trim() : null,
-      vendorInfo: vendorInfo.trim().isNotEmpty
+      vendorInfo: (brokerType != 'PROFITMART' && vendorInfo.trim().isNotEmpty)
           ? vendorInfo.trim()
           : (brokerType == 'MOTILAL' ? clientId.trim().toUpperCase() : null),
     );
     _lastDematDeferredOAuth = false;
     try {
       final res = await ServiceClass().addDematAccount(req, 'ADD');
-      _lastDematDeferredOAuth = (res.message ?? '').toLowerCase().contains("click 'connect'");
+      final msgLower = (res.message ?? '').toLowerCase();
+      _lastDematDeferredOAuth = msgLower.contains("click 'connect'") || msgLower.contains("please connect");
       return null;
     } catch (e) {
       final msg = e.toString().replaceFirst('Exception: ', '');
@@ -6204,7 +6205,8 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
           !lower.contains('another')) {
         try {
           final res = await ServiceClass().addDematAccount(req, 'UPDATE');
-          _lastDematDeferredOAuth = (res.message ?? '').toLowerCase().contains("click 'connect'");
+          final msgLower = (res.message ?? '').toLowerCase();
+          _lastDematDeferredOAuth = msgLower.contains("click 'connect'") || msgLower.contains("please connect");
           return null;
         } catch (updateErr) {
           return updateErr.toString().replaceFirst('Exception: ', '');
