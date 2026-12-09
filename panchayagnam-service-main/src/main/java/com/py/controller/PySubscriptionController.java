@@ -56,7 +56,7 @@ public class PySubscriptionController {
         return ResponseEntity.ok(ApiResponse.success("Subscription status", lifecycleService.evaluateAndGetStatus(user)));
     }
 
-    @GetMapping("/status/{userId}")
+    @GetMapping("/user/{userId}")
     @Operation(summary = "Get Subscription Status for User")
     public ResponseEntity<?> getStatusForUser(@PathVariable Long userId) {
         PyUser caller = resolveAuthenticatedUser();

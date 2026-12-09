@@ -1426,7 +1426,7 @@ class _MainDashboardState extends State<MainDashboard> {
                     valueListenable: SubscriptionService.instance.statusNotifier,
                     builder: (context, sub, _) {
                       final isOwner = WalletService.instance.isOwnerExempt || currentUserRole == 'SUPER_ADMIN';
-                      if (isOwner) return const SizedBox.shrink();
+                      if (isOwner || sub?.isLegacyUser == true) return const SizedBox.shrink();
                       final isExp = sub?.expired ?? false;
                       final isWarn = !isExp && sub?.notificationLevel == 'WARNING';
                       final isTrial = sub?.isTrial ?? true;
@@ -1768,11 +1768,13 @@ class _MainDashboardState extends State<MainDashboard> {
                                         builder: (context, sub, _) {
                                           final label = (WalletService.instance.isOwnerExempt || currentUserRole == 'SUPER_ADMIN')
                                               ? 'OWNER PRO'
-                                              : (sub?.expired == true
-                                                  ? 'EXPIRED (RENEW)'
-                                                  : (sub?.isTrial == true
-                                                      ? 'TRIAL DAY ${sub!.cycleDay}/5'
-                                                      : 'PRO 30D (${sub?.daysRemaining ?? 30}d)'));
+                                              : (sub?.isLegacyUser == true
+                                                  ? 'AUTO PRO'
+                                                  : (sub?.expired == true
+                                                      ? 'EXPIRED (RENEW)'
+                                                      : (sub?.isTrial == true
+                                                          ? 'TRIAL DAY ${sub!.cycleDay}/5'
+                                                          : 'PRO 30D (${sub?.daysRemaining ?? 30}d)')));
                                           return Column(
                                             crossAxisAlignment: CrossAxisAlignment.end,
                                             children: [

@@ -70,6 +70,7 @@ class SubscriptionStatusInfo {
   final String notificationMessage;
   final bool canRenew;
   final bool isOwnerExempt;
+  final bool isLegacyUser;
   final List<SubscriptionBillingEntry> billingHistory;
 
   const SubscriptionStatusInfo({
@@ -97,6 +98,7 @@ class SubscriptionStatusInfo {
     required this.notificationMessage,
     required this.canRenew,
     required this.isOwnerExempt,
+    this.isLegacyUser = false,
     required this.billingHistory,
   });
 
@@ -135,6 +137,7 @@ class SubscriptionStatusInfo {
       notificationMessage: (m['notificationMessage'] ?? '').toString(),
       canRenew: m['canRenew'] != false,
       isOwnerExempt: m['isOwnerExempt'] == true,
+      isLegacyUser: m['isLegacyUser'] == true,
       billingHistory: history,
     );
   }
@@ -156,15 +159,17 @@ class SubscriptionService {
 
   bool get isOwnerExempt => WalletService.instance.isOwnerExempt || (current?.isOwnerExempt == true);
 
+  bool get isLegacyUser => current?.isLegacyUser == true;
+
   bool get isExpired {
-    if (isOwnerExempt) return false;
+    if (isOwnerExempt || isLegacyUser) return false;
     final st = current;
     if (st != null) return st.expired;
     return html.window.sessionStorage['expiredFlag'] == 'true';
   }
 
   bool get isTradingAllowed {
-    if (isOwnerExempt) return true;
+    if (isOwnerExempt || isLegacyUser) return true;
     final st = current;
     if (st != null) return st.tradingAllowed;
     return !isExpired;
@@ -172,16 +177,17 @@ class SubscriptionService {
 
   bool get isTrialActive {
     final st = current;
-    if (st == null) return false;
+    if (st == null || st.isLegacyUser) return false;
     return st.isTrial && !st.expired;
   }
 
   /// Checks whether adding another Demat account is permitted right now.
-  /// During 5-day Free Trial: up to 2 Demat accounts without payment.
+  /// Old/legacy users keep the classic ₹500/slot wallet rule;
+  /// New users in 5-day Free Trial get up to 2 Demat accounts without payment.
   bool canAddDematAccount({int? existingCountOverride}) {
     if (isOwnerExempt) return true;
     final st = current;
-    if (st == null) {
+    if (st == null || st.isLegacyUser) {
       return WalletService.instance.canAddDematAccount();
     }
     if (st.expired) return false;

@@ -254,6 +254,7 @@ public class PyOwnerAdminController {
             String planName = isOwnerUser ? "Owner Unlimited" : "5-Day Free Trial";
             String subPayStatus = isOwnerUser ? "OWNER_EXEMPT" : "NO_PAYMENT_REQUIRED";
             boolean subIsTrial = !isOwnerUser;
+            boolean subIsLegacy = false;
             int cycleDay = 1;
             int totalCycleDays = isOwnerUser ? 30 : 5;
             if (isOwnerUser) {
@@ -268,6 +269,7 @@ public class PyOwnerAdminController {
                 planName = String.valueOf(subSnap.getOrDefault("planName", "5-Day Free Trial"));
                 subPayStatus = String.valueOf(subSnap.getOrDefault("paymentStatus", "NO_PAYMENT_REQUIRED"));
                 subIsTrial = Boolean.TRUE.equals(subSnap.get("isTrial"));
+                subIsLegacy = Boolean.TRUE.equals(subSnap.get("isLegacyUser"));
                 cycleDay = ((Number) subSnap.getOrDefault("cycleDay", 1)).intValue();
                 totalCycleDays = ((Number) subSnap.getOrDefault("totalCycleDays", 5)).intValue();
             } else if (sub != null) {
@@ -301,6 +303,7 @@ public class PyOwnerAdminController {
             row.put("subscriptionStatus", subStatus);
             row.put("planName", planName);
             row.put("isTrial", subIsTrial);
+            row.put("isLegacyUser", subIsLegacy);
             row.put("paymentStatus", subPayStatus);
             row.put("cycleDay", cycleDay);
             row.put("totalCycleDays", totalCycleDays);

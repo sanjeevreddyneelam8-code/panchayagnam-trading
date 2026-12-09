@@ -3384,8 +3384,9 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                   final isOwner = WalletService.instance.isOwnerExempt;
                   final balance = WalletService.instance.balanceNotifier.value;
                   final availableSlots = WalletService.instance.availableDematSlots;
-                  final isTrial = subInfo?.isTrial ?? true;
-                  final isExpired = subInfo?.expired ?? false;
+                  final isLegacy = subInfo?.isLegacyUser == true;
+                  final isTrial = !isLegacy && (subInfo?.isTrial ?? true);
+                  final isExpired = !isLegacy && (subInfo?.expired ?? false);
                   final dematCount = CopyTradingEngine().accounts.length;
 
                   return Container(
@@ -3426,9 +3427,11 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                                   Text(
                                     isOwner
                                         ? '👑 OWNER PRIVILEGE (BHASKAR S)'
-                                        : (isExpired
-                                            ? 'SUBSCRIPTION EXPIRED — ACCOUNTS PAUSED / RESTRICTED'
-                                            : (isTrial ? 'PANCHAYAGNAM 5-DAY FREE TRIAL' : 'PANCHAYAGNAM 30-DAY PRO PLAN')),
+                                        : (isLegacy
+                                            ? 'PANCHAYAGNAM CLIENT WALLET RULE'
+                                            : (isExpired
+                                                ? 'SUBSCRIPTION EXPIRED — ACCOUNTS PAUSED / RESTRICTED'
+                                                : (isTrial ? 'PANCHAYAGNAM 5-DAY FREE TRIAL' : 'PANCHAYAGNAM 30-DAY PRO PLAN'))),
                                     style: TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w900,
@@ -3450,9 +3453,11 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                                     child: Text(
                                       isOwner
                                           ? 'UNLIMITED DEMATS (FREE)'
-                                          : (isExpired
-                                              ? 'RENEW TO UNLOCK'
-                                              : (isTrial ? '$dematCount / 2 FREE DEMATS (NO PAYMENT)' : '30-DAY BILLING • ₹500/SLOT')),
+                                          : (isLegacy
+                                              ? '₹500 / DEMAT / MONTH'
+                                              : (isExpired
+                                                  ? 'RENEW TO UNLOCK'
+                                                  : (isTrial ? '$dematCount / 2 FREE DEMATS (NO PAYMENT)' : '30-DAY BILLING • ₹500/SLOT'))),
                                       style: TextStyle(
                                         fontSize: 9.5,
                                         fontWeight: FontWeight.w800,
@@ -3468,11 +3473,13 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                               Text(
                                 isOwner
                                     ? 'Owner account active: You are allowed to add unlimited Demat accounts without adding money to your wallet.'
-                                    : (isExpired
-                                        ? (subInfo?.notificationMessage ?? 'Please renew your subscription to reactivate Demat accounts & resume trading.')
-                                        : (isTrial
-                                            ? 'Free Trial Day ${subInfo?.cycleDay ?? 1}/5 (${subInfo?.daysRemaining ?? 4}d left) • Max 2 Demat accounts included with zero payment required.'
-                                            : 'Active 30-Day Pro (${subInfo?.daysRemaining ?? 30}d left) • Wallet: ₹${balance.toStringAsFixed(2)} • Extra Slots: $availableSlots')),
+                                    : (isLegacy
+                                        ? 'Wallet Balance: ₹${balance.toStringAsFixed(2)} • Available Demat Slots: $availableSlots • First add amount on wallet then only Demat accounts can be connected.'
+                                        : (isExpired
+                                            ? (subInfo?.notificationMessage ?? 'Please renew your subscription to reactivate Demat accounts & resume trading.')
+                                            : (isTrial
+                                                ? 'Free Trial Day ${subInfo?.cycleDay ?? 1}/5 (${subInfo?.daysRemaining ?? 4}d left) • Max 2 Demat accounts included with zero payment required.'
+                                                : 'Active 30-Day Pro (${subInfo?.daysRemaining ?? 30}d left) • Wallet: ₹${balance.toStringAsFixed(2)} • Extra Slots: $availableSlots'))),
                                 style: TextStyle(
                                   fontSize: 12,
                                   color: isOwner ? const Color(0xFF78350F) : const Color(0xFF15803D),

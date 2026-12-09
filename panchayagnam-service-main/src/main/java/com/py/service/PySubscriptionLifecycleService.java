@@ -20,8 +20,10 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
@@ -30,6 +32,13 @@ import java.util.*;
 public class PySubscriptionLifecycleService {
 
     private static final Logger log = LoggerFactory.getLogger(PySubscriptionLifecycleService.class);
+
+    /**
+     * Users registered BEFORE 2026-12-09 10:30 AM IST (05:00:00 UTC) are grandfathered
+     * with existing behavior; the 5-day free trial & 30-day expiry/auto-pause rule applies
+     * to all users registering from this cutoff onwards.
+     */
+    public static final Instant NEW_RULE_EFFECTIVE_INSTANT = Instant.parse("2026-12-09T05:00:00Z");
 
     public static final int FREE_TRIAL_DAYS = 5;
     public static final int FREE_TRIAL_MAX_DEMATS = 2;
@@ -71,6 +80,24 @@ public class PySubscriptionLifecycleService {
 
     public boolean isOwnerExempt(PyUser user) {
         return walletService != null && walletService.isOwnerExempt(user);
+    }
+
+    /**
+     * Old users created before the rollout cutoff keep legacy behavior unless they enroll in the new 30-day Pro plan.
+     */
+    public boolean isLegacyGrandfatheredUser(PyUser user) {
+        if (user == null || isOwnerExempt(user)) return false;
+        if (user.getCreatedAt() == null) return true;
+        Instant createdUtc = user.getCreatedAt().atZone(ZoneId.systemDefault()).toInstant();
+        if (!createdUtc.isBefore(NEW_RULE_EFFECTIVE_INSTANT)) {
+            return false;
+        }
+        PySubscription latest = findLatestSubscription(user);
+        if (latest != null && !Boolean.TRUE.equals(latest.getIsTrial())
+                && latest.getPlanName() != null && latest.getPlanName().contains("30-Day")) {
+            return false;
+        }
+        return true;
     }
 
     private PySubscription.Type resolveSubType(PyUser user) {
@@ -176,8 +203,48 @@ public class PySubscriptionLifecycleService {
             ownerMap.put("notificationMessage", "");
             ownerMap.put("canRenew", false);
             ownerMap.put("isOwnerExempt", true);
+            ownerMap.put("isLegacyUser", false);
             ownerMap.put("billingHistory", List.of());
             return ownerMap;
+        }
+
+        if (isLegacyGrandfatheredUser(user)) {
+            PySubscription legacySub = findLatestSubscription(user);
+            LocalDateTime start = legacySub != null && legacySub.getStartDate() != null
+                    ? legacySub.getStartDate()
+                    : (user.getCreatedAt() != null ? user.getCreatedAt() : LocalDateTime.now());
+            Map<String, Object> legacyMap = new LinkedHashMap<>();
+            legacyMap.put("subscriptionId", legacySub != null ? legacySub.getId() : 0L);
+            legacyMap.put("userId", user.getId());
+            legacyMap.put("fullName", user.getFullName());
+            legacyMap.put("phoneNumber", user.getPhoneNumber());
+            legacyMap.put("planName", "Standard Legacy Plan");
+            legacyMap.put("type", resolveSubType(user).name());
+            legacyMap.put("status", "ACTIVE");
+            legacyMap.put("isTrial", false);
+            legacyMap.put("paymentStatus", "LEGACY_ACTIVE");
+            legacyMap.put("amountPaid", 0.0);
+            legacyMap.put("monthlyFee", DEFAULT_MONTHLY_FEE);
+            legacyMap.put("startDate", start.toString());
+            legacyMap.put("endDate", null);
+            legacyMap.put("startDateFormatted", start.toLocalDate().atStartOfDay().format(DATE_FMT));
+            legacyMap.put("endDateFormatted", "Legacy Standard");
+            legacyMap.put("cycleDay", 1);
+            legacyMap.put("totalCycleDays", 30);
+            legacyMap.put("daysRemaining", 30L);
+            legacyMap.put("expired", false);
+            legacyMap.put("tradingAllowed", true);
+            legacyMap.put("maxDematAccounts", 999);
+            legacyMap.put("currentDematCount", totalDemats);
+            legacyMap.put("activeDematCount", activeDemats);
+            legacyMap.put("pausedAccountCount", pausedDemats);
+            legacyMap.put("notificationLevel", "NONE");
+            legacyMap.put("notificationMessage", "");
+            legacyMap.put("canRenew", true);
+            legacyMap.put("isOwnerExempt", false);
+            legacyMap.put("isLegacyUser", true);
+            legacyMap.put("billingHistory", List.of());
+            return legacyMap;
         }
 
         PySubscription sub = ensureTrialOnRegistrationOrFetch(user);
@@ -299,6 +366,7 @@ public class PySubscriptionLifecycleService {
         out.put("notificationMessage", notificationMessage);
         out.put("canRenew", true);
         out.put("isOwnerExempt", false);
+        out.put("isLegacyUser", false);
         out.put("billingHistory", history);
         return out;
     }
@@ -383,6 +451,14 @@ public class PySubscriptionLifecycleService {
         if (isOwnerExempt(user)) {
             return new DematAdditionDecision(true, false, null);
         }
+        if (isLegacyGrandfatheredUser(user)) {
+            if (walletService != null && !walletService.hasSufficientBalanceForSlot(user)) {
+                return new DematAdditionDecision(false, true,
+                        "Insufficient wallet balance (₹" + String.format("%.2f", user.getWalletBalance())
+                                + "). Please add ₹500 to your wallet to connect a Demat account and unlock a Static IP.");
+            }
+            return new DematAdditionDecision(true, walletService != null, null);
+        }
 
         Map<String, Object> status = evaluateAndGetStatus(user);
         boolean expired = Boolean.TRUE.equals(status.get("expired"));
@@ -424,6 +500,12 @@ public class PySubscriptionLifecycleService {
         if (userId == null || userId <= 0) return;
         PyUser user = userRepository.findById(userId).orElse(null);
         if (user == null || isOwnerExempt(user)) return;
+        if (isLegacyGrandfatheredUser(user)) {
+            if (targetAccount != null && !Boolean.TRUE.equals(targetAccount.getActive())) {
+                throw new IllegalStateException("Demat account " + targetAccount.getClientId() + " is currently paused.");
+            }
+            return;
+        }
 
         Map<String, Object> status = evaluateAndGetStatus(user);
         if (!Boolean.TRUE.equals(status.get("tradingAllowed"))) {
@@ -689,7 +771,7 @@ public class PySubscriptionLifecycleService {
         try {
             List<PyUser> users = userRepository.findAll();
             for (PyUser u : users) {
-                if (u == null || isOwnerExempt(u)) continue;
+                if (u == null || isOwnerExempt(u) || isLegacyGrandfatheredUser(u)) continue;
                 evaluateAndGetStatus(u);
             }
         } catch (Exception e) {

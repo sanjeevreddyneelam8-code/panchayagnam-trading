@@ -1112,7 +1112,9 @@ class _OwnerClientsTabState extends State<OwnerClientsTab> {
                                               Text(
                                                 isOwner
                                                     ? 'Owner Unlimited'
-                                                    : '${c['planName'] ?? subStatus} (${c['cycleDay'] ?? 1}/${c['totalCycleDays'] ?? 5}) · ${c['paymentStatus'] ?? ''}${daysLeft > 0 ? ' · ${daysLeft}d left' : ''}',
+                                                    : (c['isLegacyUser'] == true
+                                                        ? 'Standard Legacy Plan (Unrestricted)'
+                                                        : '${c['planName'] ?? subStatus} (${c['cycleDay'] ?? 1}/${c['totalCycleDays'] ?? 5}) · ${c['paymentStatus'] ?? ''}${daysLeft > 0 ? ' · ${daysLeft}d left' : ''}'),
                                                 style: TextStyle(
                                                   fontSize: 10.5,
                                                   color: subStatus == 'EXPIRED' ? const Color(0xFFDC2626) : const Color(0xFF64748B),
