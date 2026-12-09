@@ -137,6 +137,7 @@ public class BrokerTokenSecretManager {
         if (token == null) {
             return;
         }
+        token.setIsActive(true);
         switch (brokerType) {
             case ANGELONE:
                 token.setAccessToken(loginData != null ? loginData.optString("jwtToken", loginData.optString("accessToken", "")) : "");

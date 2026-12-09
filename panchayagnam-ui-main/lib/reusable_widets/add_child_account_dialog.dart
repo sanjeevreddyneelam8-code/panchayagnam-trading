@@ -30,6 +30,7 @@ class AddChildAccountDialog extends StatefulWidget {
   final List<dynamic> nonAdminAccounts;
   final AccountDialogAction actionType;
   final Map<String, dynamic>? existingAccount;
+  final void Function(String broker, String clientId)? onOAuthRequired;
 
   AddChildAccountDialog({
     super.key,
@@ -37,6 +38,7 @@ class AddChildAccountDialog extends StatefulWidget {
     required this.callBack,
     this.actionType = AccountDialogAction.add,
     this.existingAccount,
+    this.onOAuthRequired,
   });
 
   @override
@@ -843,19 +845,29 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
           if (state is AddDematAccountSuccess) {
             WalletService.instance.syncFromBackend();
             CopyTradingEngine().fetchServerChildAccountsAndBalances();
+            final brokerCode = _brokerApiKey(_selectedBroker);
+            final cid = _loginIdController.text.trim();
+            final msgLower = state.message.toLowerCase();
+            final needsOAuthLaunch = brokerCode == 'PROFITMART' &&
+                (msgLower.contains('connect') || msgLower.contains('oauth') || !_isUpdate);
             Navigator.pop(context);
             widget.callBack();
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 content: Text(
-                  _isUpdate
-                      ? 'Account Updated Successfully'
-                      : 'Client Added Successfully',
+                  needsOAuthLaunch
+                      ? 'ProfitMart $cid saved! Complete ProfitMax sign-in in the popup window.'
+                      : (_isUpdate
+                          ? 'Account Updated Successfully'
+                          : 'Client Added Successfully'),
                 ),
                 backgroundColor: Colors.green,
                 behavior: SnackBarBehavior.floating,
               ),
             );
+            if (needsOAuthLaunch && cid.isNotEmpty) {
+              widget.onOAuthRequired?.call(brokerCode, cid);
+            }
           } else if (state is AddDematAccountFailure) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(

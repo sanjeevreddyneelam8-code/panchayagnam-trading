@@ -35,6 +35,7 @@ public class DematAccountFetchResponse {
     private String lastLoginStatus;
     private String lastLoginError;
     private LocalDateTime lastLoginAttempt;
+    private boolean tokenUpdated;
 
     // ── existing getters & setters unchanged ─────────────────────────────
 
@@ -133,4 +134,7 @@ public class DematAccountFetchResponse {
 
     public LocalDateTime getLastLoginAttempt() { return lastLoginAttempt; }
     public void setLastLoginAttempt(LocalDateTime lastLoginAttempt) { this.lastLoginAttempt = lastLoginAttempt; }
+
+    public boolean isTokenUpdated() { return tokenUpdated; }
+    public void setTokenUpdated(boolean tokenUpdated) { this.tokenUpdated = tokenUpdated; }
 }

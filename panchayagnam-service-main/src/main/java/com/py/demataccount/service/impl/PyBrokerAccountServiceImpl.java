@@ -555,6 +555,12 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
         dto.setLastLoginStatus(account.getLastLoginStatus());
         dto.setLastLoginError(account.getLastLoginError());
         dto.setLastLoginAttempt(account.getLastLoginAttempt());
+        boolean hasValidToken = account.getToken() != null
+                && StringUtils.isNotBlank(account.getToken().getAccessToken())
+                && !Boolean.FALSE.equals(account.getToken().getIsActive())
+                && (account.getToken().getExpiresAt() == null
+                        || account.getToken().getExpiresAt().isAfter(LocalDateTime.now()));
+        dto.setTokenUpdated("SUCCESS".equalsIgnoreCase(account.getLastLoginStatus()) && hasValidToken);
         boolean hasRegIp = account.getBrokerRegisteredIp() != null && !account.getBrokerRegisteredIp().isEmpty();
         boolean allowRawIp = callerIsSuperAdmin
                 || (account.getPyUser() != null && account.getPyUser().getWalletBalance() >= 500.0);

@@ -269,6 +269,7 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
         callBack: () {
           _load();
         },
+        onOAuthRequired: (broker, cid) => _openOAuthPopup(broker, cid),
       ),
     );
   }
@@ -311,13 +312,14 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
     showDialog(
       barrierDismissible: false,
       context: context,
-      builder: (context) => AddChildAccountDialog(
+        builder: (context) => AddChildAccountDialog(
         nonAdminAccounts: _activeAccounts(allAccounts),
         actionType: AccountDialogAction.update,
         existingAccount: existingData,
         callBack: () {
           _load();
         },
+        onOAuthRequired: (b, cid) => _openOAuthPopup(b, cid),
       ),
     );
   }
@@ -1336,9 +1338,16 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
                     final broker = _resolveBrokerApi(brokerDisplay);
                     final bool isProfitmart =
                         broker.toUpperCase().contains('PROFITMART');
-                    final bool tokenUpdated = account['tokenUpdated'] == true;
-                    // needsReconnect is true only for Profitmart when token is stale
-                    final bool needsReconnect = isProfitmart && !tokenUpdated;
+                    final String lastLoginStatus =
+                        (account['lastLoginStatus'] ?? '').toString().toUpperCase();
+                    final bool isConnected = lastLoginStatus == 'SUCCESS';
+                    final bool tokenUpdated =
+                        (account['tokenUpdated'] == true) || isConnected;
+                    // needsReconnect is true only for Profitmart when auth failed or token expired (not fresh DISCONNECTED awaiting first OAuth)
+                    final bool needsReconnect =
+                        isProfitmart && !tokenUpdated && lastLoginStatus != 'DISCONNECTED';
+                    final bool needsInitialOAuth =
+                        isProfitmart && !tokenUpdated && lastLoginStatus == 'DISCONNECTED';
 
                     final double displayCash = hasRefreshedBalance
                         ? (_refreshedBalances[accountId] ?? 0.0)
@@ -1366,7 +1375,6 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
                         : '-';
 
                     final bool actionsDisabled = _isExpired;
-                    final bool isConnected = account['lastLoginStatus']?.toString().toUpperCase() == 'SUCCESS';
                     final bool showConnect = !isConnected;
 
                     return DataRow(
@@ -1385,15 +1393,20 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
                                 ),
                                 const SizedBox(width: 4),
                               ],
-                              // ── Warning icon when Profitmart token is stale ──
-                              if (needsReconnect) ...[
+                              // ── Warning icon when Profitmart token is stale or awaiting OAuth ──
+                              if (needsReconnect || needsInitialOAuth) ...[
                                 Tooltip(
-                                  message:
-                                      'Token expired — please reconnect this Profitmart account',
-                                  child: const Icon(
-                                    Icons.warning_amber_rounded,
+                                  message: needsInitialOAuth
+                                      ? 'Click the Link icon to authorize via ProfitMax OAuth'
+                                      : 'Token expired — please reconnect this Profitmart account',
+                                  child: Icon(
+                                    needsInitialOAuth
+                                        ? Icons.link_rounded
+                                        : Icons.warning_amber_rounded,
                                     size: 14,
-                                    color: Color(0xFFDC2626),
+                                    color: needsInitialOAuth
+                                        ? const Color(0xFFD97706)
+                                        : const Color(0xFFDC2626),
                                   ),
                                 ),
                                 const SizedBox(width: 4),
@@ -1849,6 +1862,37 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
                 'Auth Failed',
                 style: TextStyle(
                   color: Color(0xFFDC2626),
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (lastStatus == 'DISCONNECTED') {
+      return Tooltip(
+        message: lastError.isNotEmpty
+            ? lastError
+            : 'Click the Link icon to sign in via broker OAuth',
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFFBEB),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFFFCD34D)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: const [
+              Icon(Icons.link_rounded, size: 12, color: Color(0xFFD97706)),
+              SizedBox(width: 4),
+              Text(
+                'Connect OAuth',
+                style: TextStyle(
+                  color: Color(0xFFB45309),
                   fontSize: 11,
                   fontWeight: FontWeight.w600,
                 ),
