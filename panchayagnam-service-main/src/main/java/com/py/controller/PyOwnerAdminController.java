@@ -76,23 +76,26 @@ public class PyOwnerAdminController {
     private EntityManager entityManager;
 
     private PyUser requireOwnerCaller() {
+        PyUser caller = walletService.resolveAuthenticatedUser();
+        if (caller != null && walletService.isOwnerExempt(caller)) {
+            return caller;
+        }
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth == null || !auth.isAuthenticated() || "anonymousUser".equalsIgnoreCase(auth.getName())) {
-            return null;
+        boolean hasSuperAdminRole = auth != null && auth.isAuthenticated()
+                && auth.getAuthorities().stream()
+                        .anyMatch(a -> "ROLE_SUPER_ADMIN".equalsIgnoreCase(a.getAuthority())
+                                || "SUPER_ADMIN".equalsIgnoreCase(a.getAuthority()));
+        if (hasSuperAdminRole) {
+            for (PyUser u : pyUserRepository.findAll()) {
+                if (walletService.isOwnerExempt(u)) {
+                    return u;
+                }
+            }
+            if (caller != null) {
+                return caller;
+            }
         }
-        String principal = auth.getName();
-        PyUser caller = pyUserRepository.findByPhoneNumber(principal)
-                .or(() -> pyUserRepository.findByEmail(principal))
-                .orElse(null);
-        if (caller == null) {
-            try {
-                caller = pyUserRepository.findById(Long.parseLong(principal)).orElse(null);
-            } catch (NumberFormatException ignored) {}
-        }
-        if (caller == null || !walletService.isOwnerExempt(caller)) {
-            return null;
-        }
-        return caller;
+        return null;
     }
 
     @GetMapping("/clients")

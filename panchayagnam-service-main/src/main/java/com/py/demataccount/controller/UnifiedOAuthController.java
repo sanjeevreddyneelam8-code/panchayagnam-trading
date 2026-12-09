@@ -121,12 +121,16 @@ public class UnifiedOAuthController {
 
         log.info("Initiating OAuth connect | broker={} clientId={}", brokerName, clientId);
 
-        PyBrokerAccountEntity account = pyBrokerAccountRepository.findByClientId(clientId).orElse(null);
+        String trimmedClientId = clientId != null ? clientId.trim() : "";
+        PyBrokerAccountEntity account = pyBrokerAccountRepository.findByClientIdIgnoreCase(trimmedClientId)
+                .or(() -> pyBrokerAccountRepository.findByClientId(trimmedClientId))
+                .orElse(null);
         if (account == null) {
             response.setStatus(HttpServletResponse.SC_NOT_FOUND);
             response.getWriter().write(renderErrorHtml(brokerName, clientId, "Account with Client ID '" + clientId + "' not found."));
             return;
         }
+        clientId = account.getClientId();
 
         PyBrokerSecret secret = account.getSecret();
         String apiKey = secret != null ? secret.getApiKey() : null;
@@ -228,10 +232,14 @@ public class UnifiedOAuthController {
             return ResponseEntity.badRequest().body(renderErrorHtml(broker, "Unknown", "Could not identify client account from OAuth callback parameters."));
         }
 
-        PyBrokerAccountEntity account = pyBrokerAccountRepository.findByClientId(effectiveClientId).orElse(null);
+        String lookupCid = effectiveClientId.trim();
+        PyBrokerAccountEntity account = pyBrokerAccountRepository.findByClientIdIgnoreCase(lookupCid)
+                .or(() -> pyBrokerAccountRepository.findByClientId(lookupCid))
+                .orElse(null);
         if (account == null) {
             return ResponseEntity.badRequest().body(renderErrorHtml(broker, effectiveClientId, "Account record not found in system for Client ID: " + effectiveClientId));
         }
+        effectiveClientId = account.getClientId();
 
         PyBrokerSecret secret = account.getSecret();
         String apiKey = secret != null ? secret.getApiKey() : "";

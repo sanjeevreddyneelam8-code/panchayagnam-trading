@@ -51,6 +51,9 @@ public class PyBrokerIpConfigController {
     }
 
     private PyUser resolveAuthenticatedUser() {
+        if (walletService != null) {
+            return walletService.resolveAuthenticatedUser();
+        }
         if (pyUserRepository == null) return null;
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || !auth.isAuthenticated() || "anonymousUser".equalsIgnoreCase(auth.getName())) {

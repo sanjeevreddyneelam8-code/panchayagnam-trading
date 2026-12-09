@@ -30,20 +30,7 @@ public class PyWalletController {
     private PyUserRepository pyUserRepository;
 
     private PyUser resolveAuthenticatedUser() {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth == null || !auth.isAuthenticated() || "anonymousUser".equalsIgnoreCase(auth.getName())) {
-            return null;
-        }
-        String principal = auth.getName();
-        Optional<PyUser> byPhone = pyUserRepository.findByPhoneNumber(principal);
-        if (byPhone.isPresent()) return byPhone.get();
-        Optional<PyUser> byEmail = pyUserRepository.findByEmail(principal);
-        if (byEmail.isPresent()) return byEmail.get();
-        try {
-            return pyUserRepository.findById(Long.parseLong(principal)).orElse(null);
-        } catch (NumberFormatException ignored) {
-            return null;
-        }
+        return walletService.resolveAuthenticatedUser();
     }
 
     @GetMapping("/me")

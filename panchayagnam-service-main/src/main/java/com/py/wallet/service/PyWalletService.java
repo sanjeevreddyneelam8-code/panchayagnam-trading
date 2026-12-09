@@ -1,5 +1,6 @@
 package com.py.wallet.service;
 
+import com.py.common.util.PyJwtUtil;
 import com.py.entity.PyUser;
 import com.py.repo.PyUserRepository;
 import com.py.wallet.entity.PyWalletRechargeRequestEntity;
@@ -7,14 +8,19 @@ import com.py.wallet.entity.PyWalletTransactionEntity;
 import com.py.wallet.repository.PyWalletRechargeRequestRepository;
 import com.py.wallet.repository.PyWalletTransactionRepository;
 import jakarta.mail.internet.MimeMessage;
+import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -53,6 +59,9 @@ public class PyWalletService {
     @Autowired(required = false)
     private JavaMailSender mailSender;
 
+    @Autowired(required = false)
+    private PyJwtUtil pyJwtUtil;
+
     @Value("${app.mail.from:customersupport@panchayagnam.com}")
     private String mailFrom;
 
@@ -71,6 +80,54 @@ public class PyWalletService {
         if (Long.valueOf(1L).equals(user.getId()) || Long.valueOf(2L).equals(user.getId())) return true;
         String digits = user.getPhoneNumber() == null ? "" : user.getPhoneNumber().replaceAll("\\D", "");
         return digits.endsWith("9553382135") || digits.endsWith("9390076827");
+    }
+
+    /**
+     * Resolves the authenticated PyUser from SecurityContext principal
+     * using exact phone, normalized 10-digit/+91/91 phone, email, or JWT userId claim.
+     */
+    public PyUser resolveAuthenticatedUser() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || "anonymousUser".equalsIgnoreCase(auth.getName())) {
+            return null;
+        }
+        String principal = auth.getName() != null ? auth.getName().trim() : "";
+        if (!principal.isEmpty()) {
+            var exactPhone = pyUserRepository.findByPhoneNumber(principal);
+            if (exactPhone.isPresent()) return exactPhone.get();
+
+            String digits = principal.replaceAll("[^0-9]", "");
+            if (digits.length() >= 10) {
+                String phone10 = digits.substring(digits.length() - 10);
+                var flex = pyUserRepository.findByPhoneNumber(phone10)
+                        .or(() -> pyUserRepository.findByPhoneNumber("+91" + phone10))
+                        .or(() -> pyUserRepository.findByPhoneNumber("91" + phone10));
+                if (flex.isPresent()) return flex.get();
+            }
+
+            var byEmail = pyUserRepository.findByEmail(principal);
+            if (byEmail.isPresent()) return byEmail.get();
+        }
+        if (pyJwtUtil != null && RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs) {
+            try {
+                HttpServletRequest req = attrs.getRequest();
+                String header = req.getHeader("Authorization");
+                if (header != null && header.startsWith("Bearer ")) {
+                    Long jwtUid = pyJwtUtil.extractUserId(header.substring(7).trim());
+                    if (jwtUid != null && jwtUid > 0) {
+                        var byJwtId = pyUserRepository.findById(jwtUid);
+                        if (byJwtId.isPresent()) return byJwtId.get();
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+        try {
+            long id = Long.parseLong(principal);
+            if (id > 0) {
+                return pyUserRepository.findById(id).orElse(null);
+            }
+        } catch (NumberFormatException ignored) {}
+        return null;
     }
 
     public boolean hasSufficientBalanceForSlot(PyUser user) {

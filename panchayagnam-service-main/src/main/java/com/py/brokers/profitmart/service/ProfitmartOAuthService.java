@@ -53,33 +53,44 @@ public class ProfitmartOAuthService {
      */
     public JSONObject returnLoginUrl(String profitMarClientId) {
 
-        // 1. Find broker account by clientId
+        // 1. Find broker account by clientId (case-insensitive)
+        String trimmedCid = profitMarClientId != null ? profitMarClientId.trim() : "";
         PyBrokerAccountEntity brokerAccount = brokerAccountRepository
-                .findByClientId(profitMarClientId)
+                .findByClientIdIgnoreCase(trimmedCid)
+                .or(() -> brokerAccountRepository.findByClientId(trimmedCid))
                 .orElseThrow(() -> new RuntimeException(
                 "Broker account not found for clientId: " + profitMarClientId));
 
-        // 2. Get secret — holds vendor_code and redirect URL
+        // 2. Get secret — holds vendor_code / app_key and redirect URL
         PyBrokerSecret secret = brokerAccount.getSecret();
         if (secret == null) {
             throw new RuntimeException(
                     "No secret configured for clientId: " + profitMarClientId);
         }
 
-        String vendorCode = secret.getApiKey();       // vendor_code registered with Profitmart
-        String redirectUrl = secret.getRedirectUrl();  // https://api.panchayagnam.com/profitmart/oauth/callback
         String brokerAccId = brokerAccount.getClientId();    // used as state param
+        String vendorCode = secret.getApiKey();              // app_key / vendor_code registered with Profitmart
+        String apiSecret = secret.getApiSecret();
+        boolean isPlaceholder = vendorCode == null || vendorCode.isBlank()
+                || vendorCode.equalsIgnoreCase(brokerAccId)
+                || vendorCode.equalsIgnoreCase(brokerAccId + "_U");
+        if (isPlaceholder && apiSecret != null && !apiSecret.isBlank()) {
+            vendorCode = apiSecret.trim();
+        }
+        String redirectUrl = secret.getRedirectUrl();  // https://api.panchayagnam.com/api/v1/oauth/callback/PROFITMART
 
         if (vendorCode == null || vendorCode.isBlank()) {
-            vendorCode = brokerAccId + "_U";
+            vendorCode = brokerAccId;
         }
         if (redirectUrl == null || redirectUrl.isBlank()) {
-            redirectUrl = "https://api.panchayagnam.com/profitmart/oauth/callback";
+            redirectUrl = "https://api.panchayagnam.com/api/v1/oauth/callback/PROFITMART";
         }
 
-        // 3. Build login URL
+        // 3. Build login URL (ProfitMax OAuth reads client_id=<app_key>)
         String loginUrl = LOGIN_URL
-                + "?client_id=" + brokerAccId;
+                + "?client_id=" + encode(vendorCode.trim())
+                + "&response_type=code&redirect_uri=" + encode(redirectUrl)
+                + "&state=" + encode(brokerAccId);
         log.info("🔗 Profitmart login URL built | clientId={} accId={}", profitMarClientId, brokerAccId);
 
         // 4. Return response
@@ -99,8 +110,10 @@ public class ProfitmartOAuthService {
         log.info("Profitmart getAccessToken | userId={}", dto.getUserId());
 
         // 1. Fetch broker account
+        String trimmedUserId = dto.getUserId() != null ? dto.getUserId().trim() : "";
         PyBrokerAccountEntity brokerAccount = brokerAccountRepository
-                .findByClientId(dto.getUserId())
+                .findByClientIdIgnoreCase(trimmedUserId)
+                .or(() -> brokerAccountRepository.findByClientId(trimmedUserId))
                 .orElseThrow(() -> new RuntimeException(
                 "Broker account not found for userId: " + dto.getUserId()));
 
