@@ -1376,6 +1376,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
     final apiSecretCtrl = TextEditingController();
     final twoFaCtrl = TextEditingController();
     final vendorCtrl = TextEditingController();
+    final customIpCtrl = TextEditingController();
     final nicknameCtrl = TextEditingController(text: 'Motilal Oswal Demat');
     bool connectWithIp = true;
     String assignedIpPreview = 'AUTO';
@@ -1910,37 +1911,59 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                                     ],
                                   );
                                 }
-                                return Row(
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    const Icon(Icons.router_rounded, size: 14, color: Color(0xFF059669)),
-                                    const SizedBox(width: 6),
-                                    Expanded(
-                                      child: Text(
-                                        assignedIpPreview.startsWith('ERR_')
-                                            ? 'Server update needed to reveal Static IP (${assignedIpPreview.replaceFirst('ERR_', 'HTTP ')})'
-                                            : (assignedIpPreview == 'AUTO'
-                                                ? 'Resolving next available pool IP...'
-                                                : 'Assigned IP: $assignedIpPreview${poolIndexPreview != null ? ' (Slot #$poolIndexPreview/${poolSizePreview ?? 1})' : ''}'),
-                                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, fontFamily: 'monospace', color: Color(0xFF065F46)),
+                                    Row(
+                                      children: [
+                                        const Icon(Icons.router_rounded, size: 14, color: Color(0xFF059669)),
+                                        const SizedBox(width: 6),
+                                        Expanded(
+                                          child: Text(
+                                            customIpCtrl.text.trim().isNotEmpty
+                                                ? 'Custom Static IP: ${customIpCtrl.text.trim()}'
+                                                : (assignedIpPreview.startsWith('ERR_')
+                                                    ? 'Server update needed to reveal Static IP (${assignedIpPreview.replaceFirst('ERR_', 'HTTP ')})'
+                                                    : (assignedIpPreview == 'AUTO'
+                                                        ? 'Resolving next available pool IP...'
+                                                        : 'Assigned IP: $assignedIpPreview${poolIndexPreview != null ? ' (Slot #$poolIndexPreview/${poolSizePreview ?? 1})' : ''}')),
+                                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, fontFamily: 'monospace', color: Color(0xFF065F46)),
+                                          ),
+                                        ),
+                                        if (customIpCtrl.text.trim().isNotEmpty || (!assignedIpPreview.startsWith('ERR_') && assignedIpPreview != 'AUTO'))
+                                          InkWell(
+                                            onTap: () {
+                                              final ipToCopy = customIpCtrl.text.trim().isNotEmpty ? customIpCtrl.text.trim() : assignedIpPreview;
+                                              Clipboard.setData(ClipboardData(text: ipToCopy));
+                                              ScaffoldMessenger.of(context).showSnackBar(
+                                                SnackBar(content: Text('Copied Static IP: $ipToCopy'), backgroundColor: const Color(0xFF059669)),
+                                              );
+                                            },
+                                            child: const Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(Icons.copy_rounded, size: 14, color: Color(0xFF2563EB)),
+                                                SizedBox(width: 3),
+                                                Text('Copy IP', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF2563EB))),
+                                              ],
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 8),
+                                    TextField(
+                                      controller: customIpCtrl,
+                                      onChanged: (_) => setDlgState(() {}),
+                                      decoration: InputDecoration(
+                                        labelText: 'Custom Static IP (Optional)',
+                                        labelStyle: const TextStyle(fontSize: 11),
+                                        hintText: 'Leave blank for auto pool IP, or enter e.g. 62.93.164.201',
+                                        hintStyle: TextStyle(fontSize: 11, color: Colors.grey.shade400),
+                                        isDense: true,
+                                        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
                                       ),
                                     ),
-                                    if (!assignedIpPreview.startsWith('ERR_') && assignedIpPreview != 'AUTO')
-                                      InkWell(
-                                        onTap: () {
-                                          Clipboard.setData(ClipboardData(text: assignedIpPreview));
-                                          ScaffoldMessenger.of(context).showSnackBar(
-                                            SnackBar(content: Text('Copied Static IP: $assignedIpPreview'), backgroundColor: const Color(0xFF059669)),
-                                          );
-                                        },
-                                        child: const Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Icon(Icons.copy_rounded, size: 14, color: Color(0xFF2563EB)),
-                                            SizedBox(width: 3),
-                                            Text('Copy IP', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF2563EB))),
-                                          ],
-                                        ),
-                                      ),
                                   ],
                                 );
                               },
@@ -2077,7 +2100,11 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     apiSecret: apiSecretCtrl.text.trim(),
                     vendorInfo: vendorCtrl.text.trim(),
                     isMaster: isMasterAcc,
-                    ip: connectWithIp ? (StaticIpService.canRevealStaticIp && !assignedIpPreview.startsWith('ERR_') ? assignedIpPreview : 'AUTO') : 'WITHOUT_IP',
+                    ip: connectWithIp
+                        ? (customIpCtrl.text.trim().isNotEmpty
+                            ? customIpCtrl.text.trim()
+                            : (StaticIpService.canRevealStaticIp && !assignedIpPreview.startsWith('ERR_') ? assignedIpPreview : 'AUTO'))
+                        : 'WITHOUT_IP',
                   );
 
                   if (!mounted) return;

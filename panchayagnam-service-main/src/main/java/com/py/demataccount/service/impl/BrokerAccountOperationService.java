@@ -182,19 +182,35 @@ public class BrokerAccountOperationService {
         }
 
         PyBrokerAccountEntity account = accountOpt.get();
-        // ── IP validation when IP is being changed ────────────────────────────
-        if (!account.getActive() && request.isActive() && StringUtils.isNotEmpty(request.getIp())) {
-            ApiResponse<PyBrokerIpConfigEntity> ipValidation = accountValidator.validateIpForAccount(request.getIp(), request.getBrokerType());
-            if (!"SUCCESS".equals(ipValidation.getStatus())) {
-                return ipValidation;
-            }
-            PyBrokerIpConfigEntity ipConfig = ipValidation.getData();
-            account.setBrokerRegisteredIp(ipConfig.getIpAddress() + ":" + (ipConfig.getPortNo() != null ? ipConfig.getPortNo() : 8082));
-        } else if (!request.isActive()) {
+        // ── IP validation when IP is being changed or explicitly requested ─────
+        if (!request.isActive()) {
             account.setBrokerRegisteredIp(null);
             account.setActive(false);
             pyBrokerAccountRepository.save(account);
             return ApiResponse.success("Account deactivated successfully", account);
+        } else if (StringUtils.isNotEmpty(request.getIp())) {
+            String reqIp = request.getIp().trim();
+            if ("WITHOUT_IP".equalsIgnoreCase(reqIp) || "NONE".equalsIgnoreCase(reqIp) || "NO_IP".equalsIgnoreCase(reqIp)) {
+                account.setBrokerRegisteredIp(null);
+            } else if ("AUTO".equalsIgnoreCase(reqIp)) {
+                if (StringUtils.isBlank(account.getBrokerRegisteredIp())) {
+                    PyBrokerIpConfigEntity allocated = accountValidator.allocateNextIpForBroker(request.getBrokerType());
+                    account.setBrokerRegisteredIp(allocated.getIpAddress() + ":" + (allocated.getPortNo() != null ? allocated.getPortNo() : 8082));
+                }
+            } else {
+                String currentShort = StringUtils.isNotBlank(account.getBrokerRegisteredIp())
+                        ? account.getBrokerRegisteredIp().split(":")[0].trim()
+                        : "";
+                String requestedShort = reqIp.split(":")[0].trim();
+                if (!account.getActive() || !requestedShort.equals(currentShort)) {
+                    ApiResponse<PyBrokerIpConfigEntity> ipValidation = accountValidator.validateIpForAccount(reqIp, request.getBrokerType());
+                    if (!"SUCCESS".equals(ipValidation.getStatus())) {
+                        return ipValidation;
+                    }
+                    PyBrokerIpConfigEntity ipConfig = ipValidation.getData();
+                    account.setBrokerRegisteredIp(ipConfig.getIpAddress() + ":" + (ipConfig.getPortNo() != null ? ipConfig.getPortNo() : 8082));
+                }
+            }
         }
         // ── Login BEFORE any further DB write ─────────────────────────────────
         JSONObject loginData = null;
