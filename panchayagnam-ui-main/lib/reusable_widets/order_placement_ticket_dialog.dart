@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:html' as html;
 import 'dart:math' as math;
@@ -781,7 +782,9 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
             lowerRaw.contains('ag800') ||
             lowerRaw.contains('mo800') ||
             lowerRaw.contains('deactivated');
-        if (allowSessionAutoRecover && isSessionError) {
+        final isOAuthRequired = lowerRaw.contains('oauth') ||
+            selectedAcc.broker.toUpperCase().contains('PROFIT');
+        if (allowSessionAutoRecover && isSessionError && !isOAuthRequired) {
           final rec = await ServiceClass().refreshOrResyncAccountSession(
             clientId: selectedAcc.clientId,
             accId: int.tryParse(selectedAcc.id),
@@ -1647,52 +1650,67 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
                               if (_orderErrorMessage!.toLowerCase().contains('token') ||
                                   _orderErrorMessage!.toLowerCase().contains('session') ||
                                   _orderErrorMessage!.toLowerCase().contains('not connected') ||
+                                  _orderErrorMessage!.toLowerCase().contains('oauth') ||
                                   _orderErrorMessage!.toLowerCase().contains('deactivated')) ...[
                                 const SizedBox(height: 6),
-                                SizedBox(
-                                  width: double.infinity,
-                                  height: 32,
-                                  child: ElevatedButton.icon(
-                                    icon: _isRefreshingSession
-                                        ? const SizedBox(
-                                            width: 12,
-                                            height: 12,
-                                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                          )
-                                        : const Icon(Icons.refresh_rounded, size: 14),
-                                    label: Text(
-                                      _isRefreshingSession
-                                          ? 'Refreshing ${selectedAcc.broker} Session...'
-                                          : 'Refresh ${selectedAcc.broker} Session & Retry',
-                                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
-                                    ),
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: const Color(0xFF1D4ED8),
-                                      foregroundColor: Colors.white,
-                                      elevation: 0,
-                                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                                    ),
-                                    onPressed: (_isSubmitting || _isRefreshingSession)
-                                        ? null
-                                        : () async {
-                                            setState(() => _isRefreshingSession = true);
-                                            final rec = await ServiceClass().refreshOrResyncAccountSession(
-                                              clientId: selectedAcc.clientId,
-                                              accId: int.tryParse(selectedAcc.id),
-                                            );
-                                            if (!mounted) return;
-                                            setState(() => _isRefreshingSession = false);
-                                            if (rec['success'] == true) {
-                                              setState(() => _orderErrorMessage = null);
-                                              _executeOrder(allowSessionAutoRecover: false);
-                                            } else {
-                                              setState(() {
-                                                _orderErrorMessage = (rec['message'] ?? 'Unable to refresh session. Please update credentials in Parent Children Trading.').toString();
-                                              });
-                                            }
-                                          },
-                                  ),
+                                Builder(
+                                  builder: (_) {
+                                    final useOAuth = selectedAcc.broker.toUpperCase().contains('PROFIT') ||
+                                        _orderErrorMessage!.toLowerCase().contains('oauth');
+                                    return SizedBox(
+                                      width: double.infinity,
+                                      height: 32,
+                                      child: ElevatedButton.icon(
+                                        icon: _isRefreshingSession
+                                            ? const SizedBox(
+                                                width: 12,
+                                                height: 12,
+                                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                              )
+                                            : Icon(useOAuth ? Icons.link_rounded : Icons.refresh_rounded, size: 14),
+                                        label: Text(
+                                          _isRefreshingSession
+                                              ? (useOAuth
+                                                  ? 'Waiting for ${selectedAcc.broker} OAuth Login...'
+                                                  : 'Refreshing ${selectedAcc.broker} Session...')
+                                              : (useOAuth
+                                                  ? 'Authorize ${selectedAcc.broker} via OAuth & Retry'
+                                                  : 'Refresh ${selectedAcc.broker} Session & Retry'),
+                                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                                        ),
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: const Color(0xFF1D4ED8),
+                                          foregroundColor: Colors.white,
+                                          elevation: 0,
+                                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                                        ),
+                                        onPressed: (_isSubmitting || _isRefreshingSession)
+                                            ? null
+                                            : () async {
+                                                if (useOAuth) {
+                                                  _launchOAuthAndRetryOrder(selectedAcc.broker, selectedAcc.clientId);
+                                                  return;
+                                                }
+                                                setState(() => _isRefreshingSession = true);
+                                                final rec = await ServiceClass().refreshOrResyncAccountSession(
+                                                  clientId: selectedAcc.clientId,
+                                                  accId: int.tryParse(selectedAcc.id),
+                                                );
+                                                if (!mounted) return;
+                                                setState(() => _isRefreshingSession = false);
+                                                if (rec['success'] == true) {
+                                                  setState(() => _orderErrorMessage = null);
+                                                  _executeOrder(allowSessionAutoRecover: false);
+                                                } else {
+                                                  setState(() {
+                                                    _orderErrorMessage = (rec['message'] ?? 'Unable to refresh session. Please update credentials in Parent Children Trading.').toString();
+                                                  });
+                                                }
+                                              },
+                                      ),
+                                    );
+                                  },
                                 ),
                               ],
                             ],
@@ -1765,6 +1783,56 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
         ),
       ),
     );
+  }
+
+  void _launchOAuthAndRetryOrder(String broker, String rawClientId) {
+    final brokerUpper = broker.toUpperCase().contains('PROFIT')
+        ? 'PROFITMART'
+        : broker.toUpperCase().replaceAll(' ', '');
+    final clientId = rawClientId.trim();
+    final connectUrl =
+        '${ApiUrls.baseUrl}/api/v1/oauth/connect/$brokerUpper?clientId=${Uri.encodeComponent(clientId)}';
+
+    setState(() => _isRefreshingSession = true);
+    html.window.open(
+      connectUrl,
+      'BrokerAuth_$clientId',
+      'width=650,height=750,menubar=no,toolbar=no,location=no',
+    );
+
+    StreamSubscription? sub;
+    sub = html.window.onMessage.listen((event) async {
+      if (event.data is! Map) return;
+      final data = event.data as Map;
+      final type = data['type']?.toString();
+      final targetClient = data['clientId']?.toString();
+      if (type == 'BROKER_CONNECTED' && (targetClient == clientId || targetClient == null)) {
+        await sub?.cancel();
+        if (!mounted) return;
+        await CopyTradingEngine().fetchServerChildAccountsAndBalances();
+        if (!mounted) return;
+        setState(() {
+          _isRefreshingSession = false;
+          _orderErrorMessage = null;
+        });
+        _executeOrder(allowSessionAutoRecover: false);
+      } else if (type == 'BROKER_AUTH_FAILED' && (targetClient == clientId || targetClient == null)) {
+        await sub?.cancel();
+        if (!mounted) return;
+        setState(() {
+          _isRefreshingSession = false;
+          _orderErrorMessage =
+              'OAuth failed: ${data['error']?.toString() ?? 'Check Redirect URL & API Secret in ProfitMax Profile → API Key'}';
+        });
+      }
+    });
+
+    Future.delayed(const Duration(minutes: 3), () {
+      sub?.cancel();
+      if (mounted && _isRefreshingSession) {
+        setState(() => _isRefreshingSession = false);
+      }
+    });
   }
 
   Widget _buildExchangeRadio(String ex, String price, String chg) {

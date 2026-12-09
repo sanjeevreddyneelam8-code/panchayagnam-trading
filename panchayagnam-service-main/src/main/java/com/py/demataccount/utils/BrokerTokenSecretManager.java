@@ -74,21 +74,44 @@ public class BrokerTokenSecretManager {
      * @param secret the secret to update
      * @param request the new data from request
      */
+    private String trimUnmaskedOrNull(String value) {
+        String trimmed = trimOrNull(value);
+        return (trimmed == null || trimmed.startsWith("****")) ? null : trimmed;
+    }
+
     public void updateSecret(PyBrokerSecret secret, DematAccountAddRequest request) {
-        String apiKey = trimOrNull(request.getApiKey());
-        String apiSecret = trimOrNull(request.getApiSecretKey());
+        String apiKey = trimUnmaskedOrNull(request.getApiKey());
+        String apiSecret = trimUnmaskedOrNull(request.getApiSecretKey());
         if (request.getBrokerType() == BrokerType.PROFITMART) {
             if (apiKey == null) apiKey = apiSecret != null ? apiSecret : trimOrNull(secret.getApiKey());
             if (apiSecret == null) apiSecret = apiKey != null ? apiKey : trimOrNull(secret.getApiSecret());
             if (apiKey == null) apiKey = apiSecret;
+        } else {
+            if (apiKey == null) apiKey = trimOrNull(secret.getApiKey());
+            if (apiSecret == null) apiSecret = trimOrNull(secret.getApiSecret());
         }
         secret.setApiKey(apiKey);
         secret.setApiSecret(apiSecret);
-        secret.setPassword(resolveMpinOrPassword(request));
-        secret.setTotpSecret(trimOrNull(request.getTotpReferenceKey()));
-        secret.setVenderInfo(resolveVendorInfo(request));
-        secret.setTwoFa(resolveTwoFa(request));
-        secret.setMobileNo(trimOrNull(request.getMobileNumber()));
+        String newPwd = trimUnmaskedOrNull(resolveMpinOrPassword(request));
+        if (newPwd != null) {
+            secret.setPassword(newPwd);
+        }
+        String newTotp = trimUnmaskedOrNull(request.getTotpReferenceKey());
+        if (newTotp != null) {
+            secret.setTotpSecret(newTotp);
+        }
+        String newVendor = trimUnmaskedOrNull(resolveVendorInfo(request));
+        if (newVendor != null) {
+            secret.setVenderInfo(newVendor);
+        }
+        String newTwoFa = trimUnmaskedOrNull(resolveTwoFa(request));
+        if (newTwoFa != null) {
+            secret.setTwoFa(newTwoFa);
+        }
+        String newMobile = trimUnmaskedOrNull(request.getMobileNumber());
+        if (newMobile != null) {
+            secret.setMobileNo(newMobile);
+        }
         String redir = trimOrNull(request.getRedirectUri());
         if (redir != null) {
             secret.setRedirectUrl(redir);

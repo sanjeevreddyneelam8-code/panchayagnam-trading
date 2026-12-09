@@ -357,9 +357,9 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
     _apiKeyController.text = data['apiKey'] ?? '';
     _dobTextController.text = data['dob'] ?? '';
 
-    // Pre-fill phone number
-    _phoneNumberController.text = data['mobileNumber'] ?? '';
-    print("test ${_phoneNumberController.text}");
+    // Pre-fill phone number (ignore masked **** strings so update preserves stored secret)
+    final rawMobile = (data['mobileNumber'] ?? '').toString();
+    _phoneNumberController.text = rawMobile.startsWith('****') ? '' : rawMobile;
 
     _totpKeyAngelController.text =
         data['totpKey'] ?? data['totpReferenceKey'] ?? '';
@@ -373,9 +373,14 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         data['totpKey'] ?? data['totpReferenceKey'] ?? '';
     final existingApiSec = data['apiSecretKey']?.toString() ?? '';
     final existingApiKey = data['apiKey']?.toString() ?? '';
-    _apiSecretKeyController.text = existingApiSec.isNotEmpty
-        ? existingApiSec
-        : (brokerRaw == 'PROFITMART' ? existingApiKey : '');
+    final cleanApiSec = existingApiSec.startsWith('****') ? '' : existingApiSec;
+    final cleanApiKey = existingApiKey.startsWith('****') ? '' : existingApiKey;
+    if (cleanApiKey.isEmpty && existingApiKey.startsWith('****')) {
+      _apiKeyController.text = '';
+    }
+    _apiSecretKeyController.text = cleanApiSec.isNotEmpty
+        ? cleanApiSec
+        : (brokerRaw == 'PROFITMART' ? cleanApiKey : '');
 
     // Pre-fill IP if present
     _ipController.text = data['ip'] ?? '';
@@ -2019,8 +2024,8 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
   }
 
   // ── Profit Mart fields ─────────────────────────────────────────────────────
-  // Same as Angel One but WITHOUT MPIN field
   List<Widget> _buildProfitMartFields() {
+    const redirectUri = 'https://api.panchayagnam.com/api/v1/oauth/callback/PROFITMART';
     return [
       _sectionLabel('Trading Platform Login ID'),
       const SizedBox(height: 8),
@@ -2041,15 +2046,13 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       const SizedBox(height: 16),
       ..._buildPhoneNumberField(),
       const SizedBox(height: 16),
-      _sectionLabel('TOTP Key'),
+      _sectionLabel('TOTP Key (Optional — if using TOTP instead of DOB 2FA)'),
       const SizedBox(height: 8),
       TextFormField(
         controller: _totpKeyProfitMartController,
         obscureText: !_showTotpProfitMart,
-        validator: (v) =>
-        v == null || v.isEmpty ? 'Please enter TOTP Key' : null,
         decoration: _inputDecorationWithSuffix(
-          'TOTP Key',
+          _isUpdate ? 'Leave blank to keep saved TOTP Key' : 'TOTP Key (optional — sign in via ProfitMax OAuth)',
           _eyeToggle(
             _showTotpProfitMart,
                 () => setState(
@@ -2058,25 +2061,84 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         ),
       ),
       const SizedBox(height: 16),
-      _sectionLabel('Trading Password (Optional — enables instant Auto-Login)'),
+      _sectionLabel('Trading Password (Optional — ProfitMax OAuth prompts in popup)'),
       const SizedBox(height: 8),
       TextFormField(
         controller: _mpinController,
         obscureText: !_showMpin,
         decoration: _inputDecorationWithSuffix(
-          'Profitmart Password (optional, else OAuth Connect)',
+          'Profitmart Password (optional — else enter in OAuth popup)',
           _eyeToggle(_showMpin, () => setState(() => _showMpin = !_showMpin)),
         ),
       ),
       const SizedBox(height: 16),
-      _sectionLabel('Broker API Key / Secret Code (from ProfitMax Profile → API Key)'),
+      _sectionLabel('Broker API Key / Secret Code (from ProfitMax Profile → API Key, NOT TOTP key)'),
       const SizedBox(height: 8),
       TextFormField(
         controller: _apiSecretKeyController,
         obscureText: !_showApiSecretKey,
+        validator: (v) {
+          if (!_isUpdate && (v == null || v.trim().isEmpty)) {
+            return 'Please paste API Key / Secret Code from ProfitMax → Profile → API Key';
+          }
+          return null;
+        },
         decoration: _inputDecorationWithSuffix(
-          'Paste API Secret Code from ProfitMax (Profile → API Key)',
+          _isUpdate
+              ? 'Leave blank to keep existing API Secret Code'
+              : 'Paste active ProfitMax API Key / Secret Code',
           _eyeToggle(_showApiSecretKey, () => setState(() => _showApiSecretKey = !_showApiSecretKey)),
+        ),
+      ),
+      const SizedBox(height: 12),
+      Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF0FDF4),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: const Color(0xFFBBF7D0)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'ProfitMax Setup Rule (Profile → API Key):',
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF166534)),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              '1. Set Static IP & API Secret Code (NOT TOTP key).\n'
+              '2. Set Redirect URL below in ProfitMax with NO extra spaces.\n'
+              '3. In OAuth popup, log in with User ID, Password & DOB (DDMMYYYY) / TOTP.',
+              style: TextStyle(fontSize: 10.5, color: Color(0xFF14532D), height: 1.35),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                const Expanded(
+                  child: SelectableText(
+                    redirectUri,
+                    style: TextStyle(fontSize: 10.5, fontFamily: 'monospace', color: Color(0xFF065F46)),
+                  ),
+                ),
+                InkWell(
+                  onTap: () {
+                    Clipboard.setData(const ClipboardData(text: redirectUri));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Copied ProfitMax Redirect URL'),
+                        duration: Duration(seconds: 2),
+                      ),
+                    );
+                  },
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    child: Icon(Icons.copy_rounded, size: 15, color: Color(0xFF059669)),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
       const SizedBox(height: 16),
