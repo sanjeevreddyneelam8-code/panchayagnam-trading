@@ -28,9 +28,13 @@ import com.py.trading.entity.PaperPositionEntity;
 import com.py.trading.exception.IdempotencyConflictException;
 import com.py.entity.PyUser;
 import com.py.repo.PyUserRepository;
+import com.py.common.util.PyJwtUtil;
 import com.py.tokensValidation.PyTokenValidationService;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import java.util.ArrayList;
 import java.util.Optional;
 import java.io.IOException;
@@ -97,6 +101,9 @@ public class PyBrokerController {
 
     @Autowired(required = false)
     private com.py.demataccount.repository.PyCopyTradingChildAccountRepository childAccountRepository;
+
+    @Autowired(required = false)
+    private PyJwtUtil pyJwtUtil;
 
     // =========================================================================
     // ✅ ACCOUNT OPERATIONS — unified for both brokers
@@ -564,13 +571,44 @@ public class PyBrokerController {
     private Long resolveAuthenticatedUserId() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth != null && auth.isAuthenticated() && !"anonymousUser".equalsIgnoreCase(auth.getName())) {
-            String principal = auth.getName();
-            Optional<PyUser> userOpt = pyUserRepository.findByPhoneNumber(principal);
-            if (userOpt.isPresent()) {
-                return userOpt.get().getId();
+            String principal = auth.getName() != null ? auth.getName().trim() : "";
+            if (!principal.isEmpty()) {
+                Optional<PyUser> userOpt = pyUserRepository.findByPhoneNumber(principal);
+                if (userOpt.isPresent()) {
+                    return userOpt.get().getId();
+                }
+                String digits = principal.replaceAll("[^0-9]", "");
+                if (digits.length() >= 10) {
+                    String phone10 = digits.substring(digits.length() - 10);
+                    Optional<PyUser> flex = pyUserRepository.findByPhoneNumber(phone10)
+                            .or(() -> pyUserRepository.findByPhoneNumber("+91" + phone10))
+                            .or(() -> pyUserRepository.findByPhoneNumber("91" + phone10));
+                    if (flex.isPresent()) {
+                        return flex.get().getId();
+                    }
+                }
+                Optional<PyUser> byEmail = pyUserRepository.findByEmail(principal);
+                if (byEmail.isPresent()) {
+                    return byEmail.get().getId();
+                }
+            }
+            if (pyJwtUtil != null && RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs) {
+                try {
+                    HttpServletRequest req = attrs.getRequest();
+                    String header = req.getHeader("Authorization");
+                    if (header != null && header.startsWith("Bearer ")) {
+                        Long jwtUid = pyJwtUtil.extractUserId(header.substring(7).trim());
+                        if (jwtUid != null && jwtUid > 0) {
+                            return jwtUid;
+                        }
+                    }
+                } catch (Exception ignored) {}
             }
             try {
-                return Long.parseLong(principal);
+                long parsed = Long.parseLong(principal);
+                if (parsed > 0 && (parsed < 1_000_000_000L || pyUserRepository.findById(parsed).isPresent())) {
+                    return parsed;
+                }
             } catch (NumberFormatException ignored) {}
         }
         return 0L;
