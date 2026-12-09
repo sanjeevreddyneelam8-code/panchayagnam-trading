@@ -10,6 +10,8 @@ import '../service/copy_trading_engine.dart';
 import '../service/live_market_data_service.dart';
 import '../service/service_class.dart';
 import '../service/static_ip_service.dart';
+import '../service/subscription_service.dart';
+import 'subscription_management_dialog.dart';
 import '../ui_screens/web_screens/main_dashboard_screen/main_dashboard_screen.dart';
 
 class OrderPlacementTicketDialog extends StatefulWidget {
@@ -501,7 +503,24 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
         cleanPhone.endsWith('9390076827') ||
         (role != 'USER' && (uid == '1' || uid == '2'));
 
-    if (!StaticIpService.isUnlocked && !isOwner) {
+    if (!isOwner && !SubscriptionService.instance.isTradingAllowed) {
+      Navigator.pop(context);
+      final expiredMsg = SubscriptionService.instance.current?.notificationMessage.isNotEmpty == true
+          ? SubscriptionService.instance.current!.notificationMessage
+          : 'Your Panchayagnam subscription or free trial has expired. Please renew your subscription to resume trading.';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(expiredMsg, style: const TextStyle(fontWeight: FontWeight.w600)),
+          backgroundColor: const Color(0xFFDC2626),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 5),
+        ),
+      );
+      SubscriptionManagementDialog.show(context);
+      return;
+    }
+
+    if (!StaticIpService.isUnlocked && !isOwner && !SubscriptionService.instance.isTradingAllowed) {
       Navigator.pop(context);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -511,7 +530,7 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
               SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Trading Disabled: Dedicated Static IP is Locked. Please activate Static IP to execute live orders.',
+                  'Trading Disabled: Subscription expired or Static IP is locked. Please renew your subscription to execute live orders.',
                   style: TextStyle(fontWeight: FontWeight.w600),
                 ),
               ),
@@ -522,7 +541,7 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
           duration: Duration(seconds: 4),
         ),
       );
-      StaticIpService.showPaymentOrQrDialog(context);
+      SubscriptionManagementDialog.show(context);
       return;
     }
 

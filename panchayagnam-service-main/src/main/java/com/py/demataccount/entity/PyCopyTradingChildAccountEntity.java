@@ -53,6 +53,9 @@ public class PyCopyTradingChildAccountEntity {
     @Column(name = "static_ip", length = 64)
     private String staticIp;
 
+    @Column(name = "paused_by_subscription")
+    private Boolean pausedBySubscription = false;
+
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
 

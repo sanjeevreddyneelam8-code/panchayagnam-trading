@@ -69,6 +69,9 @@ public class PyOwnerAdminController {
     @Autowired(required = false)
     private BCryptPasswordEncoder passwordEncoder;
 
+    @Autowired(required = false)
+    private com.py.service.PySubscriptionLifecycleService subscriptionLifecycleService;
+
     @PersistenceContext
     private EntityManager entityManager;
 
@@ -248,10 +251,25 @@ public class PyOwnerAdminController {
             String subStatus = "NONE";
             long daysLeft = 0;
             String subEnd = "";
+            String planName = isOwnerUser ? "Owner Unlimited" : "5-Day Free Trial";
+            String subPayStatus = isOwnerUser ? "OWNER_EXEMPT" : "NO_PAYMENT_REQUIRED";
+            boolean subIsTrial = !isOwnerUser;
+            int cycleDay = 1;
+            int totalCycleDays = isOwnerUser ? 30 : 5;
             if (isOwnerUser) {
                 subStatus = "OWNER_UNLIMITED";
                 daysLeft = 9999;
                 subEnd = "Lifetime";
+            } else if (subscriptionLifecycleService != null) {
+                Map<String, Object> subSnap = subscriptionLifecycleService.evaluateAndGetStatus(u);
+                subStatus = String.valueOf(subSnap.getOrDefault("status", "TRIAL"));
+                daysLeft = ((Number) subSnap.getOrDefault("daysRemaining", 0L)).longValue();
+                subEnd = String.valueOf(subSnap.getOrDefault("endDateFormatted", ""));
+                planName = String.valueOf(subSnap.getOrDefault("planName", "5-Day Free Trial"));
+                subPayStatus = String.valueOf(subSnap.getOrDefault("paymentStatus", "NO_PAYMENT_REQUIRED"));
+                subIsTrial = Boolean.TRUE.equals(subSnap.get("isTrial"));
+                cycleDay = ((Number) subSnap.getOrDefault("cycleDay", 1)).intValue();
+                totalCycleDays = ((Number) subSnap.getOrDefault("totalCycleDays", 5)).intValue();
             } else if (sub != null) {
                 subStatus = sub.getStatus() != null ? sub.getStatus().name() : "NONE";
                 if (sub.getEndDate() != null) {
@@ -281,6 +299,11 @@ public class PyOwnerAdminController {
             row.put("pendingUtrCount", uPendingCount);
             row.put("pendingUtrAmount", uPendingAmt);
             row.put("subscriptionStatus", subStatus);
+            row.put("planName", planName);
+            row.put("isTrial", subIsTrial);
+            row.put("paymentStatus", subPayStatus);
+            row.put("cycleDay", cycleDay);
+            row.put("totalCycleDays", totalCycleDays);
             row.put("daysRemaining", daysLeft);
             row.put("subscriptionEndDate", subEnd);
             row.put("dematCount", accDtos.size());
@@ -385,15 +408,26 @@ public class PyOwnerAdminController {
         sub.setType(subType);
         sub.setIsTrial(false);
         sub.setStatus(PySubscription.Status.ACTIVE);
+        sub.setPlanName("Panchayagnam " + days + "-Day Pro");
+        sub.setPaymentStatus("PAID");
+        sub.setPaymentMethod("OWNER_GRANTED");
         LocalDateTime base = (sub.getEndDate() != null && sub.getEndDate().isAfter(now)) ? sub.getEndDate() : now;
-        if (sub.getStartDate() == null) sub.setStartDate(now);
-        sub.setEndDate(base.plusDays(days));
+        if (sub.getStartDate() == null || sub.getEndDate() == null || !sub.getEndDate().isAfter(now)) {
+            sub.setStartDate(now);
+            base = now;
+        }
+        sub.setEndDate(base.toLocalDate().plusDays(Math.max(1, days - 1)).atStartOfDay());
         sub.setPlanMonths(Math.max(1, days / 30));
         pySubscriptionRepository.save(sub);
 
+        int reactivated = subscriptionLifecycleService != null
+                ? subscriptionLifecycleService.reactivateEligibleDematAccounts(target)
+                : 0;
+
         return ResponseEntity.ok(ApiResponse.success(
-                "Granted +" + days + " subscription days to " + target.getFullName(),
-                Map.of("userId", userId, "status", "ACTIVE", "endDate", sub.getEndDate().format(FMT))));
+                "Granted +" + days + " subscription days to " + target.getFullName()
+                        + (reactivated > 0 ? " & reactivated " + reactivated + " Demat account(s)" : ""),
+                Map.of("userId", userId, "status", "ACTIVE", "endDate", sub.getEndDate().format(FMT), "reactivatedAccountsCount", reactivated)));
     }
 
     @PostMapping("/clients/{userId}/broker-accounts/{accountId}/toggle")
@@ -413,6 +447,9 @@ public class PyOwnerAdminController {
         }
         boolean active = body != null && Boolean.TRUE.equals(body.get("active"));
         acc.setActive(active);
+        if (active) {
+            acc.setPausedBySubscription(false);
+        }
         pyBrokerAccountRepository.save(acc);
         return ResponseEntity.ok(ApiResponse.success(
                 "Account " + acc.getClientId() + " set to " + (active ? "ACTIVE" : "PAUSED"),

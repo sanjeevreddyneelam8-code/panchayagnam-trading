@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import '../../../constants/api_url_constants.dart';
 import '../../../constants/auth_header_helper.dart';
+import '../../../service/subscription_service.dart';
 import '../../../service/wallet_service.dart';
 
 class WalletApprovalsTab extends StatefulWidget {
@@ -23,6 +24,7 @@ class _WalletApprovalsTabState extends State<WalletApprovalsTab> {
   String? _errorMsg;
   String _selectedStatus = 'PENDING';
   List<Map<String, dynamic>> _requests = [];
+  List<Map<String, dynamic>> _subPayments = [];
 
   @override
   void initState() {
@@ -42,9 +44,11 @@ class _WalletApprovalsTabState extends State<WalletApprovalsTab> {
       _errorMsg = null;
     });
     final list = await WalletService.instance.fetchAdminWalletRequests();
+    final subPays = await SubscriptionService.instance.fetchAdminSubscriptionPayments();
     if (!mounted) return;
     setState(() {
       _requests = list;
+      _subPayments = subPays;
       _isLoading = false;
     });
   }
@@ -396,6 +400,98 @@ class _WalletApprovalsTabState extends State<WalletApprovalsTab> {
             ),
           ),
           const SizedBox(height: 12),
+          if (_subPayments.any((p) => (p['status'] ?? '').toString().toUpperCase() == 'PENDING')) ...[
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFFBEB),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFFCD34D)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.workspace_premium_rounded, color: Color(0xFFB45309), size: 18),
+                      SizedBox(width: 8),
+                      Text(
+                        'Pending 30-Day Subscription Renewal Approvals',
+                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: Color(0xFF92400E)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  ..._subPayments
+                      .where((p) => (p['status'] ?? '').toString().toUpperCase() == 'PENDING')
+                      .map((p) {
+                    final payId = (p['id'] as num?)?.toInt() ?? 0;
+                    final amt = (p['amount'] as num?)?.toDouble() ?? 500.0;
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFFFDE68A)),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${p['userFullName'] ?? 'Client'} (${p['userPhone'] ?? '-'}) • ₹${amt.toStringAsFixed(0)} • UTR: ${p['utr'] ?? '-'} • ${p['date'] ?? ''}',
+                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                          ElevatedButton(
+                            onPressed: _isSubmittingAction
+                                ? null
+                                : () async {
+                                    setState(() => _isSubmittingAction = true);
+                                    final res = await SubscriptionService.instance.approveAdminPayment(payId);
+                                    if (!mounted) return;
+                                    setState(() => _isSubmittingAction = false);
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(res['message']?.toString() ?? 'Approved'),
+                                        backgroundColor: res['success'] == true ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                                      ),
+                                    );
+                                    await _fetchRequests();
+                                  },
+                            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white, minimumSize: Size.zero, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6)),
+                            child: const Text('Activate 30D', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+                          ),
+                          const SizedBox(width: 6),
+                          OutlinedButton(
+                            onPressed: _isSubmittingAction
+                                ? null
+                                : () async {
+                                    setState(() => _isSubmittingAction = true);
+                                    final res = await SubscriptionService.instance.rejectAdminPayment(payId);
+                                    if (!mounted) return;
+                                    setState(() => _isSubmittingAction = false);
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(res['message']?.toString() ?? 'Rejected'),
+                                        backgroundColor: const Color(0xFFDC2626),
+                                      ),
+                                    );
+                                    await _fetchRequests();
+                                  },
+                            style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFDC2626), side: const BorderSide(color: Color(0xFFFCA5A5)), minimumSize: Size.zero, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6)),
+                            child: const Text('Fail / Reject', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
+                ],
+              ),
+            ),
+          ],
           Expanded(
             child: Container(
               width: double.infinity,

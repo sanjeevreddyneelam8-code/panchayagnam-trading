@@ -54,6 +54,9 @@ public class MasterMobileCopyTradingService {
     @Autowired(required = false)
     private com.py.utils.ProfitmartMicroserviceClient profitmartMicroserviceClient;
 
+    @Autowired(required = false)
+    private com.py.service.PySubscriptionLifecycleService subscriptionLifecycleService;
+
     // Track processed order IDs and website-initiated order IDs so website trades are NEVER double-executed
     private static final Set<String> WEBSITE_HANDLED_ORDER_IDS = ConcurrentHashMap.newKeySet();
     private final Set<String> processedOrderIds = ConcurrentHashMap.newKeySet();
@@ -252,6 +255,14 @@ public class MasterMobileCopyTradingService {
 
                     // Merge configured child settings (py_copy_trading_child_accounts) with ALL active non-Master accounts in py_broker_master_accounts
                     Long pyUserId = master.getPyUser() != null ? master.getPyUser().getId() : 1L;
+                    if (subscriptionLifecycleService != null) {
+                        try {
+                            subscriptionLifecycleService.assertTradingAllowedForUser(pyUserId, master);
+                        } catch (IllegalStateException subBlocked) {
+                            log.info("[Master Mobile Copy] Skipped replication for pyUserId={}: {}", pyUserId, subBlocked.getMessage());
+                            continue;
+                        }
+                    }
                     List<PyCopyTradingChildAccountEntity> allConfiguredChildren = childAccountRepository != null
                             ? childAccountRepository.findByPyUserIdOrderByCreatedAtAsc(pyUserId)
                             : List.of();

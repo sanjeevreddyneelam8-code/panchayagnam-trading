@@ -58,6 +58,9 @@ public class PyUserServiceImpl implements PyUserService {
     @Autowired
     private PySubscriptionRepository pySubscriptionRepository;
 
+    @Autowired(required = false)
+    private com.py.service.PySubscriptionLifecycleService subscriptionLifecycleService;
+
     private String normalizePhone10(String raw) {
         if (raw == null) return "";
         String digits = raw.replaceAll("[^0-9]", "");
@@ -115,17 +118,21 @@ public class PyUserServiceImpl implements PyUserService {
         logger.info("User registered successfully | userId={}, phone={}", savedUser.getId(),
                 savedUser.getPhoneNumber());
 
-        // Create CLIENT trial subscription
+        // Create 5-day Free Trial subscription starting on successful registration (max 2 Demat accounts, no payment required)
+        LocalDateTime regNow = LocalDateTime.now();
         PySubscription trial = new PySubscription();
         trial.setPyUser(savedUser);
         trial.setType(PySubscription.Type.CLIENT);
         trial.setIsTrial(true);
         trial.setStatus(PySubscription.Status.TRIAL);
-        trial.setStartDate(LocalDateTime.now());
-        trial.setEndDate(LocalDateTime.now().plusMonths(1));
-        trial.setNoOfClients(4);
+        trial.setPlanName("5-Day Free Trial");
+        trial.setPaymentStatus("NO_PAYMENT_REQUIRED");
+        trial.setPaidAmount(0.0);
+        trial.setStartDate(regNow);
+        trial.setEndDate(regNow.toLocalDate().plusDays(4).atStartOfDay());
+        trial.setNoOfClients(2);
         pySubscriptionRepository.save(trial);
-        logger.info("Trial subscription created | userId={}", savedUser.getId());
+        logger.info("5-day Free Trial subscription created | userId={}, endsAt={}", savedUser.getId(), trial.getEndDate());
 
         PyUserRegisterResponseDto responseDto = new PyUserRegisterResponseDto();
         responseDto.setUserId(savedUser.getId());
@@ -216,23 +223,27 @@ public class PyUserServiceImpl implements PyUserService {
             type = user.getRole().name();
         }
 
-        // Attach subscription info
-        pySubscriptionRepository
-                .findTopByPyUserAndTypeOrderByCreatedAtDesc(user, Type.valueOf(type))
-                .ifPresent(sub -> {
-                    long daysLeft = ChronoUnit.DAYS.between(LocalDateTime.now(), sub.getEndDate());
-                    boolean expired = sub.getEndDate().isBefore(LocalDateTime.now());
-
-                    // Auto update status if expired
-                    if (expired && sub.getStatus() != PySubscription.Status.EXPIRED) {
-                        sub.setStatus(PySubscription.Status.EXPIRED);
-                        pySubscriptionRepository.save(sub);
-                    }
-
-                    responseDto.setExpiresInDays(Math.max(daysLeft, 0));
-                    responseDto.setExpiredFlag(expired);
-                    responseDto.setNoOfClients(sub.getNoOfClients());
-                });
+        // Attach normalized trial / subscription status
+        if (subscriptionLifecycleService != null) {
+            var snap = subscriptionLifecycleService.evaluateAndGetStatus(user);
+            responseDto.setExpiresInDays(((Number) snap.getOrDefault("daysRemaining", 0L)).longValue());
+            responseDto.setExpiredFlag(Boolean.TRUE.equals(snap.get("expired")));
+            responseDto.setNoOfClients(((Number) snap.getOrDefault("maxDematAccounts", 2)).intValue());
+        } else {
+            pySubscriptionRepository
+                    .findTopByPyUserAndTypeOrderByCreatedAtDesc(user, Type.valueOf(type))
+                    .ifPresent(sub -> {
+                        long daysLeft = ChronoUnit.DAYS.between(LocalDateTime.now().toLocalDate(), sub.getEndDate().toLocalDate());
+                        boolean expired = !LocalDateTime.now().toLocalDate().isBefore(sub.getEndDate().toLocalDate());
+                        if (expired && sub.getStatus() != PySubscription.Status.EXPIRED) {
+                            sub.setStatus(PySubscription.Status.EXPIRED);
+                            pySubscriptionRepository.save(sub);
+                        }
+                        responseDto.setExpiresInDays(Math.max(daysLeft, 0));
+                        responseDto.setExpiredFlag(expired);
+                        responseDto.setNoOfClients(sub.getNoOfClients());
+                    });
+        }
         logger.info("Login successful | userId={}, role={}", user.getId(), user.getRole());
         return responseDto;
     }

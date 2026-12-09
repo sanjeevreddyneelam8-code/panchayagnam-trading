@@ -22,7 +22,9 @@ import '../../../constants/colors.dart';
 import '../../../service/copy_trading_engine.dart';
 import '../../../service/live_market_data_service.dart';
 import '../../../service/wallet_service.dart';
+import '../../../service/subscription_service.dart';
 import '../../../reusable_widets/payment_gateway_dialog.dart';
+import '../../../reusable_widets/subscription_management_dialog.dart';
 import '../../../reusable_widets/wallet_recharge_dialog.dart';
 import '../../../service/static_ip_service.dart';
 import '../../../reusable_widets/signal_bridge_dialog.dart';
@@ -431,6 +433,24 @@ class _MainDashboardState extends State<MainDashboard> {
       StaticIpService.unlock(plan: 'Dedicated Owner Whitelist');
     }
     WalletService.instance.syncForCurrentUser();
+    SubscriptionService.instance.syncForCurrentUser().then((st) {
+      if (!mounted || st == null || st.isOwnerExempt) return;
+      if (st.notificationMessage.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(st.notificationMessage),
+            backgroundColor: st.expired ? const Color(0xFFDC2626) : const Color(0xFFB45309),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 7),
+            action: SnackBarAction(
+              label: 'Renew Subscription',
+              textColor: const Color(0xFFFEF08A),
+              onPressed: () => SubscriptionManagementDialog.show(context),
+            ),
+          ),
+        );
+      }
+    });
     CopyTradingEngine().syncForCurrentUser();
     if (mounted) setState(() => _roleLoaded = true);
   }
@@ -792,6 +812,7 @@ class _MainDashboardState extends State<MainDashboard> {
     html.window.sessionStorage.remove('pending_payment_time');
     StaticIpService.lock();
     WalletService.instance.resetForLogout();
+    SubscriptionService.instance.resetForLogout();
     CopyTradingEngine().resetForLogout();
 
     UserSession().clear();
@@ -920,6 +941,73 @@ class _MainDashboardState extends State<MainDashboard> {
               ),
             );
           },
+        );
+      },
+    );
+  }
+
+  Widget _buildSubscriptionAlertBanner() {
+    final isOwner = WalletService.instance.isOwnerExempt || currentUserRole == 'SUPER_ADMIN';
+    if (isOwner) return const SizedBox.shrink();
+
+    return ValueListenableBuilder<SubscriptionStatusInfo?>(
+      valueListenable: SubscriptionService.instance.statusNotifier,
+      builder: (context, st, _) {
+        if (st == null || st.isOwnerExempt || st.notificationMessage.isEmpty) {
+          return const SizedBox.shrink();
+        }
+        final isExp = st.expired;
+        return Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: isExp
+                  ? const [Color(0xFF991B1B), Color(0xFFDC2626)]
+                  : const [Color(0xFF92400E), Color(0xFFD97706)],
+            ),
+            border: Border(
+              bottom: BorderSide(
+                color: isExp ? const Color(0xFFFCA5A5) : const Color(0xFFFDE047),
+                width: 1,
+              ),
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                isExp ? Icons.error_outline_rounded : Icons.notifications_active_rounded,
+                color: Colors.white,
+                size: 18,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  st.notificationMessage,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              ElevatedButton.icon(
+                onPressed: () => SubscriptionManagementDialog.show(context),
+                icon: const Icon(Icons.autorenew_rounded, size: 14),
+                label: const Text(
+                  'Renew Subscription',
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.white,
+                  foregroundColor: isExp ? const Color(0xFF991B1B) : const Color(0xFF92400E),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  minimumSize: Size.zero,
+                ),
+              ),
+            ],
+          ),
         );
       },
     );
@@ -1331,7 +1419,78 @@ class _MainDashboardState extends State<MainDashboard> {
                     },
                   ),
 
-                  const SizedBox(width: 4),
+                  const SizedBox(width: 6),
+
+                  // Client Free Trial / 30-Day Subscription Pill (opens Subscription & Renewal Console)
+                  ValueListenableBuilder<SubscriptionStatusInfo?>(
+                    valueListenable: SubscriptionService.instance.statusNotifier,
+                    builder: (context, sub, _) {
+                      final isOwner = WalletService.instance.isOwnerExempt || currentUserRole == 'SUPER_ADMIN';
+                      if (isOwner) return const SizedBox.shrink();
+                      final isExp = sub?.expired ?? false;
+                      final isWarn = !isExp && sub?.notificationLevel == 'WARNING';
+                      final isTrial = sub?.isTrial ?? true;
+                      final chipText = sub == null
+                          ? 'Free Trial (5D)'
+                          : (isExp
+                              ? 'Expired • Renew'
+                              : (isWarn
+                                  ? 'Expires Tomorrow'
+                                  : (isTrial
+                                      ? 'Trial Day ${sub.cycleDay}/5'
+                                      : 'Pro Day ${sub.cycleDay}/30')));
+                      final Color chipBg = isExp
+                          ? const Color(0xFF991B1B)
+                          : (isWarn
+                              ? const Color(0xFFB45309)
+                              : (isTrial
+                                  ? const Color(0xFF0369A1).withOpacity(0.85)
+                                  : const Color(0xFF047857).withOpacity(0.85)));
+                      final Color chipBorder = isExp
+                          ? const Color(0xFFFCA5A5)
+                          : (isWarn ? const Color(0xFFFDE047) : const Color(0xFF38BDF8).withOpacity(0.7));
+                      return Tooltip(
+                        message: sub != null
+                            ? '${sub.planName} • Start: ${sub.startDateFormatted} • Expiry: ${sub.endDateFormatted} • Click to manage or renew'
+                            : 'View Free Trial & 30-Day Subscription Plan',
+                        child: InkWell(
+                          onTap: () => SubscriptionManagementDialog.show(context),
+                          borderRadius: BorderRadius.circular(6),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: chipBg,
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: chipBorder),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  isExp
+                                      ? Icons.lock_clock_rounded
+                                      : (isWarn ? Icons.warning_amber_rounded : Icons.verified_rounded),
+                                  size: 13,
+                                  color: Colors.white,
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  chipText,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+
+                  const SizedBox(width: 6),
 
                   // Help & Support Popup
                   PopupMenuButton<String>(
@@ -1463,7 +1622,7 @@ class _MainDashboardState extends State<MainDashboard> {
                 onSelected: (val) {
                   switch (val) {
                     case 'account':
-                      _showAccountBillingDialog(context);
+                      SubscriptionManagementDialog.show(context);
                       break;
                     case 'profile':
                       _showUserProfileDialog(context);
@@ -1604,13 +1763,32 @@ class _MainDashboardState extends State<MainDashboard> {
                                           ),
                                         ],
                                       ),
-                                      const Column(
-                                        crossAxisAlignment: CrossAxisAlignment.end,
-                                        children: [
-                                          Text('CURRENT PLAN', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 9.5, fontWeight: FontWeight.w700)),
-                                          SizedBox(height: 1),
-                                          Text('AUTO PRO', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 12, fontWeight: FontWeight.w800)),
-                                        ],
+                                      ValueListenableBuilder<SubscriptionStatusInfo?>(
+                                        valueListenable: SubscriptionService.instance.statusNotifier,
+                                        builder: (context, sub, _) {
+                                          final label = (WalletService.instance.isOwnerExempt || currentUserRole == 'SUPER_ADMIN')
+                                              ? 'OWNER PRO'
+                                              : (sub?.expired == true
+                                                  ? 'EXPIRED (RENEW)'
+                                                  : (sub?.isTrial == true
+                                                      ? 'TRIAL DAY ${sub!.cycleDay}/5'
+                                                      : 'PRO 30D (${sub?.daysRemaining ?? 30}d)'));
+                                          return Column(
+                                            crossAxisAlignment: CrossAxisAlignment.end,
+                                            children: [
+                                              const Text('CURRENT PLAN', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 9.5, fontWeight: FontWeight.w700)),
+                                              const SizedBox(height: 1),
+                                              Text(
+                                                label,
+                                                style: TextStyle(
+                                                  color: sub?.expired == true ? const Color(0xFFFCA5A5) : const Color(0xFF38BDF8),
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w800,
+                                                ),
+                                              ),
+                                            ],
+                                          );
+                                        },
                                       ),
                                     ],
                                   ),
@@ -4513,6 +4691,7 @@ class _MainDashboardState extends State<MainDashboard> {
                       _buildTopHeader(),
                       _buildMarketTickerStrip(),
                       _buildOwnerPendingUtrBanner(),
+                      _buildSubscriptionAlertBanner(),
                       Expanded(
                         child: KeyedSubtree(
                           key: _bodyKey, // ← applied here

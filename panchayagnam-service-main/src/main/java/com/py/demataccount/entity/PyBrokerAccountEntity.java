@@ -77,6 +77,9 @@ public class PyBrokerAccountEntity {
     @Column(name = "is_own", nullable = false)
     private Boolean isOwn = true;
 
+    @Column(name = "paused_by_subscription")
+    private Boolean pausedBySubscription = false;
+
     @PrePersist
     void onCreate() {
         this.setCreatedAt(LocalDateTime.now());
@@ -271,10 +274,15 @@ public class PyBrokerAccountEntity {
         return isOwn;
     }
 
-    /**
-     * @param isOwn the isOwn to set
-     */
     public void setIsOwn(Boolean isOwn) {
         this.isOwn = isOwn;
+    }
+
+    public Boolean getPausedBySubscription() {
+        return pausedBySubscription;
+    }
+
+    public void setPausedBySubscription(Boolean pausedBySubscription) {
+        this.pausedBySubscription = pausedBySubscription;
     }
 }

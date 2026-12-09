@@ -171,6 +171,9 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
     private com.py.wallet.service.PyWalletService pyWalletService;
 
     @Autowired(required = false)
+    private com.py.service.PySubscriptionLifecycleService subscriptionLifecycleService;
+
+    @Autowired(required = false)
     private com.py.brokers.angel.client.service.AngelOneScripMasterService scripMasterService;
 
     private final java.util.concurrent.ConcurrentHashMap<String, String> norenSymbolCache =
@@ -1010,6 +1013,11 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 .findById(request.getAccId())
                 .orElseThrow(() -> new RuntimeException(
                         "Demat account not found: " + request.getAccId()));
+
+        if (subscriptionLifecycleService != null) {
+            Long ownerUserId = dematAccount.getPyUser() != null ? dematAccount.getPyUser().getId() : null;
+            subscriptionLifecycleService.assertTradingAllowedForUser(ownerUserId, dematAccount);
+        }
 
         IndividualOrderAuditEntity audit = new IndividualOrderAuditEntity();
         audit.setDematAccountId(dematAccount.getId());
@@ -2393,6 +2401,11 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 .orElseThrow(() -> new RuntimeException(
                         "Demat account not found: " + request.getAccId()));
 
+        if (subscriptionLifecycleService != null) {
+            Long ownerUserId = dematAccount.getPyUser() != null ? dematAccount.getPyUser().getId() : null;
+            subscriptionLifecycleService.assertTradingAllowedForUser(ownerUserId, dematAccount);
+        }
+
         IndividualOrderAuditEntity audit = new IndividualOrderAuditEntity();
         audit.setDematAccountId(dematAccount.getId());
         audit.setClientId(dematAccount.getClientId());
@@ -2772,6 +2785,11 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 .findById(request.getAccId())
                 .orElseThrow(() -> new RuntimeException(
                         "Demat account not found: " + request.getAccId()));
+
+        if (subscriptionLifecycleService != null) {
+            Long ownerUserId = dematAccount.getPyUser() != null ? dematAccount.getPyUser().getId() : null;
+            subscriptionLifecycleService.assertTradingAllowedForUser(ownerUserId, dematAccount);
+        }
 
         IndividualOrderAuditEntity audit = new IndividualOrderAuditEntity();
         audit.setDematAccountId(dematAccount.getId());

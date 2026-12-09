@@ -377,7 +377,9 @@ class _OwnerClientsTabState extends State<OwnerClientsTab> {
   Future<void> _grantSubscription(int uid, int days) async {
     if (_isBusyAction) return;
     setState(() => _isBusyAction = true);
-    final res = await _postAction('/api/v1/owner/clients/$uid/subscription', {'days': days});
+    final res = days == 30
+        ? await _postAction('/api/v1/subscription/admin/users/$uid/activate-30d', {'amount': 500})
+        : await _postAction('/api/v1/owner/clients/$uid/subscription', {'days': days});
     if (!mounted) return;
     setState(() => _isBusyAction = false);
     _showSnack(res['message']?.toString() ?? 'Subscription updated', res['success'] == true);
@@ -1108,8 +1110,14 @@ class _OwnerClientsTabState extends State<OwnerClientsTab> {
                                             children: [
                                               Text(role, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: role == 'SUPER_ADMIN' ? const Color(0xFF047857) : const Color(0xFF334155))),
                                               Text(
-                                                isOwner ? 'Owner Unlimited' : '$subStatus${daysLeft > 0 ? ' · ${daysLeft}d left' : ''}',
-                                                style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
+                                                isOwner
+                                                    ? 'Owner Unlimited'
+                                                    : '${c['planName'] ?? subStatus} (${c['cycleDay'] ?? 1}/${c['totalCycleDays'] ?? 5}) · ${c['paymentStatus'] ?? ''}${daysLeft > 0 ? ' · ${daysLeft}d left' : ''}',
+                                                style: TextStyle(
+                                                  fontSize: 10.5,
+                                                  color: subStatus == 'EXPIRED' ? const Color(0xFFDC2626) : const Color(0xFF64748B),
+                                                  fontWeight: subStatus == 'EXPIRED' ? FontWeight.w700 : FontWeight.normal,
+                                                ),
                                               ),
                                             ],
                                           ),

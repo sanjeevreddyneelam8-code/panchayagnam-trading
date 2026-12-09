@@ -30,9 +30,11 @@ import '../../../service/live_market_data_service.dart';
 import '../../../service/service_class.dart';
 import '../../../models/add_demat_account_request.dart';
 import '../../../service/static_ip_service.dart';
+import '../../../service/subscription_service.dart';
 import '../../../service/wallet_service.dart';
 import '../../../reusable_widets/copy_trade_receipt_dialog.dart';
 import '../../../reusable_widets/group_order_panel.dart';
+import '../../../reusable_widets/subscription_management_dialog.dart';
 import '../../../reusable_widets/wallet_recharge_dialog.dart';
 
 // ── Palette ───────────────────────────────────────────────────────────────────
@@ -1339,19 +1341,28 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
   }
 
   void _openAddBrokerAccountDialog(BuildContext context) {
-    // AlgoDelta Multi-Broker Wallet Rule:
-    // Regular clients must add funds to their wallet before connecting Demat accounts.
-    // The Owner (Bhaskar S / Super Admin) has unlimited Demat accounts without adding wallet funds!
-    if (!WalletService.instance.canAddDematAccount()) {
-      WalletRechargeDialog.show(
-        context,
-        requiredAmount: WalletService.costPerDematSlot,
-        customMessage:
-            'Panchayagnam Multi-Broker Rule: First add amount on wallet then only it will allow to add demat account (₹500 / account / month). Current balance: ₹${WalletService.instance.balance.toStringAsFixed(2)}',
-        onRechargeSuccess: () {
-          _openAddBrokerAccountDialog(context);
-        },
-      );
+    final existingCount = CopyTradingEngine().accounts.length;
+    if (!SubscriptionService.instance.canAddDematAccount(existingCountOverride: existingCount)) {
+      if (SubscriptionService.instance.isExpired || SubscriptionService.instance.isTrialActive) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(SubscriptionService.instance.dematBlockReason(existingCountOverride: existingCount)),
+            backgroundColor: const Color(0xFFDC2626),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        SubscriptionManagementDialog.show(context);
+      } else {
+        WalletRechargeDialog.show(
+          context,
+          requiredAmount: WalletService.costPerDematSlot,
+          customMessage:
+              'Panchayagnam Multi-Broker Rule: First add amount on wallet then only it will allow to add demat account (₹500 / account / month). Current balance: ₹${WalletService.instance.balance.toStringAsFixed(2)}',
+          onRechargeSuccess: () {
+            _openAddBrokerAccountDialog(context);
+          },
+        );
+      }
       return;
     }
 
@@ -1996,16 +2007,20 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                   }
                   setDlgState(() => dialogError = null);
 
-                  // Panchayagnam Rule: Verify client has funds in wallet (deduct only after registration succeeds)
-                  if (!WalletService.instance.canAddDematAccount()) {
+                  // Panchayagnam Trial / Wallet Rule check before registering new Demat
+                  if (!SubscriptionService.instance.canAddDematAccount(existingCountOverride: CopyTradingEngine().accounts.length)) {
                     Navigator.pop(ctx);
-                    WalletRechargeDialog.show(
-                      context,
-                      requiredAmount: WalletService.costPerDematSlot,
-                      customMessage:
-                          'Panchayagnam Wallet Rule: Insufficient wallet balance to connect this Demat account. Please add ₹500 to your wallet first.',
-                      onRechargeSuccess: () => _openAddBrokerAccountDialog(context),
-                    );
+                    if (SubscriptionService.instance.isExpired || SubscriptionService.instance.isTrialActive) {
+                      SubscriptionManagementDialog.show(context);
+                    } else {
+                      WalletRechargeDialog.show(
+                        context,
+                        requiredAmount: WalletService.costPerDematSlot,
+                        customMessage:
+                            'Panchayagnam Wallet Rule: Insufficient wallet balance to connect this Demat account. Please add ₹500 to your wallet first.',
+                        onRechargeSuccess: () => _openAddBrokerAccountDialog(context),
+                      );
+                    }
                     return;
                   }
 
@@ -3362,20 +3377,30 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
               ),
               const SizedBox(height: 20),
 
-              // Panchayagnam Multi-Broker Wallet Rule Status Bar
-              ValueListenableBuilder<double>(
-                valueListenable: WalletService.instance.balanceNotifier,
-                builder: (context, balance, _) {
+              // Panchayagnam Free Trial & Multi-Broker Subscription Status Bar
+              ValueListenableBuilder<SubscriptionStatusInfo?>(
+                valueListenable: SubscriptionService.instance.statusNotifier,
+                builder: (context, subInfo, _) {
                   final isOwner = WalletService.instance.isOwnerExempt;
+                  final balance = WalletService.instance.balanceNotifier.value;
                   final availableSlots = WalletService.instance.availableDematSlots;
+                  final isTrial = subInfo?.isTrial ?? true;
+                  final isExpired = subInfo?.expired ?? false;
+                  final dematCount = CopyTradingEngine().accounts.length;
 
                   return Container(
                     margin: const EdgeInsets.only(bottom: 18),
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                     decoration: BoxDecoration(
-                      color: isOwner ? const Color(0xFFFFFBEB) : const Color(0xFFF0FDF4),
+                      color: isOwner
+                          ? const Color(0xFFFFFBEB)
+                          : (isExpired ? const Color(0xFFFEF2F2) : const Color(0xFFF0FDF4)),
                       borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: isOwner ? const Color(0xFFFDE68A) : const Color(0xFFBBF7D0)),
+                      border: Border.all(
+                        color: isOwner
+                            ? const Color(0xFFFDE68A)
+                            : (isExpired ? const Color(0xFFFCA5A5) : const Color(0xFFBBF7D0)),
+                      ),
                       boxShadow: [
                         BoxShadow(color: Colors.black.withOpacity(0.02), blurRadius: 6, offset: const Offset(0, 2)),
                       ],
@@ -3383,8 +3408,12 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     child: Row(
                       children: [
                         Icon(
-                          isOwner ? Icons.workspace_premium_rounded : Icons.account_balance_wallet_rounded,
-                          color: isOwner ? const Color(0xFFD97706) : const Color(0xFF059669),
+                          isOwner
+                              ? Icons.workspace_premium_rounded
+                              : (isExpired ? Icons.lock_clock_rounded : Icons.account_balance_wallet_rounded),
+                          color: isOwner
+                              ? const Color(0xFFD97706)
+                              : (isExpired ? const Color(0xFFDC2626) : const Color(0xFF059669)),
                           size: 22,
                         ),
                         const SizedBox(width: 12),
@@ -3395,11 +3424,17 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                               Row(
                                 children: [
                                   Text(
-                                    isOwner ? '👑 OWNER PRIVILEGE (BHASKAR S)' : 'PANCHAYAGNAM CLIENT WALLET RULE',
+                                    isOwner
+                                        ? '👑 OWNER PRIVILEGE (BHASKAR S)'
+                                        : (isExpired
+                                            ? 'SUBSCRIPTION EXPIRED — ACCOUNTS PAUSED / RESTRICTED'
+                                            : (isTrial ? 'PANCHAYAGNAM 5-DAY FREE TRIAL' : 'PANCHAYAGNAM 30-DAY PRO PLAN')),
                                     style: TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w900,
-                                      color: isOwner ? const Color(0xFF92400E) : const Color(0xFF166534),
+                                      color: isOwner
+                                          ? const Color(0xFF92400E)
+                                          : (isExpired ? const Color(0xFF991B1B) : const Color(0xFF166534)),
                                       letterSpacing: 0.5,
                                     ),
                                   ),
@@ -3407,15 +3442,23 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
                                     decoration: BoxDecoration(
-                                      color: isOwner ? const Color(0xFFFEF3C7) : const Color(0xFFDCFCE7),
+                                      color: isOwner
+                                          ? const Color(0xFFFEF3C7)
+                                          : (isExpired ? const Color(0xFFFEE2E2) : const Color(0xFFDCFCE7)),
                                       borderRadius: BorderRadius.circular(4),
                                     ),
                                     child: Text(
-                                      isOwner ? 'UNLIMITED DEMATS (FREE)' : '₹500 / DEMAT / MONTH',
+                                      isOwner
+                                          ? 'UNLIMITED DEMATS (FREE)'
+                                          : (isExpired
+                                              ? 'RENEW TO UNLOCK'
+                                              : (isTrial ? '$dematCount / 2 FREE DEMATS (NO PAYMENT)' : '30-DAY BILLING • ₹500/SLOT')),
                                       style: TextStyle(
                                         fontSize: 9.5,
                                         fontWeight: FontWeight.w800,
-                                        color: isOwner ? const Color(0xFFB45309) : const Color(0xFF15803D),
+                                        color: isOwner
+                                            ? const Color(0xFFB45309)
+                                            : (isExpired ? const Color(0xFFB91C1C) : const Color(0xFF15803D)),
                                       ),
                                     ),
                                   ),
@@ -3425,7 +3468,11 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                               Text(
                                 isOwner
                                     ? 'Owner account active: You are allowed to add unlimited Demat accounts without adding money to your wallet.'
-                                    : 'Wallet Balance: ₹${balance.toStringAsFixed(2)} • Available Demat Slots: $availableSlots • First add amount on wallet then only Demat accounts can be connected.',
+                                    : (isExpired
+                                        ? (subInfo?.notificationMessage ?? 'Please renew your subscription to reactivate Demat accounts & resume trading.')
+                                        : (isTrial
+                                            ? 'Free Trial Day ${subInfo?.cycleDay ?? 1}/5 (${subInfo?.daysRemaining ?? 4}d left) • Max 2 Demat accounts included with zero payment required.'
+                                            : 'Active 30-Day Pro (${subInfo?.daysRemaining ?? 30}d left) • Wallet: ₹${balance.toStringAsFixed(2)} • Extra Slots: $availableSlots')),
                                 style: TextStyle(
                                   fontSize: 12,
                                   color: isOwner ? const Color(0xFF78350F) : const Color(0xFF15803D),
@@ -5805,15 +5852,10 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                               return;
                             }
 
-                            // AlgoDelta Rule: Wallet check & deduction
-                            if (!WalletService.instance.canAddDematAccount()) {
+                            // Panchayagnam Trial / Wallet rule check
+                            if (!SubscriptionService.instance.canAddDematAccount(existingCountOverride: CopyTradingEngine().accounts.length)) {
                               Navigator.pop(ctx);
-                              WalletRechargeDialog.show(
-                                context,
-                                requiredAmount: WalletService.costPerDematSlot,
-                                customMessage:
-                                    'Panchayagnam Rule: First add amount on wallet then only Demat accounts can be connected (₹500 / account).',
-                              );
+                              SubscriptionManagementDialog.show(context);
                               return;
                             }
 

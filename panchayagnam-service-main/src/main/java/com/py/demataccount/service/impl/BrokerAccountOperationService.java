@@ -68,6 +68,9 @@ public class BrokerAccountOperationService {
     @Autowired(required = false)
     private com.py.wallet.service.PyWalletService pyWalletService;
 
+    @Autowired(required = false)
+    private com.py.service.PySubscriptionLifecycleService subscriptionLifecycleService;
+
     // ── ADD ───────────────────────────────────────────────────────────────────
     public ApiResponse<?> addAccount(DematAccountAddRequest request, PyUser pyUser)
             throws SmartAPIException, IOException {
@@ -83,11 +86,20 @@ public class BrokerAccountOperationService {
                     + ". Please use UPDATE to modify credentials.");
         }
 
-        // ── Wallet check (Panchayagnam Wallet Rule: ₹500 / Demat + Static IP slot; Owner exempt) ──
-        if (pyWalletService != null && !pyWalletService.hasSufficientBalanceForSlot(pyUser)) {
+        // ── Trial / Subscription & Wallet Slot Check (5-day Free Trial allows up to 2 Demat accounts without payment) ──
+        boolean requiresWalletFee = false;
+        if (subscriptionLifecycleService != null) {
+            var decision = subscriptionLifecycleService.evaluateDematAdditionPermission(pyUser);
+            if (!decision.isAllowed()) {
+                return ApiResponse.error(402, decision.getErrorMessage());
+            }
+            requiresWalletFee = decision.isRequiresWalletSlotFee();
+        } else if (pyWalletService != null && !pyWalletService.hasSufficientBalanceForSlot(pyUser)) {
             return ApiResponse.error(402,
                     "Insufficient wallet balance (₹" + String.format("%.2f", pyUser.getWalletBalance())
                             + "). Please add ₹500 to your wallet to connect a Demat account and unlock a Static IP.");
+        } else {
+            requiresWalletFee = pyWalletService != null && !pyWalletService.isOwnerExempt(pyUser);
         }
 
         // ── Per-broker Looping Static IP Allocation (1..N per broker type) ────
@@ -123,9 +135,9 @@ public class BrokerAccountOperationService {
                     + " [" + request.getClientId() + "]: " + e.getMessage());
         }
 
-        // ── Persist new account & deduct ₹500 slot fee after verified login ───
+        // ── Persist new account & deduct ₹500 slot fee only when required outside free trial ───
         ApiResponse<?> persisted = persistNewAccount(request, pyUser, loginData, resolvedIpConfig, null);
-        if ("SUCCESS".equals(persisted.getStatus()) && pyWalletService != null) {
+        if ("SUCCESS".equals(persisted.getStatus()) && requiresWalletFee && pyWalletService != null) {
             pyWalletService.deductSlotFee(
                     pyUser,
                     request.getBrokerType().name(),

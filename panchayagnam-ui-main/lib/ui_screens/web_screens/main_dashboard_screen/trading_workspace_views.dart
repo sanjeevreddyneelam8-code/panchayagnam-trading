@@ -9,6 +9,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import '../../../service/copy_trading_engine.dart';
 import '../../../service/live_market_data_service.dart';
+import '../../../service/subscription_service.dart';
 import '../../../reusable_widets/copy_trade_receipt_dialog.dart';
 import '../../../reusable_widets/order_placement_ticket_dialog.dart';
 
@@ -4333,9 +4334,27 @@ class _NotificationsViewState extends State<NotificationsView> {
 
   @override
   Widget build(BuildContext context) {
+    final sub = SubscriptionService.instance.current;
+    final dynamicAlerts = <Map<String, dynamic>>[
+      if (sub != null && !sub.isOwnerExempt && sub.notificationMessage.isNotEmpty)
+        {
+          'id': 'SUB-ALERT',
+          'title': sub.expired
+              ? (sub.isTrial ? 'Free Trial Expired (Day 5)' : 'Subscription Expired (Day 30)')
+              : (sub.isTrial ? 'Free Trial Ending Tomorrow (Day 4 Reminder)' : 'Subscription Expiry Reminder (Day 29)'),
+          'category': 'SUBSCRIPTION',
+          'description': '${sub.notificationMessage} Plan: ${sub.planName} • Start: ${sub.startDateFormatted} • Expiry: ${sub.endDateFormatted} • Payment: ${sub.paymentStatus}.',
+          'time': 'Active Alert',
+          'latency': 'Day ${sub.cycleDay}/${sub.totalCycleDays}',
+          'icon': sub.expired ? Icons.lock_clock_rounded : Icons.notifications_active_rounded,
+          'color': sub.expired ? const Color(0xFFDC2626) : const Color(0xFFD97706),
+          'badge': sub.expired ? 'RENEWAL REQUIRED' : 'EXPIRING TOMORROW',
+        },
+      ..._alerts,
+    ];
     final filtered = _selectedCategory == 'ALL'
-        ? _alerts
-        : _alerts.where((a) => a['category'] == _selectedCategory).toList();
+        ? dynamicAlerts
+        : dynamicAlerts.where((a) => a['category'] == _selectedCategory).toList();
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),

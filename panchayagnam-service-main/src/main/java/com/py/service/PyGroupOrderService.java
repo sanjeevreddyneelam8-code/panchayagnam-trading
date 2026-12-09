@@ -76,6 +76,9 @@ public class PyGroupOrderService {
     @Autowired
     private PyTokenValidationService pyTokenValidationService;
 
+    @Autowired(required = false)
+    private PySubscriptionLifecycleService subscriptionLifecycleService;
+
     // ═══════════════════════════════════════════════════════════════════════════
     // PLACE GROUP BUY ORDER
     // ═══════════════════════════════════════════════════════════════════════════
@@ -129,7 +132,11 @@ public class PyGroupOrderService {
                                     result.setUserName(account.getUserName());
                                     result.setBrokerType(account.getBrokerType());
 
-                                    // 6. Check account is active
+                                    // 6. Check account is active & subscription is valid
+                                    if (subscriptionLifecycleService != null) {
+                                        Long ownerUserId = account.getPyUser() != null ? account.getPyUser().getId() : null;
+                                        subscriptionLifecycleService.assertTradingAllowedForUser(ownerUserId, account);
+                                    }
                                     if (!account.getActive()) {
                                         result.setStatus("SKIPPED");
                                         result.setRemarks("Broker account is inactive");

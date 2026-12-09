@@ -9,6 +9,8 @@ import '../service/ip_service.dart';
 import '../service/live_market_data_service.dart';
 import '../service/service_class.dart';
 import '../service/wallet_service.dart';
+import '../service/subscription_service.dart';
+import 'subscription_management_dialog.dart';
 import 'wallet_recharge_dialog.dart';
 
 enum AccountDialogAction { add, update }
@@ -284,7 +286,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
     final brokerApi = _brokerApiKey(brokerDisplay);
     final info = await IpRepository().fetchNextIpForBroker(brokerApi);
     if (!mounted) return;
-    final canReveal = WalletService.instance.canAddDematAccount();
+    final canReveal = SubscriptionService.instance.canAddDematAccount(existingCountOverride: widget.nonAdminAccounts.length);
     setState(() {
       if (!_connectWithIp) {
         _ipController.text = 'WITHOUT_IP';
@@ -573,16 +575,28 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
   }
 
   void _showReviewDetails() {
-    if (!_isUpdate && !WalletService.instance.canAddDematAccount()) {
-      WalletRechargeDialog.show(
-        context,
-        requiredAmount: WalletService.costPerDematSlot,
-        customMessage:
-            'Panchayagnam Wallet Rule: ₹500 wallet balance is required per Demat account & Static IP slot. Current wallet: ₹${WalletService.instance.balance.toStringAsFixed(2)}.',
-        onRechargeSuccess: () {
-          if (mounted) setState(() {});
-        },
-      );
+    if (!_isUpdate &&
+        !SubscriptionService.instance.canAddDematAccount(existingCountOverride: widget.nonAdminAccounts.length)) {
+      if (SubscriptionService.instance.isExpired || SubscriptionService.instance.isTrialActive) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(SubscriptionService.instance.dematBlockReason(existingCountOverride: widget.nonAdminAccounts.length)),
+            backgroundColor: const Color(0xFFDC2626),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        SubscriptionManagementDialog.show(context);
+      } else {
+        WalletRechargeDialog.show(
+          context,
+          requiredAmount: WalletService.costPerDematSlot,
+          customMessage:
+              'Panchayagnam Wallet Rule: ₹500 wallet balance is required per additional Demat account & Static IP slot beyond 2. Current wallet: ₹${WalletService.instance.balance.toStringAsFixed(2)}.',
+          onRechargeSuccess: () {
+            if (mounted) setState(() {});
+          },
+        );
+      }
       return;
     }
 
