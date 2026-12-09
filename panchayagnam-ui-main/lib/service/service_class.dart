@@ -440,8 +440,26 @@ class ServiceClass {
           CopyTradingEngine().syncWithStorage();
           return <DematAccount>[];
         }
+      } else if (response.statusCode == 401 || response.statusCode == 403 || response.statusCode == 404) {
+        String errMsg = 'Your login session (PY-$pyUserId) was not found in the active server database. Please click Log Out and sign in again.';
+        try {
+          final parsed = jsonDecode(response.body);
+          if (parsed is Map && (parsed['message']?.toString().trim().isNotEmpty ?? false)) {
+            errMsg = parsed['message'].toString().trim();
+          }
+        } catch (_) {}
+        _savePermanentLocalAccounts(const [], pyUserId);
+        CopyTradingEngine().syncWithStorage();
+        throw Exception(errMsg);
       }
-    } catch (_) {}
+    } catch (e) {
+      if (e is Exception && e.toString().contains('Log Out')) {
+        rethrow;
+      }
+      if (e.toString().contains('not found')) {
+        rethrow;
+      }
+    }
 
     return _getPermanentLocalAccounts();
   }

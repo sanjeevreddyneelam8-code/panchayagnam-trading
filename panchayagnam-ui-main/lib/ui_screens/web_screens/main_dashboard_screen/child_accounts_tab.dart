@@ -3,11 +3,16 @@ import 'dart:ui_web' as ui_web;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:lottie/lottie.dart';
 import 'dart:html' as html;
 import 'dart:convert';
+import '../../../app_route/app_route.dart';
+import '../../../app_route/user_session.dart';
 import '../../../bloc/add_demat_account/add_demat_bloc.dart';
+import '../../../bloc/auth_bloc/auth_event.dart';
+import '../../../bloc/auth_bloc/authbloc.dart';
 import '../../../bloc/broker_fetch_balance_bloc/fetch_account_balance_bloc.dart';
 import '../../../bloc/broker_o_auth_dilogue_bloc/broker_o_auth_bloc.dart';
 import '../../../bloc/broker_o_auth_dilogue_bloc/broker_o_auth_event.dart';
@@ -17,8 +22,11 @@ import '../../../constants/api_url_constants.dart';
 import '../../../constants/colors.dart';
 import '../../../reusable_widets/add_child_account_dialog.dart';
 import '../../../reusable_widets/filter_sort_dialog.dart';
+import '../../../service/copy_trading_engine.dart';
 import '../../../service/service_class.dart';
 import '../../../service/static_ip_service.dart';
+import '../../../service/subscription_service.dart';
+import '../../../service/wallet_service.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // BROKER FILTER CHIPS
@@ -836,21 +844,83 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
   }
 
   Widget _buildApiErrorBody(String message) {
+    final cleanMsg = message.replaceFirst(RegExp(r'^Exception:\s*'), '').trim();
+    final lower = cleanMsg.toLowerCase();
+    final needsRelogin = lower.contains('log out') ||
+        lower.contains('session') ||
+        lower.contains('not found') ||
+        lower.contains('unauthorized');
+
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 50),
+      padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 24),
       decoration: BoxDecoration(
-        border: Border.all(color: const Color(0xFFE5E7EB)),
-        borderRadius: BorderRadius.circular(8),
-        color: const Color(0xFFF9FAFB),
+        border: Border.all(color: needsRelogin ? const Color(0xFFFCA5A5) : const Color(0xFFE5E7EB)),
+        borderRadius: BorderRadius.circular(10),
+        color: needsRelogin ? const Color(0xFFFEF2F2) : const Color(0xFFF9FAFB),
       ),
-      child: Center(
-        child: Lottie.asset(
-          'assets/animations/No Data.json',
-          width: 200,
-          height: 200,
-          fit: BoxFit.contain,
-        ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            needsRelogin ? Icons.lock_clock_rounded : Icons.cloud_off_rounded,
+            size: 40,
+            color: needsRelogin ? const Color(0xFFDC2626) : const Color(0xFF6B7280),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            cleanMsg.isNotEmpty ? cleanMsg : 'Unable to load Demat accounts from server.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              color: needsRelogin ? const Color(0xFF991B1B) : const Color(0xFF374151),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            alignment: WrapAlignment.center,
+            children: [
+              OutlinedButton.icon(
+                onPressed: _load,
+                icon: const Icon(Icons.refresh_rounded, size: 16),
+                label: const Text('Retry'),
+              ),
+              if (needsRelogin)
+                ElevatedButton.icon(
+                  onPressed: () {
+                    for (final k in const [
+                      'auth_token',
+                      'user_role',
+                      'user_fullName',
+                      'user_email',
+                      'user_phoneNumber',
+                      'user_id',
+                      'expiresInDays',
+                      'expiredFlag',
+                    ]) {
+                      html.window.sessionStorage.remove(k);
+                    }
+                    StaticIpService.lock();
+                    WalletService.instance.resetForLogout();
+                    SubscriptionService.instance.resetForLogout();
+                    CopyTradingEngine().resetForLogout();
+                    UserSession().clear();
+                    context.read<AuthBloc>().add(LogoutRequested());
+                    GoRouter.of(context).go(AppRoutes.login);
+                  },
+                  icon: const Icon(Icons.logout_rounded, size: 16),
+                  label: const Text('Log Out & Sign In Again'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFDC2626),
+                    foregroundColor: Colors.white,
+                  ),
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }
