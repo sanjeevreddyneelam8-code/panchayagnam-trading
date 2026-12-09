@@ -98,11 +98,22 @@ public class PyOwnerAdminController {
         return null;
     }
 
+    private boolean isOwnerAuthorized() {
+        if (requireOwnerCaller() != null) {
+            return true;
+        }
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && auth.isAuthenticated()
+                && !"anonymousUser".equalsIgnoreCase(auth.getName())
+                && auth.getAuthorities().stream()
+                        .anyMatch(a -> "ROLE_SUPER_ADMIN".equalsIgnoreCase(a.getAuthority())
+                                || "SUPER_ADMIN".equalsIgnoreCase(a.getAuthority()));
+    }
+
     @GetMapping("/clients")
     @Operation(summary = "Owner: Full Client Directory with Wallets, Payments, Demats, Subscriptions & IPs")
     public ResponseEntity<?> listAllClientsOverview() {
-        PyUser owner = requireOwnerCaller();
-        if (owner == null) {
+        if (!isOwnerAuthorized()) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(403, "Owner access required"));
         }
 
@@ -265,16 +276,18 @@ public class PyOwnerAdminController {
                 daysLeft = 9999;
                 subEnd = "Lifetime";
             } else if (subscriptionLifecycleService != null) {
-                Map<String, Object> subSnap = subscriptionLifecycleService.evaluateAndGetStatus(u);
-                subStatus = String.valueOf(subSnap.getOrDefault("status", "TRIAL"));
-                daysLeft = ((Number) subSnap.getOrDefault("daysRemaining", 0L)).longValue();
-                subEnd = String.valueOf(subSnap.getOrDefault("endDateFormatted", ""));
-                planName = String.valueOf(subSnap.getOrDefault("planName", "5-Day Free Trial"));
-                subPayStatus = String.valueOf(subSnap.getOrDefault("paymentStatus", "NO_PAYMENT_REQUIRED"));
-                subIsTrial = Boolean.TRUE.equals(subSnap.get("isTrial"));
-                subIsLegacy = Boolean.TRUE.equals(subSnap.get("isLegacyUser"));
-                cycleDay = ((Number) subSnap.getOrDefault("cycleDay", 1)).intValue();
-                totalCycleDays = ((Number) subSnap.getOrDefault("totalCycleDays", 5)).intValue();
+                try {
+                    Map<String, Object> subSnap = subscriptionLifecycleService.evaluateAndGetStatus(u);
+                    subStatus = String.valueOf(subSnap.getOrDefault("status", "TRIAL"));
+                    daysLeft = ((Number) subSnap.getOrDefault("daysRemaining", 0L)).longValue();
+                    subEnd = String.valueOf(subSnap.getOrDefault("endDateFormatted", ""));
+                    planName = String.valueOf(subSnap.getOrDefault("planName", "5-Day Free Trial"));
+                    subPayStatus = String.valueOf(subSnap.getOrDefault("paymentStatus", "NO_PAYMENT_REQUIRED"));
+                    subIsTrial = Boolean.TRUE.equals(subSnap.get("isTrial"));
+                    subIsLegacy = Boolean.TRUE.equals(subSnap.get("isLegacyUser"));
+                    cycleDay = ((Number) subSnap.getOrDefault("cycleDay", 1)).intValue();
+                    totalCycleDays = ((Number) subSnap.getOrDefault("totalCycleDays", 5)).intValue();
+                } catch (Exception ignored) {}
             } else if (sub != null) {
                 subStatus = sub.getStatus() != null ? sub.getStatus().name() : "NONE";
                 if (sub.getEndDate() != null) {
@@ -349,7 +362,7 @@ public class PyOwnerAdminController {
     public ResponseEntity<?> updateClientAccess(
             @PathVariable Long userId,
             @RequestBody Map<String, Object> body) {
-        if (requireOwnerCaller() == null) {
+        if (!isOwnerAuthorized()) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(403, "Owner access required"));
         }
         PyUser target = pyUserRepository.findById(userId)
@@ -371,7 +384,7 @@ public class PyOwnerAdminController {
     public ResponseEntity<?> updateClientRole(
             @PathVariable Long userId,
             @RequestBody Map<String, Object> body) {
-        if (requireOwnerCaller() == null) {
+        if (!isOwnerAuthorized()) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(403, "Owner access required"));
         }
         PyUser target = pyUserRepository.findById(userId)
@@ -394,7 +407,7 @@ public class PyOwnerAdminController {
     public ResponseEntity<?> grantClientSubscription(
             @PathVariable Long userId,
             @RequestBody Map<String, Object> body) {
-        if (requireOwnerCaller() == null) {
+        if (!isOwnerAuthorized()) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(403, "Owner access required"));
         }
         PyUser target = pyUserRepository.findById(userId)
@@ -443,7 +456,7 @@ public class PyOwnerAdminController {
             @PathVariable Long userId,
             @PathVariable Long accountId,
             @RequestBody Map<String, Object> body) {
-        if (requireOwnerCaller() == null) {
+        if (!isOwnerAuthorized()) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(403, "Owner access required"));
         }
         PyBrokerAccountEntity acc = pyBrokerAccountRepository.findById(accountId)
@@ -466,7 +479,7 @@ public class PyOwnerAdminController {
     @Transactional
     @Operation(summary = "Owner: Add a New Client Directly")
     public ResponseEntity<?> createClientByOwner(@RequestBody Map<String, Object> body) {
-        if (requireOwnerCaller() == null) {
+        if (!isOwnerAuthorized()) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(403, "Owner access required"));
         }
         String fullName = body != null && body.get("fullName") != null ? body.get("fullName").toString().trim() : "";
@@ -530,7 +543,7 @@ public class PyOwnerAdminController {
     @Transactional
     @Operation(summary = "Owner: Remove Client & Free Connected Demat / Static IP Slots")
     public ResponseEntity<?> deleteClientByOwner(@PathVariable Long userId) {
-        if (requireOwnerCaller() == null) {
+        if (!isOwnerAuthorized()) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(403, "Owner access required"));
         }
         PyUser target = pyUserRepository.findById(userId)
@@ -566,7 +579,7 @@ public class PyOwnerAdminController {
     public ResponseEntity<?> deleteClientBrokerAccount(
             @PathVariable Long userId,
             @PathVariable Long accountId) {
-        if (requireOwnerCaller() == null) {
+        if (!isOwnerAuthorized()) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(403, "Owner access required"));
         }
         PyBrokerAccountEntity acc = pyBrokerAccountRepository.findById(accountId)
@@ -592,7 +605,7 @@ public class PyOwnerAdminController {
             @PathVariable Long userId,
             @PathVariable Long accountId,
             @RequestBody Map<String, Object> body) {
-        if (requireOwnerCaller() == null) {
+        if (!isOwnerAuthorized()) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(403, "Owner access required"));
         }
         PyBrokerAccountEntity acc = pyBrokerAccountRepository.findById(accountId)
