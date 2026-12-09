@@ -304,6 +304,12 @@ public class UnifiedOAuthController {
                                     upperClientId + secretToUse + authCode.trim());
                             loginResult = profitmartClient.login(norenType, effectiveClientId, authCode, altChecksum);
                         }
+                    } else if ("PROFITMART".equals(broker)) {
+                        String qs = request.getQueryString();
+                        String msg = "ProfitMax OAuth callback did not return ?code=... "
+                                + "(Check ProfitMax -> Profile -> API Key Redirect URL is https://api.panchayagnam.com/api/v1/oauth/callback/PROFITMART with NO spaces)"
+                                + (qs != null && !qs.isBlank() ? " | Params: " + qs : "");
+                        return ResponseEntity.badRequest().body(renderErrorHtml(broker, effectiveClientId, msg));
                     } else {
                         String totpSecret = secret != null ? secret.getTotpSecret() : "";
                         String factor2 = (totpSecret != null && !totpSecret.isBlank())
@@ -347,8 +353,23 @@ public class UnifiedOAuthController {
                 loginResult = new JSONObject().put("status", true).put("accessToken", "TOKEN-" + System.currentTimeMillis());
             }
 
-            if (loginResult == null || (!loginResult.optBoolean("status", true) && !"Ok".equalsIgnoreCase(loginResult.optString("stat", "")) && !"SUCCESS".equalsIgnoreCase(loginResult.optString("status", "")))) {
-                String errorMsg = loginResult != null ? loginResult.optString("message", loginResult.optString("emsg", "Authentication rejected by broker")) : "No response from broker";
+            String statVal = loginResult != null ? loginResult.optString("stat", "") : "";
+            String statusVal = loginResult != null ? loginResult.optString("status", "") : "";
+            boolean explicitStatusFail = loginResult != null && (
+                    "Not_Ok".equalsIgnoreCase(statVal)
+                    || "FAILURE".equalsIgnoreCase(statusVal)
+                    || (loginResult.has("status") && loginResult.opt("status") instanceof Boolean && !loginResult.optBoolean("status"))
+            );
+            String norenToken = loginResult != null ? loginResult.optString("susertoken",
+                    loginResult.optString("token",
+                            loginResult.optString("accessToken",
+                                    loginResult.optString("access_token", "")))) : "";
+            boolean missingNorenToken = ("PROFITMART".equals(broker) || "SHOONYA".equals(broker) || "FLATTRADE".equals(broker))
+                    && (norenToken == null || norenToken.isBlank());
+            if (loginResult == null || explicitStatusFail || missingNorenToken) {
+                String errorMsg = loginResult != null
+                        ? loginResult.optString("emsg", loginResult.optString("message", "Authentication rejected by broker (empty session token)"))
+                        : "No response from broker";
                 account.setLastLoginStatus("FAILED");
                 account.setLastLoginError(errorMsg);
                 account.setLastLoginAttempt(LocalDateTime.now());

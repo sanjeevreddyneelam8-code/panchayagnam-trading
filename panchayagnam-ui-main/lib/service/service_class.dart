@@ -389,7 +389,13 @@ class ServiceClass {
         final List data = json['data'] ?? [];
         final realRaw = data
             .map((e) => Map<String, dynamic>.from(e as Map))
-            .where((a) => (a['clientId'] ?? a['loginId'] ?? '').toString().trim().isNotEmpty)
+            .where((a) {
+              final cid = (a['clientId'] ?? a['loginId'] ?? '').toString().trim();
+              final assignedTo = (a['assignedTo'] ?? '').toString().trim().toLowerCase();
+              return cid.isNotEmpty &&
+                  CopyTradingEngine.isRealBrokerAccount(cid) &&
+                  assignedTo != 'demo trader';
+            })
             .toList();
 
         // Merge local credentials strictly scoped to this pyUserId onto accounts returned by PostgreSQL

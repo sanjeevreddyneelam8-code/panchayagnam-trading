@@ -461,12 +461,37 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                         || "SUPER_ADMIN".equalsIgnoreCase(a.getAuthority()));
     }
 
+    private static final java.util.Set<String> DEMO_SEED_CLIENT_IDS = java.util.Set.of(
+            "1100345678", "FP9876543", "AG789012", "ZR123456", "ZR442190",
+            "UP654321", "UP662910", "MO554433", "PM998877", "GW332211",
+            "GR887766", "GR88766"
+    );
+
+    private boolean isFakeDemoAccount(PyBrokerAccountEntity account) {
+        if (account == null) return true;
+        String cid = account.getClientId() != null ? account.getClientId().trim().toUpperCase() : "";
+        if (cid.isEmpty() || "NONE".equals(cid) || cid.matches("^PY-\\d+$") || DEMO_SEED_CLIENT_IDS.contains(cid)) {
+            return true;
+        }
+        PyUser owner = account.getPyUser();
+        if (owner != null) {
+            String fullName = owner.getFullName() != null ? owner.getFullName().trim() : "";
+            String phone = owner.getPhoneNumber() != null ? owner.getPhoneNumber().trim() : "";
+            if ("Demo Trader".equalsIgnoreCase(fullName) || "9999999999".equals(phone)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public ApiResponse<List<DematAccountFetchResponse>> fetchAllBrokerAccounts(boolean amountRequired) {
         try {
             boolean revealIpForCaller = isSuperAdminCallerOnRequestThread();
-            List<PyBrokerAccountEntity> accounts = pyBrokerAccountRepository.findAllWithUser();
+            List<PyBrokerAccountEntity> accounts = pyBrokerAccountRepository.findAllWithUser().stream()
+                    .filter(account -> !isFakeDemoAccount(account))
+                    .collect(Collectors.toList());
             List<DematAccountFetchResponse> result = amountRequired
                     ? fetchAccountsParallel(accounts, true, revealIpForCaller)
                     : accounts.stream()
