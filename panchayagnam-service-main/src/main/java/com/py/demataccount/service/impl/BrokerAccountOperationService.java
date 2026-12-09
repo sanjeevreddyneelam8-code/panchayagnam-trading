@@ -78,6 +78,24 @@ public class BrokerAccountOperationService {
         log.info("Adding broker account | clientId={}, broker={}",
                 request.getClientId(), request.getBrokerType());
 
+        String reqCid = request.getClientId() != null ? request.getClientId().trim() : "";
+        if (reqCid.isEmpty() || reqCid.toUpperCase().matches("^PY-\\d+$") || "NONE".equalsIgnoreCase(reqCid)) {
+            return ApiResponse.error(400,
+                    "Please enter your actual Broker Demat Client ID (e.g. U8610001 for Profit Mart or S559395 for Angel One), not your Panchayagnam ID (" + reqCid + ").");
+        }
+        request.setClientId(reqCid);
+
+        // Clean up any legacy placeholder PY-* rows belonging to this user so they don't consume slots
+        if (pyUser != null && pyUser.getId() != null) {
+            for (PyBrokerAccountEntity uAcc : pyBrokerAccountRepository.findByPyUserId(pyUser.getId())) {
+                String uCid = uAcc.getClientId() != null ? uAcc.getClientId().trim().toUpperCase() : "";
+                if (uCid.matches("^PY-\\d+$") || "NONE".equals(uCid)) {
+                    deleteAccount(uAcc.getClientId(), pyUser.getId());
+                }
+            }
+            pyBrokerAccountRepository.flush();
+        }
+
         // ── Duplicate check ───────────────────────────────────────────────────
         Optional<PyBrokerAccountEntity> existing = pyBrokerAccountRepository.findByClientId(request.getClientId())
                 .or(() -> pyBrokerAccountRepository.findByClientIdIgnoreCase(request.getClientId().trim()));

@@ -12637,10 +12637,22 @@ class _AutoTraderCreateAccountFormState extends State<_AutoTraderCreateAccountFo
   }
 
   void _submit() {
-    if (_loginIdCtrl.text.trim().isEmpty) {
+    final enteredCid = _loginIdCtrl.text.trim();
+    if (enteredCid.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Please enter Trading Platform Login ID'),
+          content: Text('Please enter your Broker Client ID'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+    if (RegExp(r'^PY-\d+$', caseSensitive: false).hasMatch(enteredCid) ||
+        enteredCid.toUpperCase() == 'NONE') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+              'Please enter your actual Broker Demat Client Code (e.g. U8610001 for Profit Mart, S559395 for Angel One), not your Panchayagnam ID ($enteredCid).'),
           backgroundColor: Colors.red,
         ),
       );
@@ -13059,39 +13071,12 @@ class _AutoTraderCreateAccountFormState extends State<_AutoTraderCreateAccountFo
           _buildStyledTextField(controller: _platformCtrl, hint: 'FP_API_IPV6'),
           const SizedBox(height: 16),
 
-          // Trading Platform Login ID
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          // Broker Client ID
+          const Row(
             children: [
-              const Row(
-                children: [
-                  Text('Trading Platform Login ID', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF374151))),
-                  SizedBox(width: 4),
-                  Text('(Broker Client Code / Panchayagnam ID)', style: TextStyle(fontSize: 11, color: Color(0xFF6B7280))),
-                ],
-              ),
-              InkWell(
-                onTap: () {
-                  final uid = html.window.sessionStorage['user_id'] ?? '10821';
-                  _loginIdCtrl.text = 'PY-$uid';
-                },
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFEFF6FF),
-                    borderRadius: BorderRadius.circular(4),
-                    border: Border.all(color: const Color(0xFFBFDBFE)),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.badge_rounded, size: 12, color: Color(0xFF2563EB)),
-                      const SizedBox(width: 4),
-                      Text('Use Platform User ID (PY-${html.window.sessionStorage['user_id'] ?? '10821'})', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF2563EB))),
-                    ],
-                  ),
-                ),
-              ),
+              Text('Broker Client ID', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF374151))),
+              SizedBox(width: 6),
+              Text('(Your Broker Demat Code — e.g. U8610001, S559395, Rojs1201)', style: TextStyle(fontSize: 11, color: Color(0xFF6B7280))),
             ],
           ),
           const SizedBox(height: 6),

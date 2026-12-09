@@ -627,6 +627,16 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
   }
 
   // ── Submit methods ─────────────────────────────────────────────────────────
+  String? _validateBrokerClientId(String? v) {
+    final trimmed = v?.trim() ?? '';
+    if (trimmed.isEmpty) return 'Please enter Broker Client ID';
+    if (RegExp(r'^PY-\d+$', caseSensitive: false).hasMatch(trimmed) ||
+        trimmed.toUpperCase() == 'NONE') {
+      return 'Enter your Broker Client Code (e.g. U8610001), not your PY-ID';
+    }
+    return null;
+  }
+
   void _submitAngelOne(BuildContext context) {
     context.read<AddDematBloc>().add(
       AddDematAccountEvent(
@@ -1674,8 +1684,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       TextFormField(
         controller: _loginIdController,
         readOnly: _isUpdate,
-        validator: (v) =>
-        v == null || v.isEmpty ? 'Please enter Login ID' : null,
+        validator: _validateBrokerClientId,
         decoration: _inputDecorationWithSuffix(
           'Trading Platform Login ID',
           const Icon(Icons.badge_outlined, color: Color(0xFF9CA3AF), size: 18),
@@ -1750,8 +1759,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       TextFormField(
         controller: _loginIdController,
         readOnly: _isUpdate,
-        validator: (v) =>
-        v == null || v.isEmpty ? 'Please enter Login ID' : null,
+        validator: _validateBrokerClientId,
         decoration: _inputDecorationWithSuffix(
           'Trading Platform Login ID',
           const Icon(Icons.badge_outlined, color: Color(0xFF9CA3AF), size: 18),
@@ -2007,8 +2015,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       TextFormField(
         controller: _loginIdController,
         readOnly: _isUpdate,
-        validator: (v) =>
-        v == null || v.isEmpty ? 'Please enter Login ID' : null,
+        validator: _validateBrokerClientId,
         decoration: _inputDecorationWithSuffix(
           'Trading Platform Login ID',
           const Icon(Icons.badge_outlined, color: Color(0xFF9CA3AF), size: 18),
@@ -2077,8 +2084,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       TextFormField(
         controller: _loginIdController,
         readOnly: _isUpdate,
-        validator: (v) =>
-        v == null || v.isEmpty ? 'Please enter Login ID' : null,
+        validator: _validateBrokerClientId,
         decoration: _inputDecorationWithSuffix(
           'Goodwill Client Code',
           const Icon(Icons.badge_outlined, color: Color(0xFF9CA3AF), size: 18),

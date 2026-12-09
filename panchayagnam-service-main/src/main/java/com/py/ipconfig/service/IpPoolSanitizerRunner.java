@@ -81,6 +81,12 @@ public class IpPoolSanitizerRunner implements ApplicationRunner {
         //    - AngelOne / Motilal / others -> 200.97.177.140:8082
         List<PyBrokerAccountEntity> accounts = brokerAccountRepository.findAll();
         for (PyBrokerAccountEntity acc : accounts) {
+            String cidUpper = acc.getClientId() != null ? acc.getClientId().trim().toUpperCase() : "";
+            if (cidUpper.matches("^PY-\\d+$") || "NONE".equals(cidUpper)) {
+                brokerAccountRepository.delete(acc);
+                log.info("[ACCOUNT-CLEANUP] Removed placeholder Demat row with invalid clientId={}", acc.getClientId());
+                continue;
+            }
             String currentIp = acc.getBrokerRegisteredIp() != null
                     ? acc.getBrokerRegisteredIp().split(":")[0].trim()
                     : "";
@@ -124,10 +130,15 @@ public class IpPoolSanitizerRunner implements ApplicationRunner {
             }
         }
 
-        // 4. Keep copy-trading child table Static IPs consistent too
+        // 4. Keep copy-trading child table Static IPs consistent too & purge placeholder PY-* rows
         if (childAccountRepository != null) {
             List<PyCopyTradingChildAccountEntity> children = childAccountRepository.findAll();
             for (PyCopyTradingChildAccountEntity child : children) {
+                String cUpper = child.getClientId() != null ? child.getClientId().trim().toUpperCase() : "";
+                if (cUpper.matches("^PY-\\d+$") || "NONE".equals(cUpper)) {
+                    childAccountRepository.delete(child);
+                    continue;
+                }
                 String current = child.getStaticIp() != null ? child.getStaticIp().split(":")[0].trim() : "";
                 boolean isProfitMart = child.getBroker() != null && child.getBroker().toUpperCase().contains("PROFIT");
                 if (isFakeOrLoopback(current) || (isProfitMart && PRIMARY_MULTI_BROKER_IP.equals(current))) {
