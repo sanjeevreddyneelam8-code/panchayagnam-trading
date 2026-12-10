@@ -69,18 +69,18 @@ public class ProfitmartOAuthService {
         }
 
         String brokerAccId = brokerAccount.getClientId();    // used as state param
-        String vendorCode = secret.getApiKey();              // app_key / vendor_code registered with Profitmart
-        String apiSecret = secret.getApiSecret();
-        boolean isPlaceholder = vendorCode == null || vendorCode.isBlank()
-                || vendorCode.equalsIgnoreCase(brokerAccId)
-                || vendorCode.equalsIgnoreCase(brokerAccId + "_U");
-        if (isPlaceholder && apiSecret != null && !apiSecret.isBlank()) {
-            vendorCode = apiSecret.trim();
-        }
+        String upperCid = brokerAccId != null ? brokerAccId.trim().toUpperCase() : "";
+        String defaultAppId = upperCid.endsWith("_U") ? upperCid : upperCid + "_U";
+        String rawKey = secret.getApiKey() != null ? secret.getApiKey().trim() : "";
+        String rawSec = secret.getApiSecret() != null ? secret.getApiSecret().trim() : "";
+        String rawVendor = secret.getVenderInfo() != null ? secret.getVenderInfo().trim() : "";
+        String vendorCode = (!rawVendor.isEmpty() && !rawVendor.equals(rawSec))
+                ? rawVendor
+                : ((!rawKey.isEmpty() && !rawKey.equals(rawSec)) ? rawKey : defaultAppId);
         String redirectUrl = secret.getRedirectUrl();  // https://api.panchayagnam.com/api/v1/oauth/callback/PROFITMART
 
         if (vendorCode == null || vendorCode.isBlank()) {
-            vendorCode = brokerAccId;
+            vendorCode = defaultAppId;
         }
         if (redirectUrl == null || redirectUrl.isBlank()) {
             redirectUrl = "https://api.panchayagnam.com/api/v1/oauth/callback/PROFITMART";
@@ -125,7 +125,9 @@ public class ProfitmartOAuthService {
                         ? brokerAccount.getSecret().getApiSecret().trim()
                         : (brokerAccount.getSecret().getApiKey() != null ? brokerAccount.getSecret().getApiKey().trim() : ""))
                     : "");
-        String checkSum = sha256(dto.getUserId().trim().toUpperCase() + secretToUse + dto.getCode().trim());
+        String upperCid = dto.getUserId().trim().toUpperCase();
+        String defaultAppId = upperCid.endsWith("_U") ? upperCid : upperCid + "_U";
+        String checkSum = sha256(defaultAppId + secretToUse + dto.getCode().trim());
 
         log.info("Profitmart login call | userId={}", dto.getUserId());
 

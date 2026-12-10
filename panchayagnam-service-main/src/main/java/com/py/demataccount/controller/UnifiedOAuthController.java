@@ -136,18 +136,17 @@ public class UnifiedOAuthController {
         String apiKey = secret != null ? secret.getApiKey() : null;
         String apiSecret = secret != null ? secret.getApiSecret() : null;
         if ("PROFITMART".equalsIgnoreCase(brokerName)) {
-            boolean isPlaceholder = apiKey == null || apiKey.isBlank()
-                    || apiKey.equalsIgnoreCase(clientId)
-                    || apiKey.equalsIgnoreCase(clientId + "_U");
-            if (isPlaceholder && apiSecret != null && !apiSecret.isBlank()) {
-                apiKey = apiSecret.trim();
-            }
-            if (apiKey == null || apiKey.isBlank() || apiKey.equalsIgnoreCase(clientId) || apiKey.equalsIgnoreCase(clientId + "_U")) {
+            String[] pmPair = resolveProfitmartOAuthPair(clientId, secret);
+            apiKey = pmPair[0];      // Client Id / App Key (e.g. U8610001_U)
+            apiSecret = pmPair[1];   // 64-char Secret Code from ProfitMax Api Key Generation
+            if (apiSecret == null || apiSecret.isBlank()
+                    || apiSecret.equalsIgnoreCase(clientId)
+                    || apiSecret.equalsIgnoreCase(clientId + "_U")) {
                 response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
                 response.setContentType("text/html;charset=UTF-8");
                 response.getWriter().write(renderErrorHtml("PROFITMART", clientId,
-                        "ProfitMax API Key / Secret Key is missing for " + clientId
-                                + ". Please click Edit on " + clientId + ", paste your ProfitMax API Secret Code (from ProfitMax -> Profile -> API Key), Save, and then click Connect."));
+                        "ProfitMax Secret Code is missing for " + clientId
+                                + ". Please click Edit on " + clientId + ", paste your ProfitMax Secret Code (from ProfitMax -> Api Key Generation), Save, and then click Connect."));
                 return;
             }
         }
@@ -177,7 +176,9 @@ public class UnifiedOAuthController {
             case "ZERODHA" -> "https://kite.zerodha.com/connect/login?v=3&api_key=" + apiKey + "&redirect_params=clientId%3D" + clientId;
             case "UPSTOX" -> "https://api.upstox.com/v2/login/authorization/dialog?response_type=code&client_id=" + apiKey + "&redirect_uri=" + callbackBase + "&state=" + clientId;
             case "PROFITMART" -> {
-                String profitClientId = (apiKey != null && !apiKey.isBlank()) ? apiKey.trim() : clientId;
+                String upperCid = clientId != null ? clientId.trim().toUpperCase() : "";
+                String defaultAppId = upperCid.endsWith("_U") ? upperCid : upperCid + "_U";
+                String profitClientId = (apiKey != null && !apiKey.isBlank()) ? apiKey.trim() : defaultAppId;
                 yield "https://profitmax.profitmart.in/OAuthlogin/authorize/oauth?client_id="
                         + URLEncoder.encode(profitClientId, StandardCharsets.UTF_8)
                         + "&response_type=code&redirect_uri="
@@ -293,8 +294,14 @@ public class UnifiedOAuthController {
                     String password = secret != null ? secret.getPassword() : "";
                     if (authCode != null && !authCode.isBlank()) {
                         String upperClientId = effectiveClientId.trim().toUpperCase();
-                        String oauthClientId = (apiKey != null && !apiKey.isBlank()) ? apiKey.trim() : upperClientId;
-                        String secretToUse = (apiSecret != null && !apiSecret.isBlank()) ? apiSecret.trim() : oauthClientId;
+                        String[] pmPair = "PROFITMART".equals(broker)
+                                ? resolveProfitmartOAuthPair(effectiveClientId, secret)
+                                : new String[] {
+                                    (apiKey != null && !apiKey.isBlank()) ? apiKey.trim() : upperClientId,
+                                    (apiSecret != null && !apiSecret.isBlank()) ? apiSecret.trim() : ""
+                                };
+                        String oauthClientId = pmPair[0];
+                        String secretToUse = !pmPair[1].isBlank() ? pmPair[1] : oauthClientId;
                         String checksum = com.py.brokers.noren.NorenOmsBrokerService.sha256(
                                 oauthClientId + secretToUse + authCode.trim());
                         loginResult = profitmartClient.login(norenType, effectiveClientId, authCode, checksum);
@@ -303,6 +310,12 @@ public class UnifiedOAuthController {
                             String altChecksum = com.py.brokers.noren.NorenOmsBrokerService.sha256(
                                     upperClientId + secretToUse + authCode.trim());
                             loginResult = profitmartClient.login(norenType, effectiveClientId, authCode, altChecksum);
+                        }
+                        if ((loginResult == null || !"Ok".equalsIgnoreCase(loginResult.optString("stat", "")))
+                                && !secretToUse.equalsIgnoreCase(oauthClientId)) {
+                            String secretChecksum = com.py.brokers.noren.NorenOmsBrokerService.sha256(
+                                    secretToUse + secretToUse + authCode.trim());
+                            loginResult = profitmartClient.login(norenType, effectiveClientId, authCode, secretChecksum);
                         }
                     } else if ("PROFITMART".equals(broker)) {
                         String qs = request.getQueryString();
@@ -402,6 +415,28 @@ public class UnifiedOAuthController {
             pyBrokerAccountRepository.save(account);
             return ResponseEntity.status(401).body(renderErrorHtml(broker, effectiveClientId, e.getMessage()));
         }
+    }
+
+    private String[] resolveProfitmartOAuthPair(String clientId, PyBrokerSecret secret) {
+        String upperCid = clientId != null ? clientId.trim().toUpperCase() : "";
+        String defaultAppId = upperCid.endsWith("_U") ? upperCid : upperCid + "_U";
+        String rawKey = (secret != null && secret.getApiKey() != null) ? secret.getApiKey().trim() : "";
+        String rawSec = (secret != null && secret.getApiSecret() != null) ? secret.getApiSecret().trim() : "";
+        String rawVendor = (secret != null && secret.getVenderInfo() != null) ? secret.getVenderInfo().trim() : "";
+
+        boolean keyIsCid = rawKey.isEmpty() || rawKey.equalsIgnoreCase(upperCid) || rawKey.equalsIgnoreCase(defaultAppId);
+        boolean secIsCid = rawSec.isEmpty() || rawSec.equalsIgnoreCase(upperCid) || rawSec.equalsIgnoreCase(defaultAppId);
+
+        String secretCode = !secIsCid ? rawSec : (!keyIsCid ? rawKey : "");
+        String appClientId;
+        if (!rawVendor.isEmpty() && !rawVendor.equals(secretCode)) {
+            appClientId = rawVendor;
+        } else if (!rawKey.isEmpty() && !rawKey.equals(secretCode)) {
+            appClientId = rawKey;
+        } else {
+            appClientId = defaultAppId;
+        }
+        return new String[] { appClientId, secretCode };
     }
 
     // ── HTML RENDERERS ────────────────────────────────────────────────────────
