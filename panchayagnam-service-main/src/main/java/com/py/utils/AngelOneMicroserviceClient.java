@@ -26,10 +26,28 @@ public class AngelOneMicroserviceClient {
     private final WebClient.Builder webClientBuilder;
     @Autowired
     private AngelOneApisService angelOneApisService;
+    @Autowired(required = false)
+    private com.py.ipconfig.service.BrokerProxyHttpService brokerProxyHttpService;
     private static final Logger log = LoggerFactory.getLogger(AngelOneMicroserviceClient.class);
 
     public AngelOneMicroserviceClient(WebClient.Builder webClientBuilder) {
         this.webClientBuilder = webClientBuilder;
+    }
+
+    private <T> T runScoped(String baseUrl, String clientId, java.util.function.Supplier<T> action) {
+        return brokerProxyHttpService != null
+                ? brokerProxyHttpService.runWithProxyContext(baseUrl, clientId, action)
+                : action.get();
+    }
+
+    private <T> CompletableFuture<T> supplyScopedAsync(String baseUrl, String clientId, java.util.function.Supplier<T> action) {
+        final var ctx = brokerProxyHttpService != null
+                ? brokerProxyHttpService.resolveContext(baseUrl, clientId)
+                : null;
+        return CompletableFuture.supplyAsync(() ->
+                brokerProxyHttpService != null && ctx != null
+                        ? brokerProxyHttpService.runWithExplicitContext(ctx, action)
+                        : action.get());
     }
 
     private WebClient clientFor(String baseUrl) {
@@ -54,7 +72,7 @@ public class AngelOneMicroserviceClient {
         request.setTotp(totp);
         request.setApiKey(apiKey);
 
-        return angelOneApisService.login(request);
+        return runScoped(baseUrl, clientCode, () -> angelOneApisService.login(request));
     }
 
     // ─── PLACE ORDER ─────────────────────────────────────────────────────────
@@ -64,7 +82,7 @@ public class AngelOneMicroserviceClient {
                 request.getTradingsymbol(),
                 request.getQuantity(), request.getTransactiontype());
 
-        return CompletableFuture.supplyAsync(() -> angelOneApisService.placeOrder(request));
+        return supplyScopedAsync(baseUrl, null, () -> angelOneApisService.placeOrder(request));
     }
 
     // ─── MODIFY ORDER ────────────────────────────────────────────────────────
@@ -74,7 +92,7 @@ public class AngelOneMicroserviceClient {
                 request.getOrderId(), request.getTradingSymbol(),
                 request.getQuantity(), request.getPrice());
 
-        return CompletableFuture.supplyAsync(() -> angelOneApisService.modifyOrder(request));
+        return supplyScopedAsync(baseUrl, null, () -> angelOneApisService.modifyOrder(request));
     }
 
     // ─── CANCEL ORDER ────────────────────────────────────────────────────────
@@ -83,7 +101,7 @@ public class AngelOneMicroserviceClient {
         log.info("AngelOne direct cancel order request | orderId={} variety={}",
                 request.getOrderId(), request.getVariety());
 
-        return CompletableFuture.supplyAsync(() -> angelOneApisService.cancelOrder(request));
+        return supplyScopedAsync(baseUrl, null, () -> angelOneApisService.cancelOrder(request));
     }
 
     // ─── ORDER HISTORY ───────────────────────────────────────────────────────
@@ -95,7 +113,7 @@ public class AngelOneMicroserviceClient {
         request.setApiKey(apiKey);
         request.setAccessToken(accessToken);
 
-        return CompletableFuture.supplyAsync(() -> angelOneApisService.getOrderHistory(request));
+        return supplyScopedAsync(baseUrl, null, () -> angelOneApisService.getOrderHistory(request));
     }
 
     // ─── RMS ─────────────────────────────────────────────────────────────────
@@ -107,7 +125,7 @@ public class AngelOneMicroserviceClient {
         request.setApiKey(apiKey);
         request.setAccessToken(accessToken);
 
-        return CompletableFuture.supplyAsync(() -> angelOneApisService.getRMS(request));
+        return supplyScopedAsync(baseUrl, null, () -> angelOneApisService.getRMS(request));
     }
 
     // ─── LTP ─────────────────────────────────────────────────────────────────
@@ -124,7 +142,7 @@ public class AngelOneMicroserviceClient {
         request.setTradingSymbol(tradingSymbol);
         request.setSymbolToken(symbolToken);
 
-        return CompletableFuture.supplyAsync(() -> angelOneApisService.getLTP(request));
+        return supplyScopedAsync(baseUrl, null, () -> angelOneApisService.getLTP(request));
     }
 
     // ─── CONVERT POSITION ────────────────────────────────────────────────────
@@ -134,6 +152,6 @@ public class AngelOneMicroserviceClient {
                 request.getTradingsymbol(),
                 request.getOldproducttype(), request.getNewproducttype());
 
-        return CompletableFuture.supplyAsync(() -> angelOneApisService.convertPosition(request));
+        return supplyScopedAsync(baseUrl, null, () -> angelOneApisService.convertPosition(request));
     }
 }

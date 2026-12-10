@@ -111,6 +111,12 @@ public class UnifiedOAuthController {
     @Autowired
     private TotpUtil totpUtil;
 
+    @Autowired(required = false)
+    private com.py.ipconfig.service.PyBrokerIpConfigService ipConfigService;
+
+    @Autowired(required = false)
+    private com.py.ipconfig.service.BrokerProxyHttpService brokerProxyHttpService;
+
     // ── CONNECT INITIATION ──────────────────────────────────────────────────
     @GetMapping(value = "/connect/{broker}", produces = MediaType.TEXT_HTML_VALUE)
     public void initiateConnect(
@@ -295,7 +301,11 @@ public class UnifiedOAuthController {
                     if (authCode == null || authCode.isBlank()) {
                         return ResponseEntity.badRequest().body(renderErrorHtml(broker, effectiveClientId, "Flattrade callback did not provide request code."));
                     }
-                    loginResult = profitmartClient.flattradeExchangeToken(apiKey, apiSecret, authCode);
+                    final String fCid = effectiveClientId;
+                    loginResult = brokerProxyHttpService != null
+                            ? brokerProxyHttpService.runWithProxyContext(baseUrl, fCid,
+                                    () -> profitmartClient.flattradeExchangeToken(apiKey, apiSecret, authCode))
+                            : profitmartClient.flattradeExchangeToken(apiKey, apiSecret, authCode);
                 } else {
                     String authCode = code != null ? code : requestToken;
                     String password = secret != null ? secret.getPassword() : "";
@@ -410,6 +420,9 @@ public class UnifiedOAuthController {
             account.setLastLoginError(null);
             account.setLastLoginAttempt(LocalDateTime.now());
             pyBrokerAccountRepository.save(account);
+            if (ipConfigService != null) {
+                ipConfigService.recordReconnectUsage(account, false);
+            }
 
             log.info("OAuth connection SUCCESS | broker={} clientId={}", broker, effectiveClientId);
             return ResponseEntity.ok(renderSuccessHtml(broker, effectiveClientId));

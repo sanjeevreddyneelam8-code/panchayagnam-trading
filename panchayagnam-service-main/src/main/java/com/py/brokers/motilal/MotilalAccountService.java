@@ -55,6 +55,37 @@ public class MotilalAccountService {
     }
 
     private JSONObject post(String url, HttpEntity<String> entity) {
+        okhttp3.OkHttpClient scopedClient = com.py.ipconfig.service.BrokerProxyHttpService.currentScopedClient();
+        if (scopedClient == null && com.py.ipconfig.service.BrokerProxyHttpService.isStrictProxyActiveInCurrentScope()) {
+            throw new IllegalStateException("Strict proxy required for this Motilal connection — blocked direct Hostinger IP fallback.");
+        }
+        if (scopedClient != null) {
+            try {
+                okhttp3.MediaType jsonMedia = okhttp3.MediaType.parse("application/json; charset=utf-8");
+                String rawBody = entity.getBody() != null ? entity.getBody() : "{}";
+                okhttp3.Request.Builder rb = new okhttp3.Request.Builder()
+                        .url(url)
+                        .post(okhttp3.RequestBody.create(rawBody, jsonMedia));
+                if (entity.getHeaders() != null) {
+                    entity.getHeaders().forEach((k, vals) -> {
+                        if (vals != null && !vals.isEmpty() && !"Content-Length".equalsIgnoreCase(k)) {
+                            rb.header(k, vals.get(0));
+                        }
+                    });
+                }
+                try (okhttp3.Response okResp = scopedClient.newCall(rb.build()).execute()) {
+                    String respBody = okResp.body() != null ? okResp.body().string() : "";
+                    if (respBody == null || respBody.isBlank()) {
+                        throw new RuntimeException("Empty response from Motilal API via proxy: " + url);
+                    }
+                    return new JSONObject(respBody);
+                }
+            } catch (RuntimeException re) {
+                throw re;
+            } catch (Exception ex) {
+                throw new RuntimeException("Motilal API proxy request failed: " + ex.getMessage(), ex);
+            }
+        }
         try {
             ResponseEntity<String> response = restTemplate.postForEntity(url, entity, String.class);
             if (response.getBody() == null || response.getBody().isBlank()) {
@@ -363,10 +394,7 @@ public class MotilalAccountService {
                 tokens.getString("AccessToken"));
         HttpEntity<String> entity = new HttpEntity<>("", headers);
 
-        ResponseEntity<String> response = this.restTemplate.postForEntity(
-                PROFILE_URL, entity, String.class);
-
-        JSONObject json = new JSONObject(response.getBody());
+        JSONObject json = post(PROFILE_URL, entity);
         log.info("🔍 Motilal profile response: {}", json);
 
         if (!"SUCCESS".equals(json.optString("status"))) {

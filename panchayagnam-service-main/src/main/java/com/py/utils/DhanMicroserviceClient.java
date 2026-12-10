@@ -22,21 +22,40 @@ public class DhanMicroserviceClient {
     @Autowired
     private DhanAccountService dhanAccountService;
 
+    @Autowired(required = false)
+    private com.py.ipconfig.service.BrokerProxyHttpService brokerProxyHttpService;
+
     public DhanMicroserviceClient(WebClient.Builder webClientBuilder) {
+    }
+
+    private <T> T runScoped(String baseUrl, String clientId, java.util.function.Supplier<T> action) {
+        return brokerProxyHttpService != null
+                ? brokerProxyHttpService.runWithProxyContext(baseUrl, clientId, action)
+                : action.get();
+    }
+
+    private <T> CompletableFuture<T> supplyScopedAsync(String baseUrl, String clientId, java.util.function.Supplier<T> action) {
+        final var ctx = brokerProxyHttpService != null
+                ? brokerProxyHttpService.resolveContext(baseUrl, clientId)
+                : null;
+        return CompletableFuture.supplyAsync(() ->
+                brokerProxyHttpService != null && ctx != null
+                        ? brokerProxyHttpService.runWithExplicitContext(ctx, action)
+                        : action.get());
     }
 
     // ─── LOGIN ────────────────────────────────────────────────────────────────
     public JSONObject login(String baseUrl, String clientId,
             String mpin, String totp) {
         log.info("Dhan direct login request | clientId={}", clientId);
-        return dhanAccountService.login(clientId, mpin, totp);
+        return runScoped(baseUrl, clientId, () -> dhanAccountService.login(clientId, mpin, totp));
     }
 
     // ─── RMS ──────────────────────────────────────────────────────────────────
     public CompletableFuture<JSONObject> getRMS(String baseUrl,
             String clientId, String accessToken) {
         log.info("Dhan direct RMS request | clientId={}", clientId);
-        return CompletableFuture.supplyAsync(() -> dhanAccountService.getFundLimit(clientId, accessToken));
+        return supplyScopedAsync(baseUrl, clientId, () -> dhanAccountService.getFundLimit(clientId, accessToken));
     }
 
     // ─── PLACE ORDER ──────────────────────────────────────────────────────────
@@ -45,7 +64,7 @@ public class DhanMicroserviceClient {
         log.info("Dhan direct place order request | clientId={} securityId={} side={}",
                 request.getClientId(), request.getSecurityId(), request.getTransactionType());
 
-        return CompletableFuture.supplyAsync(() -> {
+        return supplyScopedAsync(baseUrl, request.getClientId(), () -> {
             DhanOrderParams params = new DhanOrderParams();
             params.setDhanClientId(request.getDhanClientId() != null ? request.getDhanClientId() : request.getClientId());
             params.setCorrelationId(request.getCorrelationId());
@@ -71,7 +90,7 @@ public class DhanMicroserviceClient {
         log.info("Dhan direct modify order request | clientId={} orderId={}",
                 request.getClientId(), request.getOrderId());
 
-        return CompletableFuture.supplyAsync(() -> {
+        return supplyScopedAsync(baseUrl, request.getClientId(), () -> {
             DhanModifyOrderParams params = new DhanModifyOrderParams();
             params.setDhanClientId(request.getDhanClientId() != null ? request.getDhanClientId() : request.getClientId());
             params.setOrderId(request.getOrderId());
@@ -90,7 +109,7 @@ public class DhanMicroserviceClient {
             DhanCancelOrderRequest request) {
         log.info("Dhan direct cancel order request | clientId={} orderId={}",
                 request.getClientId(), request.getOrderId());
-        return CompletableFuture.supplyAsync(() ->
+        return supplyScopedAsync(baseUrl, request.getClientId(), () ->
                 dhanAccountService.cancelOrder(request.getClientId(), request.getOrderId(), request.getAccessToken()));
     }
 
@@ -98,20 +117,20 @@ public class DhanMicroserviceClient {
     public CompletableFuture<JSONObject> getOrderHistory(String baseUrl,
             String clientId, String accessToken) {
         log.info("Dhan direct order history request | clientId={}", clientId);
-        return CompletableFuture.supplyAsync(() -> dhanAccountService.getOrderBook(clientId, accessToken));
+        return supplyScopedAsync(baseUrl, clientId, () -> dhanAccountService.getOrderBook(clientId, accessToken));
     }
 
     // ─── HOLDINGS ─────────────────────────────────────────────────────────────
     public CompletableFuture<JSONObject> getHoldings(String baseUrl,
             String clientId, String accessToken) {
         log.info("Dhan direct holdings request | clientId={}", clientId);
-        return CompletableFuture.supplyAsync(() -> dhanAccountService.getHoldings(clientId, accessToken));
+        return supplyScopedAsync(baseUrl, clientId, () -> dhanAccountService.getHoldings(clientId, accessToken));
     }
 
     // ─── POSITIONS ────────────────────────────────────────────────────────────
     public CompletableFuture<JSONObject> getPositions(String baseUrl,
             String clientId, String accessToken) {
         log.info("Dhan direct positions request | clientId={}", clientId);
-        return CompletableFuture.supplyAsync(() -> dhanAccountService.getPositions(clientId, accessToken));
+        return supplyScopedAsync(baseUrl, clientId, () -> dhanAccountService.getPositions(clientId, accessToken));
     }
 }

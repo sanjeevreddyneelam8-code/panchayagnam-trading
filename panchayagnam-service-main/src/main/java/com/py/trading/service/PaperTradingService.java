@@ -25,7 +25,7 @@ public class PaperTradingService {
     @Value("${trading.paper-trading.enabled:false}")
     private boolean paperTradingEnabled;
 
-    @Value("${trading.live-trading.enabled:true}")
+    @Value("${trading.live-trading.enabled:false}")
     private boolean liveTradingEnabled;
 
     private boolean isRenderCloudDeployment() {
@@ -36,7 +36,7 @@ public class PaperTradingService {
 
     /**
      * Returns true if paper trading is active.
-     * Always false on Render cloud deployment so real broker accounts ALWAYS execute live.
+     * Always false on Render cloud deployment so real broker accounts do not silently simulate.
      */
     public boolean isPaperTradingEnabled() {
         if (isRenderCloudDeployment()) {
@@ -46,12 +46,9 @@ public class PaperTradingService {
     }
 
     /**
-     * Returns true if live trading is explicitly permitted.
+     * Returns true only when live trading is explicitly enabled in configuration.
      */
     public boolean isLiveTradingEnabled() {
-        if (isRenderCloudDeployment()) {
-            return true;
-        }
         return liveTradingEnabled;
     }
 

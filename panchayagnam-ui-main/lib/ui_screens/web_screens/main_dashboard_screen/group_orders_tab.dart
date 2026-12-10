@@ -1399,7 +1399,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     assignedIpPreview = 'ERR_$errStatus';
                     return;
                   }
-                  final rawNext = (info['ipAddress'] ?? '').toString().trim();
+                  final rawNext = (info['whitelistIp'] ?? info['verifiedExitIp'] ?? info['ipAddress'] ?? '').toString().trim();
                   assignedIpPreview = rawNext.isNotEmpty ? rawNext : 'AUTO';
                   poolIndexPreview = (info['poolIndex'] as num?)?.toInt();
                   poolSizePreview = (info['poolSize'] as num?)?.toInt();
@@ -5504,7 +5504,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     childIpPreview = 'ERR_$errStatus';
                     return;
                   }
-                  final rawNext = (info['ipAddress'] ?? '').toString().trim();
+                  final rawNext = (info['whitelistIp'] ?? info['verifiedExitIp'] ?? info['ipAddress'] ?? '').toString().trim();
                   childIpPreview = rawNext.isNotEmpty ? rawNext : 'AUTO';
                   childPoolIdx = (info['poolIndex'] as num?)?.toInt();
                   childPoolSize = (info['poolSize'] as num?)?.toInt();

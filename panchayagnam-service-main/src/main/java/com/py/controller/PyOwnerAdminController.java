@@ -588,6 +588,9 @@ public class PyOwnerAdminController {
             return ResponseEntity.badRequest().body(ApiResponse.error(400, "Broker account does not belong to user PY-" + userId));
         }
         String cid = acc.getClientId();
+        if (ipConfigService != null) {
+            ipConfigService.releaseAllocationForConnection(acc.getBrokerType(), cid);
+        }
         pyBrokerAccountRepository.delete(acc);
         if (childAccountRepository != null && cid != null) {
             childAccountRepository.findByPyUserIdAndClientId(userId, cid.trim())
@@ -617,12 +620,28 @@ public class PyOwnerAdminController {
         String resolvedFormattedIp = null;
         if (rawIp.isEmpty() || "WITHOUT_IP".equalsIgnoreCase(rawIp) || "NONE".equalsIgnoreCase(rawIp)) {
             resolvedFormattedIp = null;
+            if (ipConfigService != null) {
+                ipConfigService.releaseAllocationForConnection(acc.getBrokerType(), acc.getClientId());
+            }
         } else if ("AUTO".equalsIgnoreCase(rawIp) && ipConfigService != null) {
-            PyBrokerIpConfigEntity next = ipConfigService.allocateNextIpForBroker(acc.getBrokerType());
+            var outcome = ipConfigService.allocateOrReuseForConnection(
+                    acc.getBrokerType(), acc.getClientId(), acc.getId(), "AUTO", false);
+            PyBrokerIpConfigEntity next = outcome.ipConfig();
             resolvedFormattedIp = next.getIpAddress() + ":" + (next.getPortNo() != null ? next.getPortNo() : 8082);
         } else {
             String clean = rawIp.split(":")[0].trim();
-            resolvedFormattedIp = clean + ":8082";
+            if (ipConfigService != null) {
+                var check = ipConfigService.validateIpForAccount(clean, acc.getBrokerType(), acc.getClientId());
+                if (!"SUCCESS".equals(check.getStatus())) {
+                    return ResponseEntity.status(check.getStatusCode()).body(check);
+                }
+                var outcome = ipConfigService.allocateOrReuseForConnection(
+                        acc.getBrokerType(), acc.getClientId(), acc.getId(), clean, false);
+                PyBrokerIpConfigEntity chosen = outcome.ipConfig();
+                resolvedFormattedIp = chosen.getIpAddress() + ":" + (chosen.getPortNo() != null ? chosen.getPortNo() : 8082);
+            } else {
+                resolvedFormattedIp = clean + ":8082";
+            }
         }
         acc.setBrokerRegisteredIp(resolvedFormattedIp);
         pyBrokerAccountRepository.save(acc);

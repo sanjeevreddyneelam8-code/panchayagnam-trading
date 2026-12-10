@@ -12,6 +12,10 @@ public interface PyBrokerIpConfigRepository extends JpaRepository<PyBrokerIpConf
 
     Optional<PyBrokerIpConfigEntity> findByIpAddress(String ipAddress);
 
+    Optional<PyBrokerIpConfigEntity> findFirstByVerifiedExitIp(String verifiedExitIp);
+
+    List<PyBrokerIpConfigEntity> findByVerifiedExitIp(String verifiedExitIp);
+
     List<PyBrokerIpConfigEntity> findAllByOrderByIdAsc();
 
 }

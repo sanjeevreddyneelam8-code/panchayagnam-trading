@@ -66,6 +66,9 @@ public class NorenOmsBrokerService {
     @Autowired(required = false)
     private PyBrokerAccountRepository brokerAccountRepository;
 
+    @Autowired(required = false)
+    private com.py.ipconfig.service.BrokerProxyHttpService brokerProxyHttpService;
+
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .build();
@@ -82,6 +85,9 @@ public class NorenOmsBrokerService {
 
     public synchronized void reloadProfitmartProxy() {
         perIpProxyClients.clear();
+        if (brokerProxyHttpService != null) {
+            brokerProxyHttpService.evictAll();
+        }
         log.info("[NOREN-PROXY] Cleared per-client proxy cache (fixed server IP {} untouched).", fixedServerIp);
     }
 
@@ -110,19 +116,26 @@ public class NorenOmsBrokerService {
     }
 
     private OkHttpClient getOrBuildClientForIp(String rawIp) {
+        if (brokerProxyHttpService != null) {
+            return brokerProxyHttpService.getOrBuildClientForIp(rawIp);
+        }
         if (rawIp == null || rawIp.isBlank() || ipConfigRepository == null) {
             return null;
         }
         String ip = rawIp.split(":")[0].trim();
         if (isFixedServerIp(ip)) {
-            return null; // Fixed server IP always goes direct
+            return null;
         }
         OkHttpClient cached = perIpProxyClients.get(ip);
         if (cached != null) {
             return cached;
         }
-        PyBrokerIpConfigEntity cfg = ipConfigRepository.findByIpAddress(ip).orElse(null);
-        if (cfg == null || cfg.getProxyPort() == null || cfg.getProxyPort() <= 0) {
+        PyBrokerIpConfigEntity cfg = ipConfigRepository.findByIpAddress(ip)
+                .filter(c -> c.getProxyPort() != null && c.getProxyPort() > 0)
+                .or(() -> ipConfigRepository.findFirstByVerifiedExitIp(ip)
+                        .filter(c -> c.getProxyPort() != null && c.getProxyPort() > 0))
+                .orElse(null);
+        if (cfg == null) {
             return null;
         }
         Proxy.Type proxyType = (cfg.getProxyType() != null && cfg.getProxyType().toUpperCase().startsWith("SOCKS"))
@@ -131,7 +144,7 @@ public class NorenOmsBrokerService {
         OkHttpClient.Builder builder = new OkHttpClient.Builder()
                 .connectTimeout(12, TimeUnit.SECONDS)
                 .readTimeout(18, TimeUnit.SECONDS)
-                .proxy(new Proxy(proxyType, new InetSocketAddress(ip, cfg.getProxyPort())));
+                .proxy(new Proxy(proxyType, new InetSocketAddress(cfg.getIpAddress().split(":")[0].trim(), cfg.getProxyPort())));
 
         String user = cfg.getProxyUsername();
         String pass = cfg.getProxyPassword();
@@ -155,6 +168,9 @@ public class NorenOmsBrokerService {
     }
 
     private OkHttpClient resolveClientProxyForAccount(String clientId) {
+        if (brokerProxyHttpService != null) {
+            return brokerProxyHttpService.resolveClientForAccount(clientId);
+        }
         if (clientId == null || clientId.isBlank() || brokerAccountRepository == null) {
             return null;
         }
@@ -252,17 +268,33 @@ public class NorenOmsBrokerService {
             body.put("request_code", requestCode != null ? requestCode.trim() : "");
             body.put("api_secret", hash);
 
-            HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create("https://authapi.flattrade.in/trade/apitoken"))
-                    .timeout(Duration.ofSeconds(15))
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
-                    .build();
+            OkHttpClient scopedProxy = com.py.ipconfig.service.BrokerProxyHttpService.currentScopedClient();
+            String respBody;
+            if (scopedProxy != null) {
+                Request okReq = new Request.Builder()
+                        .url("https://authapi.flattrade.in/trade/apitoken")
+                        .post(RequestBody.create(body.toString(), MediaType.parse("application/json; charset=utf-8")))
+                        .build();
+                try (Response okResp = scopedProxy.newCall(okReq).execute()) {
+                    respBody = okResp.body() != null ? okResp.body().string() : "{}";
+                }
+            } else {
+                if (com.py.ipconfig.service.BrokerProxyHttpService.isStrictProxyActiveInCurrentScope()) {
+                    throw new IllegalStateException("Strict proxy required for Flattrade token exchange — blocked direct Hostinger IP fallback.");
+                }
+                HttpRequest req = HttpRequest.newBuilder()
+                        .uri(URI.create("https://authapi.flattrade.in/trade/apitoken"))
+                        .timeout(Duration.ofSeconds(15))
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
+                        .build();
 
-            HttpResponse<String> res = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
-            JSONObject json = new JSONObject(res.body() != null && !res.body().isBlank() ? res.body() : "{}");
+                HttpResponse<String> res = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+                respBody = res.body();
+            }
+            JSONObject json = new JSONObject(respBody != null && !respBody.isBlank() ? respBody : "{}");
             if (!"Ok".equalsIgnoreCase(json.optString("stat", "")) && json.optString("token", "").isBlank()) {
-                throw new RuntimeException("Flattrade token exchange failed: " + json.optString("emsg", res.body()));
+                throw new RuntimeException("Flattrade token exchange failed: " + json.optString("emsg", respBody));
             }
             if (!json.has("susertoken") && json.has("token")) {
                 json.put("susertoken", json.optString("token", ""));
@@ -443,7 +475,10 @@ public class NorenOmsBrokerService {
             }
 
             String uid = jData != null ? jData.optString("uid", "").trim() : "";
-            OkHttpClient clientProxy = resolveClientProxyForAccount(uid);
+            OkHttpClient clientProxy = com.py.ipconfig.service.BrokerProxyHttpService.currentScopedClient();
+            if (clientProxy == null) {
+                clientProxy = resolveClientProxyForAccount(uid);
+            }
             if (clientProxy != null) {
                 Request.Builder okBuilder = new Request.Builder()
                         .url(url)
@@ -458,6 +493,13 @@ public class NorenOmsBrokerService {
                     }
                     return body;
                 }
+            }
+
+            if (com.py.ipconfig.service.BrokerProxyHttpService.isStrictProxyActiveInCurrentScope()
+                    || (brokerProxyHttpService != null && !uid.isBlank() && brokerProxyHttpService.isProxyRequiredForTarget(null, uid))) {
+                throw new IllegalStateException("Assigned static proxy unavailable for "
+                        + (uid.isBlank() ? "Noren request" : uid)
+                        + " — blocked unintended direct connection through Hostinger IP 200.97.177.140.");
             }
 
             HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()

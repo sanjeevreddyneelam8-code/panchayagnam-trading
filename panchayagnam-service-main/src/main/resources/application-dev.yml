@@ -17,3 +17,5 @@ app:
 trading:
   paper-trading:
     enabled: ${PAPER_TRADING_ENABLED:true}
+  live-trading:
+    enabled: ${LIVE_TRADING_ENABLED:false}

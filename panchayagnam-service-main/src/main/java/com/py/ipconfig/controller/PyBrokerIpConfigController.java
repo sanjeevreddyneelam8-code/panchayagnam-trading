@@ -48,6 +48,9 @@ public class PyBrokerIpConfigController {
     @Autowired(required = false)
     private com.py.brokers.noren.NorenOmsBrokerService norenOmsBrokerService;
 
+    @Autowired(required = false)
+    private com.py.ipconfig.service.BrokerProxyHttpService brokerProxyHttpService;
+
     private boolean isSuperAdminCaller() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || !auth.isAuthenticated()) return false;
@@ -142,13 +145,14 @@ public class PyBrokerIpConfigController {
     }
 
     @Operation(summary = "Preview/Allocate Next Static IP for Broker",
-            description = "Loops pool IPs (1 to N) and reveals IP only if caller is Super Admin or has >= ₹500 in wallet (1 Demat slot)")
+            description = "Loops pool IPs (1 to N) per broker FCFS sequence (reusing existing assignment on reconnect) and reveals IP only if caller is Super Admin or has >= ₹500 in wallet (1 Demat slot)")
     @GetMapping("/ip/next")
     public ResponseEntity<ApiResponse<java.util.Map<String, Object>>> getNextIpForBroker(
-            @RequestParam(defaultValue = "ANGELONE") BrokerType brokerType) {
-        log.info("GET /ip/next | brokerType={}", brokerType);
+            @RequestParam(defaultValue = "ANGELONE") BrokerType brokerType,
+            @RequestParam(required = false) String clientId) {
+        log.info("GET /ip/next | brokerType={} clientId={}", brokerType, clientId);
         try {
-            var info = pyBrokerIpConfigService.previewNextIpForBroker(brokerType);
+            var info = pyBrokerIpConfigService.previewNextIpForBroker(brokerType, clientId);
             Object idx = info.getOrDefault("poolIndex", 1);
             Object size = info.getOrDefault("poolSize", 1);
             boolean superAdmin = isSuperAdminCaller();
@@ -171,7 +175,17 @@ public class PyBrokerIpConfigController {
             } else {
                 info.put("protected", false);
                 info.put("insufficientWallet", false);
-                info.put("protectedLabel", "Assigned Pool IP • Slot #" + idx + " of " + size);
+                boolean reused = Boolean.TRUE.equals(info.get("reused"));
+                Object seq = reused ? info.getOrDefault("sequenceNumber", idx) : info.getOrDefault("nextSequence", idx);
+                String proxyIp = info.getOrDefault("ipAddress", "").toString();
+                String whitelistIp = info.getOrDefault("whitelistIp", proxyIp).toString();
+                boolean natDiff = !whitelistIp.isBlank() && !whitelistIp.equals(proxyIp);
+                String prefix = reused
+                        ? ("Reusing Assigned IP • " + brokerType + " #" + seq)
+                        : ("FCFS Pool IP • " + brokerType + " #" + seq + " (Slot " + idx + " of " + size + ")");
+                info.put("protectedLabel", natDiff
+                        ? (prefix + " • Whitelist Exit IP: " + whitelistIp + " (Proxy: " + proxyIp + ")")
+                        : prefix);
             }
             return responseBuilder.buildSuccess(info, "Next Static IP status for " + brokerType);
         } catch (Exception e) {
@@ -227,6 +241,14 @@ public class PyBrokerIpConfigController {
                 m.put("proxyUsername", cfg.getProxyUsername());
                 m.put("hasPassword", cfg.getProxyPassword() != null && !cfg.getProxyPassword().isBlank());
                 m.put("proxyType", cfg.getProxyType() != null ? cfg.getProxyType() : "HTTP");
+                String exitIp = cfg.getVerifiedExitIp() != null ? cfg.getVerifiedExitIp() : cfg.getIpAddress();
+                m.put("verifiedExitIp", cfg.getVerifiedExitIp());
+                m.put("whitelistIp", exitIp);
+                m.put("hasNatMismatch", cfg.getVerifiedExitIp() != null && !cfg.getVerifiedExitIp().equals(cfg.getIpAddress()));
+                m.put("exclusiveIp", cfg.getExclusiveIp() == null || Boolean.TRUE.equals(cfg.getExclusiveIp()));
+                m.put("whitelistCompatible", cfg.getWhitelistCompatible());
+                m.put("verificationMessage", cfg.getVerificationMessage());
+                m.put("lastVerifiedAt", cfg.getLastVerifiedAt() != null ? cfg.getLastVerifiedAt().toString() : null);
                 items.add(m);
             }
         }
@@ -235,10 +257,11 @@ public class PyBrokerIpConfigController {
         boolean active = norenOmsBrokerService != null && norenOmsBrokerService.isProfitmartProxyActive();
         out.put("profitmartProxyActive", active);
         out.put("profitmartOutboundIp", active ? norenOmsBrokerService.probeProfitmartOutboundIp() : null);
+        out.put("allocations", pyBrokerIpConfigService.getBrokerAllocationSummary());
         return responseBuilder.buildSuccess(out, "Fetched proxy configs");
     }
 
-    @Operation(summary = "Save Proxy-Seller / static proxy credentials from website UI and reload live")
+    @Operation(summary = "Save Proxy-Seller / static proxy credentials from website UI and verify outgoing IP + broker whitelist compatibility")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     @PostMapping(path = "/ip/proxy/save", consumes = "application/json")
     public ResponseEntity<ApiResponse<java.util.Map<String, Object>>> saveProxyConfig(
@@ -271,6 +294,9 @@ public class PyBrokerIpConfigController {
         } else {
             proxyType = "SOCKS";
         }
+        Boolean exclusiveFlag = payload.get("exclusiveIp") != null
+                ? Boolean.parseBoolean(payload.get("exclusiveIp").toString())
+                : Boolean.TRUE;
 
         var entity = ipConfigRepository.findByIpAddress(rawIp).orElseGet(() -> {
             var e = new com.py.ipconfig.entity.PyBrokerIpConfigEntity();
@@ -286,28 +312,148 @@ public class PyBrokerIpConfigController {
             entity.setProxyPassword(null);
         }
         entity.setProxyType(proxyType);
+        entity.setExclusiveIp(exclusiveFlag);
+        entity.setEnabled(Boolean.TRUE);
         ipConfigRepository.save(entity);
 
-        boolean active = false;
-        String probedIp = null;
+        if (brokerProxyHttpService != null) {
+            brokerProxyHttpService.evictIp(rawIp);
+        }
         if (norenOmsBrokerService != null) {
             norenOmsBrokerService.reloadProfitmartProxy();
-            active = proxyPort != null && proxyPort > 0;
-            if (active) {
-                probedIp = norenOmsBrokerService.probeProxyIp(rawIp);
+        }
+
+        boolean active = proxyPort != null && proxyPort > 0;
+        String probedIp = null;
+        boolean whitelistCompatible = false;
+        boolean symmetric = false;
+        String verifyMsg = null;
+
+        if (active && brokerProxyHttpService != null) {
+            var verify = brokerProxyHttpService.verifyProxyAndCompatibility(entity, BrokerType.PROFITMART, false);
+            probedIp = verify.verifiedExitIp();
+            whitelistCompatible = verify.whitelistCompatible();
+            symmetric = verify.symmetric();
+            verifyMsg = verify.message();
+            if (probedIp != null) {
+                pyBrokerIpConfigService.syncExitIpPropagation(rawIp, probedIp, whitelistCompatible, verifyMsg);
             }
+        } else if (active && norenOmsBrokerService != null) {
+            probedIp = norenOmsBrokerService.probeProxyIp(rawIp);
+            whitelistCompatible = probedIp != null;
+            symmetric = rawIp.equals(probedIp);
+            if (probedIp != null) {
+                entity.setVerifiedExitIp(probedIp);
+                entity.setWhitelistCompatible(whitelistCompatible);
+                ipConfigRepository.save(entity);
+                pyBrokerIpConfigService.syncExitIpPropagation(rawIp, probedIp, whitelistCompatible,
+                        "Verified exit IP " + probedIp);
+            }
+        } else {
+            entity.setVerifiedExitIp(null);
+            entity.setWhitelistCompatible(null);
+            entity.setVerificationMessage("Proxy cleared for " + rawIp);
+            ipConfigRepository.save(entity);
         }
 
         java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
         out.put("ipAddress", rawIp);
         out.put("proxyPort", proxyPort);
         out.put("proxyType", proxyType);
+        out.put("exclusiveIp", exclusiveFlag);
         out.put("profitmartProxyActive", active);
         out.put("profitmartOutboundIp", probedIp);
-        String msg = active && probedIp != null
-                ? "Proxy active! Outbound IP verified as " + probedIp
-                : (active ? "Proxy saved, but live IP probe did not answer (check port/login/password/IP type)" : "Proxy cleared for " + rawIp);
+        out.put("verifiedExitIp", probedIp);
+        out.put("whitelistIp", probedIp != null ? probedIp : rawIp);
+        out.put("whitelistCompatible", whitelistCompatible);
+        out.put("symmetric", symmetric);
+        out.put("verificationMessage", verifyMsg);
+        String msg = verifyMsg != null
+                ? verifyMsg
+                : (active && probedIp != null
+                    ? "Proxy active! Outbound IP verified as " + probedIp
+                    : (active ? "Proxy saved, but live IP probe did not answer (check port/login/password/IP type)" : "Proxy cleared for " + rawIp));
         return responseBuilder.buildSuccess(out, msg);
+    }
+
+    @Operation(summary = "List broker-wise FCFS IP counters and persisted allocations")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @GetMapping("/ip/allocations")
+    public ResponseEntity<ApiResponse<java.util.Map<String, Object>>> getBrokerAllocations() {
+        return responseBuilder.buildSuccess(
+                pyBrokerIpConfigService.getBrokerAllocationSummary(),
+                "Fetched broker-wise FCFS IP allocations");
+    }
+
+    @Operation(summary = "Allocate or reuse a proxy IP for a broker connection in FCFS order")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @PostMapping(path = "/ip/allocate", consumes = "application/json")
+    public ResponseEntity<ApiResponse<java.util.Map<String, Object>>> allocateProxyForConnection(
+            @RequestBody java.util.Map<String, Object> payload) {
+        try {
+            String rawBroker = payload != null && payload.get("brokerType") != null
+                    ? payload.get("brokerType").toString() : "ANGELONE";
+            BrokerType brokerType = BrokerType.fromString(rawBroker);
+            String connectionKey = payload != null && payload.get("connectionKey") != null
+                    ? payload.get("connectionKey").toString()
+                    : (payload != null && payload.get("clientId") != null ? payload.get("clientId").toString() : "");
+            String requestedIp = payload != null && payload.get("ipAddress") != null
+                    ? payload.get("ipAddress").toString() : "AUTO";
+            boolean verifyLive = payload != null && Boolean.TRUE.equals(payload.get("verifyLive"));
+
+            var outcome = pyBrokerIpConfigService.allocateOrReuseForConnection(
+                    brokerType, connectionKey, null, requestedIp, verifyLive);
+            var a = outcome.allocation();
+            java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
+            out.put("brokerType", brokerType.name());
+            out.put("connectionKey", a.getConnectionKey());
+            out.put("sequenceNumber", a.getSequenceNumber());
+            out.put("brokerCounter", outcome.brokerCounterValue());
+            out.put("reused", outcome.reused());
+            out.put("proxyIp", a.getProxyIp());
+            out.put("proxyPort", a.getProxyPort());
+            out.put("verifiedExitIp", a.getVerifiedExitIp());
+            out.put("whitelistIp", a.getWhitelistIp());
+            out.put("whitelistCompatible", a.getWhitelistCompatible());
+            out.put("verificationMessage", a.getVerificationMessage());
+            String msg = outcome.reused()
+                    ? ("Reused existing " + brokerType + " assignment #" + a.getSequenceNumber() + " -> " + a.getProxyIp())
+                    : ("Allocated " + brokerType + " #" + a.getSequenceNumber() + " -> " + a.getProxyIp());
+            return responseBuilder.buildSuccess(out, msg);
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, ex.getMessage()));
+        } catch (IllegalStateException ex) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(ApiResponse.error(409, ex.getMessage()));
+        } catch (Exception e) {
+            log.error("Failed to allocate proxy IP: {}", e.getMessage(), e);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(ApiResponse.error(500, "Failed to allocate proxy IP: " + e.getMessage()));
+        }
+    }
+
+    @Operation(summary = "Verify actual outgoing IP and broker whitelist compatibility for a proxy")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @PostMapping(path = "/ip/verify", consumes = "application/json")
+    public ResponseEntity<ApiResponse<java.util.Map<String, Object>>> verifyProxyCompatibility(
+            @RequestBody java.util.Map<String, Object> payload) {
+        String ipAddress = payload != null && payload.get("ipAddress") != null ? payload.get("ipAddress").toString().trim() : "";
+        String rawBroker = payload != null && payload.get("brokerType") != null ? payload.get("brokerType").toString() : null;
+        BrokerType brokerType = rawBroker != null && !rawBroker.isBlank() ? BrokerType.fromString(rawBroker) : BrokerType.PROFITMART;
+        String expectedWhitelistIp = payload != null && payload.get("expectedWhitelistIp") != null
+                ? payload.get("expectedWhitelistIp").toString().trim() : null;
+        boolean checkEndpoint = payload != null && Boolean.TRUE.equals(payload.get("checkBrokerEndpoint"));
+        var res = pyBrokerIpConfigService.verifyProxyAndWhitelist(ipAddress, brokerType, expectedWhitelistIp, checkEndpoint);
+        return ResponseEntity.status(res.getStatusCode()).body(res);
+    }
+
+    @Operation(summary = "Release a persisted broker IP allocation record")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @DeleteMapping("/ip/allocations/release")
+    public ResponseEntity<ApiResponse<Object>> releaseAllocation(
+            @RequestParam BrokerType brokerType,
+            @RequestParam String connectionKey) {
+        pyBrokerIpConfigService.releaseAllocationForConnection(brokerType, connectionKey);
+        return ResponseEntity.ok(ApiResponse.success("Released allocation for " + brokerType + " / " + connectionKey, null));
     }
 
 }

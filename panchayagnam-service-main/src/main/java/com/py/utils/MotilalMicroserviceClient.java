@@ -30,7 +30,26 @@ public class MotilalMicroserviceClient {
     @Autowired
     private ExecutorService rmsExecutor;
 
+    @Autowired(required = false)
+    private com.py.ipconfig.service.BrokerProxyHttpService brokerProxyHttpService;
+
     public MotilalMicroserviceClient(WebClient.Builder webClientBuilder) {
+    }
+
+    private <T> T runScoped(String baseUrl, String clientId, java.util.function.Supplier<T> action) {
+        return brokerProxyHttpService != null
+                ? brokerProxyHttpService.runWithProxyContext(baseUrl, clientId, action)
+                : action.get();
+    }
+
+    private <T> CompletableFuture<T> supplyScopedAsync(String baseUrl, String clientId, java.util.function.Supplier<T> action) {
+        final var ctx = brokerProxyHttpService != null
+                ? brokerProxyHttpService.resolveContext(baseUrl, clientId)
+                : null;
+        return CompletableFuture.supplyAsync(() ->
+                brokerProxyHttpService != null && ctx != null
+                        ? brokerProxyHttpService.runWithExplicitContext(ctx, action)
+                        : action.get(), rmsExecutor);
     }
 
     // ─── LOGIN — blocking (called during login flow) ──────────────────────────
@@ -50,7 +69,7 @@ public class MotilalMicroserviceClient {
         request.setVendorInfo(vendorInfo);
 
         long start = System.currentTimeMillis();
-        JSONObject response = motilalBrokerService.login(request);
+        JSONObject response = runScoped(baseUrl, userId, () -> motilalBrokerService.login(request));
         log.info("Motilal login SUCCESS | userId={} durationMs={}", userId, System.currentTimeMillis() - start);
         return response;
     }
@@ -68,7 +87,7 @@ public class MotilalMicroserviceClient {
         request.setVendorInfo(vendorInfo);
 
         long start = System.currentTimeMillis();
-        JSONObject response = motilalBrokerService.getAccessToken(request);
+        JSONObject response = runScoped(baseUrl, null, () -> motilalBrokerService.getAccessToken(request));
         log.info("Motilal getAccessToken SUCCESS | durationMs={}", System.currentTimeMillis() - start);
         return response;
     }
@@ -87,12 +106,12 @@ public class MotilalMicroserviceClient {
         request.setAuthToken(authToken);
         request.setAccessToken(accessToken);
 
-        return CompletableFuture.supplyAsync(() -> {
+        return supplyScopedAsync(baseUrl, null, () -> {
             long start = System.currentTimeMillis();
             JSONObject result = motilalBrokerService.getRMS(request);
             log.info("Motilal RMS SUCCESS | durationMs={}", System.currentTimeMillis() - start);
             return result;
-        }, rmsExecutor);
+        });
     }
 
     // ─── ORDER HISTORY — async with rmsExecutor ───────────────────────────────
@@ -109,12 +128,12 @@ public class MotilalMicroserviceClient {
         request.setAuthToken(authToken);
         request.setAccessToken(accessToken);
 
-        return CompletableFuture.supplyAsync(() -> {
+        return supplyScopedAsync(baseUrl, null, () -> {
             long start = System.currentTimeMillis();
             JSONObject result = motilalBrokerService.getOrderBook(request);
             log.info("Motilal order history SUCCESS | durationMs={}", System.currentTimeMillis() - start);
             return result;
-        }, rmsExecutor);
+        });
     }
 
     // ─── LTP — blocking (called inline during order placement) ───────────────
@@ -135,7 +154,7 @@ public class MotilalMicroserviceClient {
         request.setScripCode(scripCode);
 
         long start = System.currentTimeMillis();
-        JSONObject result = motilalBrokerService.getLtp(request);
+        JSONObject result = runScoped(baseUrl, null, () -> motilalBrokerService.getLtp(request));
         log.info("Motilal LTP SUCCESS | exchange={} scripCode={} ltp={} durationMs={}",
                 exchange, scripCode,
                 result != null ? result.optDouble("ltp", 0) : "null",
@@ -150,13 +169,13 @@ public class MotilalMicroserviceClient {
         log.info("Motilal place order | exchange={} token={} side={}",
                 request.getExchange(), request.getSymbolToken(), request.getBuyOrSell());
 
-        return CompletableFuture.supplyAsync(() -> {
+        return supplyScopedAsync(baseUrl, null, () -> {
             long start = System.currentTimeMillis();
             JSONObject json = motilalBrokerService.placeOrder(request);
             log.info("Motilal place order SUCCESS | uniqueOrderId={} durationMs={}",
                     json.optString("uniqueorderid"), System.currentTimeMillis() - start);
             return json;
-        }, rmsExecutor);
+        });
     }
 
     // ─── MODIFY ORDER — direct in-process call ────────────────────────────────
@@ -165,13 +184,13 @@ public class MotilalMicroserviceClient {
 
         log.info("Motilal modify order | uniqueOrderId={}", request.getUniqueOrderId());
 
-        return CompletableFuture.supplyAsync(() -> {
+        return supplyScopedAsync(baseUrl, null, () -> {
             long start = System.currentTimeMillis();
             JSONObject json = motilalBrokerService.modifyOrder(request);
             log.info("Motilal modify order SUCCESS | uniqueOrderId={} durationMs={}",
                     json.optString("uniqueorderid"), System.currentTimeMillis() - start);
             return json;
-        }, rmsExecutor);
+        });
     }
 
     // ─── CANCEL ORDER — direct in-process call ────────────────────────────────
@@ -180,13 +199,13 @@ public class MotilalMicroserviceClient {
 
         log.info("Motilal cancel order | uniqueOrderId={}", request.getUniqueOrderId());
 
-        return CompletableFuture.supplyAsync(() -> {
+        return supplyScopedAsync(baseUrl, null, () -> {
             long start = System.currentTimeMillis();
             JSONObject json = motilalBrokerService.cancelOrder(request);
             log.info("Motilal cancel order SUCCESS | uniqueOrderId={} durationMs={}",
                     json.optString("uniqueorderid"), System.currentTimeMillis() - start);
             return json;
-        }, rmsExecutor);
+        });
     }
 
     // ─── CONVERT POSITION — direct in-process call ────────────────────────────
@@ -197,13 +216,13 @@ public class MotilalMicroserviceClient {
                 request.getExchange(), request.getScripcode(),
                 request.getOldproduct(), request.getNewproduct());
 
-        return CompletableFuture.supplyAsync(() -> {
+        return supplyScopedAsync(baseUrl, null, () -> {
             long start = System.currentTimeMillis();
             JSONObject json = motilalBrokerService.convertPosition(request);
             log.info("Motilal convert position SUCCESS | exchange={} scripcode={} durationMs={}",
                     request.getExchange(), request.getScripcode(),
                     System.currentTimeMillis() - start);
             return json;
-        }, rmsExecutor);
+        });
     }
 }

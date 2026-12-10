@@ -29,7 +29,10 @@ class _SaveIpScreenState extends State<SaveIpScreen>
   bool _savingProxy = false;
   bool _proxyActive = false;
   String? _probedOutboundIp;
+  bool? _whitelistCompatible;
   String? _proxyStatusMsg;
+  Map<String, dynamic> _brokerCounters = {};
+  List<Map<String, dynamic>> _brokerAllocations = [];
 
   late final AnimationController _pageController;
   late final Animation<double> _pageFade;
@@ -59,6 +62,7 @@ class _SaveIpScreenState extends State<SaveIpScreen>
     try {
       final resp = await IpRepository().fetchAllIps();
       final proxyMeta = await IpRepository().fetchIpProxies();
+      final allocMeta = await IpRepository().fetchBrokerAllocations();
       if (mounted) {
         setState(() {
           _savedPoolIps = List<String>.from(resp.data);
@@ -73,10 +77,28 @@ class _SaveIpScreenState extends State<SaveIpScreen>
                   _proxyPortCtrl.text = item['proxyPort'].toString();
                   _proxyUserCtrl.text = (item['proxyUsername'] ?? '').toString();
                   _proxyType = (item['proxyType'] ?? 'HTTP').toString().toUpperCase().startsWith('SOCKS') ? 'SOCKS' : 'HTTP';
+                  if (item['verifiedExitIp'] != null) {
+                    _probedOutboundIp = item['verifiedExitIp'].toString();
+                  }
+                  if (item['whitelistCompatible'] is bool) {
+                    _whitelistCompatible = item['whitelistCompatible'] as bool;
+                  }
+                  if (item['verificationMessage'] != null && _proxyStatusMsg == null) {
+                    _proxyStatusMsg = item['verificationMessage'].toString();
+                  }
                   break;
                 }
               }
             }
+          }
+          if (allocMeta != null) {
+            _brokerCounters = allocMeta['counters'] is Map
+                ? Map<String, dynamic>.from(allocMeta['counters'] as Map)
+                : {};
+            _brokerAllocations = (allocMeta['allocations'] as List? ?? [])
+                .whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList();
           }
           _loadingPool = false;
         });
@@ -196,20 +218,67 @@ class _SaveIpScreenState extends State<SaveIpScreen>
       );
       final data = res['data'] is Map ? Map<String, dynamic>.from(res['data'] as Map) : <String, dynamic>{};
       final active = data['profitmartProxyActive'] == true;
-      final probed = data['profitmartOutboundIp']?.toString();
+      final probed = (data['verifiedExitIp'] ?? data['profitmartOutboundIp'])?.toString();
+      final compat = data['whitelistCompatible'] as bool?;
       final msg = (res['message'] ?? 'Proxy updated').toString();
       if (mounted) {
         setState(() {
           _proxyActive = active;
           _probedOutboundIp = probed;
+          _whitelistCompatible = compat;
           _proxyStatusMsg = msg;
           _savingProxy = false;
         });
         await _loadSavedPool();
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(msg),
-            backgroundColor: (probed != null && probed == ip) ? const Color(0xFF059669) : const Color(0xFFD97706),
+            backgroundColor: (compat == true || (probed != null && probed == ip))
+                ? const Color(0xFF059669)
+                : const Color(0xFFD97706),
+          ),
+        );
+      }
+      } catch (e) {
+      if (mounted) {
+        setState(() {
+          _savingProxy = false;
+          _proxyStatusMsg = e.toString().replaceFirst('Exception: ', '');
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(_proxyStatusMsg!), backgroundColor: const Color(0xFFDC2626)),
+        );
+      }
+    }
+  }
+
+  Future<void> _verifyCurrentProxy() async {
+    final ip = _proxyIpCtrl.text.trim();
+    if (ip.isEmpty) return;
+    setState(() {
+      _savingProxy = true;
+      _proxyStatusMsg = null;
+    });
+    try {
+      final res = await IpRepository().verifyProxyCompat(ipAddress: ip);
+      final data = res['data'] is Map ? Map<String, dynamic>.from(res['data'] as Map) : <String, dynamic>{};
+      final exitIp = data['verifiedExitIp']?.toString();
+      final compat = data['whitelistCompatible'] == true;
+      final msg = (res['message'] ?? data['message'] ?? 'Verification complete').toString();
+      if (mounted) {
+        setState(() {
+          _probedOutboundIp = exitIp ?? _probedOutboundIp;
+          _whitelistCompatible = compat;
+          _proxyStatusMsg = msg;
+          _savingProxy = false;
+        });
+        await _loadSavedPool();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(msg),
+            backgroundColor: compat ? const Color(0xFF059669) : const Color(0xFFD97706),
           ),
         );
       }
@@ -219,9 +288,6 @@ class _SaveIpScreenState extends State<SaveIpScreen>
           _savingProxy = false;
           _proxyStatusMsg = e.toString().replaceFirst('Exception: ', '');
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_proxyStatusMsg!), backgroundColor: const Color(0xFFDC2626)),
-        );
       }
     }
   }
@@ -264,9 +330,14 @@ class _SaveIpScreenState extends State<SaveIpScreen>
 
   String? _validateIp(String? value) {
     if (value == null || value.trim().isEmpty) return 'IP address is required';
-    final pattern = RegExp(r'^\d{1,3}(\.\d{1,3}){3}(:\d+)?$');
-    if (!pattern.hasMatch(value.trim())) {
-      return 'Enter valid format: 0.0.0.0 or 0.0.0.0:port';
+    final trimmed = value.trim();
+    final ipPattern = RegExp(r'^\d{1,3}(\.\d{1,3}){3}(:\d+)?$');
+    final proxyCredPattern = RegExp(r'^\d{1,3}(\.\d{1,3}){3}:\d+:[^:]+:.+$');
+    final proxyUriPattern = RegExp(r'^(https?|socks5?)://([^@]+@)?\d{1,3}(\.\d{1,3}){3}:\d+/?$', caseSensitive: false);
+    if (!ipPattern.hasMatch(trimmed) &&
+        !proxyCredPattern.hasMatch(trimmed) &&
+        !proxyUriPattern.hasMatch(trimmed)) {
+      return 'Enter valid IP (e.g. 200.97.177.140 or 0.0.0.0:port)';
     }
     return null;
   }
@@ -309,10 +380,8 @@ class _SaveIpScreenState extends State<SaveIpScreen>
                   children: [
                     _buildHeader(),
                     const SizedBox(height: 18),
-                    _buildProxySellerCard(),
-                    const SizedBox(height: 18),
                     _buildSavedPoolCard(),
-                    const SizedBox(height: 22),
+                    const SizedBox(height: 20),
                     _buildIpFieldsCard(state),
                     const SizedBox(height: 20),
                     _buildSaveButton(state),
@@ -360,12 +429,18 @@ class _SaveIpScreenState extends State<SaveIpScreen>
                 ),
                 child: Text(
                   isVerifiedMatch
-                      ? 'LIVE: $_probedOutboundIp'
-                      : (_proxyActive ? 'Configured (${_probedOutboundIp ?? "Unverified"})' : 'Not Configured'),
+                      ? 'LIVE: $_probedOutboundIp (Whitelist OK)'
+                      : (_proxyActive
+                          ? (_probedOutboundIp != null && _probedOutboundIp!.isNotEmpty
+                              ? 'Whitelist Exit IP: $_probedOutboundIp (Proxy ${_proxyIpCtrl.text.trim()})'
+                              : 'Configured (Unverified)')
+                          : 'Not Configured'),
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
-                    color: isVerifiedMatch ? const Color(0xFF065F46) : const Color(0xFF92400E),
+                    color: (isVerifiedMatch || _whitelistCompatible == true)
+                        ? const Color(0xFF065F46)
+                        : const Color(0xFF92400E),
                   ),
                 ),
               ),
@@ -443,6 +518,16 @@ class _SaveIpScreenState extends State<SaveIpScreen>
                   backgroundColor: const Color(0xFF059669),
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                ),
+              ),
+              OutlinedButton.icon(
+                onPressed: _savingProxy ? null : _verifyCurrentProxy,
+                icon: const Icon(Icons.verified_user_outlined, size: 16),
+                label: const Text('Verify Outgoing IP'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF059669),
+                  side: const BorderSide(color: Color(0xFF10B981)),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                 ),
               ),
               OutlinedButton.icon(
@@ -541,6 +626,96 @@ class _SaveIpScreenState extends State<SaveIpScreen>
                 );
               }),
             ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBrokerAllocationsCard() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppTheme.divider, width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.alt_route_rounded, color: AppTheme.primary, size: 20),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Broker-Wise FCFS Proxy Allocations (Independent Sequences)',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                ),
+              ),
+              IconButton(
+                onPressed: _loadSavedPool,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                tooltip: 'Refresh Allocations',
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          if (_brokerCounters.isNotEmpty)
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: _brokerCounters.entries.map((e) {
+                return Chip(
+                  backgroundColor: AppTheme.primaryLight,
+                  label: Text(
+                    '${e.key}: #${e.value} allocated',
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.primary),
+                  ),
+                );
+              }).toList(),
+            )
+          else
+            const Text(
+              'No broker-wise proxy allocations persisted yet.',
+              style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+            ),
+          if (_brokerAllocations.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            ..._brokerAllocations.map((a) {
+              final compat = a['whitelistCompatible'] == true;
+              final exitIp = (a['verifiedExitIp'] ?? a['proxyIp'] ?? '').toString();
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: compat ? const Color(0xFFD1FAE5) : const Color(0xFFFEF3C7),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        '${a['brokerType']} #${a['sequenceNumber']}',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: compat ? const Color(0xFF065F46) : const Color(0xFF92400E),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '${a['connectionKey']} -> ${a['proxyIp']} (Exit/Whitelist: $exitIp)',
+                        style: const TextStyle(fontSize: 12, fontFamily: 'monospace', color: AppTheme.textPrimary),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
         ],
       ),
     );

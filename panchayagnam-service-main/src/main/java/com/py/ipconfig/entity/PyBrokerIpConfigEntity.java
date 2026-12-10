@@ -35,6 +35,24 @@ public class PyBrokerIpConfigEntity {
     @Column(name = "proxy_type", nullable = true, length = 16)
     private String proxyType;
 
+    @Column(name = "verified_exit_ip", nullable = true, length = 64)
+    private String verifiedExitIp;
+
+    @Column(name = "exclusive_ip", nullable = true)
+    private Boolean exclusiveIp = Boolean.TRUE;
+
+    @Column(name = "whitelist_compatible", nullable = true)
+    private Boolean whitelistCompatible;
+
+    @Column(name = "verification_message", nullable = true, length = 500)
+    private String verificationMessage;
+
+    @Column(name = "last_verified_at", nullable = true)
+    private LocalDateTime lastVerifiedAt;
+
+    @Column(name = "enabled", nullable = true)
+    private Boolean enabled = Boolean.TRUE;
+
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
 

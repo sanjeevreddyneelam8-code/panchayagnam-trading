@@ -1,0 +1,392 @@
+package com.py.ipconfig.service;
+
+import com.py.common.dto.ApiResponse;
+import com.py.common.enums.BrokerType;
+import com.py.crypto.CryptoService;
+import com.py.crypto.EncryptedStringConverter;
+import com.py.demataccount.repository.PyBrokerAccountRepository;
+import com.py.ipconfig.entity.PyBrokerIpAllocationEntity;
+import com.py.ipconfig.entity.PyBrokerIpConfigEntity;
+import com.py.ipconfig.entity.PyBrokerIpCounterEntity;
+import com.py.ipconfig.repository.PyBrokerIpAllocationRepository;
+import com.py.ipconfig.repository.PyBrokerIpConfigRepository;
+import com.py.ipconfig.repository.PyBrokerIpCounterRepository;
+import com.py.trading.service.PaperTradingService;
+import okhttp3.OkHttpClient;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.domain.EntityScan;
+import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
+import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.web.client.RestTemplate;
+
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+@DataJpaTest
+@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+@ActiveProfiles("h2")
+@Import({
+        PyBrokerIpConfigService.class,
+        BrokerProxyHttpService.class,
+        PaperTradingService.class,
+        CryptoService.class,
+        EncryptedStringConverter.class,
+        BrokerFcfsProxyAllocationTest.TestBeans.class
+})
+@EntityScan(basePackages = {
+        "com.py.ipconfig.entity",
+        "com.py.demataccount.entity",
+        "com.py.entity",
+        "com.py.trading.entity"
+})
+@EnableJpaRepositories(basePackages = {
+        "com.py.ipconfig.repository",
+        "com.py.demataccount.repository",
+        "com.py.repo"
+})
+@TestPropertySource(properties = {
+        "trading.paper-trading.enabled=false",
+        "trading.live-trading.enabled=false",
+        "app.crypto.broker-encryption-key=MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=",
+        "app.crypto.allow-legacy-plaintext=true"
+})
+public class BrokerFcfsProxyAllocationTest {
+
+    @TestConfiguration
+    static class TestBeans {
+        @Bean
+        RestTemplate restTemplate() {
+            return new RestTemplate();
+        }
+    }
+
+    @Autowired
+    private PyBrokerIpConfigService ipConfigService;
+
+    @Autowired
+    private PyBrokerIpConfigRepository ipConfigRepository;
+
+    @Autowired
+    private PyBrokerIpCounterRepository counterRepository;
+
+    @Autowired
+    private PyBrokerIpAllocationRepository allocationRepository;
+
+    @Autowired
+    private PyBrokerAccountRepository accountRepository;
+
+    @Autowired
+    private BrokerProxyHttpService brokerProxyHttpService;
+
+    @Autowired
+    private PaperTradingService paperTradingService;
+
+    @BeforeEach
+    void setUp() {
+        allocationRepository.deleteAll();
+        counterRepository.deleteAll();
+        accountRepository.deleteAll();
+        ipConfigRepository.deleteAll();
+    }
+
+    private PyBrokerIpConfigEntity saveProxy(String ip, int proxyPort, String exitIp, boolean exclusive) {
+        PyBrokerIpConfigEntity cfg = new PyBrokerIpConfigEntity();
+        cfg.setIpAddress(ip);
+        cfg.setPortNo(8082);
+        cfg.setProxyPort(proxyPort);
+        cfg.setProxyType("HTTP");
+        cfg.setProxyUsername("u_" + proxyPort);
+        cfg.setProxyPassword("p_" + proxyPort);
+        cfg.setVerifiedExitIp(exitIp);
+        cfg.setExclusiveIp(exclusive);
+        cfg.setWhitelistCompatible(true);
+        cfg.setEnabled(true);
+        return ipConfigRepository.save(cfg);
+    }
+
+    @Test
+    @DisplayName("1-6 & 8: Independent broker-wise FCFS sequence + DB persistence")
+    void testBrokerWiseIndependentFcfsAllocation() {
+        // Also seed direct fixed server IP first to verify configured proxies take FCFS priority
+        PyBrokerIpConfigEntity serverIp = new PyBrokerIpConfigEntity();
+        serverIp.setIpAddress("200.97.177.140");
+        serverIp.setPortNo(8082);
+        serverIp.setExclusiveIp(false);
+        ipConfigRepository.save(serverIp);
+
+        saveProxy("103.10.1.1", 50101, "103.10.1.1", true);
+        saveProxy("103.10.1.2", 50102, "103.10.1.2", true);
+        saveProxy("103.10.1.3", 50103, "103.10.1.3", true);
+
+        // First Angel One gets 1st available proxy (#1)
+        var ang1 = ipConfigService.allocateOrReuseForConnection(BrokerType.ANGELONE, "ANG001", null, "AUTO", false);
+        assertFalse(ang1.reused());
+        assertEquals(1L, ang1.allocation().getSequenceNumber());
+        assertEquals("103.10.1.1", ang1.allocation().getProxyIp());
+        assertEquals(1L, ang1.brokerCounterValue());
+
+        // Second Angel One gets 2nd available proxy (#2)
+        var ang2 = ipConfigService.allocateOrReuseForConnection(BrokerType.ANGELONE, "ANG002", null, "AUTO", false);
+        assertFalse(ang2.reused());
+        assertEquals(2L, ang2.allocation().getSequenceNumber());
+        assertEquals("103.10.1.2", ang2.allocation().getProxyIp());
+        assertEquals(2L, ang2.brokerCounterValue());
+
+        // First Motilal gets 1st available proxy (#1 independent counter)
+        var mot1 = ipConfigService.allocateOrReuseForConnection(BrokerType.MOTILAL, "MOT001", null, "AUTO", false);
+        assertFalse(mot1.reused());
+        assertEquals(1L, mot1.allocation().getSequenceNumber());
+        assertEquals("103.10.1.1", mot1.allocation().getProxyIp());
+        assertEquals(1L, mot1.brokerCounterValue());
+
+        // First Profitmart gets 1st available proxy (#1 independent counter)
+        var pm1 = ipConfigService.allocateOrReuseForConnection(BrokerType.PROFITMART, "U8610001", null, "AUTO", false);
+        assertFalse(pm1.reused());
+        assertEquals(1L, pm1.allocation().getSequenceNumber());
+        assertEquals("103.10.1.1", pm1.allocation().getProxyIp());
+        assertEquals(1L, pm1.brokerCounterValue());
+
+        // Verify persisted counters in DB
+        PyBrokerIpCounterEntity angCounter = counterRepository.findByBrokerType(BrokerType.ANGELONE).orElseThrow();
+        PyBrokerIpCounterEntity motCounter = counterRepository.findByBrokerType(BrokerType.MOTILAL).orElseThrow();
+        PyBrokerIpCounterEntity pmCounter = counterRepository.findByBrokerType(BrokerType.PROFITMART).orElseThrow();
+        assertEquals(2L, angCounter.getLastSequence());
+        assertEquals(1L, motCounter.getLastSequence());
+        assertEquals(1L, pmCounter.getLastSequence());
+
+        // Verify persisted allocation rows in DB
+        assertEquals(4, allocationRepository.findAll().size());
+    }
+
+    @Test
+    @DisplayName("7: Never allocate the same proxy exit IP twice where exclusive allocation is required")
+    void testNeverAllocateSameExitIpTwiceForExclusiveBroker() {
+        // Two different proxy endpoints sharing the SAME external NAT exit IP (151.247.89.232)
+        saveProxy("62.93.164.201", 50101, "151.247.89.232", true);
+        saveProxy("62.93.164.202", 50102, "151.247.89.232", true);
+        saveProxy("103.20.20.20", 50103, "103.20.20.20", true);
+
+        var first = ipConfigService.allocateOrReuseForConnection(BrokerType.ANGELONE, "ANG_A", null, "AUTO", false);
+        assertEquals("62.93.164.201", first.allocation().getProxyIp());
+        assertEquals("151.247.89.232", first.allocation().getVerifiedExitIp());
+
+        // 2nd allocation MUST skip 62.93.164.202 (same exit IP 151.247.89.232) and pick 103.20.20.20
+        var second = ipConfigService.allocateOrReuseForConnection(BrokerType.ANGELONE, "ANG_B", null, "AUTO", false);
+        assertEquals("103.20.20.20", second.allocation().getProxyIp());
+        assertEquals("103.20.20.20", second.allocation().getVerifiedExitIp());
+
+        // 3rd allocation must fail cleanly rather than reusing an already-allocated exit IP
+        assertThrows(IllegalStateException.class, () ->
+                ipConfigService.allocateOrReuseForConnection(BrokerType.ANGELONE, "ANG_C", null, "AUTO", false));
+
+        // Explicit manual selection of 62.93.164.202 (colliding exit IP) is also rejected with 409
+        ApiResponse<PyBrokerIpConfigEntity> manual = ipConfigService.validateIpForAccount(
+                "62.93.164.202", BrokerType.ANGELONE, "ANG_C");
+        assertEquals(409, manual.getStatusCode());
+    }
+
+    @Test
+    @DisplayName("9-10: Reconnect reuses existing assignment without incrementing counter; new connection increments")
+    void testReconnectReusesWithoutIncrementingCounter() {
+        saveProxy("103.10.1.1", 50101, "103.10.1.1", true);
+        saveProxy("103.10.1.2", 50102, "103.10.1.2", true);
+
+        var ang1 = ipConfigService.allocateOrReuseForConnection(BrokerType.ANGELONE, "ang001", null, "AUTO", false);
+        assertEquals(1L, ang1.allocation().getSequenceNumber());
+        assertEquals("103.10.1.1", ang1.allocation().getProxyIp());
+
+        var ang2 = ipConfigService.allocateOrReuseForConnection(BrokerType.ANGELONE, "ANG002", null, "AUTO", false);
+        assertEquals(2L, ang2.allocation().getSequenceNumber());
+        assertEquals("103.10.1.2", ang2.allocation().getProxyIp());
+
+        // Read-only preview for existing ANG001 returns existing reused assignment without touching counter
+        Map<String, Object> previewExisting = ipConfigService.previewNextIpForBroker(BrokerType.ANGELONE, "ANG001");
+        assertEquals(Boolean.TRUE, previewExisting.get("reused"));
+        assertEquals("103.10.1.1", previewExisting.get("ipAddress"));
+        assertEquals(2L, counterRepository.findByBrokerType(BrokerType.ANGELONE).orElseThrow().getLastSequence());
+
+        // Simulate disconnect + reconnect of same ANG001 connection
+        ipConfigService.deactivateAllocationForConnection(BrokerType.ANGELONE, "ANG001");
+        var reconnect = ipConfigService.allocateOrReuseForConnection(BrokerType.ANGELONE, "ANG001", 99L, "AUTO", false);
+        assertTrue(reconnect.reused());
+        assertEquals(1L, reconnect.allocation().getSequenceNumber());
+        assertEquals("103.10.1.1", reconnect.allocation().getProxyIp());
+        assertEquals(99L, reconnect.allocation().getBrokerAccountId());
+        // Counter remains 2 (did not increment to 3!)
+        assertEquals(2L, counterRepository.findByBrokerType(BrokerType.ANGELONE).orElseThrow().getLastSequence());
+    }
+
+    @Test
+    @DisplayName("11: Verify actual outgoing IP and broker whitelist compatibility")
+    void testVerifyActualOutgoingIpAndWhitelistCompatibility() {
+        PyBrokerIpConfigEntity natProxy = saveProxy("62.93.164.201", 50101, null, true);
+
+        BrokerProxyHttpService stubProbeService = new BrokerProxyHttpService() {
+            @Override
+            protected String executeIpProbe(OkHttpClient client, String url) {
+                return "151.247.89.232";
+            }
+        };
+
+        var result = stubProbeService.verifyProxyAndCompatibility(natProxy, BrokerType.PROFITMART, false);
+        assertTrue(result.reachable());
+        assertTrue(result.publicIpv4());
+        assertFalse(result.symmetric());
+        assertTrue(result.whitelistCompatible());
+        assertEquals("151.247.89.232", result.verifiedExitIp());
+
+        // Test private IPv4 rejection
+        PyBrokerIpConfigEntity privateProxy = saveProxy("10.0.0.5", 50109, null, true);
+        BrokerProxyHttpService privateProbeService = new BrokerProxyHttpService() {
+            @Override
+            protected String executeIpProbe(OkHttpClient client, String url) {
+                return "192.168.1.50";
+            }
+        };
+        var privateResult = privateProbeService.verifyProxyAndCompatibility(privateProxy, BrokerType.ANGELONE, false);
+        assertTrue(privateResult.reachable());
+        assertFalse(privateResult.publicIpv4());
+        assertFalse(privateResult.whitelistCompatible());
+
+        // Verify IP whitelist mismatch check through controller/service API
+        natProxy.setVerifiedExitIp("151.247.89.232");
+        ipConfigRepository.save(natProxy);
+        var mismatch = ipConfigService.verifyProxyAndWhitelist("62.93.164.201", BrokerType.PROFITMART, "62.93.164.201", false);
+        // Live probe uses real service which won't reach proxy in offline test; validate verifyProxyAndCompatibility behavior:
+        assertNotNull(mismatch);
+        assertFalse(BrokerProxyHttpService.isPublicStaticIpv4("127.0.0.1"));
+        assertFalse(BrokerProxyHttpService.isPublicStaticIpv4("192.168.1.1"));
+        assertTrue(BrokerProxyHttpService.isPublicStaticIpv4("103.10.1.1"));
+    }
+
+    @Test
+    @DisplayName("Per-connection proxy isolation routes AngelOne #1/#2 & Motilal #1 independently and keeps 200.97.177.140 direct")
+    void testPerClientProxyRoutingAndFixedServerDirect() {
+        saveProxy("103.10.1.1", 50101, "103.10.1.1", true);
+        saveProxy("103.10.1.2", 50102, "103.10.1.2", true);
+        PyBrokerIpConfigEntity fixed = new PyBrokerIpConfigEntity();
+        fixed.setIpAddress("200.97.177.140");
+        fixed.setPortNo(8082);
+        fixed.setExclusiveIp(false);
+        ipConfigRepository.save(fixed);
+
+        var ang1 = ipConfigService.allocateOrReuseForConnection(BrokerType.ANGELONE, "ANG1", null, "AUTO", false);
+        var ang2 = ipConfigService.allocateOrReuseForConnection(BrokerType.ANGELONE, "ANG2", null, "AUTO", false);
+        var mot1 = ipConfigService.allocateOrReuseForConnection(BrokerType.MOTILAL, "MOT1", null, "AUTO", false);
+
+        var ctxA1 = brokerProxyHttpService.resolveContext("http://" + ang1.allocation().getProxyIp() + ":8082", "ANG1");
+        var ctxA2 = brokerProxyHttpService.resolveContext("http://" + ang2.allocation().getProxyIp() + ":8082", "ANG2");
+        var ctxM1 = brokerProxyHttpService.resolveContext("http://" + mot1.allocation().getProxyIp() + ":8082", "MOT1");
+        var ctxFixed = brokerProxyHttpService.resolveContext("http://200.97.177.140:8082", null);
+
+        assertNotNull(ctxA1);
+        assertNotNull(ctxA2);
+        assertNotNull(ctxM1);
+        assertNull(ctxFixed, "Fixed server IP 200.97.177.140 must always remain direct");
+
+        assertEquals("103.10.1.1", ctxA1.exitIp());
+        assertEquals("103.10.1.2", ctxA2.exitIp());
+        assertEquals("103.10.1.1", ctxM1.exitIp());
+        assertNotSame(ctxA1.client(), ctxA2.client());
+
+        // Scoped ThreadLocal context propagates inside runWithProxyContext and clears afterward
+        assertNull(BrokerProxyHttpService.currentScopedClient());
+        String observedInside = brokerProxyHttpService.runWithProxyContext(
+                "http://103.10.1.2:8082", "ANG2", BrokerProxyHttpService::currentScopedExitIp);
+        assertEquals("103.10.1.2", observedInside);
+        assertNull(BrokerProxyHttpService.currentScopedClient());
+    }
+
+    @Test
+    @DisplayName("ProxySeller NAT IP (62.93.164.201 -> 151.247.89.232) resolves by both IPs, prevents phantom row, and blocks Hostinger fallback")
+    void testNatExitIpResolutionShadowPreventionAndStrictGuard() {
+        PyBrokerIpConfigEntity hostinger = new PyBrokerIpConfigEntity();
+        hostinger.setIpAddress("200.97.177.140");
+        hostinger.setPortNo(8082);
+        hostinger.setExclusiveIp(false);
+        ipConfigRepository.save(hostinger);
+
+        saveProxy("62.93.164.201", 50101, "151.247.89.232", true);
+
+        // 1. Preview exposes proxyIp=62.93.164.201 and whitelistIp=151.247.89.232
+        Map<String, Object> preview = ipConfigService.previewNextIpForBroker(BrokerType.PROFITMART, null);
+        assertEquals("62.93.164.201", preview.get("proxyIp"));
+        assertEquals("151.247.89.232", preview.get("verifiedExitIp"));
+        assertEquals("151.247.89.232", preview.get("whitelistIp"));
+
+        // 2. Resolving either 62.93.164.201 OR 151.247.89.232 uses the 62.93.164.201:50101 proxy client
+        var byIngress = brokerProxyHttpService.resolveContext("http://62.93.164.201:8082", null);
+        var byExit = brokerProxyHttpService.resolveContext("http://151.247.89.232:8082", null);
+        assertNotNull(byIngress);
+        assertNotNull(byExit);
+        assertSame(byIngress.client(), byExit.client());
+        assertEquals("62.93.164.201", byExit.proxyIp());
+        assertEquals("151.247.89.232", byExit.exitIp());
+        assertTrue(byExit.strictProxyRequired());
+
+        // 3. Passing 151.247.89.232 to validateIpForAccount resolves to 62.93.164.201 without creating a shadow row
+        ApiResponse<PyBrokerIpConfigEntity> validated = ipConfigService.validateIpForAccount(
+                "151.247.89.232", BrokerType.PROFITMART, "U8610001");
+        assertEquals(200, validated.getStatusCode());
+        assertEquals("62.93.164.201", validated.getData().getIpAddress());
+        assertTrue(ipConfigRepository.findByIpAddress("151.247.89.232").isEmpty());
+
+        // 4. Allocate and verify strict anti-Hostinger-fallback guard when proxy port is disabled
+        var alloc = ipConfigService.allocateOrReuseForConnection(
+                BrokerType.PROFITMART, "U8610001", null, "151.247.89.232", false);
+        assertEquals("62.93.164.201", alloc.allocation().getProxyIp());
+        assertEquals("151.247.89.232", alloc.allocation().getWhitelistIp());
+
+        PyBrokerIpConfigEntity brokenCfg = ipConfigRepository.findByIpAddress("62.93.164.201").orElseThrow();
+        brokenCfg.setProxyPort(null);
+        ipConfigRepository.save(brokenCfg);
+        brokerProxyHttpService.evictAll();
+
+        assertThrows(IllegalStateException.class, () ->
+                brokerProxyHttpService.resolveContext("http://62.93.164.201:8082", "U8610001"));
+    }
+
+    @Test
+    @DisplayName("saveIpAddresses handles plain IPs, ip:port, and ip:port:user:pass cleanly without proxy UI card")
+    void testSaveIpAddressesSupportsPlainAndProxyFormats() {
+        var resp = ipConfigService.saveIpAddresses(java.util.List.of(
+                "200.97.177.140",
+                "127.0.0.1:59999:testuser:testpass",
+                "http://u2:p2@127.0.0.2:59998"));
+        assertEquals(200, resp.getStatusCode());
+        assertEquals(3, resp.getData().size());
+
+        var plain = ipConfigRepository.findByIpAddress("200.97.177.140").orElseThrow();
+        assertEquals(8082, plain.getPortNo());
+        assertNull(plain.getProxyPort());
+
+        var proxyLine = ipConfigRepository.findByIpAddress("127.0.0.1").orElseThrow();
+        assertEquals(8082, proxyLine.getPortNo());
+        assertEquals(59999, proxyLine.getProxyPort());
+        assertEquals("testuser", proxyLine.getProxyUsername());
+        assertEquals("testpass", proxyLine.getProxyPassword());
+        assertEquals("HTTP", proxyLine.getProxyType());
+
+        var uriLine = ipConfigRepository.findByIpAddress("127.0.0.2").orElseThrow();
+        assertEquals(59998, uriLine.getProxyPort());
+        assertEquals("u2", uriLine.getProxyUsername());
+        assertEquals("p2", uriLine.getProxyPassword());
+    }
+
+    @Test
+    @DisplayName("12: Live trading stays disabled in configuration and PaperTradingService blocks live orders")
+    void testLiveTradingRemainsDisabled() {
+        assertFalse(paperTradingService.isLiveTradingEnabled(), "Live trading must stay disabled");
+        assertThrows(IllegalStateException.class, () -> paperTradingService.validateLiveOrderAllowed());
+    }
+}

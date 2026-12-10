@@ -123,22 +123,17 @@ public class ApiRequestHandler {
     }
 
     private Response executeCall(Request request) throws IOException {
-        try {
-            return client.newCall(request).execute();
-        } catch (IOException e) {
-            if (isProxyFailure(e)) {
-                log.warn("⚠️ Static proxy tunnel failed ({}) — switching AngelOne HTTP calls to direct connection", e.getMessage());
-                staticProxyBlocked = true;
-                proxyConfigured = false;
-                cachedPublicIp = null;
-                client = directClient;
-                Request rebuilt = request.header("X-ClientPublicIP") != null
-                        ? request.newBuilder().header("X-ClientPublicIP", resolveClientPublicIp()).build()
-                        : request;
-                return directClient.newCall(rebuilt).execute();
-            }
-            throw e;
+        OkHttpClient scopedClient = com.py.ipconfig.service.BrokerProxyHttpService.currentScopedClient();
+        if (scopedClient != null) {
+            return scopedClient.newCall(request).execute();
         }
+        if (com.py.ipconfig.service.BrokerProxyHttpService.isStrictProxyActiveInCurrentScope()) {
+            throw new IOException("Strict proxy required for this AngelOne connection — blocked unintended direct Hostinger IP call.");
+        }
+        if (proxyConfigured) {
+            return client.newCall(request).execute();
+        }
+        return client.newCall(request).execute();
     }
 
     public JSONObject postRequest(String apiKey, String url, JSONObject params)
@@ -164,6 +159,10 @@ public class ApiRequestHandler {
     }
 
     private String resolveClientPublicIp() {
+        String scopedExit = com.py.ipconfig.service.BrokerProxyHttpService.currentScopedExitIp();
+        if (scopedExit != null && scopedExit.matches("^\\d+\\.\\d+\\.\\d+\\.\\d+$")) {
+            return scopedExit;
+        }
         String ip = getPublicIp();
         if (ip != null && ip.matches("^\\d+\\.\\d+\\.\\d+\\.\\d+$")) {
             return ip;

@@ -15,4 +15,4 @@ trading:
   paper-trading:
     enabled: ${PAPER_TRADING_ENABLED:false}
   live-trading:
-    enabled: ${LIVE_TRADING_ENABLED:true}
+    enabled: ${LIVE_TRADING_ENABLED:false}

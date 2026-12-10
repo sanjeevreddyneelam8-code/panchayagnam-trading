@@ -51,6 +51,12 @@ public class IpPoolSanitizerRunner implements ApplicationRunner {
     private PyCopyTradingChildAccountRepository childAccountRepository;
 
     @Autowired(required = false)
+    private PyBrokerIpConfigService ipConfigService;
+
+    @Autowired(required = false)
+    private BrokerProxyHttpService brokerProxyHttpService;
+
+    @Autowired(required = false)
     private Environment environment;
 
     @Override
@@ -76,6 +82,34 @@ public class IpPoolSanitizerRunner implements ApplicationRunner {
         ensurePoolIp(PRIMARY_MULTI_BROKER_IP);
         ensurePoolIp(PROFITMART_STATIC_IP);
 
+        // 2b. Verify configured proxies (e.g. 62.93.164.201:50101 -> exit IP 151.247.89.232) if exit IP isn't verified yet
+        if (brokerProxyHttpService != null) {
+            for (PyBrokerIpConfigEntity cfg : ipConfigRepository.findAllByOrderByIdAsc()) {
+                if (cfg.getProxyPort() != null && cfg.getProxyPort() > 0
+                        && !Boolean.FALSE.equals(cfg.getEnabled())
+                        && (cfg.getVerifiedExitIp() == null || cfg.getVerifiedExitIp().isBlank())) {
+                    var res = brokerProxyHttpService.verifyProxyAndCompatibility(cfg, BrokerType.PROFITMART, false);
+                    if (res.verifiedExitIp() != null && ipConfigService != null) {
+                        ipConfigService.syncExitIpPropagation(cfg.getIpAddress(), res.verifiedExitIp(), res.whitelistCompatible(), res.message());
+                    }
+                }
+            }
+        }
+
+        // Migrate any account referencing an unproxied NAT exit-IP shadow row back onto the proxied config IP
+        for (PyBrokerAccountEntity acc : brokerAccountRepository.findAll()) {
+            String curIp = acc.getBrokerRegisteredIp() != null ? acc.getBrokerRegisteredIp().split(":")[0].trim() : "";
+            if (!curIp.isBlank() && brokerProxyHttpService != null) {
+                PyBrokerIpConfigEntity resolvedProxy = brokerProxyHttpService.resolveProxyConfigByIpOrExitIp(curIp);
+                if (resolvedProxy != null && !resolvedProxy.getIpAddress().equals(curIp)) {
+                    acc.setBrokerRegisteredIp(resolvedProxy.getIpAddress() + ":8082");
+                    brokerAccountRepository.save(acc);
+                    log.info("[IP-POOL] Rebound {} from NAT exit IP {} to proxy config {}:{}",
+                            acc.getClientId(), curIp, resolvedProxy.getIpAddress(), resolvedProxy.getProxyPort());
+                }
+            }
+        }
+
         // 3. Migrate existing broker accounts off fake IPs:
         //    - ProfitMart -> 62.93.164.201:8082
         //    - AngelOne / Motilal / others -> 200.97.177.140:8082
@@ -90,7 +124,7 @@ public class IpPoolSanitizerRunner implements ApplicationRunner {
             String currentIp = acc.getBrokerRegisteredIp() != null
                     ? acc.getBrokerRegisteredIp().split(":")[0].trim()
                     : "";
-            if (isFakeOrLoopback(currentIp) || (acc.getBrokerType() == BrokerType.PROFITMART && PRIMARY_MULTI_BROKER_IP.equals(currentIp))) {
+            if (isFakeOrLoopback(currentIp)) {
                 String targetIp = acc.getBrokerType() == BrokerType.PROFITMART
                         ? PROFITMART_STATIC_IP
                         : PRIMARY_MULTI_BROKER_IP;
@@ -145,10 +179,22 @@ public class IpPoolSanitizerRunner implements ApplicationRunner {
                 }
                 String current = child.getStaticIp() != null ? child.getStaticIp().split(":")[0].trim() : "";
                 boolean isProfitMart = child.getBroker() != null && child.getBroker().toUpperCase().contains("PROFIT");
-                if (isFakeOrLoopback(current) || (isProfitMart && PRIMARY_MULTI_BROKER_IP.equals(current))) {
+                if (isFakeOrLoopback(current)) {
                     String targetIp = isProfitMart ? PROFITMART_STATIC_IP : PRIMARY_MULTI_BROKER_IP;
                     child.setStaticIp(targetIp);
                     childAccountRepository.save(child);
+                }
+            }
+        }
+
+        // 5. Backfill existing accounts with assigned IPs into py_broker_ip_counter and py_broker_ip_allocation
+        if (ipConfigService != null) {
+            for (PyBrokerAccountEntity acc : brokerAccountRepository.findAll()) {
+                if (Boolean.TRUE.equals(acc.getActive())
+                        && acc.getBrokerRegisteredIp() != null
+                        && !acc.getBrokerRegisteredIp().isBlank()
+                        && !isFakeOrLoopback(acc.getBrokerRegisteredIp())) {
+                    ipConfigService.recordReconnectUsage(acc, false);
                 }
             }
         }
@@ -159,6 +205,9 @@ public class IpPoolSanitizerRunner implements ApplicationRunner {
             PyBrokerIpConfigEntity entity = new PyBrokerIpConfigEntity();
             entity.setIpAddress(ip);
             entity.setPortNo(8082);
+            if (PRIMARY_MULTI_BROKER_IP.equals(ip)) {
+                entity.setExclusiveIp(Boolean.FALSE);
+            }
             ipConfigRepository.save(entity);
             log.info("[IP-POOL] Added real multi-broker Static IP to pool: {}", ip);
         }

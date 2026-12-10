@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../bloc/add_demat_account/add_demat_bloc.dart';
+import '../constants/api_url_constants.dart';
 import '../constants/colors.dart';
 import '../service/copy_trading_engine.dart';
 import '../service/ip_service.dart';
@@ -309,9 +310,11 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
             'Wallet balance is less (₹${WalletService.instance.balance.toStringAsFixed(0)} / ₹500 min required for 1 Demat). Add ₹500 to unlock Static IP.';
       } else if (info != null && (info['ipAddress']?.toString().trim().isNotEmpty == true)) {
         final nextIp = info['ipAddress'].toString().trim();
-        _ipController.text = nextIp;
-        _ipStatusMessage =
-            'Auto-assigned Pool IP #$poolIdx of $poolSize ($nextIp) for $brokerApi — paste this IP in broker portal to create API keys';
+        final whitelistIp = (info['whitelistIp'] ?? info['verifiedExitIp'] ?? nextIp).toString().trim();
+        _ipController.text = whitelistIp.isNotEmpty ? whitelistIp : nextIp;
+        _ipStatusMessage = (whitelistIp.isNotEmpty && whitelistIp != nextIp)
+            ? 'Whitelist Exit IP: $whitelistIp (via Proxy $nextIp) for $brokerApi — paste $whitelistIp in broker API portal'
+            : 'Auto-assigned Pool IP #$poolIdx of $poolSize ($nextIp) for $brokerApi — paste this IP in broker portal to create API keys';
       } else {
         final fallback = WalletService.instance.isOwnerExempt
             ? LiveMarketDataService().serverOutboundIp
@@ -446,7 +449,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       _dobError = false;
       _dobErrMsg = 'Please enter or select Date of Birth';
       _pseudoNameController.clear();
-      _useLoginAsNickname = false;
+      _useLoginAsNickname = !_isUpdate;
       _ownAccount = null;
       _ownAccountError = false;
       _ipStatus = IpValidationStatus.loading;
@@ -1099,12 +1102,47 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
               );
             },
           ),
-        _sectionLabel('Stock Broker'),
+        _sectionLabel('Step 1 · Select Stock Broker'),
         const SizedBox(height: 8),
+        if (!_isUpdate) ...[
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: const [
+              'Angel One',
+              'Motilal Oswal',
+              'Profit Mart',
+              'Dhan',
+              'Zerodha',
+              'Upstox',
+              'Good Well',
+            ].map((brokerName) {
+              final selected = _selectedBroker == brokerName;
+              return ChoiceChip(
+                label: Text(
+                  brokerName,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                    color: selected ? Colors.white : const Color(0xFF1F2937),
+                  ),
+                ),
+                selected: selected,
+                selectedColor: AppColors.primaryBlue,
+                backgroundColor: const Color(0xFFF3F4F6),
+                side: BorderSide(
+                  color: selected ? AppColors.primaryBlue : const Color(0xFFD1D5DB),
+                ),
+                onSelected: (_) => _onBrokerChanged(brokerName),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 10),
+        ],
         DropdownButtonFormField<String>(
           value: _selectedBroker,
           validator: (v) => v == null ? 'Please select a broker' : null,
-          decoration: _inputDecoration('Select from 35 Supported Brokers'),
+          decoration: _inputDecoration('Or choose from all 35 supported brokers'),
           dropdownColor: Colors.white,
           borderRadius: BorderRadius.circular(8),
           onChanged: _isUpdate ? null : _onBrokerChanged,
@@ -1119,10 +1157,8 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         ),
 
         if (_selectedBroker != null) ...[
-          const SizedBox(height: 16),
-          _sectionLabel('Trading Platform'),
-          const SizedBox(height: 8),
-          _readOnlyField(_brokerPlatformCode(_selectedBroker)),
+          const SizedBox(height: 14),
+          _buildGuidedBrokerCard(_selectedBroker!),
           const SizedBox(height: 16),
         ],
 
@@ -2451,7 +2487,9 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
               onChanged: (v) {
                 setState(() {
                   _useLoginAsNickname = v ?? false;
-                  if (_useLoginAsNickname) _pseudoNameController.text = '';
+                  if (_useLoginAsNickname) {
+                    _pseudoNameController.text = _loginIdController.text.trim();
+                  }
                 });
               },
             ),
@@ -2666,19 +2704,29 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
                 rows: [
                   _reviewRow(
                     'IP Address',
-                    WalletService.instance.canAddDematAccount()
-                        ? _ipController.text.trim()
-                        : (_connectWithIp
-                            ? 'Wallet Balance Less (< ₹500) · IP Locked'
-                            : 'Without Static IP'),
+                    !_connectWithIp
+                        ? 'Without Static IP'
+                        : (WalletService.instance.canAddDematAccount()
+                            ? (_ipController.text.trim().isNotEmpty
+                                ? _ipController.text.trim()
+                                : 'Auto-assigned from Pool')
+                            : 'Wallet Balance Less (< ₹500) · IP Locked'),
                   ),
                   _reviewRowWithBadge(
                     'IP Status',
-                    _connectWithIp
-                        ? (WalletService.instance.canAddDematAccount() ? 'Verified' : 'Locked')
-                        : 'Without IP',
-                    const Color(0xFF059669),
-                    const Color(0xFFD1FAE5),
+                    !_connectWithIp
+                        ? 'Without IP'
+                        : (WalletService.instance.canAddDematAccount() ? 'Ready' : 'Locked'),
+                    !_connectWithIp
+                        ? const Color(0xFF4B5563)
+                        : (WalletService.instance.canAddDematAccount()
+                            ? const Color(0xFF059669)
+                            : const Color(0xFFDC2626)),
+                    !_connectWithIp
+                        ? const Color(0xFFF3F4F6)
+                        : (WalletService.instance.canAddDematAccount()
+                            ? const Color(0xFFD1FAE5)
+                            : const Color(0xFFFEE2E2)),
                   ),
                 ],
               ),
@@ -2802,6 +2850,153 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
     ),
   );
 
+  Widget _buildGuidedBrokerCard(String broker) {
+    final apiCode = _brokerApiKey(broker);
+    final isOAuth = {
+      'PROFITMART',
+      'ZERODHA',
+      'UPSTOX',
+      'FYERS',
+      'FLATTRADE',
+      'ALICEBLUE',
+      'FIVEPAISA',
+      'KOTAKNEO',
+      'GROWW',
+    }.contains(apiCode);
+
+    final portalHint = switch (apiCode) {
+      'ANGELONE' => 'smartapi.angelbroking.com -> My Apps',
+      'MOTILAL' => 'invest.motilaloswal.com -> Trading API',
+      'PROFITMART' => 'profitmax.profitmart.in -> Profile -> API Key',
+      'DHAN' => 'web.dhan.co -> DhanHQ Trading APIs (TOTP Auto)',
+      'ZERODHA' => 'developers.kite.trade -> My Apps',
+      'UPSTOX' => 'account.upstox.com/developer/apps',
+      'GOODWILL' => 'giga.gwcindia.in / Goodwill Developer Portal',
+      _ => '$broker Developer API Portal',
+    };
+
+    final callbackUrl = '${ApiUrls.baseUrl}/api/v1/oauth/callback/$apiCode';
+    final assignedIp = _ipController.text.trim();
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF0FDF4),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFBBF7D0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.verified_outlined, size: 16, color: Color(0xFF047857)),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  isOAuth
+                      ? '$broker · 1-Click OAuth Setup Guide'
+                      : '$broker · Auto TOTP Setup Guide',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF065F46),
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFD1FAE5),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  isOAuth ? 'OAuth Popup' : 'Auto Login',
+                  style: const TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF065F46),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '1. API Portal: $portalHint',
+            style: const TextStyle(fontSize: 11.5, color: Color(0xFF1F2937)),
+          ),
+          if (isOAuth) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: SelectableText(
+                    '2. Redirect URL: $callbackUrl',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF065F46),
+                    ),
+                  ),
+                ),
+                InkWell(
+                  onTap: () {
+                    Clipboard.setData(ClipboardData(text: callbackUrl));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Redirect URL copied! Paste it in broker API settings.'),
+                        duration: Duration(seconds: 2),
+                      ),
+                    );
+                  },
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    child: Icon(Icons.copy_rounded, size: 14, color: Color(0xFF047857)),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          if (!_isUpdate && _connectWithIp && assignedIp.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${isOAuth ? '3' : '2'}. Whitelist IP: $assignedIp${_ipStatusMessage.isNotEmpty ? ' · $_ipStatusMessage' : ''}',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF1E3A8A),
+                    ),
+                  ),
+                ),
+                InkWell(
+                  onTap: () {
+                    final cleanIp = assignedIp.split(':').first.trim();
+                    Clipboard.setData(ClipboardData(text: cleanIp));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('Whitelist IP $cleanIp copied!'),
+                        duration: const Duration(seconds: 2),
+                      ),
+                    );
+                  },
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    child: Icon(Icons.copy_rounded, size: 14, color: Color(0xFF1D4ED8)),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _readOnlyField(String text) => Container(
     width: double.infinity,
     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
@@ -2884,12 +3079,16 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         label,
         style: const TextStyle(fontSize: 13, color: Color(0xFF6B7280)),
       ),
-      Text(
-        value,
-        style: const TextStyle(
-          fontSize: 13,
-          fontWeight: FontWeight.w600,
-          color: Color(0xFF111827),
+      const SizedBox(width: 12),
+      Flexible(
+        child: Text(
+          value,
+          textAlign: TextAlign.right,
+          style: const TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: Color(0xFF111827),
+          ),
         ),
       ),
     ],

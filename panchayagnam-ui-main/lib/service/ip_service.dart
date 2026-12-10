@@ -41,10 +41,13 @@ class IpRepository {
   }
 
   // ── Per-Broker Looping Next Static IP ───────────────────────────────────────
-  Future<Map<String, dynamic>?> fetchNextIpForBroker(String brokerType) async {
+  Future<Map<String, dynamic>?> fetchNextIpForBroker(String brokerType, {String? clientId}) async {
     try {
       final cleanBroker = brokerType.trim().isEmpty ? 'ANGELONE' : brokerType.trim().toUpperCase();
-      final uri = Uri.parse('$_baseUrl/pyconfig/ip/next?brokerType=${Uri.encodeComponent(cleanBroker)}');
+      final clientQuery = (clientId != null && clientId.trim().isNotEmpty)
+          ? '&clientId=${Uri.encodeComponent(clientId.trim())}'
+          : '';
+      final uri = Uri.parse('$_baseUrl/pyconfig/ip/next?brokerType=${Uri.encodeComponent(cleanBroker)}$clientQuery');
       final response = await http
           .get(uri, headers: AuthHeaderHelper.getHeaders())
           .timeout(const Duration(seconds: 8));
@@ -60,6 +63,47 @@ class IpRepository {
       };
     } catch (_) {}
     return null;
+  }
+
+  Future<Map<String, dynamic>?> fetchBrokerAllocations() async {
+    try {
+      final uri = Uri.parse('$_baseUrl/pyconfig/ip/allocations');
+      final response = await http
+          .get(uri, headers: AuthHeaderHelper.getHeaders())
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map && decoded['data'] is Map) {
+          return Map<String, dynamic>.from(decoded['data'] as Map);
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<Map<String, dynamic>> verifyProxyCompat({
+    required String ipAddress,
+    String? brokerType,
+    String? expectedWhitelistIp,
+  }) async {
+    final uri = Uri.parse('$_baseUrl/pyconfig/ip/verify');
+    final response = await http
+        .post(
+          uri,
+          headers: AuthHeaderHelper.getHeaders(),
+          body: jsonEncode({
+            'ipAddress': ipAddress.trim(),
+            if (brokerType != null && brokerType.trim().isNotEmpty) 'brokerType': brokerType.trim(),
+            if (expectedWhitelistIp != null && expectedWhitelistIp.trim().isNotEmpty)
+              'expectedWhitelistIp': expectedWhitelistIp.trim(),
+          }),
+        )
+        .timeout(const Duration(seconds: 20));
+    final decoded = jsonDecode(response.body);
+    if (decoded is Map) {
+      return Map<String, dynamic>.from(decoded);
+    }
+    throw Exception('Verification failed (${response.statusCode})');
   }
 
   // ── Delete IP from Pool ─────────────────────────────────────────────────────

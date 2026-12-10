@@ -50,6 +50,37 @@ public class DhanAccountService {
 
     private final HttpClient httpClient = HttpClient.newHttpClient();
 
+    private record DhanHttpResp(int statusCode, String body) {}
+
+    private DhanHttpResp executeHttp(HttpRequest request, String method, String jsonBody)
+            throws IOException, InterruptedException {
+        okhttp3.OkHttpClient scopedProxy = com.py.ipconfig.service.BrokerProxyHttpService.currentScopedClient();
+        if (scopedProxy == null && com.py.ipconfig.service.BrokerProxyHttpService.isStrictProxyActiveInCurrentScope()) {
+            throw new IOException("Strict proxy required for Dhan request — blocked unintended direct Hostinger IP call.");
+        }
+        if (scopedProxy != null) {
+            okhttp3.MediaType jsonType = okhttp3.MediaType.parse("application/json; charset=utf-8");
+            okhttp3.RequestBody okBody = null;
+            if ("POST".equalsIgnoreCase(method) || "PUT".equalsIgnoreCase(method)) {
+                okBody = okhttp3.RequestBody.create(jsonBody != null ? jsonBody : "", jsonType);
+            }
+            okhttp3.Request.Builder rb = new okhttp3.Request.Builder()
+                    .url(request.uri().toString())
+                    .method(method.toUpperCase(), okBody);
+            request.headers().map().forEach((k, vals) -> {
+                if (vals != null && !vals.isEmpty() && !"Content-Length".equalsIgnoreCase(k)) {
+                    rb.header(k, vals.get(0));
+                }
+            });
+            try (okhttp3.Response okResp = scopedProxy.newCall(rb.build()).execute()) {
+                String respBody = okResp.body() != null ? okResp.body().string() : "";
+                return new DhanHttpResp(okResp.code(), respBody);
+            }
+        }
+        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+        return new DhanHttpResp(response.statusCode(), response.body());
+    }
+
     // ── LOGIN ────────────────────────────────────────────────────────────────
     public JSONObject login(String clientId, String mpin, String totp) {
         try {
@@ -66,7 +97,7 @@ public class DhanAccountService {
                     .POST(HttpRequest.BodyPublishers.noBody())
                     .build();
 
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            DhanHttpResp response = executeHttp(request, "POST", "");
             JSONObject json = new JSONObject(response.body());
 
             log.info("Dhan login response received for clientId={}: hasAccessToken={}", clientId, json.has("accessToken"));
@@ -110,7 +141,7 @@ public class DhanAccountService {
                     .GET()
                     .build();
 
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            DhanHttpResp response = executeHttp(request, "GET", null);
             JSONObject json = new JSONObject(response.body());
 
             log.info("Dhan fundlimit response for clientId={}: {}", clientId, json);
@@ -140,12 +171,6 @@ public class DhanAccountService {
             JSONObject body = buildOrderBody(params);
             log.info("Dhan placeOrder request for clientId={}: {}", params.getDhanClientId(), body);
 
-            try (BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(new URL("https://api.ipify.org").openStream()))) {
-                String ip = reader.readLine();
-                System.out.println("Outgoing IP: " + ip);
-            }
-
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(ORDER_URL))
                     .header("Content-Type", "application/json")
@@ -153,7 +178,7 @@ public class DhanAccountService {
                     .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
                     .build();
 
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            DhanHttpResp response = executeHttp(request, "POST", body.toString());
             JSONObject json = new JSONObject(response.body());
 
             log.info("Dhan placeOrder response for clientId={}: {}", params.getDhanClientId(), json);
@@ -189,7 +214,7 @@ public class DhanAccountService {
                     .PUT(HttpRequest.BodyPublishers.ofString(body.toString()))
                     .build();
 
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            DhanHttpResp response = executeHttp(request, "PUT", body.toString());
             JSONObject json = new JSONObject(response.body());
 
             log.info("Dhan modifyOrder response for clientId={} orderId={}: {}",
@@ -225,7 +250,7 @@ public class DhanAccountService {
                     .DELETE()
                     .build();
 
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            DhanHttpResp response = executeHttp(request, "DELETE", null);
             int statusCode = response.statusCode();
 
             log.info("Dhan cancelOrder HTTP {} for clientId={} orderId={} body={}",
@@ -274,7 +299,7 @@ public class DhanAccountService {
                     .GET()
                     .build();
 
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            DhanHttpResp response = executeHttp(request, "GET", null);
             log.info("Dhan getOrderBook response for clientId={}", clientId);
 
             JSONObject result = new JSONObject();
@@ -302,7 +327,7 @@ public class DhanAccountService {
                     .GET()
                     .build();
 
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            DhanHttpResp response = executeHttp(request, "GET", null);
             log.info("Dhan getOrderById response for clientId={} orderId={}", clientId, orderId);
 
             JSONObject result = new JSONObject();
@@ -331,7 +356,7 @@ public class DhanAccountService {
                     .GET()
                     .build();
 
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            DhanHttpResp response = executeHttp(request, "GET", null);
             log.info("Dhan getTradeBook response for clientId={}", clientId);
 
             JSONObject result = new JSONObject();
@@ -362,7 +387,7 @@ public class DhanAccountService {
                     .GET()
                     .build();
 
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            DhanHttpResp response = executeHttp(request, "GET", null);
             log.info("Dhan getHoldings response for clientId={}", clientId);
 
             JSONObject result = new JSONObject();
@@ -396,7 +421,7 @@ public class DhanAccountService {
                     .GET()
                     .build();
 
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            DhanHttpResp response = executeHttp(request, "GET", null);
             log.info("Dhan getPositions response for clientId={}", clientId);
 
             JSONObject result = new JSONObject();
@@ -432,7 +457,7 @@ public class DhanAccountService {
                     .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
                     .build();
 
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            DhanHttpResp response = executeHttp(request, "POST", body.toString());
             int statusCode = response.statusCode();
 
             log.info("Dhan convertPosition HTTP {} for clientId={} securityId={}",
@@ -482,7 +507,7 @@ public class DhanAccountService {
                     .DELETE()
                     .build();
 
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            DhanHttpResp response = executeHttp(request, "DELETE", null);
             int statusCode = response.statusCode();
             String responseBody = response.body();
 

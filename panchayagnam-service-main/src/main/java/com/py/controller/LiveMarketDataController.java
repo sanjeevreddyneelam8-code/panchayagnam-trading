@@ -360,7 +360,7 @@ public class LiveMarketDataController {
     public ResponseEntity<Map<String, Object>> getTradingMode() {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("paperTradingEnabled", paperTradingService != null && paperTradingService.isPaperTradingEnabled());
-        body.put("liveTradingEnabled", paperTradingService == null || paperTradingService.isLiveTradingEnabled());
+        body.put("liveTradingEnabled", paperTradingService != null && paperTradingService.isLiveTradingEnabled());
         body.put("activeProfiles", environment != null ? Arrays.asList(environment.getActiveProfiles()) : List.of());
         body.put("serverOutboundIp", resolveOutboundIp());
         body.put("staticProxyActive", apiRequestHandler != null && apiRequestHandler.isStaticProxyConfigured());

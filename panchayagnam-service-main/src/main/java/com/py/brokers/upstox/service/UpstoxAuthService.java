@@ -71,6 +71,31 @@ public class UpstoxAuthService {
         params.add("grant_type", "authorization_code");
 
         try {
+            okhttp3.OkHttpClient scopedProxy = com.py.ipconfig.service.BrokerProxyHttpService.currentScopedClient();
+            if (scopedProxy != null) {
+                okhttp3.FormBody.Builder fb = new okhttp3.FormBody.Builder()
+                        .add("code", code != null ? code : "")
+                        .add("client_id", apikey != null ? apikey : "")
+                        .add("client_secret", clientSecret != null ? clientSecret : "")
+                        .add("redirect_uri", redirectUrl != null ? redirectUrl : "")
+                        .add("grant_type", "authorization_code");
+                okhttp3.Request okReq = new okhttp3.Request.Builder()
+                        .url(tokenUrl)
+                        .post(fb.build())
+                        .build();
+                try (okhttp3.Response okResp = scopedProxy.newCall(okReq).execute()) {
+                    String raw = okResp.body() != null ? okResp.body().string() : "{}";
+                    org.json.JSONObject json = new org.json.JSONObject(raw);
+                    String token = json.optString("access_token", null);
+                    if (tokenFuture != null) {
+                        tokenFuture.complete(token);
+                    }
+                    return;
+                }
+            }
+            if (com.py.ipconfig.service.BrokerProxyHttpService.isStrictProxyActiveInCurrentScope()) {
+                throw new IllegalStateException("Strict proxy required for Upstox token exchange — blocked direct Hostinger IP call.");
+            }
             HttpEntity<MultiValueMap<String, String>> request = new HttpEntity<>(params, headers);
             ResponseEntity<java.util.Map> response = rest.postForEntity(tokenUrl, request, java.util.Map.class);
             if (response.getBody() != null) {
