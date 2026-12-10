@@ -251,6 +251,9 @@ public class PyBrokerIpConfigController {
         if (!rawIp.matches("^\\d{1,3}(\\.\\d{1,3}){3}$")) {
             return ResponseEntity.badRequest().body(ApiResponse.error(400, "Enter a valid IPv4 address (e.g. 62.93.164.201)"));
         }
+        if ("200.97.177.140".equals(rawIp)) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, "200.97.177.140 is the fixed server IP and cannot be overridden with a proxy."));
+        }
         Integer proxyPort = null;
         Object rawPort = payload.get("proxyPort");
         if (rawPort != null && !rawPort.toString().trim().isEmpty()) {
@@ -289,9 +292,9 @@ public class PyBrokerIpConfigController {
         String probedIp = null;
         if (norenOmsBrokerService != null) {
             norenOmsBrokerService.reloadProfitmartProxy();
-            active = norenOmsBrokerService.isProfitmartProxyActive();
+            active = proxyPort != null && proxyPort > 0;
             if (active) {
-                probedIp = norenOmsBrokerService.probeProfitmartOutboundIp();
+                probedIp = norenOmsBrokerService.probeProxyIp(rawIp);
             }
         }
 

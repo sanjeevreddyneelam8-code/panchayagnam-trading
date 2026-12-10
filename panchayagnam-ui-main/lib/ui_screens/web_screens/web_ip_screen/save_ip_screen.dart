@@ -348,7 +348,7 @@ class _SaveIpScreenState extends State<SaveIpScreen>
               const SizedBox(width: 8),
               const Expanded(
                 child: Text(
-                  'ProfitMart Proxy-Seller Setup (Configure on Website — No Server Commands Needed)',
+                  'Per-Client Proxy Setup (Fixed Server IP: 200.97.177.140 stays Untouched)',
                   style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
                 ),
               ),
@@ -373,7 +373,7 @@ class _SaveIpScreenState extends State<SaveIpScreen>
           ),
           const SizedBox(height: 6),
           const Text(
-            'Copy from proxy-seller.com (scroll table right or click Copy/Download) and paste below, OR authorize VPS IP 200.97.177.140 via the Lock icon on Proxy-Seller and enter IP + Port only. Only ProfitMart uses this proxy; AngelOne & Motilal remain on 200.97.177.140.',
+            'Server IP 200.97.177.140 is fixed and never changed. Configure Proxy-Seller details here only for individual client IPs (e.g. 62.93.164.201 or 100 client IPs). Only accounts assigned to that IP use its proxy.',
             style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
           ),
           const SizedBox(height: 10),

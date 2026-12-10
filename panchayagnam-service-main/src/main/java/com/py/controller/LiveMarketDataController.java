@@ -364,11 +364,8 @@ public class LiveMarketDataController {
         body.put("activeProfiles", environment != null ? Arrays.asList(environment.getActiveProfiles()) : List.of());
         body.put("serverOutboundIp", resolveOutboundIp());
         body.put("staticProxyActive", apiRequestHandler != null && apiRequestHandler.isStaticProxyConfigured());
-        boolean pmProxy = norenOmsBrokerService != null && norenOmsBrokerService.isProfitmartProxyActive();
-        body.put("profitmartProxyActive", pmProxy);
-        if (pmProxy) {
-            body.put("profitmartOutboundIp", norenOmsBrokerService.probeProfitmartOutboundIp());
-        }
+        int perClientProxies = norenOmsBrokerService != null ? norenOmsBrokerService.getConfiguredPerClientProxyCount() : 0;
+        body.put("perClientProxiesCount", perClientProxies);
         return ResponseEntity.ok(body);
     }
 

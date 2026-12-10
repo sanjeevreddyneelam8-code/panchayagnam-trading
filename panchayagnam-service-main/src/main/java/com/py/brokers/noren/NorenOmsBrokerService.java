@@ -1,6 +1,8 @@
 package com.py.brokers.noren;
 
 import com.py.common.enums.BrokerType;
+import com.py.demataccount.entity.PyBrokerAccountEntity;
+import com.py.demataccount.repository.PyBrokerAccountRepository;
 import com.py.ipconfig.entity.PyBrokerIpConfigEntity;
 import com.py.ipconfig.repository.PyBrokerIpConfigRepository;
 import jakarta.annotation.PostConstruct;
@@ -21,10 +23,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.net.InetSocketAddress;
-import java.net.PasswordAuthentication;
 import java.net.Proxy;
 import java.net.URI;
-import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -33,6 +33,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -56,204 +57,144 @@ public class NorenOmsBrokerService {
     @Value("${trading.noren.flattrade-url:https://piconnect.flattrade.in/PiConnectAPI}")
     private String flattradeBaseUrl;
 
-    @Value("${trading.noren.profitmart-proxy-url:${PROFITMART_PROXY_URL:}}")
-    private String profitmartProxyUrl;
-
-    @Value("${trading.noren.profitmart-proxy-host:${PROFITMART_PROXY_HOST:}}")
-    private String profitmartProxyHost;
-
-    @Value("${trading.noren.profitmart-proxy-port:${PROFITMART_PROXY_PORT:}}")
-    private String profitmartProxyPort;
-
-    @Value("${trading.noren.profitmart-proxy-user:${PROFITMART_PROXY_USER:}}")
-    private String profitmartProxyUser;
-
-    @Value("${trading.noren.profitmart-proxy-pass:${PROFITMART_PROXY_PASS:}}")
-    private String profitmartProxyPass;
-
-    @Value("${trading.noren.profitmart-proxy-type:${PROFITMART_PROXY_TYPE:HTTP}}")
-    private String profitmartProxyType;
+    @Value("${server.outbound-ip:200.97.177.140}")
+    private String fixedServerIp;
 
     @Autowired(required = false)
     private PyBrokerIpConfigRepository ipConfigRepository;
+
+    @Autowired(required = false)
+    private PyBrokerAccountRepository brokerAccountRepository;
 
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .build();
 
-    private volatile OkHttpClient profitmartProxyClient;
-    private volatile String cachedProfitmartProbeIp;
-    private volatile long lastProfitmartProbeMs = 0L;
-    private volatile long lastDbReloadMs = 0L;
+    // Per-IP isolated OkHttpClients so 100 individual clients can each use their own Proxy-Seller IP
+    // without ever touching the fixed server IP (200.97.177.140).
+    private final ConcurrentHashMap<String, OkHttpClient> perIpProxyClients = new ConcurrentHashMap<>();
 
     @PostConstruct
     public void initProfitmartProxy() {
-        reloadProfitmartProxy();
+        log.info("[NOREN-PROXY] Fixed server IP {} preserved; per-client proxies loaded on demand per assigned IP.",
+                fixedServerIp);
     }
 
     public synchronized void reloadProfitmartProxy() {
-        lastDbReloadMs = System.currentTimeMillis();
-        cachedProfitmartProbeIp = null;
-        lastProfitmartProbeMs = 0L;
+        perIpProxyClients.clear();
+        log.info("[NOREN-PROXY] Cleared per-client proxy cache (fixed server IP {} untouched).", fixedServerIp);
+    }
 
-        String rawUrl = firstNonBlank(profitmartProxyUrl, System.getenv("PROFITMART_PROXY_URL"));
-        String host = firstNonBlank(profitmartProxyHost, System.getenv("PROFITMART_PROXY_HOST"));
-        String portStr = firstNonBlank(profitmartProxyPort, System.getenv("PROFITMART_PROXY_PORT"));
-        String user = firstNonBlank(profitmartProxyUser, System.getenv("PROFITMART_PROXY_USER"));
-        String pass = firstNonBlank(profitmartProxyPass, System.getenv("PROFITMART_PROXY_PASS"));
-        String typeStr = firstNonBlank(profitmartProxyType, System.getenv("PROFITMART_PROXY_TYPE"), "HTTP");
-
-        int port = -1;
-        Proxy.Type proxyType = "SOCKS".equalsIgnoreCase(typeStr) || "SOCKS5".equalsIgnoreCase(typeStr)
-                ? Proxy.Type.SOCKS
-                : Proxy.Type.HTTP;
-
-        if (rawUrl != null) {
-            try {
-                URI uri = URI.create(rawUrl.trim());
-                if (uri.getScheme() != null && uri.getScheme().toLowerCase().startsWith("socks")) {
-                    proxyType = Proxy.Type.SOCKS;
-                }
-                if (uri.getHost() != null && !uri.getHost().isBlank()) {
-                    host = uri.getHost().trim();
-                }
-                if (uri.getPort() > 0) {
-                    port = uri.getPort();
-                }
-                String ui = uri.getRawUserInfo();
-                if (ui != null && ui.contains(":")) {
-                    int idx = ui.indexOf(':');
-                    user = URLDecoder.decode(ui.substring(0, idx), StandardCharsets.UTF_8);
-                    pass = URLDecoder.decode(ui.substring(idx + 1), StandardCharsets.UTF_8);
-                }
-            } catch (Exception e) {
-                log.error("Invalid PROFITMART_PROXY_URL: {}", e.getMessage());
+    public int getConfiguredPerClientProxyCount() {
+        if (ipConfigRepository == null) return 0;
+        int count = 0;
+        for (PyBrokerIpConfigEntity cfg : ipConfigRepository.findAllByOrderByIdAsc()) {
+            if (!isFixedServerIp(cfg.getIpAddress()) && cfg.getProxyPort() != null && cfg.getProxyPort() > 0) {
+                count++;
             }
         }
-
-        if (port <= 0 && portStr != null) {
-            try {
-                port = Integer.parseInt(portStr.trim());
-            } catch (NumberFormatException ignored) {
-                log.warn("Invalid PROFITMART_PROXY_PORT '{}'", portStr);
-            }
-        }
-
-        // Fallback to proxy credentials saved via the Website UI (Static IP Pool Manager -> PostgreSQL)
-        if ((host == null || host.isBlank() || port <= 0) && ipConfigRepository != null) {
-            try {
-                List<PyBrokerIpConfigEntity> configs = ipConfigRepository.findAllByOrderByIdAsc();
-                PyBrokerIpConfigEntity chosen = null;
-                for (PyBrokerIpConfigEntity cfg : configs) {
-                    if (cfg.getProxyPort() != null && cfg.getProxyPort() > 0) {
-                        if ("62.93.164.201".equals(cfg.getIpAddress())) {
-                            chosen = cfg;
-                            break;
-                        }
-                        if (chosen == null) {
-                            chosen = cfg;
-                        }
-                    }
-                }
-                if (chosen != null) {
-                    host = chosen.getIpAddress();
-                    port = chosen.getProxyPort();
-                    user = chosen.getProxyUsername();
-                    pass = chosen.getProxyPassword();
-                    String dbType = chosen.getProxyType();
-                    proxyType = (dbType != null && dbType.toUpperCase().startsWith("SOCKS"))
-                            ? Proxy.Type.SOCKS
-                            : Proxy.Type.HTTP;
-                }
-            } catch (Exception e) {
-                log.warn("[PROFITMART-PROXY] Could not load proxy config from DB: {}", e.getMessage());
-            }
-        }
-
-        if (host == null || host.isBlank() || port <= 0) {
-            this.profitmartProxyClient = null;
-            log.info("[PROFITMART-PROXY] No proxy configured yet (configure on Static IP Pool UI or .env).");
-            return;
-        }
-
-        OkHttpClient.Builder builder = new OkHttpClient.Builder()
-                .connectTimeout(12, TimeUnit.SECONDS)
-                .readTimeout(18, TimeUnit.SECONDS)
-                .proxy(new Proxy(proxyType, new InetSocketAddress(host.trim(), port)));
-
-        if (user != null && !user.isBlank() && pass != null) {
-            final String u = user.trim();
-            final String p = pass;
-            if (proxyType == Proxy.Type.HTTP) {
-                final String credential = Credentials.basic(u, p);
-                builder.proxyAuthenticator(new Authenticator() {
-                    @Override
-                    public Request authenticate(Route route, Response response) {
-                        if (response.request().header("Proxy-Authorization") != null) {
-                            return null;
-                        }
-                        return response.request().newBuilder()
-                                .header("Proxy-Authorization", credential)
-                                .build();
-                    }
-                });
-            } else {
-                final String targetHost = host.trim();
-                java.net.Authenticator.setDefault(new java.net.Authenticator() {
-                    @Override
-                    protected PasswordAuthentication getPasswordAuthentication() {
-                        if (getRequestorType() == RequestorType.PROXY
-                                && targetHost.equalsIgnoreCase(getRequestingHost())) {
-                            return new PasswordAuthentication(u, p.toCharArray());
-                        }
-                        return null;
-                    }
-                });
-            }
-        }
-
-        this.profitmartProxyClient = builder.build();
-        log.info("[PROFITMART-PROXY] Dedicated {} proxy ACTIVE -> {}:{} (auth={})",
-                proxyType, host.trim(), port, (user != null && !user.isBlank()));
+        return count;
     }
 
     public boolean isProfitmartProxyActive() {
-        return profitmartProxyClient != null;
+        return getConfiguredPerClientProxyCount() > 0;
     }
 
-    public String probeProfitmartOutboundIp() {
-        if (profitmartProxyClient == null) {
+    private boolean isFixedServerIp(String ip) {
+        if (ip == null || ip.isBlank()) return true;
+        String clean = ip.split(":")[0].trim();
+        String serverClean = (fixedServerIp != null && !fixedServerIp.isBlank())
+                ? fixedServerIp.split(":")[0].trim()
+                : "200.97.177.140";
+        return clean.equals(serverClean) || "200.97.177.140".equals(clean);
+    }
+
+    private OkHttpClient getOrBuildClientForIp(String rawIp) {
+        if (rawIp == null || rawIp.isBlank() || ipConfigRepository == null) {
             return null;
         }
-        long now = System.currentTimeMillis();
-        if (cachedProfitmartProbeIp != null && (now - lastProfitmartProbeMs) < 60_000L) {
-            return cachedProfitmartProbeIp;
+        String ip = rawIp.split(":")[0].trim();
+        if (isFixedServerIp(ip)) {
+            return null; // Fixed server IP always goes direct
+        }
+        OkHttpClient cached = perIpProxyClients.get(ip);
+        if (cached != null) {
+            return cached;
+        }
+        PyBrokerIpConfigEntity cfg = ipConfigRepository.findByIpAddress(ip).orElse(null);
+        if (cfg == null || cfg.getProxyPort() == null || cfg.getProxyPort() <= 0) {
+            return null;
+        }
+        Proxy.Type proxyType = (cfg.getProxyType() != null && cfg.getProxyType().toUpperCase().startsWith("SOCKS"))
+                ? Proxy.Type.SOCKS
+                : Proxy.Type.HTTP;
+        OkHttpClient.Builder builder = new OkHttpClient.Builder()
+                .connectTimeout(12, TimeUnit.SECONDS)
+                .readTimeout(18, TimeUnit.SECONDS)
+                .proxy(new Proxy(proxyType, new InetSocketAddress(ip, cfg.getProxyPort())));
+
+        String user = cfg.getProxyUsername();
+        String pass = cfg.getProxyPassword();
+        if (user != null && !user.isBlank() && pass != null && proxyType == Proxy.Type.HTTP) {
+            final String credential = Credentials.basic(user.trim(), pass);
+            builder.proxyAuthenticator(new Authenticator() {
+                @Override
+                public Request authenticate(Route route, Response response) {
+                    if (response.request().header("Proxy-Authorization") != null) {
+                        return null;
+                    }
+                    return response.request().newBuilder()
+                            .header("Proxy-Authorization", credential)
+                            .build();
+                }
+            });
+        }
+        OkHttpClient built = builder.build();
+        perIpProxyClients.put(ip, built);
+        return built;
+    }
+
+    private OkHttpClient resolveClientProxyForAccount(String clientId) {
+        if (clientId == null || clientId.isBlank() || brokerAccountRepository == null) {
+            return null;
+        }
+        PyBrokerAccountEntity acc = brokerAccountRepository.findByClientIdIgnoreCase(clientId.trim()).orElse(null);
+        if (acc == null || acc.getBrokerRegisteredIp() == null || acc.getBrokerRegisteredIp().isBlank()) {
+            return null;
+        }
+        return getOrBuildClientForIp(acc.getBrokerRegisteredIp());
+    }
+
+    public String probeProxyIp(String rawIp) {
+        OkHttpClient client = getOrBuildClientForIp(rawIp);
+        if (client == null) {
+            return null;
         }
         try {
             Request req = new Request.Builder()
                     .url("https://api.ipify.org")
                     .get()
                     .build();
-            try (Response resp = profitmartProxyClient.newCall(req).execute()) {
+            try (Response resp = client.newCall(req).execute()) {
                 if (resp.isSuccessful() && resp.body() != null) {
                     String ip = resp.body().string().trim();
                     if (ip.matches("^\\d+\\.\\d+\\.\\d+\\.\\d+$")) {
-                        cachedProfitmartProbeIp = ip;
-                        lastProfitmartProbeMs = now;
                         return ip;
                     }
                 }
             }
         } catch (Exception e) {
-            log.warn("[PROFITMART-PROXY] Outbound IP probe failed: {}", e.getMessage());
+            log.warn("[NOREN-PROXY] Probe failed for {}: {}", rawIp, e.getMessage());
         }
-        return cachedProfitmartProbeIp;
+        return null;
     }
 
-    private static String firstNonBlank(String... values) {
-        if (values == null) return null;
-        for (String v : values) {
-            if (v != null && !v.isBlank()) return v.trim();
+    public String probeProfitmartOutboundIp() {
+        if (ipConfigRepository == null) return null;
+        for (PyBrokerIpConfigEntity cfg : ipConfigRepository.findAllByOrderByIdAsc()) {
+            if (!isFixedServerIp(cfg.getIpAddress()) && cfg.getProxyPort() != null && cfg.getProxyPort() > 0) {
+                return probeProxyIp(cfg.getIpAddress());
+            }
         }
         return null;
     }
@@ -501,24 +442,21 @@ public class NorenOmsBrokerService {
                 form.append("&jKey=").append(jKey);
             }
 
-            if (url != null && url.toLowerCase().contains("profitmart")) {
-                if (profitmartProxyClient == null && (System.currentTimeMillis() - lastDbReloadMs) > 15_000L) {
-                    reloadProfitmartProxy();
+            String uid = jData != null ? jData.optString("uid", "").trim() : "";
+            OkHttpClient clientProxy = resolveClientProxyForAccount(uid);
+            if (clientProxy != null) {
+                Request.Builder okBuilder = new Request.Builder()
+                        .url(url)
+                        .post(RequestBody.create(form.toString(), TEXT_PLAIN));
+                if (jKey != null && !jKey.isBlank()) {
+                    okBuilder.header("Authorization", "Bearer " + jKey);
                 }
-                if (profitmartProxyClient != null) {
-                    Request.Builder okBuilder = new Request.Builder()
-                            .url(url)
-                            .post(RequestBody.create(form.toString(), TEXT_PLAIN));
-                    if (jKey != null && !jKey.isBlank()) {
-                        okBuilder.header("Authorization", "Bearer " + jKey);
+                try (Response okResp = clientProxy.newCall(okBuilder.build()).execute()) {
+                    String body = okResp.body() != null ? okResp.body().string().trim() : "{}";
+                    if (okResp.code() >= 400 && !body.startsWith("{") && !body.startsWith("[")) {
+                        throw new RuntimeException("HTTP " + okResp.code() + " from " + url + ": " + body);
                     }
-                    try (Response okResp = profitmartProxyClient.newCall(okBuilder.build()).execute()) {
-                        String body = okResp.body() != null ? okResp.body().string().trim() : "{}";
-                        if (okResp.code() >= 400 && !body.startsWith("{") && !body.startsWith("[")) {
-                            throw new RuntimeException("HTTP " + okResp.code() + " from " + url + ": " + body);
-                        }
-                        return body;
-                    }
+                    return body;
                 }
             }
 
