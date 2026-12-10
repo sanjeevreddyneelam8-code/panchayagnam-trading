@@ -94,7 +94,7 @@ class IpRepository {
 
   Future<Map<String, dynamic>> saveIpProxy({
     required String ipAddress,
-    required int proxyPort,
+    int? proxyPort,
     required String proxyUsername,
     required String proxyPassword,
     required String proxyType,

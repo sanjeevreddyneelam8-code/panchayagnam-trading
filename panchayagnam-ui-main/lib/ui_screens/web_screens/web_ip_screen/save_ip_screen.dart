@@ -131,6 +131,48 @@ class _SaveIpScreenState extends State<SaveIpScreen>
     }
   }
 
+  Future<void> _disableProxyUseServerIp() async {
+    final ip = _proxyIpCtrl.text.trim().isNotEmpty ? _proxyIpCtrl.text.trim() : '62.93.164.201';
+    setState(() {
+      _savingProxy = true;
+      _proxyStatusMsg = null;
+    });
+    try {
+      final res = await IpRepository().saveIpProxy(
+        ipAddress: ip,
+        proxyPort: null,
+        proxyUsername: '',
+        proxyPassword: '',
+        proxyType: 'HTTP',
+      );
+      if (mounted) {
+        setState(() {
+          _proxyActive = false;
+          _probedOutboundIp = '200.97.177.140';
+          _proxyPortCtrl.clear();
+          _proxyPassCtrl.clear();
+          _quickPasteCtrl.clear();
+          _proxyStatusMsg = 'Proxy disabled — ProfitMart now uses server IP 200.97.177.140 directly.';
+          _savingProxy = false;
+        });
+        await _loadSavedPool();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text((res['message'] ?? _proxyStatusMsg!).toString()),
+            backgroundColor: const Color(0xFF059669),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _savingProxy = false;
+          _proxyStatusMsg = e.toString().replaceFirst('Exception: ', '');
+        });
+      }
+    }
+  }
+
   Future<void> _saveProxyConfig() async {
     final ip = _proxyIpCtrl.text.trim();
     final port = int.tryParse(_proxyPortCtrl.text.trim());
@@ -401,6 +443,16 @@ class _SaveIpScreenState extends State<SaveIpScreen>
                   backgroundColor: const Color(0xFF059669),
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                ),
+              ),
+              OutlinedButton.icon(
+                onPressed: _savingProxy ? null : _disableProxyUseServerIp,
+                icon: const Icon(Icons.public_rounded, size: 16),
+                label: const Text('Use 200.97.177.140 (No Proxy)'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF0F172A),
+                  side: const BorderSide(color: Color(0xFFCBD5E1)),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                 ),
               ),
             ],
