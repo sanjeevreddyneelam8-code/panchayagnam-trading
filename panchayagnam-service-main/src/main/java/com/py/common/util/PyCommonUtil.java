@@ -17,16 +17,21 @@ public class PyCommonUtil {
      * @return base URL for microservice
      */
     public static String getBaseUrl(PyBrokerIpConfigEntity ipConfig) {
-        return "http://" + ipConfig.getIpAddress() + ":" + ipConfig.getPortNo();
+        if (ipConfig == null || ipConfig.getIpAddress() == null || ipConfig.getIpAddress().isBlank()) {
+            return "http://127.0.0.1:8082";
+        }
+        int port = ipConfig.getPortNo() != null ? ipConfig.getPortNo() : 8082;
+        return "http://" + ipConfig.getIpAddress() + ":" + port;
     }
 
     public static String getBaseUrl(PyBrokerAccountEntity account) {
-        String ipPort = account.getBrokerRegisteredIp();
-        if (ipPort == null || ipPort.isBlank()) {
-            throw new RuntimeException("No instance URL for clientId: " + account.getClientId());
+        if (account == null || account.getBrokerRegisteredIp() == null || account.getBrokerRegisteredIp().isBlank()) {
+            return "http://127.0.0.1:8082";
         }
         String ipWithPort = account.getBrokerRegisteredIp();
-        return "http://" + ipWithPort;
+        return ipWithPort.startsWith("http://") || ipWithPort.startsWith("https://")
+                ? ipWithPort
+                : "http://" + ipWithPort;
     }
 
     public ApiResponse<?> validateAccountRequest(DematAccountAddRequest request) {

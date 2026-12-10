@@ -246,9 +246,16 @@ public class UnifiedOAuthController {
         String apiKey = secret != null ? secret.getApiKey() : "";
         String apiSecret = secret != null ? secret.getApiSecret() : "";
 
-        // Resolve microservice URL
-        PyBrokerIpConfigEntity ipConfig = ipConfigRepository.findByIpAddress("127.0.0.1").orElse(null);
-        String baseUrl = PyCommonUtil.getBaseUrl(ipConfig);
+        // Resolve microservice URL safely (never NPE when 127.0.0.1 is absent from production pool)
+        String baseUrl;
+        if (account.getBrokerRegisteredIp() != null && !account.getBrokerRegisteredIp().isBlank()) {
+            baseUrl = PyCommonUtil.getBaseUrl(account);
+        } else {
+            PyBrokerIpConfigEntity ipConfig = ipConfigRepository.findByIpAddress("127.0.0.1")
+                    .or(() -> ipConfigRepository.findAllByOrderByIdAsc().stream().findFirst())
+                    .orElse(null);
+            baseUrl = PyCommonUtil.getBaseUrl(ipConfig);
+        }
 
         boolean isSimulated = (requestToken != null && (requestToken.startsWith("SIM-") || requestToken.startsWith("PAPER-")))
                 || (code != null && (code.startsWith("SIM-") || code.startsWith("PAPER-")));
