@@ -20,9 +20,10 @@ class _SaveIpScreenState extends State<SaveIpScreen>
   List<String> _savedPoolIps = [];
   bool _loadingPool = false;
 
+  final _quickPasteCtrl = TextEditingController();
   final _proxyIpCtrl = TextEditingController(text: '62.93.164.201');
   final _proxyPortCtrl = TextEditingController();
-  final _proxyUserCtrl = TextEditingController();
+  final _proxyUserCtrl = TextEditingController(text: '4egsdNzu_1');
   final _proxyPassCtrl = TextEditingController();
   String _proxyType = 'HTTP';
   bool _savingProxy = false;
@@ -82,6 +83,51 @@ class _SaveIpScreenState extends State<SaveIpScreen>
       }
     } catch (_) {
       if (mounted) setState(() => _loadingPool = false);
+    }
+  }
+
+  void _applyQuickPaste(String raw) {
+    final v = raw.trim();
+    if (v.isEmpty) return;
+    if (v.contains('://') || v.contains('@')) {
+      final candidate = v.contains('://') ? v : 'http://$v';
+      final uri = Uri.tryParse(candidate);
+      if (uri != null && uri.host.isNotEmpty) {
+        setState(() {
+          if (uri.scheme.toLowerCase().startsWith('socks')) {
+            _proxyType = 'SOCKS';
+          } else if (uri.scheme.toLowerCase().startsWith('http')) {
+            _proxyType = 'HTTP';
+          }
+          _proxyIpCtrl.text = uri.host;
+          if (uri.hasPort && uri.port > 0) {
+            _proxyPortCtrl.text = uri.port.toString();
+          }
+          if (uri.userInfo.contains(':')) {
+            final idx = uri.userInfo.indexOf(':');
+            _proxyUserCtrl.text = Uri.decodeComponent(uri.userInfo.substring(0, idx));
+            _proxyPassCtrl.text = Uri.decodeComponent(uri.userInfo.substring(idx + 1));
+          } else if (uri.userInfo.isNotEmpty) {
+            _proxyUserCtrl.text = Uri.decodeComponent(uri.userInfo);
+          }
+        });
+        return;
+      }
+    }
+    final parts = v.split(':');
+    if (parts.length >= 2) {
+      setState(() {
+        _proxyIpCtrl.text = parts[0].trim();
+        if (int.tryParse(parts[1].trim()) != null) {
+          _proxyPortCtrl.text = parts[1].trim();
+        }
+        if (parts.length >= 3 && parts[2].trim().isNotEmpty) {
+          _proxyUserCtrl.text = parts[2].trim();
+        }
+        if (parts.length >= 4) {
+          _proxyPassCtrl.text = parts.sublist(3).join(':').trim();
+        }
+      });
     }
   }
 
@@ -186,6 +232,7 @@ class _SaveIpScreenState extends State<SaveIpScreen>
   @override
   void dispose() {
     for (final c in _controllers) c.dispose();
+    _quickPasteCtrl.dispose();
     _proxyIpCtrl.dispose();
     _proxyPortCtrl.dispose();
     _proxyUserCtrl.dispose();
@@ -284,8 +331,20 @@ class _SaveIpScreenState extends State<SaveIpScreen>
           ),
           const SizedBox(height: 6),
           const Text(
-            'Enter the HTTP/HTTPS Port, Username & Password from your proxy-seller.com dashboard for 62.93.164.201. Only ProfitMart uses this proxy; AngelOne & Motilal remain on 200.97.177.140.',
+            'Copy from proxy-seller.com (scroll table right or click Copy/Download) and paste below, OR authorize VPS IP 200.97.177.140 via the Lock icon on Proxy-Seller and enter IP + Port only. Only ProfitMart uses this proxy; AngelOne & Motilal remain on 200.97.177.140.',
             style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _quickPasteCtrl,
+            onChanged: _applyQuickPaste,
+            decoration: const InputDecoration(
+              labelText: 'Quick Paste Proxy-Seller Line (IP:PORT:USER:PASS or http://USER:PASS@IP:PORT)',
+              hintText: '62.93.164.201:PORT:4egsdNzu_1:PASSWORD',
+              border: OutlineInputBorder(),
+              isDense: true,
+              prefixIcon: Icon(Icons.content_paste_go_rounded, size: 18),
+            ),
           ),
           const SizedBox(height: 12),
           Wrap(
