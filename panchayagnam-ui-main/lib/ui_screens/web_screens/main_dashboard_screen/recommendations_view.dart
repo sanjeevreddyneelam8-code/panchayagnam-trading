@@ -1,7 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
+import '../../../constants/api_url_constants.dart';
+import '../../../constants/auth_header_helper.dart';
 import '../../../reusable_widets/order_placement_ticket_dialog.dart';
 import '../../../service/live_market_data_service.dart';
 import '../../../service/theme_mode_service.dart';
@@ -16,8 +20,9 @@ class RecommendationsView extends StatefulWidget {
 class _AiStockRecommendation {
   final String symbol;
   final String displayName;
-  final String signal; // STRONG BUY, BUY, SELL, HOLD
+  final String signal; // STRONG BUY, BUY, SELL, STRONG SELL, HOLD
   final int confidence;
+  final String setupType;
   final double ltp;
   final double changePct;
   final double entryLow;
@@ -25,10 +30,12 @@ class _AiStockRecommendation {
   final double stopLoss;
   final double target1;
   final double target2;
+  final double riskReward;
   final double rsi;
   final double ema9;
   final double ema21;
   final double atr;
+  final double volumeSurge;
   final String reason;
   final String horizon;
 
@@ -37,6 +44,7 @@ class _AiStockRecommendation {
     required this.displayName,
     required this.signal,
     required this.confidence,
+    this.setupType = 'Live Momentum',
     required this.ltp,
     required this.changePct,
     required this.entryLow,
@@ -44,41 +52,65 @@ class _AiStockRecommendation {
     required this.stopLoss,
     required this.target1,
     required this.target2,
+    this.riskReward = 1.8,
     required this.rsi,
     required this.ema9,
     required this.ema21,
     required this.atr,
+    this.volumeSurge = 1.0,
     required this.reason,
     required this.horizon,
   });
+
+  factory _AiStockRecommendation.fromJson(Map<String, dynamic> j) {
+    return _AiStockRecommendation(
+      symbol: (j['symbol'] ?? '').toString().toUpperCase(),
+      displayName: (j['displayName'] ?? j['symbol'] ?? '').toString(),
+      signal: (j['signal'] ?? 'HOLD').toString().toUpperCase(),
+      confidence: (j['confidence'] as num?)?.toInt() ?? 60,
+      setupType: (j['setupType'] ?? 'Live Setup').toString(),
+      ltp: (j['ltp'] as num?)?.toDouble() ?? 0.0,
+      changePct: (j['changePct'] as num?)?.toDouble() ?? 0.0,
+      entryLow: (j['entryLow'] as num?)?.toDouble() ?? 0.0,
+      entryHigh: (j['entryHigh'] as num?)?.toDouble() ?? 0.0,
+      stopLoss: (j['stopLoss'] as num?)?.toDouble() ?? 0.0,
+      target1: (j['target1'] as num?)?.toDouble() ?? 0.0,
+      target2: (j['target2'] as num?)?.toDouble() ?? 0.0,
+      riskReward: (j['riskReward'] as num?)?.toDouble() ?? 1.8,
+      rsi: (j['rsi'] as num?)?.toDouble() ?? 50.0,
+      ema9: (j['ema9'] as num?)?.toDouble() ?? 0.0,
+      ema21: (j['ema21'] as num?)?.toDouble() ?? 0.0,
+      atr: (j['atr'] as num?)?.toDouble() ?? 0.0,
+      volumeSurge: (j['volumeSurge'] as num?)?.toDouble() ?? 1.0,
+      reason: (j['reason'] ?? 'Multi-timeframe momentum & VWAP setup').toString(),
+      horizon: (j['horizon'] ?? 'Intraday / Swing').toString(),
+    );
+  }
 }
 
 class _RecommendationsViewState extends State<RecommendationsView> {
-  static const List<String> _watchSymbols = [
-    'RELIANCE',
-    'HDFCBANK',
-    'ICICIBANK',
-    'INFY',
-    'TCS',
-    'SBIN',
-    'BHARTIARTL',
-    'LT',
-    'ITC',
-    'KOTAKBANK',
-    'AXISBANK',
-    'BAJFINANCE',
-    'TATASTEEL',
-    'MARUTI',
-    'SUNPHARMA',
-    'BEL',
-    'HAL',
-    'TATAPOWER',
-  ];
+  static const Set<String> _indexSymbols = {
+    'NIFTY',
+    'BANKNIFTY',
+    'SENSEX',
+    'INDIAVIX',
+    'FINNIFTY',
+    'MIDCPNIFTY',
+    'NIFTYIT',
+    'NIFTYAUTO',
+    'NIFTYPHARMA',
+    'NIFTYMETAL',
+    'NIFTYENERGY',
+    'NIFTYFMCG',
+    'BANKEX',
+  };
 
   bool _isScanning = true;
-  String _filterMode = 'ALL'; // ALL, BUY, SELL, HIGH
+  String _filterMode = 'ALL'; // ALL, STRONG_BUY, BUY, SELL, HIGH
   String _searchQuery = '';
   DateTime? _lastUpdatedAt;
+  int _scannedUniverseCount = 0;
+  Map<String, dynamic>? _regime;
   final List<_AiStockRecommendation> _items = [];
   _AiStockRecommendation? _niftyPlan;
   _AiStockRecommendation? _bankNiftyPlan;
@@ -89,8 +121,8 @@ class _RecommendationsViewState extends State<RecommendationsView> {
     super.initState();
     LiveMarketDataService().addListener(_onQuotesUpdated);
     LiveMarketDataService().start();
-    _runAiDailyScan();
-    _autoRefreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+    _runAiDailyScan(forceRefresh: true);
+    _autoRefreshTimer = Timer.periodic(const Duration(seconds: 25), (_) {
       if (mounted) _runAiDailyScan(silent: true);
     });
   }
@@ -106,43 +138,99 @@ class _RecommendationsViewState extends State<RecommendationsView> {
     if (!mounted) return;
     if (_items.isEmpty && !_isScanning) {
       _runAiDailyScan(silent: true);
+    } else if (_items.isNotEmpty) {
+      setState(() {});
     }
   }
 
-  Future<void> _runAiDailyScan({bool silent = false}) async {
+  Future<void> _runAiDailyScan({bool silent = false, bool forceRefresh = false}) async {
     if (!silent && mounted) {
       setState(() => _isScanning = true);
     }
     final svc = LiveMarketDataService();
-    await svc.fetchNow(force: true);
+    await svc.fetchNow(force: forceRefresh);
 
-    final nifty = await _analyzeSymbol('NIFTY', 'NIFTY 50 Index', svc, defaultHorizon: 'Intraday Index');
-    final bankNifty = await _analyzeSymbol('BANKNIFTY', 'BANK NIFTY Index', svc, defaultHorizon: 'Intraday Index');
+    // 1. Primary: Dynamic server-side screener across ~95 live NSE stocks + 15m/1D candles
+    try {
+      final url = Uri.parse(
+          '${ApiUrls.baseUrl}/api/v1/market/recommendations?limit=15&refresh=$forceRefresh');
+      final resp = await http
+          .get(url, headers: AuthHeaderHelper.getHeaders())
+          .timeout(const Duration(seconds: 12));
+      if (resp.statusCode == 200) {
+        final decoded = jsonDecode(resp.body);
+        if (decoded is Map && decoded['status'] == 'SUCCESS') {
+          final rawItems = decoded['items'] is List ? (decoded['items'] as List) : const [];
+          final parsedItems = rawItems
+              .whereType<Map>()
+              .map((m) => _AiStockRecommendation.fromJson(Map<String, dynamic>.from(m)))
+              .where((r) => r.ltp > 0)
+              .toList();
+
+          if (parsedItems.isNotEmpty) {
+            final niftyMap = decoded['niftyPlan'] is Map
+                ? Map<String, dynamic>.from(decoded['niftyPlan'] as Map)
+                : null;
+            final bankMap = decoded['bankNiftyPlan'] is Map
+                ? Map<String, dynamic>.from(decoded['bankNiftyPlan'] as Map)
+                : null;
+            final regimeMap = decoded['regime'] is Map
+                ? Map<String, dynamic>.from(decoded['regime'] as Map)
+                : null;
+
+            if (!mounted) return;
+            setState(() {
+              _regime = regimeMap;
+              _scannedUniverseCount = (decoded['scannedUniverseCount'] as num?)?.toInt() ??
+                  svc.allQuotes.length;
+              _niftyPlan = niftyMap != null ? _AiStockRecommendation.fromJson(niftyMap) : null;
+              _bankNiftyPlan = bankMap != null ? _AiStockRecommendation.fromJson(bankMap) : null;
+              _items
+                ..clear()
+                ..addAll(parsedItems);
+              _lastUpdatedAt = DateTime.now();
+              _isScanning = false;
+            });
+            return;
+          }
+        }
+      }
+    } catch (_) {}
+
+    // 2. Dynamic Fallback: Rank ALL live quotes in memory by momentum & day range (never static 18)
+    final dynamicQuotes = svc.allQuotes.values
+        .where((q) => !_indexSymbols.contains(q.symbol.toUpperCase()) && q.ltp > 0)
+        .toList()
+      ..sort((a, b) => b.changePct.abs().compareTo(a.changePct.abs()));
+
+    final topSymbols = dynamicQuotes.take(20).map((q) => q.symbol).toList();
+    final nifty = await _analyzeSymbolLocal('NIFTY', 'NIFTY 50 Index', svc, defaultHorizon: 'Intraday Index');
+    final bankNifty = await _analyzeSymbolLocal('BANKNIFTY', 'BANK NIFTY Index', svc, defaultHorizon: 'Intraday Index');
 
     final analyzed = await Future.wait(
-      _watchSymbols.map((s) => _analyzeSymbol(s, s, svc)),
+      topSymbols.map((s) => _analyzeSymbolLocal(s, s, svc)),
     );
-
     final valid = analyzed.whereType<_AiStockRecommendation>().toList()
       ..sort((a, b) => b.confidence.compareTo(a.confidence));
 
     if (!mounted) return;
     setState(() {
+      _scannedUniverseCount = svc.allQuotes.length;
       _niftyPlan = nifty;
       _bankNiftyPlan = bankNifty;
       _items
         ..clear()
-        ..addAll(valid);
+        ..addAll(valid.take(15));
       _lastUpdatedAt = DateTime.now();
       _isScanning = false;
     });
   }
 
-  Future<_AiStockRecommendation?> _analyzeSymbol(
+  Future<_AiStockRecommendation?> _analyzeSymbolLocal(
     String symbol,
     String displayName,
     LiveMarketDataService svc, {
-    String defaultHorizon = 'Intraday / 1-3 Days',
+    String defaultHorizon = 'Intraday / Swing',
   }) async {
     final q = svc.getQuote(symbol);
     double ltp = q?.ltp ?? 0.0;
@@ -151,9 +239,9 @@ class _RecommendationsViewState extends State<RecommendationsView> {
 
     List<Map<String, dynamic>> candles = [];
     try {
-      candles = await svc.fetchCandles(symbol: symbol, timeframe: '1D');
+      candles = await svc.fetchCandles(symbol: symbol, timeframe: '15m');
       if (candles.length < 15) {
-        candles = await svc.fetchCandles(symbol: symbol, timeframe: '15m');
+        candles = await svc.fetchCandles(symbol: symbol, timeframe: '1D');
       }
     } catch (_) {}
 
@@ -168,10 +256,7 @@ class _RecommendationsViewState extends State<RecommendationsView> {
       final highs = candles.map((c) => (c['high'] as num).toDouble()).toList();
       final lows = candles.map((c) => (c['low'] as num).toDouble()).toList();
       final vols = candles.map((c) => (c['volume'] as num).toDouble()).toList();
-
-      if (ltp <= 0) {
-        ltp = closes.last;
-      }
+      if (ltp <= 0) ltp = closes.last;
       ema9 = _calcEma(closes, 9);
       ema21 = _calcEma(closes, 21);
       rsi = _calcRsi(closes, 14);
@@ -181,7 +266,7 @@ class _RecommendationsViewState extends State<RecommendationsView> {
       final dayRange = (q.high > 0 && q.low > 0 && q.high > q.low) ? (q.high - q.low) : (ltp * 0.015);
       atr = math.max(dayRange, ltp * 0.008);
       vwap = (q.high > 0 && q.low > 0) ? ((q.high + q.low + ltp) / 3.0) : ltp;
-      rsi = (50.0 + changePct * 9.0).clamp(18.0, 84.0);
+      rsi = (50.0 + changePct * 8.0).clamp(18.0, 84.0);
     } else {
       return null;
     }
@@ -189,106 +274,69 @@ class _RecommendationsViewState extends State<RecommendationsView> {
     if (ltp <= 0) return null;
     if (atr <= 0) atr = ltp * 0.015;
 
-    // Quantitative daily prediction score
-    int bullPts = 0;
-    int bearPts = 0;
+    int bullPts = 0, bearPts = 0;
     final List<String> reasons = [];
-
     if (ema9 > ema21) {
       bullPts += 28;
-      reasons.add('EMA9 above EMA21 trend');
+      reasons.add('EMA9 > EMA21');
     } else {
       bearPts += 28;
-      reasons.add('EMA9 below EMA21');
+      reasons.add('EMA9 < EMA21');
     }
-
     if (ltp >= vwap) {
       bullPts += 22;
-      reasons.add('Trading above VWAP (₹${vwap.toStringAsFixed(1)})');
+      reasons.add('Above VWAP ₹${vwap.toStringAsFixed(1)}');
     } else {
       bearPts += 22;
-      reasons.add('Below VWAP (₹${vwap.toStringAsFixed(1)})');
+      reasons.add('Below VWAP ₹${vwap.toStringAsFixed(1)}');
     }
-
-    if (rsi >= 55 && rsi <= 72) {
+    if (rsi >= 53 && rsi <= 72) {
       bullPts += 25;
-      reasons.add('Bullish RSI ${rsi.toStringAsFixed(0)}');
-    } else if (rsi > 72) {
-      bullPts += 12;
-      reasons.add('Strong momentum RSI ${rsi.toStringAsFixed(0)} (watch pullback)');
-    } else if (rsi <= 45 && rsi >= 28) {
+      reasons.add('RSI ${rsi.toStringAsFixed(0)}');
+    } else if (rsi <= 47 && rsi >= 28) {
       bearPts += 25;
-      reasons.add('Bearish RSI ${rsi.toStringAsFixed(0)}');
-    } else if (rsi < 28) {
-      bearPts += 12;
-      reasons.add('Oversold RSI ${rsi.toStringAsFixed(0)}');
+      reasons.add('RSI ${rsi.toStringAsFixed(0)}');
     }
+    if (changePct >= 0.5) bullPts += 15;
+    if (changePct <= -0.5) bearPts += 15;
 
-    if (changePct >= 0.4) {
-      bullPts += 15;
-    } else if (changePct <= -0.4) {
-      bearPts += 15;
-    }
-
-    String signal;
-    int confidence;
-    double entryLow;
-    double entryHigh;
-    double stopLoss;
-    double target1;
-    double target2;
-
-    if (bullPts >= 68) {
-      signal = 'STRONG BUY';
-      confidence = (55 + (bullPts - bearPts)).clamp(68, 94);
-      entryLow = _round2(math.max(ltp - (atr * 0.25), ltp * 0.992));
-      entryHigh = _round2(ltp + (atr * 0.10));
-      stopLoss = _round2(ltp - (atr * 1.15));
-      target1 = _round2(ltp + (atr * 1.6));
-      target2 = _round2(ltp + (atr * 2.7));
-    } else if (bullPts > bearPts && bullPts >= 48) {
-      signal = 'BUY';
-      confidence = (52 + (bullPts - bearPts)).clamp(60, 86);
-      entryLow = _round2(math.max(ltp - (atr * 0.30), ltp * 0.99));
-      entryHigh = _round2(ltp + (atr * 0.10));
-      stopLoss = _round2(ltp - (atr * 1.10));
-      target1 = _round2(ltp + (atr * 1.4));
-      target2 = _round2(ltp + (atr * 2.4));
-    } else if (bearPts > bullPts && bearPts >= 50) {
-      signal = 'SELL';
-      confidence = (54 + (bearPts - bullPts)).clamp(60, 90);
-      entryLow = _round2(ltp - (atr * 0.10));
-      entryHigh = _round2(ltp + (atr * 0.25));
-      stopLoss = _round2(ltp + (atr * 1.15));
-      target1 = _round2(ltp - (atr * 1.5));
-      target2 = _round2(ltp - (atr * 2.5));
-    } else {
-      signal = 'HOLD';
-      confidence = 55;
-      entryLow = _round2(ltp - (atr * 0.35));
-      entryHigh = _round2(ltp + (atr * 0.20));
-      stopLoss = _round2(ltp - (atr * 1.0));
-      target1 = _round2(ltp + (atr * 1.2));
-      target2 = _round2(ltp + (atr * 2.0));
-    }
+    final isBull = bullPts >= bearPts;
+    final String signal = (bullPts >= 66)
+        ? 'STRONG BUY'
+        : (isBull && bullPts >= 48)
+            ? 'BUY'
+            : (bearPts >= 66)
+                ? 'STRONG SELL'
+                : (!isBull && bearPts >= 48)
+                    ? 'SELL'
+                    : 'HOLD';
+    final int confidence = (55 + (bullPts - bearPts).abs()).clamp(55, 94);
+    final isSellSig = signal.contains('SELL');
+    final entryLow = _round2(isSellSig ? ltp - (atr * 0.1) : math.max(ltp - (atr * 0.25), ltp * 0.992));
+    final entryHigh = _round2(isSellSig ? ltp + (atr * 0.25) : ltp + (atr * 0.1));
+    final sl = _round2(isSellSig ? ltp + (atr * 1.15) : ltp - (atr * 1.15));
+    final t1 = _round2(isSellSig ? ltp - (atr * 2.0) : ltp + (atr * 2.0));
+    final t2 = _round2(isSellSig ? ltp - (atr * 3.1) : ltp + (atr * 3.1));
 
     return _AiStockRecommendation(
       symbol: symbol,
       displayName: displayName,
       signal: signal,
       confidence: confidence,
+      setupType: signal.contains('STRONG') ? 'Momentum Leader' : 'Live Scan',
       ltp: _round2(ltp),
       changePct: _round2(changePct),
-      entryLow: entryLow,
-      entryHigh: entryHigh,
-      stopLoss: stopLoss,
-      target1: target1,
-      target2: target2,
+      entryLow: math.min(entryLow, entryHigh),
+      entryHigh: math.max(entryLow, entryHigh),
+      stopLoss: sl,
+      target1: t1,
+      target2: t2,
+      riskReward: 1.8,
       rsi: rsi,
       ema9: ema9,
       ema21: ema21,
       atr: atr,
-      reason: reasons.take(3).join(' • '),
+      reason: reasons.take(3).join(' · '),
       horizon: defaultHorizon,
     );
   }
@@ -359,9 +407,10 @@ class _RecommendationsViewState extends State<RecommendationsView> {
     final textSub = isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
 
     final filtered = _items.where((r) {
+      if (_filterMode == 'STRONG_BUY' && r.signal != 'STRONG BUY') return false;
       if (_filterMode == 'BUY' && !r.signal.contains('BUY')) return false;
-      if (_filterMode == 'SELL' && r.signal != 'SELL') return false;
-      if (_filterMode == 'HIGH' && r.confidence < 75) return false;
+      if (_filterMode == 'SELL' && !r.signal.contains('SELL')) return false;
+      if (_filterMode == 'HIGH' && r.confidence < 80) return false;
       if (_searchQuery.trim().isNotEmpty &&
           !r.symbol.toLowerCase().contains(_searchQuery.trim().toLowerCase())) {
         return false;
@@ -369,8 +418,9 @@ class _RecommendationsViewState extends State<RecommendationsView> {
       return true;
     }).toList();
 
+    final strongBuyCount = _items.where((e) => e.signal == 'STRONG BUY').length;
     final buyCount = _items.where((e) => e.signal.contains('BUY')).length;
-    final sellCount = _items.where((e) => e.signal == 'SELL').length;
+    final sellCount = _items.where((e) => e.signal.contains('SELL')).length;
 
     return Scaffold(
       backgroundColor: bg,
@@ -379,7 +429,6 @@ class _RecommendationsViewState extends State<RecommendationsView> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Header
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -398,35 +447,37 @@ class _RecommendationsViewState extends State<RecommendationsView> {
                             child: const Icon(Icons.tips_and_updates_rounded, color: Colors.white, size: 22),
                           ),
                           const SizedBox(width: 12),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Text(
-                                    'AI Daily Recommendations',
-                                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: textMain),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFF059669).withOpacity(0.14),
-                                      borderRadius: BorderRadius.circular(5),
+                          Flexible(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Text(
+                                      'AI Live Market Predictor',
+                                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: textMain),
                                     ),
-                                    child: const Text(
-                                      'LIVE ENTRY · STOP LOSS · TARGETS',
-                                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF059669)),
+                                    const SizedBox(width: 8),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF059669).withOpacity(0.14),
+                                        borderRadius: BorderRadius.circular(5),
+                                      ),
+                                      child: const Text(
+                                        'LIVE ROTATING SCREENER · 15M + 1D',
+                                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF059669)),
+                                      ),
                                     ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                'Live quantitative AI daily predictor computing where to buy, exact ATR stop-loss levels, and target zones from real NSE quotes & candles.',
-                                style: TextStyle(fontSize: 12, color: textSub),
-                              ),
-                            ],
+                                  ],
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Scans all ${_scannedUniverseCount > 0 ? _scannedUniverseCount : 95}+ live NSE stocks dynamically to pick only the highest-conviction breakouts & reversals right now.',
+                                  style: TextStyle(fontSize: 12, color: textSub),
+                                ),
+                              ],
+                            ),
                           ),
                         ],
                       ),
@@ -438,11 +489,11 @@ class _RecommendationsViewState extends State<RecommendationsView> {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     ElevatedButton.icon(
-                      onPressed: _isScanning ? null : () => _runAiDailyScan(),
+                      onPressed: _isScanning ? null : () => _runAiDailyScan(forceRefresh: true),
                       icon: _isScanning
                           ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                           : const Icon(Icons.auto_awesome_rounded, size: 16),
-                      label: Text(_isScanning ? 'Scanning Live Data...' : 'Refresh AI Daily Scan'),
+                      label: Text(_isScanning ? 'Scanning Market...' : 'Rescan Live Market'),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF059669),
                         foregroundColor: Colors.white,
@@ -453,7 +504,7 @@ class _RecommendationsViewState extends State<RecommendationsView> {
                     if (_lastUpdatedAt != null) ...[
                       const SizedBox(height: 4),
                       Text(
-                        'Updated ${DateFormat('hh:mm:ss a').format(_lastUpdatedAt!)} · $buyCount Buy / $sellCount Sell Setups',
+                        'Updated ${DateFormat('hh:mm:ss a').format(_lastUpdatedAt!)} · $buyCount Buy / $sellCount Sell Best Picks',
                         style: TextStyle(fontSize: 10.5, color: textSub, fontWeight: FontWeight.w600),
                       ),
                     ],
@@ -461,9 +512,13 @@ class _RecommendationsViewState extends State<RecommendationsView> {
                 ),
               ],
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 16),
 
-            // Index Daily Plans (NIFTY 50 & BANK NIFTY)
+            if (_regime != null) ...[
+              _buildMarketRegimeBanner(_regime!, isDark, cardBg, borderCol, textMain, textSub),
+              const SizedBox(height: 16),
+            ],
+
             if (_niftyPlan != null || _bankNiftyPlan != null) ...[
               LayoutBuilder(
                 builder: (ctx, c) {
@@ -494,7 +549,6 @@ class _RecommendationsViewState extends State<RecommendationsView> {
               const SizedBox(height: 18),
             ],
 
-            // Filter & Search Bar
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
@@ -510,11 +564,13 @@ class _RecommendationsViewState extends State<RecommendationsView> {
                 children: [
                   Wrap(
                     spacing: 8,
+                    runSpacing: 6,
                     children: [
-                      _filterChip('ALL', 'All Setups (${_items.length})', const Color(0xFF0F172A)),
-                      _filterChip('BUY', 'Buy Setups ($buyCount)', const Color(0xFF059669)),
-                      _filterChip('SELL', 'Sell Setups ($sellCount)', const Color(0xFFDC2626)),
-                      _filterChip('HIGH', 'High Confidence (75%+)', const Color(0xFF2563EB)),
+                      _filterChip('ALL', 'Best Picks (${_items.length})', const Color(0xFF0F172A)),
+                      _filterChip('STRONG_BUY', 'Strong Buy ($strongBuyCount)', const Color(0xFF047857)),
+                      _filterChip('BUY', 'All Buy ($buyCount)', const Color(0xFF059669)),
+                      _filterChip('SELL', 'Sell / Short ($sellCount)', const Color(0xFFDC2626)),
+                      _filterChip('HIGH', 'Top 80%+ AI', const Color(0xFF2563EB)),
                     ],
                   ),
                   SizedBox(
@@ -523,7 +579,7 @@ class _RecommendationsViewState extends State<RecommendationsView> {
                       onChanged: (v) => setState(() => _searchQuery = v),
                       style: TextStyle(fontSize: 12.5, color: textMain),
                       decoration: InputDecoration(
-                        hintText: 'Search stock (e.g. RELIANCE)...',
+                        hintText: 'Filter top picks...',
                         hintStyle: TextStyle(fontSize: 12, color: textSub),
                         prefixIcon: const Icon(Icons.search_rounded, size: 17),
                         isDense: true,
@@ -546,7 +602,7 @@ class _RecommendationsViewState extends State<RecommendationsView> {
                     const CircularProgressIndicator(color: Color(0xFF059669)),
                     const SizedBox(height: 14),
                     Text(
-                      'Analyzing live NSE candles, EMA(9/21), RSI(14), VWAP & ATR levels...',
+                      'Scanning live NSE movers, 15m+1D trend, VWAP, RSI(14), volume surge & breakouts...',
                       style: TextStyle(fontSize: 13, color: textSub, fontWeight: FontWeight.w600),
                     ),
                   ],
@@ -557,7 +613,7 @@ class _RecommendationsViewState extends State<RecommendationsView> {
                 padding: const EdgeInsets.symmetric(vertical: 40),
                 alignment: Alignment.center,
                 child: Text(
-                  'No recommendations match the current filter.',
+                  'No active high-conviction setups match this filter right now.',
                   style: TextStyle(fontSize: 13, color: textSub),
                 ),
               )
@@ -565,7 +621,7 @@ class _RecommendationsViewState extends State<RecommendationsView> {
               LayoutBuilder(
                 builder: (ctx, c) {
                   final cols = c.maxWidth > 1180 ? 3 : (c.maxWidth > 760 ? 2 : 1);
-                  final gap = 14.0;
+                  const gap = 14.0;
                   final itemW = (c.maxWidth - gap * (cols - 1)) / cols;
                   return Wrap(
                     spacing: gap,
@@ -585,6 +641,72 @@ class _RecommendationsViewState extends State<RecommendationsView> {
     );
   }
 
+  Widget _buildMarketRegimeBanner(
+      Map<String, dynamic> reg, bool isDark, Color cardBg, Color borderCol, Color textMain, Color textSub) {
+    final regimeLabel = (reg['regime'] ?? 'SELECTIVE').toString();
+    final isBull = regimeLabel.contains('BULL');
+    final isBear = regimeLabel.contains('BEAR');
+    final col = isBull ? const Color(0xFF059669) : (isBear ? const Color(0xFFDC2626) : const Color(0xFFD97706));
+    final adv = (reg['advancers'] as num?)?.toInt() ?? 0;
+    final dec = (reg['decliners'] as num?)?.toInt() ?? 0;
+    final vix = (reg['vix'] as num?)?.toDouble() ?? 0.0;
+    final topSectors = reg['topSectors'] is List ? (reg['topSectors'] as List).whereType<Map>().take(4).toList() : const <Map>[];
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: col.withOpacity(0.35)),
+      ),
+      child: Wrap(
+        spacing: 16,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        alignment: WrapAlignment.spaceBetween,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(color: col.withOpacity(0.14), borderRadius: BorderRadius.circular(6)),
+                child: Text('MARKET REGIME: $regimeLabel',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: col)),
+              ),
+              const SizedBox(width: 12),
+              Text('Breadth: $adv Adv / $dec Dec', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: textMain)),
+              if (vix > 0) ...[
+                const SizedBox(width: 12),
+                Text('INDIA VIX ${vix.toStringAsFixed(2)}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: textSub)),
+              ],
+            ],
+          ),
+          if (topSectors.isNotEmpty)
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: topSectors.map((s) {
+                final pct = (s['changePct'] as num?)?.toDouble() ?? 0.0;
+                final sCol = pct >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626);
+                return Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: sCol.withOpacity(0.10),
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                  child: Text(
+                    '${s['label'] ?? s['symbol']} ${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(2)}%',
+                    style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: sCol),
+                  ),
+                );
+              }).toList(),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _filterChip(String code, String label, Color activeCol) {
     final sel = _filterMode == code;
     return ChoiceChip(
@@ -596,8 +718,12 @@ class _RecommendationsViewState extends State<RecommendationsView> {
   }
 
   Widget _buildIndexPlanCard(_AiStockRecommendation plan, bool isDark, Color cardBg, Color borderCol, Color textMain, Color textSub) {
+    final liveQ = LiveMarketDataService().getQuote(plan.symbol);
+    final liveLtp = (liveQ != null && liveQ.ltp > 0) ? liveQ.ltp : plan.ltp;
+    final livePct = (liveQ != null && liveQ.ltp > 0) ? liveQ.changePct : plan.changePct;
+
     final isBuy = plan.signal.contains('BUY');
-    final isSell = plan.signal == 'SELL';
+    final isSell = plan.signal.contains('SELL');
     final sigCol = isBuy ? const Color(0xFF059669) : (isSell ? const Color(0xFFDC2626) : const Color(0xFFD97706));
     final tradeSym = plan.symbol == 'NIFTY' ? 'NIFTYBEES' : 'BANKBEES';
 
@@ -626,8 +752,8 @@ class _RecommendationsViewState extends State<RecommendationsView> {
                 ],
               ),
               Text(
-                '₹${NumberFormat('#,##,##0.00').format(plan.ltp)} (${plan.changePct >= 0 ? '+' : ''}${plan.changePct.toStringAsFixed(2)}%)',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: plan.changePct >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626)),
+                '₹${NumberFormat('#,##,##0.00').format(liveLtp)} (${livePct >= 0 ? '+' : ''}${livePct.toStringAsFixed(2)}%)',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: livePct >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626)),
               ),
             ],
           ),
@@ -676,12 +802,16 @@ class _RecommendationsViewState extends State<RecommendationsView> {
   }
 
   Widget _buildRecommendationCard(_AiStockRecommendation r, bool isDark, Color cardBg, Color borderCol, Color textMain, Color textSub) {
+    final liveQ = LiveMarketDataService().getQuote(r.symbol);
+    final liveLtp = (liveQ != null && liveQ.ltp > 0) ? liveQ.ltp : r.ltp;
+    final livePct = (liveQ != null && liveQ.ltp > 0) ? liveQ.changePct : r.changePct;
+
     final isBuy = r.signal.contains('BUY');
-    final isSell = r.signal == 'SELL';
+    final isSell = r.signal.contains('SELL');
     final sigCol = isBuy ? const Color(0xFF059669) : (isSell ? const Color(0xFFDC2626) : const Color(0xFFD97706));
-    final riskPerShare = (r.ltp - r.stopLoss).abs();
-    final rewardPerShare = (r.target1 - r.ltp).abs();
-    final rr = riskPerShare > 0 ? (rewardPerShare / riskPerShare) : 1.5;
+    final riskPerShare = (liveLtp - r.stopLoss).abs();
+    final rewardPerShare = (r.target1 - liveLtp).abs();
+    final rr = riskPerShare > 0 ? (rewardPerShare / riskPerShare) : r.riskReward;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -719,20 +849,38 @@ class _RecommendationsViewState extends State<RecommendationsView> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'CMP ₹${r.ltp.toStringAsFixed(2)}',
+                'CMP ₹${liveLtp.toStringAsFixed(2)}',
                 style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: textMain),
               ),
               Text(
-                '${r.changePct >= 0 ? '+' : ''}${r.changePct.toStringAsFixed(2)}% Today · R:R 1:${rr.toStringAsFixed(1)}',
+                '${livePct >= 0 ? '+' : ''}${livePct.toStringAsFixed(2)}% · R:R 1:${rr.toStringAsFixed(1)}',
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w700,
-                  color: r.changePct >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                  color: livePct >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF2563EB).withOpacity(0.10),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(r.setupType, style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: Color(0xFF2563EB))),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                'RSI ${r.rsi.toStringAsFixed(0)}${r.volumeSurge >= 1.2 ? ' · ${r.volumeSurge.toStringAsFixed(1)}x Vol' : ''}',
+                style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: textSub),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
           Row(
             children: [
               _levelBox(isSell ? 'SELL ENTRY' : 'WHERE TO BUY', '₹${r.entryLow.toStringAsFixed(1)} - ₹${r.entryHigh.toStringAsFixed(1)}', const Color(0xFF2563EB), isDark),
@@ -764,7 +912,7 @@ class _RecommendationsViewState extends State<RecommendationsView> {
                   context,
                   symbol: '${r.symbol}-EQ',
                   side: isSell ? 'SELL' : 'BUY',
-                  ltp: r.ltp,
+                  ltp: liveLtp,
                   lotSize: 1,
                   category: 'EQUITY',
                 );

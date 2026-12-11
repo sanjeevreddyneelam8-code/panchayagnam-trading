@@ -67,6 +67,13 @@ public class LiveMarketDataController {
     @Autowired(required = false)
     private com.py.brokers.noren.NorenOmsBrokerService norenOmsBrokerService;
 
+    @Autowired(required = false)
+    private com.py.service.MarketRecommendationService recommendationService;
+
+    private volatile Map<String, Object> cachedRecommendationsPayload = null;
+    private volatile long lastRecommendationsEpochMs = 0L;
+    private static final long RECOMMENDATIONS_TTL_MS = 20_000L;
+
     private static final Set<String> NSE_INDICES = Set.of(
             "NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "INDIAVIX",
             "NIFTYIT", "NIFTYAUTO", "NIFTYPHARMA", "NIFTYMETAL", "NIFTYENERGY", "NIFTYFMCG");
@@ -568,6 +575,122 @@ public class LiveMarketDataController {
         body.put("count", result.size());
         body.put("data", result);
         return ResponseEntity.ok(body);
+    }
+
+    @GetMapping("/recommendations")
+    public ResponseEntity<Map<String, Object>> getMarketRecommendations(
+            @RequestParam(defaultValue = "false") boolean refresh,
+            @RequestParam(defaultValue = "14") int limit) {
+        long now = System.currentTimeMillis();
+        int safeLimit = Math.max(4, Math.min(limit, 30));
+
+        // Ensure fresh live quotes across all tracked NSE stocks & sectors
+        if (now - lastCacheEpochMs > CACHE_TTL_MS || cachedDefaultQuotes.isEmpty() || refresh) {
+            Map<String, Map<String, Object>> freshQuotes = fetchAllLiveQuotes(DEFAULT_SYMBOLS);
+            if (!freshQuotes.isEmpty()) {
+                cachedDefaultQuotes = freshQuotes;
+                lastCacheEpochMs = now;
+            }
+        }
+        Map<String, Map<String, Object>> liveQuotes = cachedDefaultQuotes;
+
+        if (!refresh && cachedRecommendationsPayload != null
+                && (now - lastRecommendationsEpochMs) < RECOMMENDATIONS_TTL_MS) {
+            return ResponseEntity.ok(overlayLivePricesOnRecommendations(cachedRecommendationsPayload, liveQuotes));
+        }
+
+        var engine = recommendationService != null
+                ? recommendationService
+                : new com.py.service.MarketRecommendationService();
+        var regime = engine.computeMarketRegime(liveQuotes);
+        List<String> dynamicCandidates = engine.selectDynamicCandidates(liveQuotes, regime, 24);
+
+        CompletableFuture<Map<String, Object>> niftyFut = CompletableFuture.supplyAsync(
+                () -> analyzeWithCandles(engine, "NIFTY", "NIFTY 50 Index", liveQuotes.get("NIFTY"), regime, "Intraday Index"),
+                executor);
+        CompletableFuture<Map<String, Object>> bankFut = CompletableFuture.supplyAsync(
+                () -> analyzeWithCandles(engine, "BANKNIFTY", "BANK NIFTY Index", liveQuotes.get("BANKNIFTY"), regime, "Intraday Index"),
+                executor);
+
+        List<CompletableFuture<Map<String, Object>>> stockFuts = dynamicCandidates.stream()
+                .map(sym -> CompletableFuture.supplyAsync(
+                        () -> analyzeWithCandles(engine, sym, sym, liveQuotes.get(sym), regime, "Intraday / Swing"),
+                        executor))
+                .toList();
+
+        Map<String, Object> niftyPlan = joinQuietly(niftyFut, null);
+        Map<String, Object> bankPlan = joinQuietly(bankFut, null);
+        List<Map<String, Object>> scored = new ArrayList<>();
+        for (CompletableFuture<Map<String, Object>> f : stockFuts) {
+            Map<String, Object> item = joinQuietly(f, null);
+            if (item != null) scored.add(item);
+        }
+
+        List<Map<String, Object>> bestPicks = engine.rankAndSelectBest(scored, safeLimit);
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("status", "SUCCESS");
+        payload.put("source", lastSource);
+        payload.put("updatedAt", System.currentTimeMillis());
+        payload.put("scannedUniverseCount", liveQuotes.size());
+        payload.put("candidatesAnalyzed", dynamicCandidates.size());
+        payload.put("regime", regime.toMap());
+        payload.put("niftyPlan", niftyPlan);
+        payload.put("bankNiftyPlan", bankPlan);
+        payload.put("items", bestPicks);
+
+        cachedRecommendationsPayload = payload;
+        lastRecommendationsEpochMs = System.currentTimeMillis();
+        return ResponseEntity.ok(payload);
+    }
+
+    private Map<String, Object> analyzeWithCandles(
+            com.py.service.MarketRecommendationService engine,
+            String symbol,
+            String displayName,
+            Map<String, Object> quote,
+            com.py.service.MarketRecommendationService.MarketRegime regime,
+            String horizon) {
+        List<Map<String, Object>> c15m = fetchCandlesInternal(symbol, "NSE", "15m", null, 80);
+        List<Map<String, Object>> c1d = fetchCandlesInternal(symbol, "NSE", "1D", null, 80);
+        return engine.analyzeCandidate(symbol, displayName, quote, c15m, c1d, regime, horizon);
+    }
+
+    private Map<String, Object> overlayLivePricesOnRecommendations(
+            Map<String, Object> cached,
+            Map<String, Map<String, Object>> liveQuotes) {
+        if (liveQuotes == null || liveQuotes.isEmpty()) return cached;
+        Map<String, Object> copy = new LinkedHashMap<>(cached);
+        copy.put("updatedAt", System.currentTimeMillis());
+        Object rawItems = cached.get("items");
+        if (rawItems instanceof List<?> list) {
+            List<Map<String, Object>> updated = new ArrayList<>(list.size());
+            for (Object obj : list) {
+                if (obj instanceof Map<?, ?> m) {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> item = new LinkedHashMap<>((Map<String, Object>) m);
+                    String sym = String.valueOf(item.getOrDefault("symbol", ""));
+                    Map<String, Object> q = liveQuotes.get(sym);
+                    if (q != null && q.get("ltp") instanceof Number n && n.doubleValue() > 0) {
+                        item.put("ltp", round2(n.doubleValue()));
+                        if (q.get("changePct") instanceof Number cp) {
+                            item.put("changePct", round2(cp.doubleValue()));
+                        }
+                    }
+                    updated.add(item);
+                }
+            }
+            copy.put("items", updated);
+        }
+        return copy;
+    }
+
+    private <T> T joinQuietly(CompletableFuture<T> fut, T fallback) {
+        try {
+            return fut.get(6, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            return fallback;
+        }
     }
 
     @GetMapping("/commodities")
@@ -1228,6 +1351,24 @@ public class LiveMarketDataController {
             @RequestParam(required = false) Long endMs,
             @RequestParam(defaultValue = "600") int limit) {
         Map<String, Object> body = new LinkedHashMap<>();
+        String clean = symbol != null ? symbol.trim().toUpperCase()
+                .replace("-EQ", "")
+                .replace(" EQ", "")
+                .replace("NIFTY 50", "NIFTY")
+                .replace("NIFTY-50", "NIFTY")
+                .replace("BANK NIFTY", "BANKNIFTY")
+                .replace(" ", "") : "";
+        List<Map<String, Object>> candles = fetchCandlesInternal(clean, exchange, timeframe, endMs, limit);
+        body.put("status", candles.isEmpty() ? "UNAVAILABLE" : "SUCCESS");
+        body.put("symbol", clean);
+        body.put("timeframe", timeframe);
+        body.put("candles", candles);
+        return ResponseEntity.ok(body);
+    }
+
+    private List<Map<String, Object>> fetchCandlesInternal(
+            String symbol, String exchange, String timeframe, Long endMs, int limit) {
+        List<Map<String, Object>> candles = new ArrayList<>();
         try {
             String clean = symbol.trim().toUpperCase()
                     .replace("-EQ", "")
@@ -1255,7 +1396,6 @@ public class LiveMarketDataController {
             long lookbackDays = mins >= 1440 ? 1460L : (mins >= 60 ? 200L : (mins >= 15 ? 60L : (mins >= 5 ? 35L : 5L)));
             long startMs = effectiveEndMs - (lookbackDays * 86_400_000L);
 
-            List<Map<String, Object>> candles = new ArrayList<>();
             long nowMs = System.currentTimeMillis();
             if (nowMs >= growwBlockedUntilMs) {
                 String url = "https://groww.in/v1/api/charting_service/v2/chart/delayed/exchange/"
@@ -1306,15 +1446,10 @@ public class LiveMarketDataController {
             if (candles.isEmpty()) {
                 candles = fetchYahooCandles(clean, ex, timeframe, effectiveEndMs, safeLimit);
             }
-            body.put("status", candles.isEmpty() ? "UNAVAILABLE" : "SUCCESS");
-            body.put("symbol", clean);
-            body.put("timeframe", timeframe);
-            body.put("candles", candles);
         } catch (Exception e) {
-            body.put("status", "UNAVAILABLE");
-            body.put("candles", List.of());
+            log.debug("fetchCandlesInternal error for {}: {}", symbol, e.getMessage());
         }
-        return ResponseEntity.ok(body);
+        return candles;
     }
 
     private List<Map<String, Object>> fetchYahooCandles(String clean, String exchange, String timeframe, long endMs, int safeLimit) {
