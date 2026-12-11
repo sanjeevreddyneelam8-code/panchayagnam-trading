@@ -838,7 +838,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         isOwn: _ownAccount == true,
         apiSecretKey: _apiSecretKeyController.text.trim(),
         vendorInfo: null,
-        ip: _ipController.text.trim(),
+        ip: _connectWithIp ? _ipController.text.trim() : 'WITHOUT_IP',
       ),
     );
   }
@@ -854,20 +854,36 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
             WalletService.instance.syncFromBackend();
             CopyTradingEngine().fetchServerChildAccountsAndBalances();
             final brokerCode = _brokerApiKey(_selectedBroker);
+            final brokerLabel = _selectedBroker ?? brokerCode;
             final cid = _loginIdController.text.trim();
             final msgLower = state.message.toLowerCase();
-            final needsOAuthLaunch = brokerCode == 'PROFITMART' &&
-                (msgLower.contains('connect') || msgLower.contains('oauth') || !_isUpdate);
+            const oauthBrokers = {
+              'PROFITMART',
+              'ZERODHA',
+              'UPSTOX',
+              'FYERS',
+              'FLATTRADE',
+              'ALICEBLUE',
+              'FIVEPAISA',
+              'ICICIDIRECT',
+              'HDFCSKY',
+              'PAYTMMONEY',
+            };
+            final needsOAuthLaunch = oauthBrokers.contains(brokerCode) &&
+                (msgLower.contains('connect') ||
+                    msgLower.contains('oauth') ||
+                    msgLower.contains('credentials saved') ||
+                    !_isUpdate);
             Navigator.pop(context);
             widget.callBack();
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 content: Text(
                   needsOAuthLaunch
-                      ? 'ProfitMart $cid saved! Complete ProfitMax sign-in in the popup window.'
+                      ? '$brokerLabel ($cid) saved! Complete broker sign-in in the popup window.'
                       : (_isUpdate
-                          ? 'Account Updated Successfully'
-                          : 'Client Added Successfully'),
+                          ? '$brokerLabel ($cid) updated & connected successfully'
+                          : '$brokerLabel ($cid) connected successfully'),
                 ),
                 backgroundColor: Colors.green,
                 behavior: SnackBarBehavior.floating,
@@ -877,11 +893,15 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
               widget.onOAuthRequired?.call(brokerCode, cid);
             }
           } else if (state is AddDematAccountFailure) {
+            final cleanErr = state.error
+                .replaceFirst(RegExp(r'^Exception:\s*'), '')
+                .trim();
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text(state.error),
+                content: Text(cleanErr.isNotEmpty ? cleanErr : 'Unable to connect broker account. Please verify your details.'),
                 backgroundColor: const Color(0xFFDC2626),
                 behavior: SnackBarBehavior.floating,
+                duration: const Duration(seconds: 6),
               ),
             );
           }

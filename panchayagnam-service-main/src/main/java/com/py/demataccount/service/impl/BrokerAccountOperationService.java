@@ -156,6 +156,12 @@ public class BrokerAccountOperationService {
                 return ipValidation;
             }
             previewIpConfig = ipValidation.getData();
+            if (previewIpConfig != null) {
+                int safePort = previewIpConfig.getPortNo() != null ? previewIpConfig.getPortNo() : 8082;
+                request.setIp(previewIpConfig.getIpAddress() + ":" + safePort);
+            }
+        } else {
+            request.setIp(null);
         }
 
         // ── Login BEFORE any DB write — invalid credentials are caught here ───
@@ -216,6 +222,7 @@ public class BrokerAccountOperationService {
             String reqIp = request.getIp().trim();
             if ("WITHOUT_IP".equalsIgnoreCase(reqIp) || "NONE".equalsIgnoreCase(reqIp) || "NO_IP".equalsIgnoreCase(reqIp)) {
                 account.setBrokerRegisteredIp(null);
+                request.setIp(null);
                 accountValidator.releaseAllocationForConnection(request.getBrokerType(), account.getClientId());
             } else if ("AUTO".equalsIgnoreCase(reqIp)) {
                 var outcome = accountValidator.allocateOrReuseForConnection(
@@ -223,7 +230,9 @@ public class BrokerAccountOperationService {
                         StringUtils.isNotBlank(account.getBrokerRegisteredIp()) ? account.getBrokerRegisteredIp() : "AUTO",
                         false);
                 PyBrokerIpConfigEntity allocated = outcome.ipConfig();
-                account.setBrokerRegisteredIp(allocated.getIpAddress() + ":" + (allocated.getPortNo() != null ? allocated.getPortNo() : 8082));
+                String resolvedIpPort = allocated.getIpAddress() + ":" + (allocated.getPortNo() != null ? allocated.getPortNo() : 8082);
+                account.setBrokerRegisteredIp(resolvedIpPort);
+                request.setIp(resolvedIpPort);
             } else {
                 String currentShort = StringUtils.isNotBlank(account.getBrokerRegisteredIp())
                         ? account.getBrokerRegisteredIp().split(":")[0].trim()
@@ -238,12 +247,17 @@ public class BrokerAccountOperationService {
                     var outcome = accountValidator.allocateOrReuseForConnection(
                             request.getBrokerType(), account.getClientId(), account.getId(), reqIp, false);
                     PyBrokerIpConfigEntity ipConfig = outcome.ipConfig();
-                    account.setBrokerRegisteredIp(ipConfig.getIpAddress() + ":" + (ipConfig.getPortNo() != null ? ipConfig.getPortNo() : 8082));
+                    String resolvedIpPort = ipConfig.getIpAddress() + ":" + (ipConfig.getPortNo() != null ? ipConfig.getPortNo() : 8082);
+                    account.setBrokerRegisteredIp(resolvedIpPort);
+                    request.setIp(resolvedIpPort);
                 } else {
                     accountValidator.recordReconnectUsage(account, false);
                 }
             }
         } else {
+            if (StringUtils.isNotBlank(account.getBrokerRegisteredIp())) {
+                request.setIp(account.getBrokerRegisteredIp());
+            }
             accountValidator.recordReconnectUsage(account, false);
         }
         // ── Login BEFORE any further DB write ─────────────────────────────────

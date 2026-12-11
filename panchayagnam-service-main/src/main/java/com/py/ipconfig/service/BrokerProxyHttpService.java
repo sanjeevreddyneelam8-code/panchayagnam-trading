@@ -113,6 +113,18 @@ public class BrokerProxyHttpService {
         return ctx != null && ctx.strictProxyRequired();
     }
 
+    public static OkHttpClient requireHttpClient(OkHttpClient directFallback, String brokerLabel) {
+        OkHttpClient scoped = currentScopedClient();
+        if (scoped != null) {
+            return scoped;
+        }
+        if (isStrictProxyActiveInCurrentScope()) {
+            throw new IllegalStateException("Strict dedicated proxy is required for " + brokerLabel
+                    + " — blocked fallback to fixed VPS IP.");
+        }
+        return directFallback;
+    }
+
     public static ScopedProxyContext currentContext() {
         return PROXY_CONTEXT.get();
     }

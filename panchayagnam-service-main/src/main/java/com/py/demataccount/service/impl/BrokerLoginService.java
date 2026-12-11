@@ -200,10 +200,14 @@ public class BrokerLoginService {
     }
 
     private JSONObject loginGoodwill(DematAccountAddRequest request) {
-        log.info("Goodwill login attempt | clientId={}", request.getClientId());
+        String cid = request.getClientId() != null ? request.getClientId().trim() : "";
+        String apiKey = request.getApiKey() != null ? request.getApiKey().trim() : "";
+        String apiSecret = request.getApiSecretKey() != null ? request.getApiSecretKey().trim() : "";
+        String mpin = request.getMpin() != null ? request.getMpin().trim() : "";
+        log.info("Goodwill login attempt | clientId={}", cid);
         PyBrokerIpConfigEntity ipConfig = getIpConfig(request.getIp());
         String baseUrl = PyCommonUtil.getBaseUrl(ipConfig);
-        return goodwillClient.login(baseUrl, request.getClientId(), request.getApiKey(), request.getApiSecretKey(), request.getMpin());
+        return goodwillClient.login(baseUrl, cid, apiKey, apiSecret, mpin);
     }
 
     // ── ANGELONE ──────────────────────────────────────────────────────────────
@@ -214,6 +218,11 @@ public class BrokerLoginService {
                 : (request.getPin() != null ? request.getPin().trim() : "");
         String apiKey = request.getApiKey() != null ? request.getApiKey().trim() : "";
         String totpKey = request.getTotpReferenceKey() != null ? request.getTotpReferenceKey().trim() : "";
+
+        if (clientId.isEmpty() || mpin.isEmpty() || apiKey.isEmpty() || totpKey.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Angel One requires Client ID, 4-digit MPIN, SmartAPI Key, and TOTP Secret Key.");
+        }
 
         log.info("AngelOne login attempt | clientId={}", clientId);
 
@@ -230,7 +239,7 @@ public class BrokerLoginService {
 
         if (data == null) {
             throw new RuntimeException(
-                    "AngelOne login failed: null response from microservice");
+                    "AngelOne login failed: empty response from SmartAPI");
         }
 
         log.info("AngelOne login SUCCESS | clientId={}", clientId);
@@ -356,37 +365,49 @@ public class BrokerLoginService {
 
     // ── DHAN ──────────────────────────────────────────────────────────────────
     private JSONObject loginDhan(DematAccountAddRequest request) {
-        log.info("Dhan login attempt | clientId={}", request.getClientId());
+        String cid = request.getClientId() != null ? request.getClientId().trim() : "";
+        String mpin = (request.getMpin() != null && !request.getMpin().isBlank())
+                ? request.getMpin().trim()
+                : (request.getPin() != null ? request.getPin().trim() : "");
+        String totpKey = request.getTotpReferenceKey() != null ? request.getTotpReferenceKey().trim() : "";
+        log.info("Dhan login attempt | clientId={}", cid);
+        if (cid.isEmpty() || mpin.isEmpty() || totpKey.isEmpty()) {
+            throw new IllegalArgumentException("Dhan requires Client ID, PIN/MPIN, and TOTP Secret Key.");
+        }
 
         PyBrokerIpConfigEntity ipConfig = getIpConfig(request.getIp());
         String baseUrl = PyCommonUtil.getBaseUrl(ipConfig);
-        String totp    = totpUtil.generate(request.getTotpReferenceKey());
+        String totp    = totpUtil.generate(totpKey);
 
         JSONObject json = dhanClient.login(
                 baseUrl,
-                request.getClientId(),
-                request.getMpin(),
+                cid,
+                mpin,
                 totp);
 
-        log.info("Dhan login SUCCESS | clientId={}", request.getClientId());
+        log.info("Dhan login SUCCESS | clientId={}", cid);
         return json;
     }
 
     // ── UPSTOX ────────────────────────────────────────────────────────────────
     private JSONObject loginUpstox(DematAccountAddRequest request) {
-        log.info("Upstox login attempt | clientId={}", request.getClientId());
+        String cid = request.getClientId() != null ? request.getClientId().trim() : "";
+        log.info("Upstox login attempt | clientId={}", cid);
 
-        // If authorization code is provided, exchange it for access token via py-broker-service
+        // If authorization code is provided, exchange it for access token directly via Upstox v2 API
         if (request.getTwoFa() != null && !request.getTwoFa().isBlank()) {
             PyBrokerIpConfigEntity ipConfig = getIpConfig(request.getIp());
             String baseUrl = PyCommonUtil.getBaseUrl(ipConfig);
+            String redirectUri = (request.getRedirectUri() != null && !request.getRedirectUri().isBlank())
+                    ? request.getRedirectUri().trim()
+                    : "https://api.panchayagnam.com/api/v1/oauth/callback/UPSTOX";
             return upstoxMicroserviceClient.login(
                     baseUrl,
-                    request.getClientId(),
+                    cid,
                     request.getApiKey(),
                     request.getApiSecretKey(),
                     request.getTwoFa(),
-                    request.getRedirectUri());
+                    redirectUri);
         }
 
         // If initial credentials are saved without an authorization code yet,
@@ -573,13 +594,25 @@ public class BrokerLoginService {
 
     // ── IP CONFIG HELPER ──────────────────────────────────────────────────────
     private PyBrokerIpConfigEntity getIpConfig(String ipWithPort) {
-        String cleanIp = (ipWithPort == null || ipWithPort.isBlank())
+        String raw = ipWithPort != null ? ipWithPort.trim() : "";
+        String cleanIp = raw.isEmpty()
+                || "AUTO".equalsIgnoreCase(raw)
+                || "NONE".equalsIgnoreCase(raw)
+                || "WITHOUT_IP".equalsIgnoreCase(raw)
+                || "NO_IP".equalsIgnoreCase(raw)
                 ? "200.97.177.140"
-                : ipWithPort.split(":")[0].trim();
+                : raw.split(":")[0].trim();
+
         return pyBrokerIpConfigRepository
                 .findByIpAddress(cleanIp)
+                .or(() -> pyBrokerIpConfigRepository.findFirstByVerifiedExitIp(cleanIp))
                 .orElseGet(() -> {
                     PyBrokerIpConfigEntity cfg = new PyBrokerIpConfigEntity();
+                    if (!cleanIp.matches("^((25[0-5]|(2[0-4]|1\\d|[1-9]|)\\d)\\.?\\b){4}$")) {
+                        cfg.setIpAddress("200.97.177.140");
+                        cfg.setPortNo(8082);
+                        return cfg;
+                    }
                     cfg.setIpAddress(cleanIp);
                     cfg.setPortNo(8082);
                     return pyBrokerIpConfigRepository.save(cfg);

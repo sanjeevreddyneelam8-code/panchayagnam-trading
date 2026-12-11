@@ -105,6 +105,9 @@ public class UnifiedOAuthController {
     @Autowired
     private MotilalMicroserviceClient motilalClient;
 
+    @Autowired(required = false)
+    private DhanMicroserviceClient dhanClient;
+
     @Autowired
     private BrokerProfileLoader profileLoader;
 
@@ -125,27 +128,27 @@ public class UnifiedOAuthController {
             HttpServletRequest request,
             HttpServletResponse response) throws IOException {
 
-        log.info("Initiating OAuth connect | broker={} clientId={}", brokerName, clientId);
+        String brokerUpper = brokerName != null ? brokerName.trim().toUpperCase() : "";
+        log.info("Initiating OAuth connect | broker={} clientId={}", brokerUpper, clientId);
 
-        String trimmedClientId = clientId != null ? clientId.trim() : "";
-        PyBrokerAccountEntity account = pyBrokerAccountRepository.findByClientIdIgnoreCase(trimmedClientId)
-                .or(() -> pyBrokerAccountRepository.findByClientId(trimmedClientId))
-                .orElse(null);
+        PyBrokerAccountEntity account = findAccountByClientId(clientId);
         if (account == null) {
             response.setStatus(HttpServletResponse.SC_NOT_FOUND);
-            response.getWriter().write(renderErrorHtml(brokerName, clientId, "Account with Client ID '" + clientId + "' not found."));
+            response.setContentType("text/html;charset=UTF-8");
+            response.getWriter().write(renderErrorHtml(brokerUpper, clientId != null ? clientId : "",
+                    "Account with Client ID '" + clientId + "' not found."));
             return;
         }
         clientId = account.getClientId();
 
         PyBrokerSecret secret = account.getSecret();
-        String apiKey = secret != null ? secret.getApiKey() : null;
-        String apiSecret = secret != null ? secret.getApiSecret() : null;
-        if ("PROFITMART".equalsIgnoreCase(brokerName)) {
+        String apiKey = (secret != null && secret.getApiKey() != null) ? secret.getApiKey().trim() : "";
+        String apiSecret = (secret != null && secret.getApiSecret() != null) ? secret.getApiSecret().trim() : "";
+        if ("PROFITMART".equals(brokerUpper)) {
             String[] pmPair = resolveProfitmartOAuthPair(clientId, secret);
-            apiKey = pmPair[0];      // Client Id / App Key (e.g. U8610001_U)
-            apiSecret = pmPair[1];   // 64-char Secret Code from ProfitMax Api Key Generation
-            if (apiSecret == null || apiSecret.isBlank()
+            apiKey = pmPair[0];
+            apiSecret = pmPair[1];
+            if (apiSecret.isBlank()
                     || apiSecret.equalsIgnoreCase(clientId)
                     || apiSecret.equalsIgnoreCase(clientId + "_U")) {
                 response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
@@ -155,55 +158,173 @@ public class UnifiedOAuthController {
                                 + ". Please click Edit on " + clientId + ", paste your ProfitMax Secret Code (from ProfitMax -> Api Key Generation), Save, and then click Connect."));
                 return;
             }
+        } else if (!paperTradingEnabled && ("ZERODHA".equals(brokerUpper) || "UPSTOX".equals(brokerUpper)
+                || "FYERS".equals(brokerUpper) || "FLATTRADE".equals(brokerUpper))) {
+            if (apiKey.isBlank() || apiSecret.isBlank()) {
+                response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+                response.setContentType("text/html;charset=UTF-8");
+                response.getWriter().write(renderErrorHtml(brokerUpper, clientId,
+                        brokerUpper + " API Key or API Secret is missing for " + clientId
+                                + ". Please click Edit on this account, enter both API Key & Secret, Save, and click Connect."));
+                return;
+            }
+        } else if (!paperTradingEnabled && ("FIVEPAISA".equals(brokerUpper) || "5PAISA".equals(brokerUpper)
+                || "ALICEBLUE".equals(brokerUpper) || "ICICIDIRECT".equals(brokerUpper)
+                || "HDFCSKY".equals(brokerUpper) || "PAYTMMONEY".equals(brokerUpper))) {
+            if (apiKey.isBlank()) {
+                response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+                response.setContentType("text/html;charset=UTF-8");
+                response.getWriter().write(renderErrorHtml(brokerUpper, clientId,
+                        brokerUpper + " API Key / App Code is missing for " + clientId
+                                + ". Please click Edit, enter your API Key, Save, and click Connect."));
+                return;
+            }
         }
 
-        pendingConnects.put(brokerName.toUpperCase() + "_" + clientId, clientId);
-        pendingConnects.put(brokerName.toUpperCase(), clientId);
+        pendingConnects.put(brokerUpper + "_" + clientId, clientId);
+        pendingConnects.put(brokerUpper, clientId);
 
-        String callbackBase = resolvePublicApiBase(request) + "/api/v1/oauth/callback/" + brokerName.toUpperCase();
+        // Direct API / TOTP brokers do not have browser OAuth redirects — authenticate directly in-place
+        if (!paperTradingEnabled && ("ANGELONE".equals(brokerUpper) || "MOTILAL".equals(brokerUpper)
+                || "DHAN".equals(brokerUpper) || "SHOONYA".equals(brokerUpper) || "GOODWILL".equals(brokerUpper))) {
+            ResponseEntity<String> directResult = executeDirectBrokerConnect(brokerUpper, account);
+            response.setStatus(directResult.getStatusCode().value());
+            response.setContentType("text/html;charset=UTF-8");
+            response.getWriter().write(directResult.getBody() != null ? directResult.getBody() : "");
+            return;
+        }
+
+        String callbackBase = resolvePublicApiBase(request) + "/api/v1/oauth/callback/" + brokerUpper;
 
         // 1. If paper trading is active, provide immediate test simulation alongside live broker login option
         if (paperTradingEnabled) {
-            String simCallbackUrl = callbackBase + "?clientId=" + clientId + "&code=SIM-AUTH-" + System.currentTimeMillis() + "&request_token=SIM-REQ-" + System.currentTimeMillis();
-            String liveLoginUrl = buildLiveOAuthUrl(brokerName.toUpperCase(), apiKey != null ? apiKey : "", callbackBase, clientId);
+            String simCallbackUrl = callbackBase + "?clientId=" + urlEnc(clientId) + "&code=SIM-AUTH-" + System.currentTimeMillis() + "&request_token=SIM-REQ-" + System.currentTimeMillis();
+            String liveLoginUrl = buildLiveOAuthUrl(brokerUpper, apiKey, callbackBase, clientId);
 
             response.setContentType("text/html;charset=UTF-8");
-            response.getWriter().write(renderConnectGatewayHtml(brokerName.toUpperCase(), clientId, liveLoginUrl, simCallbackUrl));
+            response.getWriter().write(renderConnectGatewayHtml(brokerUpper, clientId, liveLoginUrl, simCallbackUrl));
             return;
         }
 
         // 2. In live mode, redirect directly to the official broker OAuth login page
-        String liveLoginUrl = buildLiveOAuthUrl(brokerName.toUpperCase(), apiKey != null ? apiKey : "", callbackBase, clientId);
+        String liveLoginUrl = buildLiveOAuthUrl(brokerUpper, apiKey, callbackBase, clientId);
         response.sendRedirect(liveLoginUrl);
     }
 
-    private String buildLiveOAuthUrl(String broker, String apiKey, String callbackBase, String clientId) {
-        return switch (broker) {
-            case "ZERODHA" -> "https://kite.zerodha.com/connect/login?v=3&api_key=" + apiKey + "&redirect_params=clientId%3D" + clientId;
-            case "UPSTOX" -> "https://api.upstox.com/v2/login/authorization/dialog?response_type=code&client_id=" + apiKey + "&redirect_uri=" + callbackBase + "&state=" + clientId;
-            case "PROFITMART" -> {
-                String upperCid = clientId != null ? clientId.trim().toUpperCase() : "";
-                String defaultAppId = upperCid.endsWith("_U") ? upperCid : upperCid + "_U";
-                String profitClientId = (apiKey != null && !apiKey.isBlank()) ? apiKey.trim() : defaultAppId;
-                yield "https://profitmax.profitmart.in/OAuthlogin/authorize/oauth?client_id="
-                        + URLEncoder.encode(profitClientId, StandardCharsets.UTF_8)
-                        + "&response_type=code&redirect_uri="
-                        + URLEncoder.encode(callbackBase, StandardCharsets.UTF_8)
-                        + "&state=" + URLEncoder.encode(clientId, StandardCharsets.UTF_8);
+    private PyBrokerAccountEntity findAccountByClientId(String rawClientId) {
+        if (rawClientId == null || rawClientId.isBlank()) return null;
+        String trimmed = rawClientId.trim();
+        PyBrokerAccountEntity found = pyBrokerAccountRepository.findByClientIdIgnoreCase(trimmed)
+                .or(() -> pyBrokerAccountRepository.findByClientId(trimmed))
+                .orElse(null);
+        if (found == null && trimmed.toUpperCase().endsWith("_U") && trimmed.length() > 2) {
+            String withoutSuffix = trimmed.substring(0, trimmed.length() - 2);
+            found = pyBrokerAccountRepository.findByClientIdIgnoreCase(withoutSuffix).orElse(null);
+        }
+        return found;
+    }
+
+    private String resolveBaseUrlSafe(PyBrokerAccountEntity account) {
+        if (account.getBrokerRegisteredIp() != null && !account.getBrokerRegisteredIp().isBlank()) {
+            return PyCommonUtil.getBaseUrl(account);
+        }
+        PyBrokerIpConfigEntity ipConfig = ipConfigRepository.findByIpAddress("200.97.177.140")
+                .or(() -> ipConfigRepository.findAllByOrderByIdAsc().stream().findFirst())
+                .orElse(null);
+        return PyCommonUtil.getBaseUrl(ipConfig);
+    }
+
+    private ResponseEntity<String> executeDirectBrokerConnect(String broker, PyBrokerAccountEntity account) {
+        String cid = account.getClientId();
+        PyBrokerSecret secret = account.getSecret();
+        String apiKey = (secret != null && secret.getApiKey() != null) ? secret.getApiKey().trim() : "";
+        String apiSecret = (secret != null && secret.getApiSecret() != null) ? secret.getApiSecret().trim() : "";
+        String mpin = (secret != null && secret.getPassword() != null) ? secret.getPassword().trim() : "";
+        String totpSecret = (secret != null && secret.getTotpSecret() != null) ? secret.getTotpSecret().trim() : "";
+        String twoFa = (secret != null && secret.getTwoFa() != null) ? secret.getTwoFa().trim() : "";
+        String vendor = (secret != null && secret.getVenderInfo() != null && !secret.getVenderInfo().isBlank())
+                ? secret.getVenderInfo().trim()
+                : cid;
+        String baseUrl = resolveBaseUrlSafe(account);
+        try {
+            JSONObject loginResult;
+            if ("ANGELONE".equals(broker)) {
+                if (mpin.isBlank() || apiKey.isBlank() || totpSecret.isBlank()) {
+                    return ResponseEntity.badRequest().body(renderErrorHtml(broker, cid,
+                            "Angel One requires MPIN, SmartAPI Key, and TOTP Secret. Please click Edit to save them first."));
+                }
+                String totp = totpUtil.generate(totpSecret);
+                loginResult = angelOneClient.login(baseUrl, cid, mpin, totp, apiKey);
+            } else if ("MOTILAL".equals(broker)) {
+                if (mpin.isBlank() || apiKey.isBlank() || totpSecret.isBlank()) {
+                    return ResponseEntity.badRequest().body(renderErrorHtml(broker, cid,
+                            "Motilal Oswal requires Password, API Key, and TOTP Secret. Please click Edit to save them first."));
+                }
+                String totp = totpUtil.generate(totpSecret);
+                String effectiveSec = !apiSecret.isBlank() ? apiSecret : apiKey;
+                String hashedPw = profileLoader.generateMotilalPasswordHash(mpin, apiKey);
+                JSONObject loginResp = motilalClient.login(baseUrl, cid, hashedPw,
+                        !twoFa.isBlank() ? twoFa : "01/01/1990", totp, apiKey, effectiveSec, vendor);
+                String authToken = loginResp.optString("AuthToken", loginResp.optString("authtoken", ""));
+                loginResult = motilalClient.getAccessToken(baseUrl, authToken, apiKey, effectiveSec, vendor);
+            } else if ("DHAN".equals(broker)) {
+                if (dhanClient == null || mpin.isBlank() || totpSecret.isBlank()) {
+                    return ResponseEntity.badRequest().body(renderErrorHtml(broker, cid,
+                            "Dhan requires PIN/MPIN and TOTP Secret Key. Please click Edit to save them first."));
+                }
+                String totp = totpUtil.generate(totpSecret);
+                loginResult = dhanClient.login(baseUrl, cid, mpin, totp);
+            } else if ("GOODWILL".equals(broker)) {
+                loginResult = goodwillClient.login(baseUrl, cid, apiKey, apiSecret, mpin);
+            } else {
+                String factor2 = !totpSecret.isBlank() ? totpUtil.generate(totpSecret) : twoFa;
+                loginResult = profitmartClient.loginWithCredentials(
+                        BrokerType.fromString(broker), cid, mpin, factor2,
+                        !vendor.isBlank() ? vendor : apiKey, !apiSecret.isBlank() ? apiSecret : apiKey, "EasyTrade");
             }
-            case "FLATTRADE" -> "https://auth.flattrade.in/?app_key=" + apiKey;
-            case "FYERS" -> "https://api-t1.fyers.in/api/v3/generate-authcode?client_id=" + apiKey + "&redirect_uri=" + callbackBase + "&response_type=code&state=" + clientId;
-            case "ALICEBLUE" -> "https://ant.aliceblueonline.com/?appcode=" + apiKey;
-            case "FIVEPAISA", "5PAISA" -> "https://dev-openapi.5paisa.com/WebVendorLogin/VLogin/Index?VendorKey=" + apiKey + "&ResponseURL=" + callbackBase + "&State=" + clientId;
-            case "KOTAKNEO" -> "https://napi.kotaksecurities.com/login/1.0/tradeApiLogin";
-            case "SHOONYA" -> "https://trade.shoonya.com/";
-            case "GOODWILL" -> "https://giga.gwcindia.in/interactive/user/session";
-            case "ANGELONE" -> "https://smartapi.angelbroking.com";
-            case "MOTILAL" -> "https://openapi.motilaloswal.com";
-            case "ICICIDIRECT" -> "https://api.icicidirect.com/apiuser/login?api_key=" + apiKey;
-            case "HDFCSKY" -> "https://developer.hdfcsky.com/oapi/v1/login?apiKey=" + apiKey;
-            case "PAYTMMONEY" -> "https://login.paytmmoney.com/merchant/login?apiKey=" + apiKey + "&state=" + clientId;
-            default -> callbackBase + "?clientId=" + clientId;
+            return finalizeTokenPersist(broker, account, loginResult);
+        } catch (Exception e) {
+            account.setLastLoginStatus("FAILED");
+            account.setLastLoginError(e.getMessage());
+            account.setLastLoginAttempt(LocalDateTime.now());
+            pyBrokerAccountRepository.save(account);
+            return ResponseEntity.status(401).body(renderErrorHtml(broker, cid,
+                    e.getMessage() != null ? e.getMessage() : "Authentication failed"));
+        }
+    }
+
+    private String urlEnc(String s) {
+        return URLEncoder.encode(s != null ? s.trim() : "", StandardCharsets.UTF_8);
+    }
+
+    private String buildLiveOAuthUrl(String broker, String apiKey, String callbackBase, String clientId) {
+        String key = apiKey != null ? apiKey.trim() : "";
+        String cid = clientId != null ? clientId.trim() : "";
+        return switch (broker) {
+            case "ZERODHA" -> "https://kite.zerodha.com/connect/login?v=3&api_key=" + urlEnc(key)
+                    + "&redirect_params=" + urlEnc("clientId=" + cid);
+            case "UPSTOX" -> "https://api.upstox.com/v2/login/authorization/dialog?response_type=code&client_id="
+                    + urlEnc(key) + "&redirect_uri=" + urlEnc(callbackBase) + "&state=" + urlEnc(cid);
+            case "PROFITMART" -> {
+                String upperCid = cid.toUpperCase();
+                String defaultAppId = upperCid.endsWith("_U") ? upperCid : upperCid + "_U";
+                String profitClientId = !key.isBlank() ? key : defaultAppId;
+                yield "https://profitmax.profitmart.in/OAuthlogin/authorize/oauth?client_id="
+                        + urlEnc(profitClientId)
+                        + "&response_type=code&redirect_uri=" + urlEnc(callbackBase)
+                        + "&state=" + urlEnc(cid);
+            }
+            case "FLATTRADE" -> "https://auth.flattrade.in/?app_key=" + urlEnc(key);
+            case "FYERS" -> "https://api-t1.fyers.in/api/v3/generate-authcode?client_id=" + urlEnc(key)
+                    + "&redirect_uri=" + urlEnc(callbackBase) + "&response_type=code&state=" + urlEnc(cid);
+            case "ALICEBLUE" -> "https://ant.aliceblueonline.com/?appcode=" + urlEnc(key);
+            case "FIVEPAISA", "5PAISA" -> "https://dev-openapi.5paisa.com/WebVendorLogin/VLogin/Index?VendorKey="
+                    + urlEnc(key) + "&ResponseURL=" + urlEnc(callbackBase) + "&State=" + urlEnc(cid);
+            case "ICICIDIRECT" -> "https://api.icicidirect.com/apiuser/login?api_key=" + urlEnc(key);
+            case "HDFCSKY" -> "https://developer.hdfcsky.com/oapi/v1/login?apiKey=" + urlEnc(key);
+            case "PAYTMMONEY" -> "https://login.paytmmoney.com/merchant/login?apiKey=" + urlEnc(key)
+                    + "&state=" + urlEnc(cid);
+            default -> callbackBase + "?clientId=" + urlEnc(cid);
         };
     }
 
@@ -213,55 +334,51 @@ public class UnifiedOAuthController {
             @PathVariable("broker") String brokerName,
             @RequestParam(value = "request_token", required = false) String requestToken,
             @RequestParam(value = "code", required = false) String code,
+            @RequestParam(value = "auth_code", required = false) String authCodeParam,
+            @RequestParam(value = "requestToken", required = false) String requestTokenCamel,
+            @RequestParam(value = "apisession", required = false) String apiSession,
+            @RequestParam(value = "RequestToken", required = false) String requestTokenCap,
+            @RequestParam(value = "token", required = false) String tokenParam,
             @RequestParam(value = "state", required = false) String state,
             @RequestParam(value = "uid", required = false) String uidParam,
             @RequestParam(value = "clientId", required = false) String clientIdParam,
+            @RequestParam(value = "client_id", required = false) String clientIdSnake,
             @RequestParam(value = "status", required = false) String status,
             @RequestParam(value = "action", required = false) String action,
             HttpServletRequest request) {
 
-        String broker = brokerName.toUpperCase();
+        String broker = brokerName != null ? brokerName.trim().toUpperCase() : "";
+        if (code == null || code.isBlank()) code = authCodeParam;
+        if (requestToken == null || requestToken.isBlank()) requestToken = requestTokenCamel;
+        if (requestToken == null || requestToken.isBlank()) requestToken = requestTokenCap;
+        if (requestToken == null || requestToken.isBlank()) requestToken = apiSession;
+        if (requestToken == null || requestToken.isBlank()) requestToken = tokenParam;
+
         log.info("OAuth callback received | broker={} code={} requestToken={} state={} uid={} clientIdParam={}",
                 broker, code != null, requestToken != null, state, uidParam, clientIdParam);
 
         String effectiveClientId = clientIdParam;
-        if (effectiveClientId == null || effectiveClientId.isBlank()) {
-            effectiveClientId = state;
-        }
-        if (effectiveClientId == null || effectiveClientId.isBlank()) {
-            effectiveClientId = uidParam;
-        }
-        if (effectiveClientId == null || effectiveClientId.isBlank()) {
-            effectiveClientId = pendingConnects.get(broker);
-        }
+        if (effectiveClientId == null || effectiveClientId.isBlank()) effectiveClientId = clientIdSnake;
+        if (effectiveClientId == null || effectiveClientId.isBlank()) effectiveClientId = state;
+        if (effectiveClientId == null || effectiveClientId.isBlank()) effectiveClientId = uidParam;
+        if (effectiveClientId == null || effectiveClientId.isBlank()) effectiveClientId = pendingConnects.get(broker);
 
         if (effectiveClientId == null || effectiveClientId.isBlank()) {
-            return ResponseEntity.badRequest().body(renderErrorHtml(broker, "Unknown", "Could not identify client account from OAuth callback parameters."));
+            return ResponseEntity.badRequest().body(renderErrorHtml(broker, "Unknown",
+                    "Could not identify client account from OAuth callback parameters. Please click Connect from the dashboard."));
         }
 
-        String lookupCid = effectiveClientId.trim();
-        PyBrokerAccountEntity account = pyBrokerAccountRepository.findByClientIdIgnoreCase(lookupCid)
-                .or(() -> pyBrokerAccountRepository.findByClientId(lookupCid))
-                .orElse(null);
+        PyBrokerAccountEntity account = findAccountByClientId(effectiveClientId);
         if (account == null) {
-            return ResponseEntity.badRequest().body(renderErrorHtml(broker, effectiveClientId, "Account record not found in system for Client ID: " + effectiveClientId));
+            return ResponseEntity.badRequest().body(renderErrorHtml(broker, effectiveClientId,
+                    "Account record not found in system for Client ID: " + effectiveClientId));
         }
         effectiveClientId = account.getClientId();
 
         PyBrokerSecret secret = account.getSecret();
-        String apiKey = secret != null ? secret.getApiKey() : "";
-        String apiSecret = secret != null ? secret.getApiSecret() : "";
-
-        // Resolve microservice URL safely (never NPE when 127.0.0.1 is absent from production pool)
-        String baseUrl;
-        if (account.getBrokerRegisteredIp() != null && !account.getBrokerRegisteredIp().isBlank()) {
-            baseUrl = PyCommonUtil.getBaseUrl(account);
-        } else {
-            PyBrokerIpConfigEntity ipConfig = ipConfigRepository.findByIpAddress("127.0.0.1")
-                    .or(() -> ipConfigRepository.findAllByOrderByIdAsc().stream().findFirst())
-                    .orElse(null);
-            baseUrl = PyCommonUtil.getBaseUrl(ipConfig);
-        }
+        String apiKey = secret != null && secret.getApiKey() != null ? secret.getApiKey().trim() : "";
+        String apiSecret = secret != null && secret.getApiSecret() != null ? secret.getApiSecret().trim() : "";
+        String baseUrl = resolveBaseUrlSafe(account);
 
         boolean isSimulated = (requestToken != null && (requestToken.startsWith("SIM-") || requestToken.startsWith("PAPER-")))
                 || (code != null && (code.startsWith("SIM-") || code.startsWith("PAPER-")));
@@ -375,57 +492,36 @@ public class UnifiedOAuthController {
                     String totp = (totpKey != null && !totpKey.isBlank()) ? totpUtil.generate(totpKey) : "123456";
                     String hashedPassword = profileLoader.generateMotilalPasswordHash(mpin, apiKey);
                     String twoFa = secret != null && secret.getTwoFa() != null ? secret.getTwoFa() : "1990-01-01";
-                    JSONObject loginResp = motilalClient.login(baseUrl, effectiveClientId, hashedPassword, twoFa, totp, apiKey, apiSecret, "");
+                    String vendor = (secret != null && secret.getVenderInfo() != null && !secret.getVenderInfo().isBlank())
+                            ? secret.getVenderInfo().trim() : effectiveClientId;
+                    String effectiveSec = (apiSecret != null && !apiSecret.isBlank()) ? apiSecret : apiKey;
+                    JSONObject loginResp = motilalClient.login(baseUrl, effectiveClientId, hashedPassword, twoFa, totp, apiKey, effectiveSec, vendor);
                     String authToken = loginResp.optString("AuthToken", loginResp.optString("authtoken", ""));
-                    loginResult = motilalClient.getAccessToken(baseUrl, authToken, apiKey, apiSecret, "");
+                    loginResult = motilalClient.getAccessToken(baseUrl, authToken, apiKey, effectiveSec, vendor);
+                }
+            } else if ("DHAN".equals(broker)) {
+                if (paperTradingEnabled && isSimulated) {
+                    loginResult = new JSONObject().put("status", true).put("message", "SUCCESS")
+                            .put("accessToken", "PAPER-SIM-DHAN-" + System.currentTimeMillis());
+                } else {
+                    String mpin = secret != null && secret.getPassword() != null ? secret.getPassword().trim() : "";
+                    String totpKey = secret != null && secret.getTotpSecret() != null ? secret.getTotpSecret().trim() : "";
+                    String totp = !totpKey.isBlank() ? totpUtil.generate(totpKey) : "";
+                    loginResult = dhanClient != null
+                            ? dhanClient.login(baseUrl, effectiveClientId, mpin, totp)
+                            : new JSONObject().put("status", false).put("message", "Dhan client service unavailable");
                 }
             } else {
-                loginResult = new JSONObject().put("status", true).put("accessToken", "TOKEN-" + System.currentTimeMillis());
+                String oauthToken = (code != null && !code.isBlank()) ? code.trim()
+                        : (requestToken != null ? requestToken.trim() : "");
+                if (oauthToken.isBlank()) {
+                    return ResponseEntity.badRequest().body(renderErrorHtml(broker, effectiveClientId,
+                            broker + " callback did not include an authorization code or token. Please check Redirect URL in your " + broker + " portal."));
+                }
+                loginResult = new JSONObject().put("status", true).put("accessToken", oauthToken);
             }
 
-            String statVal = loginResult != null ? loginResult.optString("stat", "") : "";
-            String statusVal = loginResult != null ? loginResult.optString("status", "") : "";
-            boolean explicitStatusFail = loginResult != null && (
-                    "Not_Ok".equalsIgnoreCase(statVal)
-                    || "FAILURE".equalsIgnoreCase(statusVal)
-                    || (loginResult.has("status") && loginResult.opt("status") instanceof Boolean && !loginResult.optBoolean("status"))
-            );
-            String norenToken = loginResult != null ? loginResult.optString("susertoken",
-                    loginResult.optString("token",
-                            loginResult.optString("accessToken",
-                                    loginResult.optString("access_token", "")))) : "";
-            boolean missingNorenToken = ("PROFITMART".equals(broker) || "SHOONYA".equals(broker) || "FLATTRADE".equals(broker))
-                    && (norenToken == null || norenToken.isBlank());
-            if (loginResult == null || explicitStatusFail || missingNorenToken) {
-                String errorMsg = loginResult != null
-                        ? loginResult.optString("emsg", loginResult.optString("message", "Authentication rejected by broker (empty session token)"))
-                        : "No response from broker";
-                account.setLastLoginStatus("FAILED");
-                account.setLastLoginError(errorMsg);
-                account.setLastLoginAttempt(LocalDateTime.now());
-                pyBrokerAccountRepository.save(account);
-                return ResponseEntity.status(401).body(renderErrorHtml(broker, effectiveClientId, errorMsg));
-            }
-
-            // Successfully authenticated with official API
-            PyBrokerToken token = account.getToken();
-            if (token == null) {
-                token = tokenSecretManager.createToken(loginResult, account.getBrokerType());
-                token.setBrokerAccount(account);
-                account.setToken(token);
-            } else {
-                tokenSecretManager.updateToken(token, loginResult, account.getBrokerType());
-            }
-            account.setLastLoginStatus("SUCCESS");
-            account.setLastLoginError(null);
-            account.setLastLoginAttempt(LocalDateTime.now());
-            pyBrokerAccountRepository.save(account);
-            if (ipConfigService != null) {
-                ipConfigService.recordReconnectUsage(account, false);
-            }
-
-            log.info("OAuth connection SUCCESS | broker={} clientId={}", broker, effectiveClientId);
-            return ResponseEntity.ok(renderSuccessHtml(broker, effectiveClientId));
+            return finalizeTokenPersist(broker, account, loginResult);
 
         } catch (Exception e) {
             log.error("OAuth token exchange failed | broker={} clientId={} error={}", broker, effectiveClientId, e.getMessage(), e);
@@ -435,6 +531,53 @@ public class UnifiedOAuthController {
             pyBrokerAccountRepository.save(account);
             return ResponseEntity.status(401).body(renderErrorHtml(broker, effectiveClientId, e.getMessage()));
         }
+    }
+
+    private ResponseEntity<String> finalizeTokenPersist(String broker, PyBrokerAccountEntity account, JSONObject loginResult) {
+        String effectiveClientId = account.getClientId();
+        String statVal = loginResult != null ? loginResult.optString("stat", "") : "";
+        String statusVal = loginResult != null ? loginResult.optString("status", "") : "";
+        boolean explicitStatusFail = loginResult != null && (
+                "Not_Ok".equalsIgnoreCase(statVal)
+                || "FAILURE".equalsIgnoreCase(statusVal)
+                || (loginResult.has("status") && loginResult.opt("status") instanceof Boolean && !loginResult.optBoolean("status"))
+        );
+        String resolvedToken = loginResult != null ? loginResult.optString("susertoken",
+                loginResult.optString("token",
+                        loginResult.optString("accessToken",
+                                loginResult.optString("access_token",
+                                        loginResult.optString("jwtToken",
+                                                loginResult.optString("AuthToken", "")))))) : "";
+        boolean missingSessionToken = resolvedToken == null || resolvedToken.isBlank();
+        if (loginResult == null || explicitStatusFail || missingSessionToken) {
+            String errorMsg = loginResult != null
+                    ? loginResult.optString("emsg", loginResult.optString("message", "Authentication rejected by broker (empty session token)"))
+                    : "No response from broker";
+            account.setLastLoginStatus("FAILED");
+            account.setLastLoginError(errorMsg);
+            account.setLastLoginAttempt(LocalDateTime.now());
+            pyBrokerAccountRepository.save(account);
+            return ResponseEntity.status(401).body(renderErrorHtml(broker, effectiveClientId, errorMsg));
+        }
+
+        PyBrokerToken token = account.getToken();
+        if (token == null) {
+            token = tokenSecretManager.createToken(loginResult, account.getBrokerType());
+            token.setBrokerAccount(account);
+            account.setToken(token);
+        } else {
+            tokenSecretManager.updateToken(token, loginResult, account.getBrokerType());
+        }
+        account.setLastLoginStatus("SUCCESS");
+        account.setLastLoginError(null);
+        account.setLastLoginAttempt(LocalDateTime.now());
+        pyBrokerAccountRepository.save(account);
+        if (ipConfigService != null) {
+            ipConfigService.recordReconnectUsage(account, false);
+        }
+
+        log.info("OAuth/Direct connection SUCCESS | broker={} clientId={}", broker, effectiveClientId);
+        return ResponseEntity.ok(renderSuccessHtml(broker, effectiveClientId));
     }
 
     private String[] resolveProfitmartOAuthPair(String clientId, PyBrokerSecret secret) {
@@ -493,7 +636,31 @@ public class UnifiedOAuthController {
                 "</html>";
     }
 
+    private String escapeHtml(String s) {
+        if (s == null) return "";
+        return s.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&#39;");
+    }
+
+    private String escapeJs(String s) {
+        if (s == null) return "";
+        return s.replace("\\", "\\\\")
+                .replace("'", "\\'")
+                .replace("\"", "\\\"")
+                .replace("\r", " ")
+                .replace("\n", " ")
+                .replace("</", "<\\/");
+    }
+
     private String renderSuccessHtml(String broker, String clientId) {
+        String safeBrokerHtml = escapeHtml(broker);
+        String safeCidHtml = escapeHtml(clientId);
+        String safeBrokerJs = escapeJs(broker);
+        String safeCidJs = escapeJs(clientId);
+        String uiBase = publicUiUrl != null ? publicUiUrl.replaceAll("/+$", "") : "https://www.panchayagnam.com";
         return "<!DOCTYPE html>\n" +
                 "<html>\n" +
                 "<head>\n" +
@@ -510,16 +677,16 @@ public class UnifiedOAuthController {
                 "<body>\n" +
                 "  <div class=\"card\">\n" +
                 "    <div class=\"icon\">✓</div>\n" +
-                "    <h2>" + broker + " Connected!</h2>\n" +
-                "    <p>Client account <b>" + clientId + "</b> is now authenticated and connected. Returning to dashboard...</p>\n" +
+                "    <h2>" + safeBrokerHtml + " Connected!</h2>\n" +
+                "    <p>Client account <b>" + safeCidHtml + "</b> is now authenticated and connected. Returning to dashboard...</p>\n" +
                 "  </div>\n" +
                 "  <script>\n" +
                 "    try {\n" +
                 "      if (window.opener) {\n" +
-                "        window.opener.postMessage({ type: 'BROKER_CONNECTED', broker: '" + broker + "', clientId: '" + clientId + "' }, '*');\n" +
+                "        window.opener.postMessage({ type: 'BROKER_CONNECTED', broker: '" + safeBrokerJs + "', clientId: '" + safeCidJs + "' }, '*');\n" +
                 "        setTimeout(function() { window.close(); }, 1000);\n" +
                 "      } else {\n" +
-                "        setTimeout(function() { window.location.href = '" + (publicUiUrl != null ? publicUiUrl.replaceAll("/+$", "") : "https://www.panchayagnam.com") + "/#/accounts'; }, 1500);\n" +
+                "        setTimeout(function() { window.location.href = '" + escapeJs(uiBase) + "/#/accounts'; }, 1500);\n" +
                 "      }\n" +
                 "    } catch (e) {\n" +
                 "      window.close();\n" +
@@ -530,6 +697,11 @@ public class UnifiedOAuthController {
     }
 
     private String renderErrorHtml(String broker, String clientId, String errorMsg) {
+        String safeBrokerHtml = escapeHtml(broker);
+        String safeErrHtml = escapeHtml(errorMsg);
+        String safeBrokerJs = escapeJs(broker);
+        String safeCidJs = escapeJs(clientId);
+        String safeErrJs = escapeJs(errorMsg);
         return "<!DOCTYPE html>\n" +
                 "<html>\n" +
                 "<head>\n" +
@@ -548,14 +720,14 @@ public class UnifiedOAuthController {
                 "<body>\n" +
                 "  <div class=\"card\">\n" +
                 "    <div class=\"icon\">✕</div>\n" +
-                "    <h2>" + broker + " Authentication Failed</h2>\n" +
-                "    <p>" + errorMsg + "</p>\n" +
+                "    <h2>" + safeBrokerHtml + " Authentication Failed</h2>\n" +
+                "    <p>" + safeErrHtml + "</p>\n" +
                 "    <button onclick=\"window.close()\">Close</button>\n" +
                 "  </div>\n" +
                 "  <script>\n" +
                 "    try {\n" +
                 "      if (window.opener) {\n" +
-                "        window.opener.postMessage({ type: 'BROKER_AUTH_FAILED', broker: '" + broker + "', clientId: '" + clientId + "', error: '" + errorMsg + "' }, '*');\n" +
+                "        window.opener.postMessage({ type: 'BROKER_AUTH_FAILED', broker: '" + safeBrokerJs + "', clientId: '" + safeCidJs + "', error: '" + safeErrJs + "' }, '*');\n" +
                 "      }\n" +
                 "    } catch (e) {}\n" +
                 "  </script>\n" +
