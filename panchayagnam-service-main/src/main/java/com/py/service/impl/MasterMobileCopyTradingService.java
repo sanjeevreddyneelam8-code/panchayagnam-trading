@@ -62,9 +62,52 @@ public class MasterMobileCopyTradingService {
     private final Set<String> processedOrderIds = ConcurrentHashMap.newKeySet();
     private final Set<Long> initializedMasterIds = ConcurrentHashMap.newKeySet();
 
+    private volatile boolean crossUserCleanupCompleted = false;
+
     public static void markWebsiteHandledOrder(String orderId) {
         if (orderId != null && !orderId.isBlank()) {
             WEBSITE_HANDLED_ORDER_IDS.add(orderId.trim());
+        }
+    }
+
+    /**
+     * Purges any legacy/contaminated py_copy_trading_child_accounts row whose clientId
+     * does not actually belong to the same pyUserId in py_broker_master_accounts.
+     */
+    @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
+    public void purgeCrossUserChildAccountsOnStartup() {
+        purgeCrossUserChildAccounts();
+    }
+
+    public int purgeCrossUserChildAccounts() {
+        if (pyBrokerAccountRepository == null || childAccountRepository == null) {
+            return 0;
+        }
+        try {
+            Map<Long, Set<String>> ownedByUser = new HashMap<>();
+            for (PyBrokerAccountEntity acc : pyBrokerAccountRepository.findAllWithUser()) {
+                if (acc.getPyUser() == null || acc.getPyUser().getId() == null || acc.getClientId() == null) continue;
+                ownedByUser.computeIfAbsent(acc.getPyUser().getId(), k -> new HashSet<>())
+                        .add(acc.getClientId().trim().toUpperCase());
+            }
+            List<PyCopyTradingChildAccountEntity> badRows = new ArrayList<>();
+            for (PyCopyTradingChildAccountEntity child : childAccountRepository.findAll()) {
+                Long childPyId = child.getPyUserId();
+                String cidUpper = child.getClientId() != null ? child.getClientId().trim().toUpperCase() : "";
+                Set<String> validSet = childPyId != null ? ownedByUser.get(childPyId) : null;
+                if (childPyId == null || cidUpper.isEmpty() || validSet == null || !validSet.contains(cidUpper)) {
+                    badRows.add(child);
+                }
+            }
+            if (!badRows.isEmpty()) {
+                childAccountRepository.deleteAll(badRows);
+                log.warn("[SECURITY CLEANUP] Removed {} cross-user/orphan child row(s) from py_copy_trading_child_accounts", badRows.size());
+            }
+            crossUserCleanupCompleted = true;
+            return badRows.size();
+        } catch (Exception e) {
+            log.warn("Cross-user child cleanup skipped: {}", e.getMessage());
+            return 0;
         }
     }
 
@@ -79,13 +122,17 @@ public class MasterMobileCopyTradingService {
             if (pyBrokerAccountRepository == null) {
                 return;
             }
+            if (!crossUserCleanupCompleted) {
+                purgeCrossUserChildAccounts();
+            }
 
             List<PyBrokerAccountEntity> allAccounts = pyBrokerAccountRepository.findAll();
-            // Pick explicit Master accounts (isOwn == true) per user; fallback to first active if none flagged
+            // Pick explicit Master accounts (isOwn == true) strictly per login pyUser
             Map<Long, List<PyBrokerAccountEntity>> byUser = new LinkedHashMap<>();
             for (PyBrokerAccountEntity a : allAccounts) {
                 if (a.getActive() != null && !Boolean.TRUE.equals(a.getActive())) continue;
-                Long uid = a.getPyUser() != null ? a.getPyUser().getId() : 1L;
+                if (a.getPyUser() == null || a.getPyUser().getId() == null) continue;
+                Long uid = a.getPyUser().getId();
                 byUser.computeIfAbsent(uid, k -> new ArrayList<>()).add(a);
             }
 
@@ -253,8 +300,11 @@ public class MasterMobileCopyTradingService {
                     log.info("🎯 [Master Mobile Copy] Detected external {} order! orderId={}, symbol={}, token={}, exch={}, side={}, qty={}, price={}, status={}",
                             master.getBrokerType(), orderId, tradingSymbol, symbolToken, exchange, transactionType, masterQty, price, orderStatus);
 
-                    // Merge configured child settings (py_copy_trading_child_accounts) with ALL active non-Master accounts in py_broker_master_accounts
-                    Long pyUserId = master.getPyUser() != null ? master.getPyUser().getId() : 1L;
+                    // Strict per-login isolation: never fall back to user 1L
+                    if (master.getPyUser() == null || master.getPyUser().getId() == null) {
+                        continue;
+                    }
+                    Long pyUserId = master.getPyUser().getId();
                     if (subscriptionLifecycleService != null) {
                         try {
                             subscriptionLifecycleService.assertTradingAllowedForUser(pyUserId, master);
@@ -317,7 +367,10 @@ public class MasterMobileCopyTradingService {
                                     child.getClientId(), multiplier, childSide, childQty, tradingSymbol);
 
                             Optional<PyBrokerAccountEntity> childAccOpt = pyBrokerAccountRepository.findByClientIdIgnoreCase(child.getClientId().trim());
-                            if (childAccOpt.isPresent() && pyBrokerAccountService != null) {
+                            if (childAccOpt.isPresent()
+                                    && childAccOpt.get().getPyUser() != null
+                                    && pyUserId.equals(childAccOpt.get().getPyUser().getId())
+                                    && pyBrokerAccountService != null) {
                                 IndividualOrderRequest childReq = new IndividualOrderRequest();
                                 childReq.setAccId(childAccOpt.get().getId());
                                 childReq.setClientId(child.getClientId());

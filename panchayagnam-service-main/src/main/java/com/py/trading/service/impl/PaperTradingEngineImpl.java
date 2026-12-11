@@ -213,9 +213,6 @@ public class PaperTradingEngineImpl implements PaperTradingEngine {
 
         if (authenticatedUserOpt.isPresent()) {
             PyUser user = authenticatedUserOpt.get();
-            if (user.getRole() == PyUser.Role.SUPER_ADMIN) {
-                return; // Super admins can test any account
-            }
             if (dematAccount.getPyUser() != null && !dematAccount.getPyUser().getId().equals(user.getId())) {
                 log.error("Security alert: User {} attempted to trade on demat account {} belonging to pyUser {}",
                         user.getId(), dematAccount.getId(), dematAccount.getPyUser().getId());

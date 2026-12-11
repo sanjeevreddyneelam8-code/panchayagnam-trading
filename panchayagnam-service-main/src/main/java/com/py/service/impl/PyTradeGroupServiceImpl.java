@@ -353,14 +353,7 @@ public class PyTradeGroupServiceImpl implements PyTradeGroupService {
                     groups = pyTradeGroupRepository.findByIsActive(true);
                 } else {
                     PyUser user = userOpt.get();
-                    if (user.getRole() == PyUser.Role.SUPER_ADMIN) {
-                        groups = pyTradeGroupRepository.findAll();
-                    } else {
-                        groups = pyTradeGroupRepository.findByCreatedBy(user);
-                        if (groups.isEmpty()) {
-                            groups = pyTradeGroupRepository.findByIsActive(true);
-                        }
-                    }
+                    groups = pyTradeGroupRepository.findByCreatedBy(user);
                 }
             }
 

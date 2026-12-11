@@ -514,9 +514,6 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
             if (userOpt.isEmpty()) {
                 return ApiResponse.error(404, "User not found: " + pyId);
             }
-            if (userOpt.get().getRole().equals(PyUser.Role.SUPER_ADMIN)) {
-                return fetchAllBrokerAccounts(amountRequired);
-            }
             boolean ownerExempt = pyWalletService != null && pyWalletService.isOwnerExempt(userOpt.get());
             boolean revealIpForCaller = isSuperAdminCallerOnRequestThread()
                     || ownerExempt
@@ -2157,9 +2154,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
         try {
             PyUser user = pyUserRepository.findById(pyId)
                     .orElseThrow(() -> new RuntimeException("User not found with pyId: " + pyId));
-            List<PyBrokerAccountEntity> accounts = user.getRole() == PyUser.Role.SUPER_ADMIN
-                    ? pyBrokerAccountRepository.findByActiveTrue()
-                    : pyBrokerAccountRepository.findByPyUserIdAndActiveTrue(pyId);
+            List<PyBrokerAccountEntity> accounts = pyBrokerAccountRepository.findByPyUserIdAndActiveTrue(pyId);
 
             Map<String, List<PyBrokerAccountSummaryDto>> groupedAccounts = new LinkedHashMap<>();
             for (BrokerType brokerType : BrokerType.values()) {

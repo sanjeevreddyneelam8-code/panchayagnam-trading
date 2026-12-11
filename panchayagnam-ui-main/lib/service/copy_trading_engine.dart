@@ -371,8 +371,8 @@ class CopyTradingEngine extends ChangeNotifier {
         }
       }
 
-      // Persist the combined consistent set to both storage keys
-      _syncMergedToStorage();
+      // Persist the combined consistent set to local storage only (never blindly overwrite server on passive sync)
+      _syncMergedToStorage(pushToServer: false);
 
       if (notify) {
         if (WidgetsBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
@@ -386,7 +386,7 @@ class CopyTradingEngine extends ChangeNotifier {
     }
   }
 
-  void _syncMergedToStorage() {
+  void _syncMergedToStorage({bool pushToServer = true}) {
     try {
       // Preserve any existing sensitive credentials stored in localStorage by clientId
       final existingCreds = <String, Map<String, dynamic>>{};
@@ -481,8 +481,10 @@ class CopyTradingEngine extends ChangeNotifier {
       html.window.localStorage[tradeKey] = customEncoded;
       html.window.sessionStorage[customKey] = customEncoded;
 
-      // Push accounts to server PostgreSQL database so this login's accounts follow only this login!
-      _pushAccountsToServer();
+      // Push accounts to server PostgreSQL database only on explicit mutations!
+      if (pushToServer) {
+        _pushAccountsToServer();
+      }
     } catch (e) {
       debugPrint('Error syncing merged accounts to storage: $e');
     }
@@ -612,7 +614,7 @@ class CopyTradingEngine extends ChangeNotifier {
           final beforeLen = _accounts.length;
           _accounts.removeWhere((a) => !verifiedServerCids!.contains(a.clientId.trim().toUpperCase()));
           if (_accounts.length != beforeLen) {
-            _syncMergedToStorage();
+            _syncMergedToStorage(pushToServer: false);
           }
           notifyListeners();
         } else if (serverAccounts.isNotEmpty) {
@@ -678,7 +680,7 @@ class CopyTradingEngine extends ChangeNotifier {
             }
           }
           if (addedAny) {
-            _syncMergedToStorage();
+            _syncMergedToStorage(pushToServer: false);
             notifyListeners();
           }
         }

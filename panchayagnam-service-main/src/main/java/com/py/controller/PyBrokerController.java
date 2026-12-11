@@ -487,7 +487,7 @@ public class PyBrokerController {
     @GetMapping("/paper/balance")
     public ResponseEntity<?> getPaperBalance(@RequestParam Long accId) {
         try {
-            validateAccountOwnership(accId);
+            validateReadOnlyPaperAccess(accId);
             Long pyUserId = resolveAuthenticatedUserId();
             if (pyUserId == null || pyUserId <= 0) {
                 PyBrokerAccountEntity account = pyBrokerAccountRepository.findById(accId).orElse(null);
@@ -506,6 +506,29 @@ public class PyBrokerController {
         } catch (Exception e) {
             log.error("Failed to fetch paper balance | accId={}: {}", accId, e.getMessage(), e);
             return responseBuilder.buildError(500, "Failed to fetch paper balance");
+        }
+    }
+
+    private void validateReadOnlyPaperAccess(Long accId) {
+        if (accId == null) {
+            throw new IllegalArgumentException("Account ID cannot be null");
+        }
+        PyBrokerAccountEntity account = pyBrokerAccountRepository.findById(accId)
+                .orElseThrow(() -> new IllegalArgumentException("Demat account not found: " + accId));
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || "anonymousUser".equalsIgnoreCase(auth.getName())) {
+            throw new SecurityException("Unauthorized: Authentication is required to access demat accounts");
+        }
+        Long authenticatedUserId = resolveAuthenticatedUserId();
+        if (authenticatedUserId == null || authenticatedUserId <= 0) {
+            throw new SecurityException("Unauthorized: Unable to verify authenticated user identity");
+        }
+        Optional<PyUser> userOpt = pyUserRepository.findById(authenticatedUserId);
+        if (userOpt.isPresent() && userOpt.get().getRole() == PyUser.Role.SUPER_ADMIN) {
+            return;
+        }
+        if (account.getPyUser() == null || !account.getPyUser().getId().equals(authenticatedUserId)) {
+            throw new SecurityException("Unauthorized: Account " + accId + " does not belong to authenticated user");
         }
     }
 
@@ -544,14 +567,6 @@ public class PyBrokerController {
         if (authenticatedUserId == null || authenticatedUserId <= 0) {
             throw new SecurityException("Unauthorized: Unable to verify authenticated user identity");
         }
-        Optional<PyUser> userOpt = pyUserRepository.findById(authenticatedUserId);
-        if (userOpt.isPresent() && userOpt.get().getRole() == PyUser.Role.SUPER_ADMIN) {
-            return;
-        }
-        if (childAccountRepository != null && account.getClientId() != null
-                && childAccountRepository.findByPyUserIdAndClientId(authenticatedUserId, account.getClientId().trim()).isPresent()) {
-            return;
-        }
         if (account.getPyUser() == null || !account.getPyUser().getId().equals(authenticatedUserId)) {
             log.warn("Security rejection: authenticated user {} attempted to access demat account {} owned by pyUser {}",
                     authenticatedUserId, accId, account.getPyUser() != null ? account.getPyUser().getId() : null);
@@ -571,10 +586,6 @@ public class PyBrokerController {
         Long authenticatedUserId = resolveAuthenticatedUserId();
         if (authenticatedUserId == null || authenticatedUserId <= 0) {
             throw new SecurityException("Unauthorized: Unable to verify authenticated user identity");
-        }
-        Optional<PyUser> userOpt = pyUserRepository.findById(authenticatedUserId);
-        if (userOpt.isPresent() && userOpt.get().getRole() == PyUser.Role.SUPER_ADMIN) {
-            return;
         }
         if (!pyUserId.equals(authenticatedUserId)) {
             log.warn("Security rejection: authenticated user {} attempted to access resources for pyUser {}",
@@ -1027,9 +1038,17 @@ public class PyBrokerController {
                 String cid = (String) item.getOrDefault("clientId", item.get("loginId"));
                 if (isPlaceholderClientId(cid)) continue;
                 String cleanCid = cid.trim();
-                // Only sync child accounts that genuinely have saved broker API credentials on server
-                if (pyBrokerAccountRepository != null
-                        && pyBrokerAccountRepository.findByClientIdIgnoreCase(cleanCid).isEmpty()) {
+                // Strict per-login isolation: never sync another login's Demat under targetPyId
+                var ownedAccOpt = pyBrokerAccountRepository != null
+                        ? pyBrokerAccountRepository.findByClientIdIgnoreCase(cleanCid)
+                        : Optional.<PyBrokerAccountEntity>empty();
+                boolean belongsToCaller = ownedAccOpt.isPresent()
+                        && ownedAccOpt.get().getPyUser() != null
+                        && targetPyId.equals(ownedAccOpt.get().getPyUser().getId());
+                if (!belongsToCaller) {
+                    childAccountRepository.findFirstByPyUserIdAndClientIdIgnoreCase(targetPyId, cleanCid)
+                            .ifPresent(childAccountRepository::delete);
+                    log.warn("[CopyTrading] Blocked cross-user sync of foreign Demat clientId={} into pyUser={}", cleanCid, targetPyId);
                     continue;
                 }
                 String broker = (String) item.getOrDefault("broker", item.getOrDefault("brokerType", "ANGELONE"));
@@ -1090,6 +1109,16 @@ public class PyBrokerController {
         String cid = String.valueOf(payload.getOrDefault("clientId", "")).trim();
         if (cid.isEmpty() || isPlaceholderClientId(cid)) {
             return ResponseEntity.badRequest().body(ApiResponse.error(400, "Valid clientId is required"));
+        }
+        var ownedAccOpt = pyBrokerAccountRepository != null
+                ? pyBrokerAccountRepository.findByClientIdIgnoreCase(cid)
+                : Optional.<PyBrokerAccountEntity>empty();
+        if (ownedAccOpt.isEmpty() || ownedAccOpt.get().getPyUser() == null
+                || !targetPyId.equals(ownedAccOpt.get().getPyUser().getId())) {
+            childAccountRepository.findFirstByPyUserIdAndClientIdIgnoreCase(targetPyId, cid)
+                    .ifPresent(childAccountRepository::delete);
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(ApiResponse.error(403, "Demat account " + cid + " does not belong to your login"));
         }
         var opt = childAccountRepository.findFirstByPyUserIdAndClientIdIgnoreCase(targetPyId, cid);
         com.py.demataccount.entity.PyCopyTradingChildAccountEntity entity = opt.orElseGet(() -> {
