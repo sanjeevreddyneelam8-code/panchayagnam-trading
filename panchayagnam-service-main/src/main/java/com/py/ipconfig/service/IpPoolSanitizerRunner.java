@@ -63,15 +63,28 @@ public class IpPoolSanitizerRunner implements ApplicationRunner {
     @Autowired(required = false)
     private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
+    @Autowired(required = false)
+    private org.springframework.transaction.PlatformTransactionManager transactionManager;
+
     @Override
-    @Transactional
     public void run(ApplicationArguments args) {
         boolean isH2 = environment != null && List.of(environment.getActiveProfiles()).contains("h2");
         if (isH2) {
             return;
         }
 
+        // Run DDL outside JPA transaction so Postgres never aborts the main transaction
         dropLegacyUniqueIpConstraint();
+
+        if (transactionManager != null) {
+            new org.springframework.transaction.support.TransactionTemplate(transactionManager)
+                    .executeWithoutResult(status -> sanitizePoolInTransaction());
+        } else {
+            sanitizePoolInTransaction();
+        }
+    }
+
+    protected void sanitizePoolInTransaction() {
 
         // 1. Remove all fake sample IPs (and local loopback in prod) from py_broker_ip_config
         List<PyBrokerIpConfigEntity> allConfigs = ipConfigRepository.findAllByOrderByIdAsc();
@@ -219,35 +232,57 @@ public class IpPoolSanitizerRunner implements ApplicationRunner {
     }
 
     private void dropLegacyUniqueIpConstraint() {
-        if (jdbcTemplate == null) {
+        if (jdbcTemplate == null || jdbcTemplate.getDataSource() == null) {
             return;
         }
-        // PostgreSQL: drop unique constraints/indexes on py_broker_ip_config(ip_address)
-        try {
-            List<String> pgConstraints = jdbcTemplate.queryForList(
-                    "SELECT c.conname FROM pg_constraint c "
-                    + "JOIN pg_class t ON c.conrelid = t.oid "
-                    + "JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(c.conkey) "
-                    + "WHERE t.relname = 'py_broker_ip_config' AND c.contype = 'u' AND a.attname = 'ip_address'",
-                    String.class);
-            for (String con : pgConstraints) {
-                jdbcTemplate.execute("ALTER TABLE py_broker_ip_config DROP CONSTRAINT IF EXISTS \"" + con + "\"");
-                log.info("[IP-POOL] Dropped legacy unique constraint {} on py_broker_ip_config.ip_address", con);
-            }
-        } catch (Exception ignored) {
+        String dbProduct = "";
+        try (java.sql.Connection conn = jdbcTemplate.getDataSource().getConnection()) {
+            dbProduct = conn.getMetaData().getDatabaseProductName();
+        } catch (Exception e) {
+            log.warn("[IP-POOL] Could not inspect database product metadata: {}", e.getMessage());
+            return;
         }
-        // MySQL: drop unique index on py_broker_ip_config(ip_address)
-        try {
-            List<Map<String, Object>> idxs = jdbcTemplate.queryForList(
-                    "SHOW INDEX FROM py_broker_ip_config WHERE Column_name = 'ip_address' AND Non_unique = 0");
-            for (Map<String, Object> idx : idxs) {
-                Object keyName = idx.get("Key_name");
-                if (keyName != null && !"PRIMARY".equalsIgnoreCase(keyName.toString())) {
-                    jdbcTemplate.execute("ALTER TABLE py_broker_ip_config DROP INDEX `" + keyName + "`");
-                    log.info("[IP-POOL] Dropped legacy unique index {} on py_broker_ip_config.ip_address", keyName);
+        String lower = dbProduct != null ? dbProduct.toLowerCase() : "";
+        if (lower.contains("postgres")) {
+            try {
+                List<String> pgConstraints = jdbcTemplate.queryForList(
+                        "SELECT c.conname FROM pg_constraint c "
+                        + "JOIN pg_class t ON c.conrelid = t.oid "
+                        + "JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(c.conkey) "
+                        + "WHERE t.relname = 'py_broker_ip_config' AND c.contype = 'u' AND a.attname = 'ip_address'",
+                        String.class);
+                for (String con : pgConstraints) {
+                    jdbcTemplate.execute("ALTER TABLE py_broker_ip_config DROP CONSTRAINT IF EXISTS \"" + con + "\"");
+                    log.info("[IP-POOL] Dropped legacy Postgres unique constraint {} on py_broker_ip_config.ip_address", con);
                 }
+                List<String> pgIndexes = jdbcTemplate.queryForList(
+                        "SELECT idx.relname FROM pg_index ix "
+                        + "JOIN pg_class tbl ON tbl.oid = ix.indrelid "
+                        + "JOIN pg_class idx ON idx.oid = ix.indexrelid "
+                        + "JOIN pg_attribute a ON a.attrelid = tbl.oid AND a.attnum = ANY(ix.indkey) "
+                        + "WHERE tbl.relname = 'py_broker_ip_config' AND ix.indisunique = true AND ix.indisprimary = false AND a.attname = 'ip_address'",
+                        String.class);
+                for (String idx : pgIndexes) {
+                    jdbcTemplate.execute("DROP INDEX IF EXISTS \"" + idx + "\"");
+                    log.info("[IP-POOL] Dropped legacy Postgres unique index {} on py_broker_ip_config.ip_address", idx);
+                }
+            } catch (Exception e) {
+                log.warn("[IP-POOL] Non-fatal Postgres unique index cleanup notice: {}", e.getMessage());
             }
-        } catch (Exception ignored) {
+        } else if (lower.contains("mysql") || lower.contains("mariadb")) {
+            try {
+                List<Map<String, Object>> idxs = jdbcTemplate.queryForList(
+                        "SHOW INDEX FROM py_broker_ip_config WHERE Column_name = 'ip_address' AND Non_unique = 0");
+                for (Map<String, Object> idx : idxs) {
+                    Object keyName = idx.get("Key_name");
+                    if (keyName != null && !"PRIMARY".equalsIgnoreCase(keyName.toString())) {
+                        jdbcTemplate.execute("ALTER TABLE py_broker_ip_config DROP INDEX `" + keyName + "`");
+                        log.info("[IP-POOL] Dropped legacy MySQL unique index {} on py_broker_ip_config.ip_address", keyName);
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("[IP-POOL] Non-fatal MySQL unique index cleanup notice: {}", e.getMessage());
+            }
         }
     }
 
