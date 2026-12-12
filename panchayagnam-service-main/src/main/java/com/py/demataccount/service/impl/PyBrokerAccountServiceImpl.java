@@ -586,9 +586,17 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
         boolean hasRegIp = account.getBrokerRegisteredIp() != null && !account.getBrokerRegisteredIp().isEmpty();
         boolean allowRawIp = callerIsSuperAdmin
                 || (account.getPyUser() != null && account.getPyUser().getWalletBalance() >= 500.0);
-        dto.setIp(hasRegIp
-                ? (allowRawIp ? account.getBrokerRegisteredIp().split(":")[0] : "Protected Pool IP")
-                : "");
+        String displayIp = "";
+        if (hasRegIp) {
+            if (allowRawIp) {
+                displayIp = pyBrokerIpConfigService != null
+                        ? pyBrokerIpConfigService.resolveWhitelistIpForDisplay(account.getBrokerRegisteredIp())
+                        : account.getBrokerRegisteredIp().split(":")[0];
+            } else {
+                displayIp = "Protected Pool IP";
+            }
+        }
+        dto.setIp(displayIp);
 
         if (account.getSecret() != null) {
             String rawApiKey = account.getSecret().getApiKey();

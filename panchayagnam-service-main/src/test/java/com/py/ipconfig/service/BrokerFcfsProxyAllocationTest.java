@@ -346,6 +346,12 @@ public class BrokerFcfsProxyAllocationTest {
                 BrokerType.PROFITMART, "U8610001", null, "151.247.89.232", false);
         assertEquals("62.93.164.201", alloc.allocation().getProxyIp());
         assertEquals("151.247.89.232", alloc.allocation().getWhitelistIp());
+        assertEquals("151.247.89.232", ipConfigService.resolveWhitelistIpForDisplay("62.93.164.201:8082"));
+
+        var reconnectWithExitIp = ipConfigService.allocateOrReuseForConnection(
+                BrokerType.PROFITMART, "U8610001", null, "151.247.89.232", false);
+        assertTrue(reconnectWithExitIp.reused());
+        assertEquals(1L, reconnectWithExitIp.brokerCounterValue());
 
         PyBrokerIpConfigEntity brokenCfg = ipConfigRepository.findByIpAddress("62.93.164.201").orElseThrow();
         brokenCfg.setProxyPort(null);

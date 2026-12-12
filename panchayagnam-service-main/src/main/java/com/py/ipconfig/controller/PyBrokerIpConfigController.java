@@ -166,6 +166,9 @@ public class PyBrokerIpConfigController {
             if (!hasWalletSlot) {
                 // Rule: Minimum 1 Demat amount (₹500) in wallet required to reveal Static IP for API key creation
                 info.put("ipAddress", "");
+                info.put("proxyIp", "");
+                info.put("verifiedExitIp", "");
+                info.put("whitelistIp", "");
                 info.put("maskedIp", "***.***.***.***");
                 info.put("protected", true);
                 info.put("insufficientWallet", true);
@@ -177,15 +180,14 @@ public class PyBrokerIpConfigController {
                 info.put("insufficientWallet", false);
                 boolean reused = Boolean.TRUE.equals(info.get("reused"));
                 Object seq = reused ? info.getOrDefault("sequenceNumber", idx) : info.getOrDefault("nextSequence", idx);
-                String proxyIp = info.getOrDefault("ipAddress", "").toString();
-                String whitelistIp = info.getOrDefault("whitelistIp", proxyIp).toString();
-                boolean natDiff = !whitelistIp.isBlank() && !whitelistIp.equals(proxyIp);
+                String whitelistIp = info.getOrDefault("whitelistIp", info.getOrDefault("ipAddress", "")).toString().trim();
                 String prefix = reused
                         ? ("Reusing Assigned IP • " + brokerType + " #" + seq)
-                        : ("FCFS Pool IP • " + brokerType + " #" + seq + " (Slot " + idx + " of " + size + ")");
-                info.put("protectedLabel", natDiff
-                        ? (prefix + " • Whitelist Exit IP: " + whitelistIp + " (Proxy: " + proxyIp + ")")
-                        : prefix);
+                        : ("Static IP • " + brokerType + " #" + seq + " (Slot " + idx + " of " + size + ")");
+                // Never show internal proxy ingress IP alongside whitelist IP to clients (avoids 2-IP confusion)
+                info.put("protectedLabel", whitelistIp.isBlank()
+                        ? prefix
+                        : (prefix + " • Whitelist ONLY this IP: " + whitelistIp));
             }
             return responseBuilder.buildSuccess(info, "Next Static IP status for " + brokerType);
         } catch (Exception e) {

@@ -311,10 +311,10 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       } else if (info != null && (info['ipAddress']?.toString().trim().isNotEmpty == true)) {
         final nextIp = info['ipAddress'].toString().trim();
         final whitelistIp = (info['whitelistIp'] ?? info['verifiedExitIp'] ?? nextIp).toString().trim();
-        _ipController.text = whitelistIp.isNotEmpty ? whitelistIp : nextIp;
-        _ipStatusMessage = (whitelistIp.isNotEmpty && whitelistIp != nextIp)
-            ? 'Whitelist Exit IP: $whitelistIp (via Proxy $nextIp) for $brokerApi — paste $whitelistIp in broker API portal'
-            : 'Auto-assigned Pool IP #$poolIdx of $poolSize ($nextIp) for $brokerApi — paste this IP in broker portal to create API keys';
+        final effectiveIp = whitelistIp.isNotEmpty ? whitelistIp : nextIp;
+        _ipController.text = effectiveIp;
+        _ipStatusMessage =
+            'Static IP #$poolIdx of $poolSize ($effectiveIp) for $brokerApi — paste ONLY $effectiveIp in your broker portal';
       } else {
         final fallback = WalletService.instance.isOwnerExempt
             ? LiveMarketDataService().serverOutboundIp

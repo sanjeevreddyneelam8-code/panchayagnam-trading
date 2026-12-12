@@ -122,6 +122,27 @@ public class PyBrokerIpConfigService {
         return alloc.getProxyIp() != null ? extractIpAddress(alloc.getProxyIp().trim()) : "";
     }
 
+    /**
+     * Resolves the single broker-facing whitelist/exit IP to show clients.
+     * Hides NAT proxy ingress IP (e.g. 62.93.164.201) when verifiedExitIp (e.g. 151.247.89.232) is known.
+     */
+    public String resolveWhitelistIpForDisplay(String rawIpOrHostPort) {
+        if (rawIpOrHostPort == null || rawIpOrHostPort.isBlank()) {
+            return "";
+        }
+        String norm = extractIpAddress(rawIpOrHostPort.trim());
+        if (pyBrokerIpConfigRepository != null) {
+            Optional<PyBrokerIpConfigEntity> cfgOpt = pyBrokerIpConfigRepository.findByIpAddress(norm);
+            if (cfgOpt.isPresent()) {
+                String exit = effectiveExitIp(cfgOpt.get());
+                if (!exit.isBlank()) {
+                    return exit;
+                }
+            }
+        }
+        return norm;
+    }
+
     private boolean isExclusiveRequired(PyBrokerIpConfigEntity cfg) {
         if (cfg == null) return true;
         if (cfg.getExclusiveIp() != null) {
@@ -333,7 +354,9 @@ public class PyBrokerIpConfigService {
                 String requestedClean = requestedIp != null ? extractIpAddress(requestedIp.trim()) : "";
                 boolean explicitDifferentIp = !requestedClean.isEmpty()
                         && !"AUTO".equalsIgnoreCase(requestedClean)
-                        && !requestedClean.equals(extractIpAddress(existing.getProxyIp()));
+                        && !requestedClean.equals(extractIpAddress(existing.getProxyIp()))
+                        && !requestedClean.equals(extractIpAddress(existing.getVerifiedExitIp()))
+                        && !requestedClean.equals(extractIpAddress(existing.getWhitelistIp()));
 
                 if (!explicitDifferentIp) {
                     PyBrokerIpConfigEntity cfg = resolveConfigForAllocation(existing);

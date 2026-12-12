@@ -752,7 +752,7 @@ class _SaveIpScreenState extends State<SaveIpScreen>
             ),
             SizedBox(height: 2),
             Text(
-              'Add one or multiple IP addresses',
+              'Paste Proxy-Seller IPs (ip:port:user:pass) — backend auto-detects the Exit IP and shows ONLY that single IP to clients.',
               style: TextStyle(
                 color: AppTheme.textSecondary,
                 fontSize: 13,
