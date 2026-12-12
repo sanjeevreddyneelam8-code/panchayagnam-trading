@@ -3,6 +3,7 @@ package com.py.tokenrefresh.scheduler;
 import com.py.common.enums.BrokerType;
 import static com.py.common.enums.BrokerType.ANGELONE;
 import static com.py.common.enums.BrokerType.MOTILAL;
+import static com.py.common.enums.BrokerType.PROFITMART;
 import com.py.common.util.TotpUtil;
 import com.py.demataccount.entity.PyBrokerAccountEntity;
 import com.py.demataccount.entity.PyBrokerSecret;
@@ -13,6 +14,7 @@ import com.py.tokenrefresh.entity.TokenRefreshProgressEntity;
 import com.py.tokenrefresh.repository.TokenRefreshProgressRepository;
 import com.py.utils.AngelOneMicroserviceClient;
 import com.py.utils.MotilalMicroserviceClient;
+import com.py.utils.ProfitmartMicroserviceClient;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -49,6 +51,9 @@ public class TokenRefreshSchedulerService {
 
     @Autowired
     private TokenRefreshMailService mailService;
+
+    @Autowired(required = false)
+    private ProfitmartMicroserviceClient profitmartClient;
 
     // ── AngelOne Token Refresh ────────────────────────────────────────────────
     private void refreshAngelOneToken(PyBrokerAccountEntity account,
@@ -151,6 +156,108 @@ public class TokenRefreshSchedulerService {
         log.info("Motilal token refresh SUCCESS | clientId={}", account.getClientId());
     }
 
+    // ── ProfitMart Token Refresh (QuickAuth with safe OAuth fallback) ─────────
+    private void refreshProfitmartToken(PyBrokerAccountEntity account,
+            TokenRefreshProgressEntity progress) {
+        PyBrokerToken existingToken = account.getToken();
+        if (existingToken != null
+                && Boolean.TRUE.equals(existingToken.getIsActive())
+                && existingToken.getAccessToken() != null
+                && !existingToken.getAccessToken().isBlank()
+                && existingToken.getExpiresAt() != null
+                && existingToken.getExpiresAt().isAfter(LocalDateTime.now().plusMinutes(5))) {
+            account.setActive(Boolean.TRUE);
+            account.setLastLoginStatus("SUCCESS");
+            account.setLastLoginError(null);
+            pyBrokerAccountRepository.save(account);
+            progress.setStatus("SUCCESS");
+            progress.setRemarks("ProfitMart token still valid until " + existingToken.getExpiresAt());
+            return;
+        }
+
+        PyBrokerSecret secret = account.getSecret();
+        String cid = account.getClientId() != null ? account.getClientId().trim().toUpperCase() : "";
+        String password = (secret != null && secret.getPassword() != null) ? secret.getPassword().trim() : "";
+        String totpSecret = (secret != null && secret.getTotpSecret() != null) ? secret.getTotpSecret().trim() : "";
+        String twoFa = (secret != null && secret.getTwoFa() != null) ? secret.getTwoFa().trim() : "";
+        String apiKey = (secret != null && secret.getApiKey() != null) ? secret.getApiKey().trim() : "";
+        String apiSecret = (secret != null && secret.getApiSecret() != null) ? secret.getApiSecret().trim() : "";
+        String rawVendor = (secret != null && secret.getVenderInfo() != null) ? secret.getVenderInfo().trim() : "";
+
+        String defaultVendor = cid.endsWith("_U") ? cid : cid + "_U";
+        String effectiveSecret = !apiSecret.isBlank() ? apiSecret : (!apiKey.isBlank() ? apiKey : defaultVendor);
+        String vendorCode = (!rawVendor.isBlank() && !rawVendor.equals(effectiveSecret))
+                ? rawVendor
+                : ((!apiKey.isBlank() && !apiKey.equals(effectiveSecret)) ? apiKey : defaultVendor);
+
+        if (profitmartClient == null || password.isBlank() || (totpSecret.isBlank() && twoFa.isBlank())) {
+            String msg = "Click Connect OAuth to sign in for today (save Password + TOTP/DOB in Edit to try auto-refresh)";
+            keepProfitmartActiveForOAuth(account, progress, msg);
+            return;
+        }
+
+        try {
+            String factor2 = !totpSecret.isBlank() ? totpUtil.generate(totpSecret) : twoFa;
+            String baseUrl = (account.getBrokerRegisteredIp() != null && !account.getBrokerRegisteredIp().isBlank())
+                    ? "http://" + account.getBrokerRegisteredIp().trim()
+                    : null;
+
+            log.info("Refreshing ProfitMart token via QuickAuth | clientId={} baseUrl={}", cid, baseUrl);
+            JSONObject loginData = profitmartClient.loginWithCredentials(
+                    baseUrl, cid, password, factor2, vendorCode, effectiveSecret, "EasyTrade");
+            String susertoken = loginData != null
+                    ? loginData.optString("susertoken",
+                            loginData.optString("token",
+                                    loginData.optString("accessToken", "")))
+                    : "";
+            if (susertoken == null || susertoken.isBlank()) {
+                throw new RuntimeException("ProfitMart QuickAuth returned empty session token");
+            }
+
+            PyBrokerToken token = existingToken;
+            if (token == null) {
+                token = new PyBrokerToken();
+                token.setBrokerAccount(account);
+                account.setToken(token);
+            }
+            LocalDateTime now = LocalDateTime.now();
+            LocalDateTime todaySixAm = now.toLocalDate().atTime(6, 0);
+            LocalDateTime nextSixAm = now.isBefore(todaySixAm) ? todaySixAm : todaySixAm.plusDays(1);
+
+            token.setAccessToken(susertoken);
+            token.setIsActive(Boolean.TRUE);
+            token.setExpiresAt(nextSixAm);
+
+            account.setActive(Boolean.TRUE);
+            account.setLastLoginStatus("SUCCESS");
+            account.setLastLoginAttempt(now);
+            account.setLastLoginError(null);
+            pyBrokerAccountRepository.save(account);
+
+            progress.setStatus("SUCCESS");
+            progress.setRemarks("ProfitMart token auto-refreshed cleanly via QuickAuth");
+            log.info("ProfitMart token refresh SUCCESS | clientId={}", cid);
+        } catch (Exception e) {
+            log.warn("ProfitMart QuickAuth auto-refresh declined/failed for {} ({}) — keeping account active for 1-click OAuth",
+                    cid, e.getMessage());
+            keepProfitmartActiveForOAuth(account, progress,
+                    "Click Connect OAuth to sign in for today (" + e.getMessage() + ")");
+        }
+    }
+
+    private void keepProfitmartActiveForOAuth(
+            PyBrokerAccountEntity account,
+            TokenRefreshProgressEntity progress,
+            String message) {
+        account.setActive(Boolean.TRUE);
+        account.setLastLoginStatus("FAILED");
+        account.setLastLoginError(message);
+        account.setLastLoginAttempt(LocalDateTime.now());
+        pyBrokerAccountRepository.save(account);
+        progress.setStatus("OAUTH_REQUIRED");
+        progress.setRemarks(message);
+    }
+
     private boolean isProtectedAccount(PyBrokerAccountEntity account) {
         if (paperTradingEnabled) {
             return true;
@@ -224,6 +331,8 @@ public class TokenRefreshSchedulerService {
                         refreshAngelOneToken(account, progress);
                     case MOTILAL ->
                         refreshMotilalToken(account, progress);
+                    case PROFITMART ->
+                        refreshProfitmartToken(account, progress);
                     default -> {
                         progress.setStatus("SKIPPED");
                         progress.setRemarks("Token refresh not implemented for: " + brokerType);

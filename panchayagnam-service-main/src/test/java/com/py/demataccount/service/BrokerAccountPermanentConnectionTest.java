@@ -1,13 +1,18 @@
 package com.py.demataccount.service;
 
 import com.py.common.enums.BrokerType;
+import com.py.common.util.TotpUtil;
 import com.py.demataccount.entity.PyBrokerAccountEntity;
+import com.py.demataccount.entity.PyBrokerSecret;
 import com.py.demataccount.entity.PyBrokerToken;
 import com.py.demataccount.repository.PyBrokerAccountRepository;
 import com.py.tokenrefresh.entity.TokenRefreshProgressEntity;
 import com.py.tokenrefresh.repository.TokenRefreshProgressRepository;
 import com.py.tokenrefresh.scheduler.TokenRefreshSchedulerService;
 import com.py.tokensValidation.PyTokenValidationService;
+import com.py.utils.NextTriggerTimeUtil;
+import com.py.utils.ProfitmartMicroserviceClient;
+import org.json.JSONObject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -102,5 +107,68 @@ public class BrokerAccountPermanentConnectionTest {
         assertTrue(demoAccount.getActive());
         assertEquals("SUCCESS", demoAccount.getLastLoginStatus());
         verify(pyBrokerAccountRepository, atLeastOnce()).save(demoAccount);
+    }
+
+    @Test
+    @DisplayName("TokenRefreshSchedulerService: PROFITMART auto-refreshes via QuickAuth when credentials saved, or stays active for OAuth fallback")
+    void testProfitmartDailyAutoRefreshAndOAuthFallback() {
+        ReflectionTestUtils.setField(tokenRefreshSchedulerService, "paperTradingEnabled", false);
+        ProfitmartMicroserviceClient pmClient = mock(ProfitmartMicroserviceClient.class);
+        TotpUtil totpUtil = mock(TotpUtil.class);
+        ReflectionTestUtils.setField(tokenRefreshSchedulerService, "profitmartClient", pmClient);
+        ReflectionTestUtils.setField(tokenRefreshSchedulerService, "totpUtil", totpUtil);
+
+        // NextTriggerTimeUtil supports PROFITMART daily 6:10 AM trigger
+        assertNotNull(NextTriggerTimeUtil.computeNextTrigger(BrokerType.PROFITMART));
+
+        PyBrokerAccountEntity pmAcc = new PyBrokerAccountEntity();
+        pmAcc.setId(861L);
+        pmAcc.setClientId("U8610001");
+        pmAcc.setBrokerType(BrokerType.PROFITMART);
+        pmAcc.setBrokerRegisteredIp("62.93.164.201:8082");
+        pmAcc.setActive(true);
+
+        PyBrokerSecret sec = new PyBrokerSecret();
+        sec.setApiKey("U8610001_U");
+        sec.setApiSecret("PM_SECRET_123");
+        sec.setPassword("Pass@123");
+        sec.setTotpSecret("JBSWY3DPEHPK3PXP");
+        pmAcc.setSecret(sec);
+
+        PyBrokerToken expired = new PyBrokerToken();
+        expired.setAccessToken("old-expired-token");
+        expired.setIsActive(true);
+        expired.setExpiresAt(LocalDateTime.now().minusHours(2));
+        pmAcc.setToken(expired);
+
+        when(pyBrokerAccountRepository.findByActiveAndBrokerType(Boolean.TRUE, BrokerType.PROFITMART))
+                .thenReturn(List.of(pmAcc));
+        when(tokenRefreshProgressRepository.save(any(TokenRefreshProgressEntity.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(totpUtil.generate("JBSWY3DPEHPK3PXP")).thenReturn("654321");
+        when(pmClient.loginWithCredentials(
+                "http://62.93.164.201:8082", "U8610001", "Pass@123", "654321",
+                "U8610001_U", "PM_SECRET_123", "EasyTrade"))
+                .thenReturn(new JSONObject().put("stat", "Ok").put("susertoken", "fresh-pm-token-999"));
+
+        List<TokenRefreshProgressEntity> okRes = tokenRefreshSchedulerService.refreshByBrokerType(BrokerType.PROFITMART);
+        assertEquals(1, okRes.size());
+        assertEquals("SUCCESS", okRes.get(0).getStatus());
+        assertEquals("fresh-pm-token-999", pmAcc.getToken().getAccessToken());
+        assertTrue(pmAcc.getToken().getExpiresAt().isAfter(LocalDateTime.now()));
+        assertTrue(pmAcc.getActive());
+
+        // Fallback test: if QuickAuth rejects on an expired session, account stays active (never deactivated!) for 1-click OAuth
+        pmAcc.getToken().setExpiresAt(LocalDateTime.now().minusHours(1));
+        when(pmClient.loginWithCredentials(
+                "http://62.93.164.201:8082", "U8610001", "Pass@123", "654321",
+                "U8610001_U", "PM_SECRET_123", "EasyTrade"))
+                .thenThrow(new RuntimeException("OAuth required on ProfitMax"));
+
+        List<TokenRefreshProgressEntity> fallbackRes = tokenRefreshSchedulerService.refreshByBrokerType(BrokerType.PROFITMART);
+        assertEquals(1, fallbackRes.size());
+        assertEquals("OAUTH_REQUIRED", fallbackRes.get(0).getStatus());
+        assertTrue(pmAcc.getActive(), "ProfitMart account must stay active for 1-click Connect OAuth fallback");
+        assertTrue(pmAcc.getLastLoginError().contains("Connect OAuth"));
     }
 }

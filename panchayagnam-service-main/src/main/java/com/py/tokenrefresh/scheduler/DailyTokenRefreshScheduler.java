@@ -35,6 +35,7 @@ public class DailyTokenRefreshScheduler {
     @EventListener(ApplicationReadyEvent.class)
     public void onStartup() {
         log.info("===== Token Refresh Startup Check =====");
+        ensureScheduleExists(BrokerType.PROFITMART);
         List<PyTokenRefreshScheduleEntity> allSchedules = scheduleRepository.findAll();
 
         for (PyTokenRefreshScheduleEntity schedule : allSchedules) {
@@ -92,6 +93,23 @@ public class DailyTokenRefreshScheduler {
         scheduleRepository.save(schedule);
 
         log.info("Next trigger updated | brokerType={} nextTriggerTime={}", brokerType, nextTrigger);
+    }
+
+    private void ensureScheduleExists(BrokerType brokerType) {
+        try {
+            if (scheduleRepository.findByBrokerType(brokerType).isEmpty()) {
+                PyTokenRefreshScheduleEntity entry = new PyTokenRefreshScheduleEntity();
+                entry.setBrokerType(brokerType);
+                // Set slightly in the past on first creation so expired tokens are checked on startup
+                entry.setNextTriggerTime(LocalDateTime.now().minusSeconds(1));
+                entry.setLastStatus("PENDING");
+                entry.setLastRemarks("Auto-registered schedule for " + brokerType.name());
+                scheduleRepository.save(entry);
+                log.info("Registered daily token refresh schedule for {}", brokerType);
+            }
+        } catch (Exception e) {
+            log.warn("Could not ensure schedule for {}: {}", brokerType, e.getMessage());
+        }
     }
 
     @EventListener(ApplicationReadyEvent.class)
