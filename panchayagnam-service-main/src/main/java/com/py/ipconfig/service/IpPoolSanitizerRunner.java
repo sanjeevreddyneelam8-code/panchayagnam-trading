@@ -181,8 +181,20 @@ public class IpPoolSanitizerRunner implements ApplicationRunner {
                 boolean isProfitMart = child.getBroker() != null && child.getBroker().toUpperCase().contains("PROFIT");
                 if (isFakeOrLoopback(current)) {
                     String targetIp = isProfitMart ? PROFITMART_STATIC_IP : PRIMARY_MULTI_BROKER_IP;
+                    if (ipConfigService != null) {
+                        String displayExit = ipConfigService.resolveWhitelistIpForDisplay(targetIp);
+                        if (!displayExit.isBlank()) targetIp = displayExit;
+                    }
                     child.setStaticIp(targetIp);
                     childAccountRepository.save(child);
+                } else if (!current.isBlank() && ipConfigService != null) {
+                    String resolvedExit = ipConfigService.resolveWhitelistIpForDisplay(current);
+                    if (!resolvedExit.isBlank() && !resolvedExit.equals(current)) {
+                        child.setStaticIp(resolvedExit);
+                        childAccountRepository.save(child);
+                        log.info("[IP-POOL] Updated child {} static_ip in DB from {} to exit IP {}",
+                                child.getClientId(), current, resolvedExit);
+                    }
                 }
             }
         }

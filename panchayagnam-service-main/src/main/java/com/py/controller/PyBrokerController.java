@@ -105,6 +105,9 @@ public class PyBrokerController {
     @Autowired(required = false)
     private PyJwtUtil pyJwtUtil;
 
+    @Autowired(required = false)
+    private com.py.ipconfig.service.PyBrokerIpConfigService pyBrokerIpConfigService;
+
     // =========================================================================
     // ✅ ACCOUNT OPERATIONS — unified for both brokers
     //    brokerType is inside DematAccountAddRequest
@@ -978,20 +981,33 @@ public class PyBrokerController {
                     primaryMasterCid = ownedBrokers.get(0).getClientId().trim().toUpperCase();
                 }
 
+                boolean callerCanViewIp = callerIsSuperAdmin;
+                if (!callerCanViewIp && pyUserRepository != null) {
+                    callerCanViewIp = pyUserRepository.findById(targetPyId)
+                            .map(u -> u.getWalletBalance() >= 500.0)
+                            .orElse(false);
+                }
                 List<com.py.demataccount.entity.PyCopyTradingChildAccountEntity> toInsert = new ArrayList<>();
                 for (var a : ownedBrokers) {
                     String cidUpper = a.getClientId().trim().toUpperCase();
-                    String resolvedIp = (a.getBrokerRegisteredIp() != null && !a.getBrokerRegisteredIp().isBlank())
-                            ? (callerIsSuperAdmin ? a.getBrokerRegisteredIp().split(":")[0] : "Protected Pool IP")
-                            : "";
+                    String resolvedIp = "";
+                    if (a.getBrokerRegisteredIp() != null && !a.getBrokerRegisteredIp().isBlank()) {
+                        if (callerCanViewIp) {
+                            resolvedIp = pyBrokerIpConfigService != null
+                                    ? pyBrokerIpConfigService.resolveWhitelistIpForDisplay(a.getBrokerRegisteredIp())
+                                    : a.getBrokerRegisteredIp().split(":")[0];
+                        } else {
+                            resolvedIp = "Protected Pool IP";
+                        }
+                    }
                     if (cidUpper.equals(primaryMasterCid)) {
                         continue;
                     }
                     if (tracked.contains(cidUpper)) {
                         for (var exChild : existing) {
                             if (exChild.getClientId() != null && exChild.getClientId().trim().equalsIgnoreCase(cidUpper)
-                                    && (exChild.getStaticIp() == null || exChild.getStaticIp().isBlank())
-                                    && !resolvedIp.isBlank()) {
+                                    && !resolvedIp.isBlank()
+                                    && !resolvedIp.equals(exChild.getStaticIp())) {
                                 exChild.setStaticIp(resolvedIp);
                                 childAccountRepository.save(exChild);
                             }
@@ -1077,11 +1093,19 @@ public class PyBrokerController {
                 entity.setBalance(bal);
                 entity.setMaxDailyLoss(maxLoss);
                 if (item.get("staticIp") != null && !item.get("staticIp").toString().isBlank()) {
-                    entity.setStaticIp(item.get("staticIp").toString().trim().split(":")[0]);
+                    String rawStatic = item.get("staticIp").toString().trim();
+                    entity.setStaticIp("Protected Pool IP".equalsIgnoreCase(rawStatic)
+                            ? "Protected Pool IP"
+                            : (pyBrokerIpConfigService != null
+                                ? pyBrokerIpConfigService.resolveWhitelistIpForDisplay(rawStatic)
+                                : rawStatic.split(":")[0]));
                 } else if ((entity.getStaticIp() == null || entity.getStaticIp().isBlank()) && pyBrokerAccountRepository != null) {
                     pyBrokerAccountRepository.findByClientIdIgnoreCase(cleanCid).ifPresent(acc -> {
                         if (acc.getBrokerRegisteredIp() != null && !acc.getBrokerRegisteredIp().isBlank()) {
-                            entity.setStaticIp(acc.getBrokerRegisteredIp().split(":")[0]);
+                            String reg = pyBrokerIpConfigService != null
+                                    ? pyBrokerIpConfigService.resolveWhitelistIpForDisplay(acc.getBrokerRegisteredIp())
+                                    : acc.getBrokerRegisteredIp().split(":")[0];
+                            entity.setStaticIp(reg);
                         }
                     });
                 }
