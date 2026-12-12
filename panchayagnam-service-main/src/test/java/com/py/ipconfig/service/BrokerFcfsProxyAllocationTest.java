@@ -390,6 +390,47 @@ public class BrokerFcfsProxyAllocationTest {
     }
 
     @Test
+    @DisplayName("Interleaved multi-broker selection assigns Angel->ip1, Motilal->ip1, Upstox->ip1, Angel->ip2, Zerodha->ip1, Angel->ip3, Motilal->ip2")
+    void testInterleavedMultiBrokerNonRepeatedSequence() {
+        saveProxy("62.93.164.201", 50101, "151.247.89.201", true);
+        saveProxy("62.93.164.202", 50101, "151.247.89.202", true);
+        saveProxy("62.93.164.203", 50101, "151.247.89.203", true);
+
+        assertEquals("151.247.89.201", ipConfigService.previewNextIpForBroker(BrokerType.ANGELONE, null).get("whitelistIp"));
+        var ang1 = ipConfigService.allocateOrReuseForConnection(BrokerType.ANGELONE, "ANG1", null, "AUTO", false);
+        assertEquals("151.247.89.201", ang1.allocation().getWhitelistIp());
+
+        assertEquals("151.247.89.201", ipConfigService.previewNextIpForBroker(BrokerType.MOTILAL, null).get("whitelistIp"));
+        var mot1 = ipConfigService.allocateOrReuseForConnection(BrokerType.MOTILAL, "MOT1", null, "AUTO", false);
+        assertEquals("151.247.89.201", mot1.allocation().getWhitelistIp());
+
+        assertEquals("151.247.89.201", ipConfigService.previewNextIpForBroker(BrokerType.UPSTOX, null).get("whitelistIp"));
+        var ups1 = ipConfigService.allocateOrReuseForConnection(BrokerType.UPSTOX, "UPS1", null, "AUTO", false);
+        assertEquals("151.247.89.201", ups1.allocation().getWhitelistIp());
+
+        assertEquals("151.247.89.202", ipConfigService.previewNextIpForBroker(BrokerType.ANGELONE, null).get("whitelistIp"));
+        var ang2 = ipConfigService.allocateOrReuseForConnection(BrokerType.ANGELONE, "ANG2", null, "AUTO", false);
+        assertEquals("151.247.89.202", ang2.allocation().getWhitelistIp());
+
+        assertEquals("151.247.89.201", ipConfigService.previewNextIpForBroker(BrokerType.ZERODHA, null).get("whitelistIp"));
+        var zer1 = ipConfigService.allocateOrReuseForConnection(BrokerType.ZERODHA, "ZER1", null, "AUTO", false);
+        assertEquals("151.247.89.201", zer1.allocation().getWhitelistIp());
+
+        assertEquals("151.247.89.203", ipConfigService.previewNextIpForBroker(BrokerType.ANGELONE, null).get("whitelistIp"));
+        var ang3 = ipConfigService.allocateOrReuseForConnection(BrokerType.ANGELONE, "ANG3", null, "AUTO", false);
+        assertEquals("151.247.89.203", ang3.allocation().getWhitelistIp());
+
+        assertEquals("151.247.89.202", ipConfigService.previewNextIpForBroker(BrokerType.MOTILAL, null).get("whitelistIp"));
+        var mot2 = ipConfigService.allocateOrReuseForConnection(BrokerType.MOTILAL, "MOT2", null, "AUTO", false);
+        assertEquals("151.247.89.202", mot2.allocation().getWhitelistIp());
+
+        // Pool exhausted for ANGELONE (3/3 used): preview flags exhausted instead of repeating ip1
+        var ang4Preview = ipConfigService.previewNextIpForBroker(BrokerType.ANGELONE, null);
+        assertEquals(true, ang4Preview.get("exhausted"));
+        assertEquals("", ang4Preview.get("whitelistIp"));
+    }
+
+    @Test
     @DisplayName("12: Live trading stays disabled in configuration and PaperTradingService blocks live orders")
     void testLiveTradingRemainsDisabled() {
         assertFalse(paperTradingService.isLiveTradingEnabled(), "Live trading must stay disabled");

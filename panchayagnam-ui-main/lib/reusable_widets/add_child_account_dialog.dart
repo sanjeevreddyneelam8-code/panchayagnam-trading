@@ -7,7 +7,6 @@ import '../constants/api_url_constants.dart';
 import '../constants/colors.dart';
 import '../service/copy_trading_engine.dart';
 import '../service/ip_service.dart';
-import '../service/live_market_data_service.dart';
 import '../service/service_class.dart';
 import '../service/wallet_service.dart';
 import '../service/subscription_service.dart';
@@ -83,6 +82,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
   bool _connectWithIp = true;
   int? _ipPoolIndex;
   int? _ipPoolSize;
+  int _ipFetchSeq = 0;
 
   // ── DOB — manual text input + picker ──────────────────────────────────────
   final _dobTextController = TextEditingController();
@@ -280,16 +280,33 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
 
     if (_isUpdate && widget.existingAccount != null) {
       _prefillFromExisting(widget.existingAccount!);
+    } else if (_selectedBroker != null) {
+      _refreshAutoAllocatedIpForBroker(_selectedBroker!);
     } else {
-      _refreshAutoAllocatedIpForBroker(_selectedBroker ?? 'Angel One');
+      _ipController.clear();
+      _ipStatus = IpValidationStatus.idle;
+      _ipStatusMessage = WalletService.instance.canAddDematAccount()
+          ? 'Select a broker above to view your assigned non-repeated Static IP.'
+          : 'Wallet balance is less (₹${WalletService.instance.balance.toStringAsFixed(0)} / ₹500 min required). Add ₹500 to unlock Static IP.';
     }
   }
 
   Future<void> _refreshAutoAllocatedIpForBroker(String brokerDisplay) async {
+    final fetchToken = ++_ipFetchSeq;
     final brokerApi = _brokerApiKey(brokerDisplay);
+    final hasWalletForIp = WalletService.instance.canAddDematAccount();
+    if (!hasWalletForIp) {
+      if (!mounted || fetchToken != _ipFetchSeq) return;
+      setState(() {
+        _ipController.clear();
+        _ipStatus = IpValidationStatus.idle;
+        _ipStatusMessage =
+            'Wallet balance is less (₹${WalletService.instance.balance.toStringAsFixed(0)} / ₹500 min required). Add ₹500 to view your Static IP.';
+      });
+      return;
+    }
     final info = await IpRepository().fetchNextIpForBroker(brokerApi);
-    if (!mounted) return;
-    final canReveal = SubscriptionService.instance.canAddDematAccount(existingCountOverride: widget.nonAdminAccounts.length);
+    if (!mounted || fetchToken != _ipFetchSeq) return;
     setState(() {
       if (!_connectWithIp) {
         _ipController.text = 'WITHOUT_IP';
@@ -297,32 +314,37 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         _ipStatusMessage = 'Connecting without Static IP (direct broker route).';
         return;
       }
+      final stillHasWallet = WalletService.instance.canAddDematAccount();
       final poolIdx = (info?['poolIndex'] as num?)?.toInt() ?? 1;
       final poolSize = (info?['poolSize'] as num?)?.toInt() ?? 1;
       _ipPoolIndex = poolIdx;
       _ipPoolSize = poolSize;
       _validatedPort = (info?['portNo'] as num?)?.toInt() ?? 8082;
-      _ipStatus = IpValidationStatus.valid;
 
-      if (!canReveal || info?['protected'] == true || info?['insufficientWallet'] == true) {
-        _ipController.text = 'AUTO';
+      if (!stillHasWallet || info?['protected'] == true || info?['insufficientWallet'] == true) {
+        _ipController.clear();
+        _ipStatus = IpValidationStatus.idle;
         _ipStatusMessage =
-            'Wallet balance is less (₹${WalletService.instance.balance.toStringAsFixed(0)} / ₹500 min required for 1 Demat). Add ₹500 to unlock Static IP.';
+            'Wallet balance is less (₹${WalletService.instance.balance.toStringAsFixed(0)} / ₹500 min required). Add ₹500 to unlock Static IP.';
+      } else if (info?['exhausted'] == true) {
+        _ipController.clear();
+        _ipStatus = IpValidationStatus.alreadyAssigned;
+        _ipStatusMessage = (info?['message']?.toString().trim().isNotEmpty == true)
+            ? info!['message'].toString()
+            : 'All pool IPs for $brokerApi are already assigned (no repeat allowed). Add a new IP in IP Manager.';
       } else if (info != null && (info['ipAddress']?.toString().trim().isNotEmpty == true)) {
         final nextIp = info['ipAddress'].toString().trim();
         final whitelistIp = (info['whitelistIp'] ?? info['verifiedExitIp'] ?? nextIp).toString().trim();
         final effectiveIp = whitelistIp.isNotEmpty ? whitelistIp : nextIp;
         _ipController.text = effectiveIp;
+        _ipStatus = IpValidationStatus.valid;
         _ipStatusMessage =
-            'Static IP #$poolIdx of $poolSize ($effectiveIp) for $brokerApi — paste ONLY $effectiveIp in your broker portal';
+            'Static IP #$poolIdx of $poolSize ($effectiveIp) for $brokerApi — non-repeated IP ready, paste ONLY $effectiveIp in your broker portal';
       } else {
-        final fallback = WalletService.instance.isOwnerExempt
-            ? LiveMarketDataService().serverOutboundIp
-            : 'AUTO';
-        _ipController.text = fallback;
-        _ipStatusMessage = WalletService.instance.isOwnerExempt
-            ? 'Static IP ($fallback) ready — loop pool will finalize assignment on connect'
-            : 'Wallet ready — server will bind your pool IP automatically on connect.';
+        _ipController.clear();
+        _ipStatus = IpValidationStatus.idle;
+        _ipStatusMessage =
+            'Unable to preview next Static IP for $brokerApi right now. Please tap Validate or retry.';
       }
     });
   }
@@ -452,8 +474,9 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       _useLoginAsNickname = !_isUpdate;
       _ownAccount = null;
       _ownAccountError = false;
+      _ipController.clear();
       _ipStatus = IpValidationStatus.loading;
-      _ipStatusMessage = 'Checking next available pool IP for ${value ?? 'broker'}...';
+      _ipStatusMessage = 'Checking next non-repeated pool IP for ${value ?? 'broker'}...';
       _validatedPort = 8082;
       _showMpin = _showTotpAngel = _showApiKey = false;
       _showTotpMotilal = _showApiSecretKey = _showTotpDhan = false;
@@ -558,6 +581,9 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       return true;
     }
     final raw = _ipController.text.trim();
+    if (raw.isEmpty && _ipStatus == IpValidationStatus.alreadyAssigned) {
+      return false;
+    }
     if (raw.isEmpty) {
       _ipController.text = 'AUTO';
       setState(() {
@@ -1382,8 +1408,15 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
                     _ipStatus = IpValidationStatus.valid;
                     _ipStatusMessage = 'Connecting without Static IP (direct broker route).';
                   } else {
-                    _ipController.text = WalletService.instance.canAddDematAccount() ? '' : 'AUTO';
-                    _refreshAutoAllocatedIpForBroker(_selectedBroker ?? 'Angel One');
+                    _ipController.clear();
+                    if (_selectedBroker != null) {
+                      _refreshAutoAllocatedIpForBroker(_selectedBroker!);
+                    } else {
+                      _ipStatus = IpValidationStatus.idle;
+                      _ipStatusMessage = WalletService.instance.canAddDematAccount()
+                          ? 'Select a broker above to view your assigned non-repeated Static IP.'
+                          : 'Wallet balance is less (₹${WalletService.instance.balance.toStringAsFixed(0)} / ₹500 min required). Add ₹500 to unlock Static IP.';
+                    }
                   }
                 });
               },
@@ -2979,7 +3012,17 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
               ],
             ),
           ],
-          if (!_isUpdate && _connectWithIp && assignedIp.isNotEmpty) ...[
+          if (!_isUpdate && _connectWithIp && !WalletService.instance.canAddDematAccount()) ...[
+            const SizedBox(height: 6),
+            Text(
+              '${isOAuth ? '3' : '2'}. Whitelist IP: Locked — Add minimum ₹500 to your wallet to view your assigned Static IP.',
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFFB45309),
+              ),
+            ),
+          ] else if (!_isUpdate && _connectWithIp && assignedIp.isNotEmpty) ...[
             const SizedBox(height: 6),
             Row(
               children: [
