@@ -1059,20 +1059,6 @@ public class PyBrokerIpConfigService {
                 dirty = true;
             }
             if (dirty) {
-                if (target.getProxyPort() != null && target.getProxyPort() > 0 && brokerProxyHttpService != null) {
-                    try {
-                        BrokerProxyHttpService.ProxyVerificationResult probe =
-                                brokerProxyHttpService.verifyProxyAndCompatibility(target, BrokerType.PROFITMART, false);
-                        if (probe.verifiedExitIp() != null && !probe.verifiedExitIp().isBlank()) {
-                            target.setVerifiedExitIp(probe.verifiedExitIp());
-                            target.setWhitelistCompatible(probe.whitelistCompatible());
-                            target.setLastVerifiedAt(LocalDateTime.now());
-                            syncExitIpPropagation(target.getIpAddress(), probe.verifiedExitIp(), probe.whitelistCompatible(), probe.message());
-                        }
-                        target.setVerificationMessage(probe.message());
-                    } catch (Exception ignored) {
-                    }
-                }
                 toSaveOrUpdate.add(target);
             }
         }
@@ -1081,14 +1067,75 @@ public class PyBrokerIpConfigService {
             return ApiResponse.success("No changes to apply", List.of());
         }
 
+        if (brokerProxyHttpService != null) {
+            List<PyBrokerIpConfigEntity> proxyTargets = toSaveOrUpdate.stream()
+                    .filter(t -> t.getProxyPort() != null && t.getProxyPort() > 0)
+                    .toList();
+            if (proxyTargets.size() == 1) {
+                PyBrokerIpConfigEntity single = proxyTargets.get(0);
+                try {
+                    BrokerProxyHttpService.ProxyVerificationResult probe =
+                            brokerProxyHttpService.probeProxyCompatibilityNoSave(single, BrokerType.PROFITMART, false);
+                    applyProbeResultOnTransactionThread(single, probe);
+                } catch (Exception ignored) {
+                }
+            } else if (proxyTargets.size() > 1) {
+                int threads = Math.min(16, proxyTargets.size());
+                java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(threads);
+                try {
+                    List<java.util.concurrent.CompletableFuture<Map.Entry<PyBrokerIpConfigEntity, BrokerProxyHttpService.ProxyVerificationResult>>> futures =
+                            new ArrayList<>(proxyTargets.size());
+                    for (PyBrokerIpConfigEntity t : proxyTargets) {
+                        futures.add(java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                            try {
+                                return Map.entry(t, brokerProxyHttpService.probeProxyCompatibilityNoSave(t, BrokerType.PROFITMART, false));
+                            } catch (Exception ex) {
+                                return null;
+                            }
+                        }, pool));
+                    }
+                    for (var f : futures) {
+                        try {
+                            var entry = f.get(30, java.util.concurrent.TimeUnit.SECONDS);
+                            if (entry != null && entry.getValue() != null) {
+                                applyProbeResultOnTransactionThread(entry.getKey(), entry.getValue());
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                } finally {
+                    pool.shutdownNow();
+                }
+            }
+        }
+
         List<PyBrokerIpConfigEntity> saved = pyBrokerIpConfigRepository.saveAll(toSaveOrUpdate);
         if (brokerProxyHttpService != null) {
             for (PyBrokerIpConfigEntity s : saved) {
                 brokerProxyHttpService.evictIp(s.getIpAddress());
             }
         }
-        List<String> savedIps = saved.stream().map(e -> e.getIpAddress()
-                + (e.getPortNo() != null ? ":" + e.getPortNo() : "")).collect(Collectors.toList());
+        List<String> savedIps = saved.stream().map(e -> {
+            String base = e.getIpAddress() + (e.getPortNo() != null ? ":" + e.getPortNo() : "");
+            if (e.getVerifiedExitIp() != null && !e.getVerifiedExitIp().isBlank()
+                    && !e.getVerifiedExitIp().equals(e.getIpAddress())) {
+                return base + " -> Exit: " + e.getVerifiedExitIp();
+            }
+            return base;
+        }).collect(Collectors.toList());
         return ApiResponse.success("Saved/Updated " + savedIps.size() + " IP(s)", savedIps);
+    }
+
+    private void applyProbeResultOnTransactionThread(
+            PyBrokerIpConfigEntity target,
+            BrokerProxyHttpService.ProxyVerificationResult probe) {
+        if (target == null || probe == null) return;
+        if (probe.verifiedExitIp() != null && !probe.verifiedExitIp().isBlank()) {
+            target.setVerifiedExitIp(probe.verifiedExitIp());
+            target.setWhitelistCompatible(probe.whitelistCompatible());
+            target.setLastVerifiedAt(LocalDateTime.now());
+            syncExitIpPropagation(target.getIpAddress(), probe.verifiedExitIp(), probe.whitelistCompatible(), probe.message());
+        }
+        target.setVerificationMessage(probe.message());
     }
 }

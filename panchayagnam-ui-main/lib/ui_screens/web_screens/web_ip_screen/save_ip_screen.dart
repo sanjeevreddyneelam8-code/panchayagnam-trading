@@ -18,8 +18,10 @@ class _SaveIpScreenState extends State<SaveIpScreen>
   final List<GlobalKey<FormFieldState>> _fieldKeys = [];
   final _formKey = GlobalKey<FormState>();
   List<String> _savedPoolIps = [];
+  final Map<String, Map<String, dynamic>> _proxyMetaByIp = {};
   bool _loadingPool = false;
 
+  final _bulkPasteCtrl = TextEditingController();
   final _quickPasteCtrl = TextEditingController();
   final _proxyIpCtrl = TextEditingController(text: '62.93.164.201');
   final _proxyPortCtrl = TextEditingController();
@@ -70,8 +72,13 @@ class _SaveIpScreenState extends State<SaveIpScreen>
             _proxyActive = proxyMeta['profitmartProxyActive'] == true;
             _probedOutboundIp = proxyMeta['profitmartOutboundIp']?.toString();
             final list = proxyMeta['proxies'] as List?;
+            _proxyMetaByIp.clear();
             if (list != null) {
               for (final item in list) {
+                if (item is Map && item['ipAddress'] != null) {
+                  final rawItemIp = item['ipAddress'].toString().split(':').first.trim();
+                  _proxyMetaByIp[rawItemIp] = Map<String, dynamic>.from(item);
+                }
                 if (item is Map && item['proxyPort'] != null) {
                   _proxyIpCtrl.text = (item['ipAddress'] ?? '62.93.164.201').toString();
                   _proxyPortCtrl.text = item['proxyPort'].toString();
@@ -318,14 +325,61 @@ class _SaveIpScreenState extends State<SaveIpScreen>
     });
   }
 
+  List<String> _parseBulkLines(String raw) {
+    return raw
+        .split(RegExp(r'[\r\n,;]+'))
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+  }
+
+  void _applyBulkToFields() {
+    final parsed = _parseBulkLines(_bulkPasteCtrl.text);
+    if (parsed.isEmpty) return;
+    setState(() {
+      if (_controllers.length == 1 && _controllers.first.text.trim().isEmpty) {
+        _controllers.first.text = parsed.first;
+        for (int i = 1; i < parsed.length; i++) {
+          _controllers.add(TextEditingController(text: parsed[i]));
+          _fieldKeys.add(GlobalKey<FormFieldState>());
+        }
+      } else {
+        final existing = _controllers.map((c) => c.text.trim()).toSet();
+        for (final line in parsed) {
+          if (!existing.contains(line)) {
+            _controllers.add(TextEditingController(text: line));
+            _fieldKeys.add(GlobalKey<FormFieldState>());
+            existing.add(line);
+          }
+        }
+      }
+      _bulkPasteCtrl.clear();
+    });
+  }
+
   void _save() {
-    if (!_formKey.currentState!.validate()) return;
-    final ips = _controllers
+    final bulkIps = _parseBulkLines(_bulkPasteCtrl.text);
+    final fieldIps = _controllers
         .map((c) => c.text.trim())
         .where((t) => t.isNotEmpty)
         .toList();
-    if (ips.isEmpty) return;
-    context.read<IpBloc>().add(SaveIpsEvent(ips));
+    if (bulkIps.isNotEmpty) {
+      final invalid = <String>[];
+      for (final item in [...bulkIps, ...fieldIps]) {
+        if (_validateIp(item) != null) invalid.add(item);
+      }
+      if (invalid.isNotEmpty) {
+        _showErrorSnackbar(
+            context, 'Invalid IP/proxy line: ${invalid.first} (use IP or IP:PORT:USER:PASS)');
+        return;
+      }
+      final combined = <String>{...bulkIps, ...fieldIps}.toList();
+      context.read<IpBloc>().add(SaveIpsEvent(combined));
+      return;
+    }
+    if (!_formKey.currentState!.validate()) return;
+    if (fieldIps.isEmpty) return;
+    context.read<IpBloc>().add(SaveIpsEvent(fieldIps));
   }
 
   String? _validateIp(String? value) {
@@ -345,6 +399,7 @@ class _SaveIpScreenState extends State<SaveIpScreen>
   @override
   void dispose() {
     for (final c in _controllers) c.dispose();
+    _bulkPasteCtrl.dispose();
     _quickPasteCtrl.dispose();
     _proxyIpCtrl.dispose();
     _proxyPortCtrl.dispose();
@@ -359,6 +414,7 @@ class _SaveIpScreenState extends State<SaveIpScreen>
     return BlocConsumer<IpBloc, IpState>(
       listener: (context, state) {
         if (state.saveResponse != null) {
+          _bulkPasteCtrl.clear();
           _loadSavedPool();
           _showResultSheet(context, state);
         }
@@ -610,10 +666,16 @@ class _SaveIpScreenState extends State<SaveIpScreen>
               runSpacing: 8,
               children: List.generate(_savedPoolIps.length, (i) {
                 final ip = _savedPoolIps[i];
+                final cleanKey = ip.split(':').first.trim();
+                final meta = _proxyMetaByIp[cleanKey];
+                final exitIp = meta?['verifiedExitIp']?.toString().trim() ?? '';
+                final chipText = (exitIp.isNotEmpty && exitIp != cleanKey)
+                    ? '#${i + 1} · $ip → Exit: $exitIp'
+                    : '#${i + 1} · $ip';
                 return Chip(
                   backgroundColor: AppTheme.primaryLight,
                   label: Text(
-                    '#${i + 1} · $ip',
+                    chipText,
                     style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
@@ -845,6 +907,62 @@ class _SaveIpScreenState extends State<SaveIpScreen>
               ),
             ),
             const SizedBox(height: 16),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF0F9FF),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xFFBAE6FD)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.playlist_add_check_rounded, size: 18, color: Color(0xFF0369A1)),
+                        const SizedBox(width: 6),
+                        const Expanded(
+                          child: Text(
+                            'Bulk Paste 1 to 100+ Proxy-Seller Lines (One Click)',
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF0C4A6E)),
+                          ),
+                        ),
+                        if (_parseBulkLines(_bulkPasteCtrl.text).isNotEmpty)
+                          TextButton.icon(
+                            onPressed: _applyBulkToFields,
+                            icon: const Icon(Icons.splitscreen_rounded, size: 15),
+                            label: Text('Split (${_parseBulkLines(_bulkPasteCtrl.text).length})'),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Copy all IPs from Proxy-Seller (IP:PORT:USER:PASS), paste below, and click Save once. Backend probes every Exit IP automatically and assigns #1, #2... to clients automatically.',
+                      style: TextStyle(fontSize: 11, color: Color(0xFF0369A1)),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: _bulkPasteCtrl,
+                      minLines: 3,
+                      maxLines: 7,
+                      onChanged: (_) => setState(() {}),
+                      style: const TextStyle(fontSize: 12, fontFamily: 'monospace', color: AppTheme.textPrimary),
+                      decoration: InputDecoration(
+                        hintText:
+                            '62.93.164.201:50101:user1:pass1\n62.93.164.202:50101:user2:pass2\n... (paste 10 or 100 lines at once)',
+                        filled: true,
+                        fillColor: Colors.white,
+                        contentPadding: const EdgeInsets.all(12),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
             AnimatedSize(
               duration: const Duration(milliseconds: 300),
               curve: Curves.easeOutCubic,
@@ -964,6 +1082,9 @@ class _SaveIpScreenState extends State<SaveIpScreen>
   }
 
   Widget _buildSaveButton(IpState state) {
+    final bulkCount = _parseBulkLines(_bulkPasteCtrl.text).length;
+    final fieldCount = _controllers.where((c) => c.text.trim().isNotEmpty).length;
+    final totalCount = bulkCount > 0 ? (bulkCount + fieldCount) : _controllers.length;
     return SizedBox(
       width: double.infinity,
       height: 54,
@@ -981,7 +1102,7 @@ class _SaveIpScreenState extends State<SaveIpScreen>
         child: AnimatedSwitcher(
           duration: const Duration(milliseconds: 200),
           child: state.isSaving
-              ? SizedBox(
+              ? const SizedBox(
             key: ValueKey('loading'),
             width: 20,
             height: 20,
@@ -998,7 +1119,7 @@ class _SaveIpScreenState extends State<SaveIpScreen>
                   size: 20, color: Colors.white),
               const SizedBox(width: 8),
               Text(
-                'Save ${_controllers.length} IP${_controllers.length > 1 ? 's' : ''}',
+                'Save $totalCount IP${totalCount > 1 ? 's' : ''}',
                 style: const TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w600,
@@ -1070,7 +1191,15 @@ class _SaveIpScreenState extends State<SaveIpScreen>
                 ),
               ),
               const SizedBox(height: 10),
-              ...r.data.map((ip) => _ipChip(ip)),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 260),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: r.data.map((ip) => _ipChip(ip)).toList(),
+                  ),
+                ),
+              ),
             ],
             const SizedBox(height: 24),
             SizedBox(

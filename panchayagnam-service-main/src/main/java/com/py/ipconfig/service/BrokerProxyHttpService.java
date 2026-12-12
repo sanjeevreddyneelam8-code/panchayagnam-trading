@@ -442,6 +442,21 @@ public class BrokerProxyHttpService {
             PyBrokerIpConfigEntity cfg,
             BrokerType brokerType,
             boolean checkBrokerEndpoint) {
+        ProxyVerificationResult result = probeProxyCompatibilityNoSave(cfg, brokerType, checkBrokerEndpoint);
+        if (cfg != null && cfg.getIpAddress() != null && !cfg.getIpAddress().isBlank()) {
+            persistVerificationMetadata(cfg, result.verifiedExitIp(), result.whitelistCompatible(), result.message());
+        }
+        return result;
+    }
+
+    /**
+     * Thread-safe pure network probe for proxy exit IP and broker whitelist compatibility.
+     * Does not mutate the entity or touch the database repository.
+     */
+    public ProxyVerificationResult probeProxyCompatibilityNoSave(
+            PyBrokerIpConfigEntity cfg,
+            BrokerType brokerType,
+            boolean checkBrokerEndpoint) {
         if (cfg == null || cfg.getIpAddress() == null || cfg.getIpAddress().isBlank()) {
             return new ProxyVerificationResult(null, null, null, false, false, false, false, false,
                     brokerGatewayUrl(brokerType), false, "Missing IP configuration");
@@ -454,7 +469,6 @@ public class BrokerProxyHttpService {
         if (isFixedServerIp(ip) && (port == null || port <= 0)) {
             boolean publicIpv4 = isPublicStaticIpv4(ip);
             String msg = "Server outbound IP " + ip + " (direct mode, no proxy credentials required)";
-            persistVerificationMetadata(cfg, ip, publicIpv4, msg);
             return new ProxyVerificationResult(ip, null, ip, true, publicIpv4, true, true, publicIpv4,
                     gateway, false, msg);
         }
@@ -464,7 +478,6 @@ public class BrokerProxyHttpService {
             String msg = publicIpv4
                     ? "Direct static IPv4 " + ip + " (no HTTP proxy port configured)"
                     : "IP " + ip + " is not a public static IPv4";
-            persistVerificationMetadata(cfg, ip, publicIpv4, msg);
             return new ProxyVerificationResult(ip, null, ip, true, publicIpv4, true, false, publicIpv4,
                     gateway, false, msg);
         }
@@ -499,8 +512,6 @@ public class BrokerProxyHttpService {
             msg = "Verified outgoing IP is " + probedExitIp + " (differs from proxy connection IP " + ip
                     + "). Whitelist " + probedExitIp + " in broker portal.";
         }
-
-        persistVerificationMetadata(cfg, probedExitIp, whitelistCompatible, msg);
 
         return new ProxyVerificationResult(
                 ip,
