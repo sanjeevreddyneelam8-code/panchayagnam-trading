@@ -17,6 +17,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -59,6 +60,9 @@ public class IpPoolSanitizerRunner implements ApplicationRunner {
     @Autowired(required = false)
     private Environment environment;
 
+    @Autowired(required = false)
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
@@ -66,6 +70,8 @@ public class IpPoolSanitizerRunner implements ApplicationRunner {
         if (isH2) {
             return;
         }
+
+        dropLegacyUniqueIpConstraint();
 
         // 1. Remove all fake sample IPs (and local loopback in prod) from py_broker_ip_config
         List<PyBrokerIpConfigEntity> allConfigs = ipConfigRepository.findAllByOrderByIdAsc();
@@ -209,6 +215,39 @@ public class IpPoolSanitizerRunner implements ApplicationRunner {
                     ipConfigService.recordReconnectUsage(acc, false);
                 }
             }
+        }
+    }
+
+    private void dropLegacyUniqueIpConstraint() {
+        if (jdbcTemplate == null) {
+            return;
+        }
+        // PostgreSQL: drop unique constraints/indexes on py_broker_ip_config(ip_address)
+        try {
+            List<String> pgConstraints = jdbcTemplate.queryForList(
+                    "SELECT c.conname FROM pg_constraint c "
+                    + "JOIN pg_class t ON c.conrelid = t.oid "
+                    + "JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(c.conkey) "
+                    + "WHERE t.relname = 'py_broker_ip_config' AND c.contype = 'u' AND a.attname = 'ip_address'",
+                    String.class);
+            for (String con : pgConstraints) {
+                jdbcTemplate.execute("ALTER TABLE py_broker_ip_config DROP CONSTRAINT IF EXISTS \"" + con + "\"");
+                log.info("[IP-POOL] Dropped legacy unique constraint {} on py_broker_ip_config.ip_address", con);
+            }
+        } catch (Exception ignored) {
+        }
+        // MySQL: drop unique index on py_broker_ip_config(ip_address)
+        try {
+            List<Map<String, Object>> idxs = jdbcTemplate.queryForList(
+                    "SHOW INDEX FROM py_broker_ip_config WHERE Column_name = 'ip_address' AND Non_unique = 0");
+            for (Map<String, Object> idx : idxs) {
+                Object keyName = idx.get("Key_name");
+                if (keyName != null && !"PRIMARY".equalsIgnoreCase(keyName.toString())) {
+                    jdbcTemplate.execute("ALTER TABLE py_broker_ip_config DROP INDEX `" + keyName + "`");
+                    log.info("[IP-POOL] Dropped legacy unique index {} on py_broker_ip_config.ip_address", keyName);
+                }
+            }
+        } catch (Exception ignored) {
         }
     }
 

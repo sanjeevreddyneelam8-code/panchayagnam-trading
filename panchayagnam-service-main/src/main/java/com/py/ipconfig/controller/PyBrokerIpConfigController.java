@@ -238,6 +238,7 @@ public class PyBrokerIpConfigController {
         if (ipConfigRepository != null) {
             for (var cfg : ipConfigRepository.findAllByOrderByIdAsc()) {
                 java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+                m.put("id", cfg.getId());
                 m.put("ipAddress", cfg.getIpAddress());
                 m.put("proxyPort", cfg.getProxyPort());
                 m.put("proxyUsername", cfg.getProxyUsername());

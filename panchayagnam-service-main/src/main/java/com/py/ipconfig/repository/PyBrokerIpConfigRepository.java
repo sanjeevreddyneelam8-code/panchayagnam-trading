@@ -10,9 +10,19 @@ import java.util.Optional;
 @Repository
 public interface PyBrokerIpConfigRepository extends JpaRepository<PyBrokerIpConfigEntity, Long> {
 
-    Optional<PyBrokerIpConfigEntity> findByIpAddress(String ipAddress);
+    List<PyBrokerIpConfigEntity> findAllByIpAddressOrderByIdAsc(String ipAddress);
 
-    Optional<PyBrokerIpConfigEntity> findFirstByVerifiedExitIp(String verifiedExitIp);
+    Optional<PyBrokerIpConfigEntity> findFirstByIpAddressOrderByIdAsc(String ipAddress);
+
+    default Optional<PyBrokerIpConfigEntity> findByIpAddress(String ipAddress) {
+        return findFirstByIpAddressOrderByIdAsc(ipAddress);
+    }
+
+    Optional<PyBrokerIpConfigEntity> findFirstByVerifiedExitIpOrderByIdAsc(String verifiedExitIp);
+
+    default Optional<PyBrokerIpConfigEntity> findFirstByVerifiedExitIp(String verifiedExitIp) {
+        return findFirstByVerifiedExitIpOrderByIdAsc(verifiedExitIp);
+    }
 
     List<PyBrokerIpConfigEntity> findByVerifiedExitIp(String verifiedExitIp);
 

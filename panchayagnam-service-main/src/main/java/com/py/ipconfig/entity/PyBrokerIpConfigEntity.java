@@ -14,7 +14,7 @@ public class PyBrokerIpConfigEntity {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "ip_address", nullable = false, unique = true)
+    @Column(name = "ip_address", nullable = false)
     private String ipAddress;
 
     @Column(name = "created_at", updatable = false)

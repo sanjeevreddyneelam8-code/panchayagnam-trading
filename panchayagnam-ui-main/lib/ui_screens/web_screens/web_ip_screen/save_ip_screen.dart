@@ -18,6 +18,7 @@ class _SaveIpScreenState extends State<SaveIpScreen>
   final List<GlobalKey<FormFieldState>> _fieldKeys = [];
   final _formKey = GlobalKey<FormState>();
   List<String> _savedPoolIps = [];
+  List<Map<String, dynamic>> _proxyItems = [];
   final Map<String, Map<String, dynamic>> _proxyMetaByIp = {};
   bool _loadingPool = false;
 
@@ -73,27 +74,36 @@ class _SaveIpScreenState extends State<SaveIpScreen>
             _probedOutboundIp = proxyMeta['profitmartOutboundIp']?.toString();
             final list = proxyMeta['proxies'] as List?;
             _proxyMetaByIp.clear();
+            _proxyItems = [];
+            bool filledProxyFields = false;
             if (list != null) {
               for (final item in list) {
-                if (item is Map && item['ipAddress'] != null) {
-                  final rawItemIp = item['ipAddress'].toString().split(':').first.trim();
-                  _proxyMetaByIp[rawItemIp] = Map<String, dynamic>.from(item);
-                }
-                if (item is Map && item['proxyPort'] != null) {
-                  _proxyIpCtrl.text = (item['ipAddress'] ?? '62.93.164.201').toString();
-                  _proxyPortCtrl.text = item['proxyPort'].toString();
-                  _proxyUserCtrl.text = (item['proxyUsername'] ?? '').toString();
-                  _proxyType = (item['proxyType'] ?? 'HTTP').toString().toUpperCase().startsWith('SOCKS') ? 'SOCKS' : 'HTTP';
-                  if (item['verifiedExitIp'] != null) {
-                    _probedOutboundIp = item['verifiedExitIp'].toString();
+                if (item is Map) {
+                  final entry = Map<String, dynamic>.from(item);
+                  _proxyItems.add(entry);
+                  if (entry['ipAddress'] != null) {
+                    final rawItemIp = entry['ipAddress'].toString().split(':').first.trim();
+                    _proxyMetaByIp.putIfAbsent(rawItemIp, () => entry);
                   }
-                  if (item['whitelistCompatible'] is bool) {
-                    _whitelistCompatible = item['whitelistCompatible'] as bool;
+                  if (entry['verifiedExitIp'] != null) {
+                    _proxyMetaByIp[entry['verifiedExitIp'].toString().trim()] = entry;
                   }
-                  if (item['verificationMessage'] != null && _proxyStatusMsg == null) {
-                    _proxyStatusMsg = item['verificationMessage'].toString();
+                  if (!filledProxyFields && entry['proxyPort'] != null) {
+                    filledProxyFields = true;
+                    _proxyIpCtrl.text = (entry['ipAddress'] ?? '62.93.164.201').toString();
+                    _proxyPortCtrl.text = entry['proxyPort'].toString();
+                    _proxyUserCtrl.text = (entry['proxyUsername'] ?? '').toString();
+                    _proxyType = (entry['proxyType'] ?? 'HTTP').toString().toUpperCase().startsWith('SOCKS') ? 'SOCKS' : 'HTTP';
+                    if (entry['verifiedExitIp'] != null) {
+                      _probedOutboundIp = entry['verifiedExitIp'].toString();
+                    }
+                    if (entry['whitelistCompatible'] is bool) {
+                      _whitelistCompatible = entry['whitelistCompatible'] as bool;
+                    }
+                    if (entry['verificationMessage'] != null && _proxyStatusMsg == null) {
+                      _proxyStatusMsg = entry['verificationMessage'].toString();
+                    }
                   }
-                  break;
                 }
               }
             }
@@ -632,7 +642,7 @@ class _SaveIpScreenState extends State<SaveIpScreen>
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Active Multi-Broker Static IP Pool (${_savedPoolIps.length} IPs · Loop Order 1 → N per Broker)',
+                  'Active Multi-Broker Static IP Pool (${_proxyItems.isNotEmpty ? _proxyItems.length : _savedPoolIps.length} IPs · Loop Order 1 → N per Broker)',
                   style: const TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
@@ -655,10 +665,46 @@ class _SaveIpScreenState extends State<SaveIpScreen>
           const SizedBox(height: 12),
           if (_loadingPool)
             const LinearProgressIndicator(minHeight: 2)
-          else if (_savedPoolIps.isEmpty)
+          else if (_proxyItems.isEmpty && _savedPoolIps.isEmpty)
             const Text(
               'No pool IPs saved yet. Add 1 or more static IPs below.',
               style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+            )
+          else if (_proxyItems.isNotEmpty)
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: List.generate(_proxyItems.length, (i) {
+                final item = _proxyItems[i];
+                final ip = (item['ipAddress'] ?? '').toString().trim();
+                final port = item['proxyPort']?.toString().trim() ?? '';
+                final user = item['proxyUsername']?.toString().trim() ?? '';
+                final exitIp = item['verifiedExitIp']?.toString().trim() ?? '';
+                final idVal = item['id'];
+                final entryLabel = port.isNotEmpty
+                    ? (user.isNotEmpty ? '$ip:$port ($user)' : '$ip:$port')
+                    : ip;
+                final chipText = (exitIp.isNotEmpty && exitIp != ip)
+                    ? '#${i + 1} · $entryLabel → Exit: $exitIp'
+                    : '#${i + 1} · $entryLabel';
+                final deleteKey = idVal != null
+                    ? 'id:$idVal'
+                    : (exitIp.isNotEmpty ? exitIp : ip);
+                return Chip(
+                  backgroundColor: AppTheme.primaryLight,
+                  label: Text(
+                    chipText,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      fontFamily: 'monospace',
+                      color: AppTheme.primary,
+                    ),
+                  ),
+                  deleteIcon: const Icon(Icons.close_rounded, size: 16),
+                  onDeleted: () => _deleteSavedIp(deleteKey),
+                );
+              }),
             )
           else
             Wrap(

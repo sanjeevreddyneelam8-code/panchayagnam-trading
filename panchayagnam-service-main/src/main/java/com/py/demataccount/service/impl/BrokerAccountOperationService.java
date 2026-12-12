@@ -230,7 +230,10 @@ public class BrokerAccountOperationService {
                         StringUtils.isNotBlank(account.getBrokerRegisteredIp()) ? account.getBrokerRegisteredIp() : "AUTO",
                         false);
                 PyBrokerIpConfigEntity allocated = outcome.ipConfig();
-                String resolvedIpPort = allocated.getIpAddress() + ":" + (allocated.getPortNo() != null ? allocated.getPortNo() : 8082);
+                String effectiveIp = (allocated.getVerifiedExitIp() != null && !allocated.getVerifiedExitIp().isBlank())
+                        ? allocated.getVerifiedExitIp().trim()
+                        : allocated.getIpAddress();
+                String resolvedIpPort = effectiveIp + ":" + (allocated.getPortNo() != null ? allocated.getPortNo() : 8082);
                 account.setBrokerRegisteredIp(resolvedIpPort);
                 request.setIp(resolvedIpPort);
             } else {
@@ -247,7 +250,10 @@ public class BrokerAccountOperationService {
                     var outcome = accountValidator.allocateOrReuseForConnection(
                             request.getBrokerType(), account.getClientId(), account.getId(), reqIp, false);
                     PyBrokerIpConfigEntity ipConfig = outcome.ipConfig();
-                    String resolvedIpPort = ipConfig.getIpAddress() + ":" + (ipConfig.getPortNo() != null ? ipConfig.getPortNo() : 8082);
+                    String effectiveIp = (ipConfig.getVerifiedExitIp() != null && !ipConfig.getVerifiedExitIp().isBlank())
+                            ? ipConfig.getVerifiedExitIp().trim()
+                            : ipConfig.getIpAddress();
+                    String resolvedIpPort = effectiveIp + ":" + (ipConfig.getPortNo() != null ? ipConfig.getPortNo() : 8082);
                     account.setBrokerRegisteredIp(resolvedIpPort);
                     request.setIp(resolvedIpPort);
                 } else {
@@ -365,7 +371,10 @@ public class BrokerAccountOperationService {
             PyBrokerAccountEntity account = new PyBrokerAccountEntity();
             if (ipConfig != null) {
                 int safePort = ipConfig.getPortNo() != null ? ipConfig.getPortNo() : 8082;
-                account.setBrokerRegisteredIp(ipConfig.getIpAddress() + ":" + safePort);
+                String effectiveIp = (ipConfig.getVerifiedExitIp() != null && !ipConfig.getVerifiedExitIp().isBlank())
+                        ? ipConfig.getVerifiedExitIp().trim()
+                        : ipConfig.getIpAddress();
+                account.setBrokerRegisteredIp(effectiveIp + ":" + safePort);
             } else {
                 account.setBrokerRegisteredIp(null);
             }

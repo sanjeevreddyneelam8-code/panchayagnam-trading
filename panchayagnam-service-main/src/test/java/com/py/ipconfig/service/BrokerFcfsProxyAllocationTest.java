@@ -431,6 +431,43 @@ public class BrokerFcfsProxyAllocationTest {
     }
 
     @Test
+    @DisplayName("Shared Proxy-Seller gateway IP (62.93.164.201) with 5 distinct proxy usernames creates 5 pool/report entries & allocates non-repeated Exit IPs")
+    void testSharedGatewayMultiAuthProxiesAllocateAndReportDistinctly() {
+        var saveResp = ipConfigService.saveIpAddresses(java.util.List.of(
+                "62.93.164.201:50101:5lecQTwZ_1:pass1",
+                "62.93.164.201:50101:5lecQTwZ_2:pass2",
+                "62.93.164.201:50101:5lecQTwZ_3:pass3",
+                "62.93.164.201:50101:5lecQTwZ_4:pass4",
+                "62.93.164.201:50101:5lecQTwZ_5:pass5"
+        ));
+        assertEquals(200, saveResp.getStatusCode());
+        assertEquals(5, saveResp.getData().size());
+
+        java.util.List<PyBrokerIpConfigEntity> all = ipConfigRepository.findAllByIpAddressOrderByIdAsc("62.93.164.201");
+        assertEquals(5, all.size());
+        for (int i = 0; i < all.size(); i++) {
+            all.get(i).setVerifiedExitIp("151.247.89." + (101 + i));
+        }
+        ipConfigRepository.saveAll(all);
+
+        assertEquals(5, ipConfigService.getAllIpAddresses().size());
+        assertEquals(5, ipConfigService.getConsolidatedIpReport().getTotalIpCount());
+
+        var a1 = ipConfigService.allocateOrReuseForConnection(BrokerType.ANGELONE, "ANG101", null, "AUTO", false);
+        var a2 = ipConfigService.allocateOrReuseForConnection(BrokerType.ANGELONE, "ANG102", null, "AUTO", false);
+        assertEquals("151.247.89.101", a1.allocation().getWhitelistIp());
+        assertEquals("151.247.89.102", a2.allocation().getWhitelistIp());
+
+        var ctx1 = brokerProxyHttpService.resolveContext(null, "ANG101");
+        var ctx2 = brokerProxyHttpService.resolveContext(null, "ANG102");
+        assertNotNull(ctx1);
+        assertNotNull(ctx2);
+        assertEquals("151.247.89.101", ctx1.exitIp());
+        assertEquals("151.247.89.102", ctx2.exitIp());
+        assertNotSame(ctx1.client(), ctx2.client());
+    }
+
+    @Test
     @DisplayName("12: Live trading stays disabled in configuration and PaperTradingService blocks live orders")
     void testLiveTradingRemainsDisabled() {
         assertFalse(paperTradingService.isLiveTradingEnabled(), "Live trading must stay disabled");

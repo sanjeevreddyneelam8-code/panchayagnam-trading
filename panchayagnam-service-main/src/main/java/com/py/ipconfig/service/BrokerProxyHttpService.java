@@ -173,23 +173,25 @@ public class BrokerProxyHttpService {
         if (!ip.isBlank()) {
             perIpProxyClients.remove(ip);
             if (ipConfigRepository != null) {
-                ipConfigRepository.findByIpAddress(ip).ifPresent(cfg -> {
+                for (PyBrokerIpConfigEntity cfg : ipConfigRepository.findAllByIpAddressOrderByIdAsc(ip)) {
+                    if (cfg.getId() != null) perIpProxyClients.remove("CFG#" + cfg.getId());
                     if (cfg.getVerifiedExitIp() != null && !cfg.getVerifiedExitIp().isBlank()) {
                         perIpProxyClients.remove(normalizeIp(cfg.getVerifiedExitIp()));
                     }
-                });
-                ipConfigRepository.findByVerifiedExitIp(ip).forEach(cfg -> {
+                }
+                for (PyBrokerIpConfigEntity cfg : ipConfigRepository.findByVerifiedExitIp(ip)) {
+                    if (cfg.getId() != null) perIpProxyClients.remove("CFG#" + cfg.getId());
                     if (cfg.getIpAddress() != null && !cfg.getIpAddress().isBlank()) {
                         perIpProxyClients.remove(normalizeIp(cfg.getIpAddress()));
                     }
-                });
+                }
             }
         }
     }
 
     /**
-     * Resolves a proxy config by either its connection IP (e.g. 62.93.164.201)
-     * OR its verified outgoing exit IP (e.g. 151.247.89.232).
+     * Resolves a proxy config by its unique verified outgoing exit IP FIRST (e.g. 151.247.89.232),
+     * or by its connection IP (e.g. 62.93.164.201).
      */
     public PyBrokerIpConfigEntity resolveProxyConfigByIpOrExitIp(String rawIp) {
         if (rawIp == null || rawIp.isBlank() || ipConfigRepository == null) {
@@ -199,18 +201,20 @@ public class BrokerProxyHttpService {
         if (ip.isBlank() || isFixedServerIp(ip)) {
             return null;
         }
-        PyBrokerIpConfigEntity byIngress = ipConfigRepository.findByIpAddress(ip).orElse(null);
-        if (byIngress != null && byIngress.getProxyPort() != null && byIngress.getProxyPort() > 0
-                && !Boolean.FALSE.equals(byIngress.getEnabled())) {
-            return byIngress;
-        }
-        PyBrokerIpConfigEntity byExit = ipConfigRepository.findFirstByVerifiedExitIp(ip).orElse(null);
+        PyBrokerIpConfigEntity byExit = ipConfigRepository.findFirstByVerifiedExitIpOrderByIdAsc(ip).orElse(null);
         if (byExit != null && byExit.getProxyPort() != null && byExit.getProxyPort() > 0
                 && !Boolean.FALSE.equals(byExit.getEnabled())) {
             return byExit;
         }
         if (allocationRepository != null) {
             for (PyBrokerIpAllocationEntity alloc : allocationRepository.findByVerifiedExitIpAndActiveTrue(ip)) {
+                if (alloc.getProxyConfigId() != null) {
+                    PyBrokerIpConfigEntity byId = ipConfigRepository.findById(alloc.getProxyConfigId()).orElse(null);
+                    if (byId != null && byId.getProxyPort() != null && byId.getProxyPort() > 0
+                            && !Boolean.FALSE.equals(byId.getEnabled())) {
+                        return byId;
+                    }
+                }
                 if (alloc.getProxyIp() != null && !alloc.getProxyIp().isBlank()) {
                     PyBrokerIpConfigEntity allocCfg = ipConfigRepository
                             .findByIpAddress(normalizeIp(alloc.getProxyIp())).orElse(null);
@@ -220,7 +224,67 @@ public class BrokerProxyHttpService {
                 }
             }
         }
+        for (PyBrokerIpConfigEntity byIngress : ipConfigRepository.findAllByIpAddressOrderByIdAsc(ip)) {
+            if (byIngress.getProxyPort() != null && byIngress.getProxyPort() > 0
+                    && !Boolean.FALSE.equals(byIngress.getEnabled())) {
+                return byIngress;
+            }
+        }
         return null;
+    }
+
+    private PyBrokerIpConfigEntity resolveConfigForClient(String clientId) {
+        if (clientId == null || clientId.isBlank() || ipConfigRepository == null) {
+            return null;
+        }
+        String cleanId = clientId.trim();
+        if (allocationRepository != null) {
+            for (PyBrokerIpAllocationEntity alloc : allocationRepository.findByActiveTrueOrderByBrokerTypeAscSequenceNumberAsc()) {
+                if (cleanId.equalsIgnoreCase(alloc.getClientId()) || cleanId.equalsIgnoreCase(alloc.getConnectionKey())) {
+                    if (alloc.getProxyConfigId() != null) {
+                        PyBrokerIpConfigEntity byId = ipConfigRepository.findById(alloc.getProxyConfigId()).orElse(null);
+                        if (byId != null && byId.getProxyPort() != null && byId.getProxyPort() > 0
+                                && !Boolean.FALSE.equals(byId.getEnabled())) {
+                            return byId;
+                        }
+                    }
+                    String target = alloc.getVerifiedExitIp() != null && !alloc.getVerifiedExitIp().isBlank()
+                            ? alloc.getVerifiedExitIp()
+                            : alloc.getProxyIp();
+                    if (target != null && !target.isBlank()) {
+                        return resolveProxyConfigByIpOrExitIp(target);
+                    }
+                }
+            }
+        }
+        String assignedIp = resolveAssignedIpForAccount(cleanId);
+        if (assignedIp != null && !assignedIp.isBlank() && !isFixedServerIp(assignedIp)) {
+            return resolveProxyConfigByIpOrExitIp(assignedIp);
+        }
+        return null;
+    }
+
+    public OkHttpClient getOrBuildClientForConfig(PyBrokerIpConfigEntity cfg) {
+        if (cfg == null || cfg.getProxyPort() == null || cfg.getProxyPort() <= 0
+                || Boolean.FALSE.equals(cfg.getEnabled())) {
+            return null;
+        }
+        String cacheKey = cfg.getId() != null
+                ? ("CFG#" + cfg.getId())
+                : (normalizeIp(cfg.getIpAddress()) + ":" + cfg.getProxyPort() + ":"
+                        + (cfg.getProxyUsername() != null ? cfg.getProxyUsername().trim() : ""));
+        OkHttpClient cached = perIpProxyClients.get(cacheKey);
+        if (cached != null) {
+            return cached;
+        }
+        OkHttpClient built = buildClientForConfig(cfg);
+        if (built != null) {
+            perIpProxyClients.put(cacheKey, built);
+            if (cfg.getVerifiedExitIp() != null && !cfg.getVerifiedExitIp().isBlank()) {
+                perIpProxyClients.put(normalizeIp(cfg.getVerifiedExitIp()), built);
+            }
+        }
+        return built;
     }
 
     public OkHttpClient getOrBuildClientForIp(String rawIp) {
@@ -231,34 +295,20 @@ public class BrokerProxyHttpService {
         if (ip.isBlank() || isFixedServerIp(ip)) {
             return null;
         }
-        OkHttpClient cached = perIpProxyClients.get(ip);
-        if (cached != null) {
-            return cached;
-        }
         PyBrokerIpConfigEntity cfg = resolveProxyConfigByIpOrExitIp(ip);
         if (cfg == null) {
             return null;
         }
-        String ingressIp = normalizeIp(cfg.getIpAddress());
-        OkHttpClient built = perIpProxyClients.get(ingressIp);
-        if (built == null) {
-            built = buildClientForConfig(cfg);
-            if (built != null && !ingressIp.isBlank()) {
-                perIpProxyClients.put(ingressIp, built);
-            }
-        }
-        if (built != null) {
-            perIpProxyClients.put(ip, built);
-            if (cfg.getVerifiedExitIp() != null && !cfg.getVerifiedExitIp().isBlank()) {
-                perIpProxyClients.put(normalizeIp(cfg.getVerifiedExitIp()), built);
-            }
-        }
-        return built;
+        return getOrBuildClientForConfig(cfg);
     }
 
     public OkHttpClient resolveClientForAccount(String clientId) {
         if (clientId == null || clientId.isBlank()) {
             return null;
+        }
+        PyBrokerIpConfigEntity cfg = resolveConfigForClient(clientId);
+        if (cfg != null) {
+            return getOrBuildClientForConfig(cfg);
         }
         String assignedIp = resolveAssignedIpForAccount(clientId);
         if (assignedIp == null || assignedIp.isBlank() || isFixedServerIp(assignedIp)) {
@@ -353,8 +403,11 @@ public class BrokerProxyHttpService {
         if (candidateIp == null || candidateIp.isBlank() || isFixedServerIp(candidateIp)) {
             return null;
         }
-        PyBrokerIpConfigEntity cfg = resolveProxyConfigByIpOrExitIp(candidateIp);
-        OkHttpClient client = getOrBuildClientForIp(candidateIp);
+        PyBrokerIpConfigEntity cfg = resolveConfigForClient(clientId);
+        if (cfg == null) {
+            cfg = resolveProxyConfigByIpOrExitIp(candidateIp);
+        }
+        OkHttpClient client = cfg != null ? getOrBuildClientForConfig(cfg) : null;
         if (client == null) {
             boolean wasProxyAllocation = false;
             if (allocationRepository != null) {
