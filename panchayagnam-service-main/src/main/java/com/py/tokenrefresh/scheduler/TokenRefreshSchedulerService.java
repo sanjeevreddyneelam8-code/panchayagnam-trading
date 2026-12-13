@@ -97,6 +97,10 @@ public class TokenRefreshSchedulerService {
                 lastErr = new RuntimeException("AngelOne login returned null or missing jwtToken");
             } catch (RuntimeException ex) {
                 lastErr = ex;
+                String msgLower = ex.getMessage() != null ? ex.getMessage().toLowerCase() : "";
+                if (msgLower.contains("exceeding access rate") || msgLower.contains("rate limit") || msgLower.contains("ag429")) {
+                    break;
+                }
                 if (attempt == 1 && brokerProxyHttpService != null && account.getBrokerRegisteredIp() != null) {
                     brokerProxyHttpService.evictIp(account.getBrokerRegisteredIp());
                 }
@@ -493,7 +497,8 @@ public class TokenRefreshSchedulerService {
                 continue;
             }
 
-            if (pyTokenValidationService != null && (bt == BrokerType.ANGELONE || bt == BrokerType.MOTILAL
+            if (pyTokenValidationService != null && !pyTokenValidationService.isInLoginCooldown(acc.getId())
+                    && (bt == BrokerType.ANGELONE || bt == BrokerType.MOTILAL
                     || bt == BrokerType.DHAN || bt == BrokerType.SHOONYA || bt == BrokerType.GOODWILL)) {
                 try {
                     String recovered = pyTokenValidationService.refreshTokenInNewTransaction(acc);

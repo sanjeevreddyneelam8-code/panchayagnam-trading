@@ -66,6 +66,23 @@ public class PyTokenValidationService {
     @Autowired
     private DhanMicroserviceClient dhanClient;
 
+    private final java.util.Map<Long, Long> loginCooldownUntilMs = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public boolean isInLoginCooldown(Long accountId) {
+        if (accountId == null) return false;
+        Long until = loginCooldownUntilMs.get(accountId);
+        return until != null && System.currentTimeMillis() < until;
+    }
+
+    private void applyLoginCooldown(Long accountId, String reason) {
+        if (accountId == null) return;
+        String lower = reason != null ? reason.toLowerCase() : "";
+        boolean isRateLimit = lower.contains("exceeding access rate") || lower.contains("rate limit")
+                || lower.contains("access denied") || lower.contains("ag429") || lower.contains("429");
+        long cooldownMs = isRateLimit ? 180_000L : 20_000L;
+        loginCooldownUntilMs.put(accountId, System.currentTimeMillis() + cooldownMs);
+    }
+
     public boolean isProtectedAccount(PyBrokerAccountEntity account) {
         boolean isPaper = paperTradingService != null
                 ? paperTradingService.isPaperTradingEnabled()
@@ -117,6 +134,11 @@ public class PyTokenValidationService {
 
             log.warn("Token expired for clientId={} broker={} — refreshing...",
                     account.getClientId(), account.getBrokerType());
+
+            if (isInLoginCooldown(account.getId())) {
+                log.info("Skipping auto-refresh for clientId={} — in rate-limit/retry cooldown", account.getClientId());
+                return null;
+            }
 
             return refreshTokenInNewTransaction(account);
 
@@ -259,6 +281,7 @@ public class PyTokenValidationService {
             account.setLastLoginError(null);
             account.setLastLoginAttempt(LocalDateTime.now());
             pyBrokerAccountRepository.save(account);
+            if (account.getId() != null) loginCooldownUntilMs.remove(account.getId());
 
             log.info("AngelOne token refreshed successfully for clientId={}",
                     account.getClientId());
@@ -267,6 +290,7 @@ public class PyTokenValidationService {
         } catch (Exception e) {
             log.error("AngelOne token refresh failed for clientId={}. Reason: {}",
                     account.getClientId(), e.getMessage());
+            applyLoginCooldown(account.getId(), e.getMessage());
             recordAccountLoginFailure(account, "AngelOne token refresh failed: " + e.getMessage());
             return null;
         }

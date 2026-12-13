@@ -328,10 +328,11 @@ public class LiveMarketDataController {
         if (pyBrokerAccountRepository == null) return null;
         try {
             List<PyBrokerAccountEntity> accounts = pyBrokerAccountRepository.findAll();
-            PyBrokerAccountEntity fallback = null;
+            PyBrokerAccountEntity healthyFallback = null;
             for (PyBrokerAccountEntity acc : accounts) {
                 if (acc.getBrokerType() == BrokerType.ANGELONE
                         && Boolean.TRUE.equals(acc.getActive())
+                        && "SUCCESS".equalsIgnoreCase(acc.getLastLoginStatus())
                         && acc.getSecret() != null
                         && acc.getToken() != null
                         && acc.getToken().getAccessToken() != null
@@ -341,12 +342,12 @@ public class LiveMarketDataController {
                             && preferredClientId.equalsIgnoreCase(acc.getClientId())) {
                         return acc;
                     }
-                    if (fallback == null) {
-                        fallback = acc;
+                    if (healthyFallback == null) {
+                        healthyFallback = acc;
                     }
                 }
             }
-            return fallback;
+            return healthyFallback;
         } catch (Exception e) {
             return null;
         }
@@ -354,7 +355,13 @@ public class LiveMarketDataController {
 
     private String getFreshToken(PyBrokerAccountEntity acc) {
         if (acc == null) return null;
-        if (pyTokenValidationService != null) {
+        if ("SUCCESS".equalsIgnoreCase(acc.getLastLoginStatus()) && acc.getToken() != null
+                && acc.getToken().getAccessToken() != null && !acc.getToken().getAccessToken().isBlank()
+                && (acc.getToken().getExpiresAt() == null
+                    || acc.getToken().getExpiresAt().isAfter(java.time.LocalDateTime.now()))) {
+            return acc.getToken().getAccessToken();
+        }
+        if (pyTokenValidationService != null && !"FAILED".equalsIgnoreCase(acc.getLastLoginStatus())) {
             String valid = pyTokenValidationService.getValidAccessToken(acc.getId());
             if (valid != null && !valid.isBlank() && !valid.startsWith("PAPER-")) {
                 return valid;

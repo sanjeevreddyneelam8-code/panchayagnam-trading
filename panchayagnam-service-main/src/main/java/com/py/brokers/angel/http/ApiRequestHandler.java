@@ -142,7 +142,14 @@ public class ApiRequestHandler {
         Request request = createPostRequest(apiKey, url, params);
         try {
             Response response = executeCall(request);
-            String body = response.body().string();
+            String body = response.body() != null ? response.body().string() : "";
+            String trimmed = body.trim();
+            if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+                if (response.code() == 429 || trimmed.toLowerCase().contains("exceeding access rate")) {
+                    throw new SmartAPIException("AngelOne rate limit reached (Access denied because of exceeding access rate) — cooling down automatically; please wait 2-3 minutes before retrying", "AG429");
+                }
+                throw new SmartAPIException("AngelOne HTTP " + response.code() + ": " + (trimmed.length() > 160 ? trimmed.substring(0, 160) : trimmed), "AG" + response.code());
+            }
             ObjectMapper objectMapper = new ObjectMapper();
             JsonNode jsonNode = objectMapper.readTree(body);
             if (jsonNode.get("status") == null) {
@@ -197,7 +204,14 @@ public class ApiRequestHandler {
         Request request = createGetRequest(apiKey, url, accessToken);
         try {
             Response response = executeCall(request);
-            String body = response.body().string();
+            String body = response.body() != null ? response.body().string() : "";
+            String trimmed = body.trim();
+            if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+                if (response.code() == 429 || trimmed.toLowerCase().contains("exceeding access rate")) {
+                    throw new SmartAPIException("AngelOne rate limit reached (Access denied because of exceeding access rate) — cooling down automatically; please wait 2-3 minutes before retrying", "AG429");
+                }
+                throw new SmartAPIException("AngelOne HTTP " + response.code() + ": " + (trimmed.length() > 160 ? trimmed.substring(0, 160) : trimmed), "AG" + response.code());
+            }
             ObjectMapper objectMapper = new ObjectMapper();
             JsonNode jsonNode = objectMapper.readTree(body);
             if (jsonNode.get("status") == null) {
@@ -254,7 +268,14 @@ public class ApiRequestHandler {
 
         try {
             Response response = executeCall(request);
-            String body = response.body().string();
+            String body = response.body() != null ? response.body().string() : "";
+            String trimmed = body.trim();
+            if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+                if (response.code() == 429 || trimmed.toLowerCase().contains("exceeding access rate")) {
+                    throw new SmartAPIException("AngelOne rate limit reached (Access denied because of exceeding access rate) — cooling down automatically; please wait 2-3 minutes before retrying", "AG429");
+                }
+                throw new SmartAPIException("AngelOne HTTP " + response.code() + ": " + (trimmed.length() > 160 ? trimmed.substring(0, 160) : trimmed), "AG" + response.code());
+            }
             ObjectMapper objectMapper = new ObjectMapper();
             JsonNode jsonNode = objectMapper.readTree(body);
             if (jsonNode.get("status") == null) {
