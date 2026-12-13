@@ -26,6 +26,13 @@ class DematAccount {
   final String? lastLoginError;
   final String? lastLoginAttempt;
 
+  // ── Server-stored credential presence flags (secrets never returned raw) ──
+  final bool hasPassword;
+  final bool hasMpin;
+  final bool hasTotpKey;
+  final bool hasApiKey;
+  final bool hasApiSecretKey;
+
   DematAccount({
     required this.id,
     required this.userName,
@@ -51,6 +58,11 @@ class DematAccount {
     this.childIds,
     this.apiSecretKey,
     this.vendorInfo,
+    this.hasPassword = false,
+    this.hasMpin = false,
+    this.hasTotpKey = false,
+    this.hasApiKey = false,
+    this.hasApiSecretKey = false,
   });
 
   factory DematAccount.fromJson(Map<String, dynamic> json) => DematAccount(
@@ -82,6 +94,11 @@ class DematAccount {
     apiSecretKey: json['apiSecretKey'],
     vendorInfo: json['vendorInfo'],
     tokenUpdated: json['tokenUpdated'],
+    hasPassword: json['hasPassword'] == true,
+    hasMpin: json['hasMpin'] == true,
+    hasTotpKey: json['hasTotpKey'] == true,
+    hasApiKey: json['hasApiKey'] == true,
+    hasApiSecretKey: json['hasApiSecretKey'] == true,
   );
 
   /// Real connection verification: Active and authenticated by broker API

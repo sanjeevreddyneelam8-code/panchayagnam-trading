@@ -3,13 +3,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../bloc/add_demat_account/add_demat_bloc.dart';
-import '../constants/api_url_constants.dart';
 import '../constants/colors.dart';
 import '../service/copy_trading_engine.dart';
 import '../service/ip_service.dart';
 import '../service/service_class.dart';
 import '../service/wallet_service.dart';
 import '../service/subscription_service.dart';
+import '../utils/broker_setup_helper.dart';
 import 'subscription_management_dialog.dart';
 import 'wallet_recharge_dialog.dart';
 
@@ -111,6 +111,15 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
 
   int? _recordId;
   bool _showReviewScreen = false;
+  bool _showCheatSheet = false;
+  String? _submitError;
+
+  // ── Saved-credential tracking for Update mode ──────────────────────────────
+  bool _hasSavedMpin = false;
+  bool _hasSavedTotpKey = false;
+  bool _hasSavedApiKey = false;
+  bool _hasSavedApiSecretKey = false;
+  String _existingMaskedMobile = '';
 
   // ── Animation ──────────────────────────────────────────────────────────────
   late AnimationController _animController;
@@ -378,31 +387,37 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
 
     _loginIdController.text = data['clientId'] ?? '';
     _pseudoNameController.text = data['nickName'] ?? '';
-    _mpinController.text = data['mpin'] ?? '';
-    _apiKeyController.text = data['apiKey'] ?? '';
-    _dobTextController.text = data['dob'] ?? '';
 
-    // Pre-fill phone number (ignore masked **** strings so update preserves stored secret)
+    final rawMpin = (data['mpin'] ?? '').toString();
+    final rawPwd = (data['password'] ?? '').toString();
+    final rawTotp = (data['totpKey'] ?? data['totpReferenceKey'] ?? '').toString();
     final rawMobile = (data['mobileNumber'] ?? '').toString();
+    final existingApiSec = (data['apiSecretKey'] ?? '').toString();
+    final existingApiKey = (data['apiKey'] ?? '').toString();
+
+    _hasSavedMpin = data['hasMpin'] == true ||
+        data['hasPassword'] == true ||
+        rawMpin.isNotEmpty ||
+        rawPwd.isNotEmpty;
+    _hasSavedTotpKey = data['hasTotpKey'] == true || rawTotp.isNotEmpty;
+    _hasSavedApiKey = data['hasApiKey'] == true || existingApiKey.isNotEmpty;
+    _hasSavedApiSecretKey = data['hasApiSecretKey'] == true || existingApiSec.isNotEmpty;
+    _existingMaskedMobile = rawMobile;
+
+    _mpinController.text = rawMpin.startsWith('****') ? '' : rawMpin;
+    _dobTextController.text = (data['dob'] ?? '').toString();
     _phoneNumberController.text = rawMobile.startsWith('****') ? '' : rawMobile;
 
-    _totpKeyAngelController.text =
-        data['totpKey'] ?? data['totpReferenceKey'] ?? '';
-    _totpKeyMotilalController.text =
-        data['totpKey'] ?? data['totpReferenceKey'] ?? '';
-    _totpKeyDhanController.text =
-        data['totpKey'] ?? data['totpReferenceKey'] ?? '';
-    _totpKeyProfitMartController.text =
-        data['totpKey'] ?? data['totpReferenceKey'] ?? '';
-    _totpKeyGoodWellController.text =
-        data['totpKey'] ?? data['totpReferenceKey'] ?? '';
-    final existingApiSec = data['apiSecretKey']?.toString() ?? '';
-    final existingApiKey = data['apiKey']?.toString() ?? '';
+    final cleanTotp = rawTotp.startsWith('****') ? '' : rawTotp;
+    _totpKeyAngelController.text = cleanTotp;
+    _totpKeyMotilalController.text = cleanTotp;
+    _totpKeyDhanController.text = cleanTotp;
+    _totpKeyProfitMartController.text = cleanTotp;
+    _totpKeyGoodWellController.text = cleanTotp;
+
     final cleanApiSec = existingApiSec.startsWith('****') ? '' : existingApiSec;
     final cleanApiKey = existingApiKey.startsWith('****') ? '' : existingApiKey;
-    if (cleanApiKey.isEmpty && existingApiKey.startsWith('****')) {
-      _apiKeyController.text = '';
-    }
+    _apiKeyController.text = cleanApiKey;
     _apiSecretKeyController.text = cleanApiSec.isNotEmpty
         ? cleanApiSec
         : (brokerRaw == 'PROFITMART' ? cleanApiKey : '');
@@ -478,6 +493,8 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       _ipStatus = IpValidationStatus.loading;
       _ipStatusMessage = 'Checking next non-repeated pool IP for ${value ?? 'broker'}...';
       _validatedPort = 8082;
+      _showCheatSheet = false;
+      _submitError = null;
       _showMpin = _showTotpAngel = _showApiKey = false;
       _showTotpMotilal = _showApiSecretKey = _showTotpDhan = false;
       _showTotpProfitMart = _showApiKeyProfitMart = false;
@@ -556,6 +573,10 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
     if (!_isMotilal) return true;
     final text = _dobTextController.text.trim();
     if (text.isEmpty) {
+      if (_isUpdate) {
+        _dobError = false;
+        return true;
+      }
       _dobError = true;
       _dobErrMsg = 'Please enter or select Date of Birth';
       return false;
@@ -658,20 +679,20 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         _showReviewScreen = true;
         _dobError = false;
         _ownAccountError = false;
+        _submitError = null;
       });
     }
   }
 
   // ── Submit methods ─────────────────────────────────────────────────────────
-  String? _validateBrokerClientId(String? v) {
-    final trimmed = v?.trim() ?? '';
-    if (trimmed.isEmpty) return 'Please enter Broker Client ID';
-    if (RegExp(r'^PY-\d+$', caseSensitive: false).hasMatch(trimmed) ||
-        trimmed.toUpperCase() == 'NONE') {
-      return 'Enter your Broker Client Code (e.g. U8610001), not your PY-ID';
-    }
-    return null;
-  }
+  String? _validateBrokerClientId(String? v) =>
+      BrokerSetupHelper.validateBrokerClientId(
+        v,
+        brokerLabel: _selectedBroker ?? 'Broker',
+      );
+
+  String _cleanTotp(TextEditingController c) =>
+      c.text.replaceAll(RegExp(r'\s+'), '').trim();
 
   void _submitAngelOne(BuildContext context) {
     context.read<AddDematBloc>().add(
@@ -683,7 +704,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         apiKey: _apiKeyController.text.trim(),
         mpin: _mpinController.text.trim(),
         password: '',
-        totpReferenceKey: _totpKeyAngelController.text.trim(),
+        totpReferenceKey: _cleanTotp(_totpKeyAngelController),
         dob: null,
         isAdmin: false,
         childIds: [],
@@ -708,7 +729,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         apiKey: _apiKeyController.text.trim(),
         mpin: _mpinController.text.trim(),
         password: '',
-        totpReferenceKey: _totpKeyMotilalController.text.trim(),
+        totpReferenceKey: _cleanTotp(_totpKeyMotilalController),
         dob: _selectedDob != null ? _dobForApi(_selectedDob!) : null,
         isAdmin: false,
         childIds: [],
@@ -732,7 +753,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         apiKey: '',
         mpin: _mpinController.text.trim(),
         password: '',
-        totpReferenceKey: _totpKeyDhanController.text.trim(),
+        totpReferenceKey: _cleanTotp(_totpKeyDhanController),
         dob: null,
         isAdmin: false,
         childIds: [],
@@ -759,7 +780,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         apiKey: resolvedKey,
         mpin: _mpinController.text.trim(),
         password: _mpinController.text.trim(),
-        totpReferenceKey: _totpKeyProfitMartController.text.trim(),
+        totpReferenceKey: _cleanTotp(_totpKeyProfitMartController),
         dob: null,
         isAdmin: false,
         childIds: [],
@@ -783,7 +804,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         apiKey: _apiKeyController.text.trim(),
         mpin: _mpinController.text.trim(),
         password: _mpinController.text.trim(),
-        totpReferenceKey: _totpKeyGoodWellController.text.trim(),
+        totpReferenceKey: _cleanTotp(_totpKeyGoodWellController),
         dob: null,
         isAdmin: false,
         childIds: [],
@@ -919,12 +940,16 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
               widget.onOAuthRequired?.call(brokerCode, cid);
             }
           } else if (state is AddDematAccountFailure) {
-            final cleanErr = state.error
-                .replaceFirst(RegExp(r'^Exception:\s*'), '')
-                .trim();
+            final friendlyErr = BrokerSetupHelper.formatBrokerConnectionError(
+              state.error,
+              brokerCode: _brokerApiKey(_selectedBroker),
+            );
+            setState(() {
+              _submitError = friendlyErr;
+            });
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text(cleanErr.isNotEmpty ? cleanErr : 'Unable to connect broker account. Please verify your details.'),
+                content: Text(friendlyErr),
                 backgroundColor: const Color(0xFFDC2626),
                 behavior: SnackBarBehavior.floating,
                 duration: const Duration(seconds: 6),
@@ -1078,6 +1103,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        _buildSubmitErrorBanner(),
         if (!_isUpdate)
           ValueListenableBuilder<double>(
             valueListenable: WalletService.instance.balanceNotifier,
@@ -1304,6 +1330,9 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
 
   // ── Phone Number Field ─────────────────────────────────────────────────────
   List<Widget> _buildPhoneNumberField() {
+    final hint = (_isUpdate && _existingMaskedMobile.isNotEmpty)
+        ? 'Leave blank to keep $_existingMaskedMobile'
+        : 'Enter 10-digit mobile number';
     return [
       _sectionLabel('Phone Number'),
       const SizedBox(height: 8),
@@ -1314,17 +1343,13 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
           FilteringTextInputFormatter.digitsOnly,
           LengthLimitingTextInputFormatter(10),
         ],
-        validator: (v) {
-          if (v == null || v.trim().isEmpty) {
-            return 'Please enter a phone number';
-          }
-          if (v.trim().length != 10) {
-            return 'Phone number must be 10 digits';
-          }
-          return null;
-        },
+        validator: (v) => BrokerSetupHelper.validatePhoneNumber(
+          v,
+          isUpdate: _isUpdate,
+          existingMaskedMobile: _existingMaskedMobile,
+        ),
         decoration: _inputDecorationWithSuffix(
-          'Enter 10-digit mobile number',
+          hint,
           const Icon(Icons.phone_outlined, color: Color(0xFF9CA3AF), size: 18),
         ),
       ),
@@ -1804,28 +1829,46 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       const SizedBox(height: 16),
       ..._buildPhoneNumberField(),
       const SizedBox(height: 16),
-      _sectionLabel('Enter your MPIN'),
+      _sectionLabel('Enter your MPIN (4 Digits)'),
       const SizedBox(height: 8),
       TextFormField(
         controller: _mpinController,
         obscureText: !_showMpin,
         keyboardType: TextInputType.number,
-        validator: (v) => v == null || v.isEmpty ? 'Please enter MPIN' : null,
+        inputFormatters: [
+          FilteringTextInputFormatter.digitsOnly,
+          LengthLimitingTextInputFormatter(4),
+        ],
+        validator: (v) => BrokerSetupHelper.validateBrokerMpin(
+          v,
+          brokerCode: 'ANGELONE',
+          required: true,
+          isUpdate: _isUpdate,
+          hasExisting: _hasSavedMpin,
+        ),
         decoration: _inputDecorationWithSuffix(
-          'MPIN',
+          (_isUpdate && _hasSavedMpin)
+              ? 'Leave blank to keep saved MPIN'
+              : '4-digit Angel One MPIN',
           _eyeToggle(_showMpin, () => setState(() => _showMpin = !_showMpin)),
         ),
       ),
       const SizedBox(height: 16),
-      _sectionLabel('TOTP Key'),
+      _sectionLabel('TOTP Secret Key (Permanent Base32 Key, NOT 6-digit OTP)'),
       const SizedBox(height: 8),
       TextFormField(
         controller: _totpKeyAngelController,
         obscureText: !_showTotpAngel,
-        validator: (v) =>
-        v == null || v.isEmpty ? 'Please enter TOTP Key' : null,
+        validator: (v) => BrokerSetupHelper.validateTotpSecret(
+          v,
+          required: true,
+          isUpdate: _isUpdate,
+          hasExisting: _hasSavedTotpKey,
+        ),
         decoration: _inputDecorationWithSuffix(
-          'TOTP Key',
+          (_isUpdate && _hasSavedTotpKey)
+              ? 'Leave blank to keep saved TOTP Key'
+              : 'Paste SmartAPI TOTP Secret Key (16-32 chars)',
           _eyeToggle(
             _showTotpAngel,
                 () => setState(() => _showTotpAngel = !_showTotpAngel),
@@ -1833,15 +1876,23 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         ),
       ),
       const SizedBox(height: 16),
-      _sectionLabel('API Key'),
+      _sectionLabel('SmartAPI Key'),
       const SizedBox(height: 8),
       TextFormField(
         controller: _apiKeyController,
         obscureText: !_showApiKey,
-        validator: (v) =>
-        v == null || v.isEmpty ? 'Please enter API Key' : null,
+        validator: (v) => BrokerSetupHelper.validateBrokerSecretValue(
+          v,
+          fieldLabel: 'SmartAPI Key',
+          required: true,
+          isUpdate: _isUpdate,
+          hasExisting: _hasSavedApiKey,
+          clientIdToCompare: _loginIdController.text,
+        ),
         decoration: _inputDecorationWithSuffix(
-          'Trading Platform API Key',
+          (_isUpdate && _hasSavedApiKey)
+              ? 'Leave blank to keep saved API Key'
+              : 'SmartAPI Key from My Apps',
           _eyeToggle(
             _showApiKey,
                 () => setState(() => _showApiKey = !_showApiKey),
@@ -1884,23 +1935,36 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       TextFormField(
         controller: _mpinController,
         obscureText: !_showMpin,
-        validator: (v) =>
-        v == null || v.isEmpty ? 'Please enter Password' : null,
+        validator: (v) => BrokerSetupHelper.validateBrokerMpin(
+          v,
+          brokerCode: 'MOTILAL',
+          required: true,
+          isUpdate: _isUpdate,
+          hasExisting: _hasSavedMpin,
+        ),
         decoration: _inputDecorationWithSuffix(
-          'Trading Platform Password',
+          (_isUpdate && _hasSavedMpin)
+              ? 'Leave blank to keep saved Password'
+              : 'Motilal Trading Password',
           _eyeToggle(_showMpin, () => setState(() => _showMpin = !_showMpin)),
         ),
       ),
       const SizedBox(height: 16),
-      _sectionLabel('TOTP Key'),
+      _sectionLabel('TOTP Secret Key (Base32 Key, NOT 6-digit OTP)'),
       const SizedBox(height: 8),
       TextFormField(
         controller: _totpKeyMotilalController,
         obscureText: !_showTotpMotilal,
-        validator: (v) =>
-        v == null || v.isEmpty ? 'Please enter TOTP Key' : null,
+        validator: (v) => BrokerSetupHelper.validateTotpSecret(
+          v,
+          required: true,
+          isUpdate: _isUpdate,
+          hasExisting: _hasSavedTotpKey,
+        ),
         decoration: _inputDecorationWithSuffix(
-          'TOTP Key',
+          (_isUpdate && _hasSavedTotpKey)
+              ? 'Leave blank to keep saved TOTP Key'
+              : 'Paste permanent TOTP Secret Key',
           _eyeToggle(
             _showTotpMotilal,
                 () => setState(() => _showTotpMotilal = !_showTotpMotilal),
@@ -1913,10 +1977,18 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       TextFormField(
         controller: _apiKeyController,
         obscureText: !_showApiKey,
-        validator: (v) =>
-        v == null || v.isEmpty ? 'Please enter API Key' : null,
+        validator: (v) => BrokerSetupHelper.validateBrokerSecretValue(
+          v,
+          fieldLabel: 'API Key',
+          required: true,
+          isUpdate: _isUpdate,
+          hasExisting: _hasSavedApiKey,
+          clientIdToCompare: _loginIdController.text,
+        ),
         decoration: _inputDecorationWithSuffix(
-          'API Key',
+          (_isUpdate && _hasSavedApiKey)
+              ? 'Leave blank to keep saved API Key'
+              : 'API Key',
           _eyeToggle(
             _showApiKey,
                 () => setState(() => _showApiKey = !_showApiKey),
@@ -1929,10 +2001,18 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       TextFormField(
         controller: _apiSecretKeyController,
         obscureText: !_showApiSecretKey,
-        validator: (v) =>
-        v == null || v.isEmpty ? 'Please enter API Secret Key' : null,
+        validator: (v) => BrokerSetupHelper.validateBrokerSecretValue(
+          v,
+          fieldLabel: 'API Secret Key',
+          required: true,
+          isUpdate: _isUpdate,
+          hasExisting: _hasSavedApiSecretKey,
+          clientIdToCompare: _loginIdController.text,
+        ),
         decoration: _inputDecorationWithSuffix(
-          'e.g. d7c64c9e-cef3-4eae-a382-82d9fa64efc0',
+          (_isUpdate && _hasSavedApiSecretKey)
+              ? 'Leave blank to keep saved API Secret'
+              : 'e.g. d7c64c9e-cef3-4eae-a382-82d9fa64efc0',
           _eyeToggle(
             _showApiSecretKey,
                 () => setState(() => _showApiSecretKey = !_showApiSecretKey),
@@ -2060,8 +2140,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       TextFormField(
         controller: _loginIdController,
         readOnly: _isUpdate,
-        validator: (v) =>
-        v == null || v.isEmpty ? 'Please enter Client ID' : null,
+        validator: _validateBrokerClientId,
         decoration: _inputDecorationWithSuffix(
           'Dhan Client ID',
           const Icon(Icons.badge_outlined, color: Color(0xFF9CA3AF), size: 18),
@@ -2075,28 +2154,46 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       const SizedBox(height: 16),
       ..._buildPhoneNumberField(),
       const SizedBox(height: 16),
-      _sectionLabel('MPIN'),
+      _sectionLabel('Dhan PIN / MPIN (6 Digits)'),
       const SizedBox(height: 8),
       TextFormField(
         controller: _mpinController,
         obscureText: !_showMpin,
         keyboardType: TextInputType.number,
-        validator: (v) => v == null || v.isEmpty ? 'Please enter MPIN' : null,
+        inputFormatters: [
+          FilteringTextInputFormatter.digitsOnly,
+          LengthLimitingTextInputFormatter(8),
+        ],
+        validator: (v) => BrokerSetupHelper.validateBrokerMpin(
+          v,
+          brokerCode: 'DHAN',
+          required: true,
+          isUpdate: _isUpdate,
+          hasExisting: _hasSavedMpin,
+        ),
         decoration: _inputDecorationWithSuffix(
-          'MPIN',
+          (_isUpdate && _hasSavedMpin)
+              ? 'Leave blank to keep saved PIN'
+              : '6-digit Dhan PIN',
           _eyeToggle(_showMpin, () => setState(() => _showMpin = !_showMpin)),
         ),
       ),
       const SizedBox(height: 16),
-      _sectionLabel('TOTP Key'),
+      _sectionLabel('TOTP Secret Key (Base32 Key, NOT 6-digit OTP)'),
       const SizedBox(height: 8),
       TextFormField(
         controller: _totpKeyDhanController,
         obscureText: !_showTotpDhan,
-        validator: (v) =>
-        v == null || v.isEmpty ? 'Please enter TOTP Key' : null,
+        validator: (v) => BrokerSetupHelper.validateTotpSecret(
+          v,
+          required: true,
+          isUpdate: _isUpdate,
+          hasExisting: _hasSavedTotpKey,
+        ),
         decoration: _inputDecorationWithSuffix(
-          'TOTP Key',
+          (_isUpdate && _hasSavedTotpKey)
+              ? 'Leave blank to keep saved TOTP Key'
+              : 'Paste DhanHQ TOTP Secret Key',
           _eyeToggle(
             _showTotpDhan,
                 () => setState(() => _showTotpDhan = !_showTotpDhan),
@@ -2114,7 +2211,6 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
 
   // ── Profit Mart fields ─────────────────────────────────────────────────────
   List<Widget> _buildProfitMartFields() {
-    const redirectUri = 'https://api.panchayagnam.com/api/v1/oauth/callback/PROFITMART';
     return [
       _sectionLabel('Trading Platform Login ID'),
       const SizedBox(height: 8),
@@ -2123,7 +2219,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         readOnly: _isUpdate,
         validator: _validateBrokerClientId,
         decoration: _inputDecorationWithSuffix(
-          'Trading Platform Login ID',
+          'Trading Platform Login ID (e.g. U0760002)',
           const Icon(Icons.badge_outlined, color: Color(0xFF9CA3AF), size: 18),
         ),
         onChanged: (v) {
@@ -2135,13 +2231,21 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       const SizedBox(height: 16),
       ..._buildPhoneNumberField(),
       const SizedBox(height: 16),
-      _sectionLabel('TOTP Key (Optional — if using TOTP instead of DOB 2FA)'),
+      _sectionLabel('TOTP Secret Key (Optional — for Auto-Login without OAuth popup)'),
       const SizedBox(height: 8),
       TextFormField(
         controller: _totpKeyProfitMartController,
         obscureText: !_showTotpProfitMart,
+        validator: (v) => BrokerSetupHelper.validateTotpSecret(
+          v,
+          required: false,
+          isUpdate: _isUpdate,
+          hasExisting: _hasSavedTotpKey,
+        ),
         decoration: _inputDecorationWithSuffix(
-          _isUpdate ? 'Leave blank to keep saved TOTP Key' : 'TOTP Key (optional — sign in via ProfitMax OAuth)',
+          (_isUpdate && _hasSavedTotpKey)
+              ? 'Leave blank to keep saved TOTP Key'
+              : 'Base32 TOTP Key (optional — sign in via ProfitMax OAuth)',
           _eyeToggle(
             _showTotpProfitMart,
                 () => setState(
@@ -2156,79 +2260,37 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         controller: _mpinController,
         obscureText: !_showMpin,
         decoration: _inputDecorationWithSuffix(
-          'Profitmart Password (optional — else enter in OAuth popup)',
+          (_isUpdate && _hasSavedMpin)
+              ? 'Leave blank to keep saved Password'
+              : 'Profitmart Password (optional — else enter in OAuth popup)',
           _eyeToggle(_showMpin, () => setState(() => _showMpin = !_showMpin)),
         ),
       ),
       const SizedBox(height: 16),
-      _sectionLabel('Broker API Key / Secret Code (from ProfitMax Profile → API Key, NOT TOTP key)'),
+      _sectionLabel('Broker API Key / Secret Code (from ProfitMax Profile -> API Key, NOT TOTP key)'),
       const SizedBox(height: 8),
       TextFormField(
         controller: _apiSecretKeyController,
         obscureText: !_showApiSecretKey,
-        validator: (v) {
-          if (!_isUpdate && (v == null || v.trim().isEmpty)) {
-            return 'Please paste API Key / Secret Code from ProfitMax → Profile → API Key';
-          }
-          return null;
-        },
+        validator: (v) => BrokerSetupHelper.validateBrokerSecretValue(
+          v,
+          fieldLabel: 'ProfitMax Secret Code',
+          required: true,
+          isUpdate: _isUpdate,
+          hasExisting: _hasSavedApiSecretKey || _hasSavedApiKey,
+          clientIdToCompare: _loginIdController.text,
+        ),
         decoration: _inputDecorationWithSuffix(
-          _isUpdate
+          (_isUpdate && (_hasSavedApiSecretKey || _hasSavedApiKey))
               ? 'Leave blank to keep existing API Secret Code'
               : 'Paste active ProfitMax API Key / Secret Code',
           _eyeToggle(_showApiSecretKey, () => setState(() => _showApiSecretKey = !_showApiSecretKey)),
         ),
       ),
-      const SizedBox(height: 12),
-      Container(
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: const Color(0xFFF0FDF4),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: const Color(0xFFBBF7D0)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'ProfitMax Setup Rule (Profile → API Key):',
-              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF166534)),
-            ),
-            const SizedBox(height: 4),
-            const Text(
-              '1. Set Static IP & API Secret Code (NOT TOTP key).\n'
-              '2. Set Redirect URL below in ProfitMax with NO extra spaces.\n'
-              '3. In OAuth popup, log in with User ID, Password & DOB (DDMMYYYY) / TOTP.',
-              style: TextStyle(fontSize: 10.5, color: Color(0xFF14532D), height: 1.35),
-            ),
-            const SizedBox(height: 6),
-            Row(
-              children: [
-                const Expanded(
-                  child: SelectableText(
-                    redirectUri,
-                    style: TextStyle(fontSize: 10.5, fontFamily: 'monospace', color: Color(0xFF065F46)),
-                  ),
-                ),
-                InkWell(
-                  onTap: () {
-                    Clipboard.setData(const ClipboardData(text: redirectUri));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Copied ProfitMax Redirect URL'),
-                        duration: Duration(seconds: 2),
-                      ),
-                    );
-                  },
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    child: Icon(Icons.copy_rounded, size: 15, color: Color(0xFF059669)),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
+      const SizedBox(height: 6),
+      const Text(
+        'Tip: In ProfitMax -> Profile -> API Key, paste the Static IP & Redirect URL from the Setup Guide above, then paste the Secret Code here.',
+        style: TextStyle(fontSize: 11, color: Color(0xFF047857)),
       ),
       const SizedBox(height: 16),
       if (!_isUpdate) ..._buildIpAddressField(),
@@ -2266,9 +2328,17 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       TextFormField(
         controller: _mpinController,
         obscureText: !_showMpin,
-        validator: (v) => v == null || v.isEmpty ? 'Please enter Password / MPIN' : null,
+        validator: (v) => BrokerSetupHelper.validateBrokerMpin(
+          v,
+          brokerCode: 'GOODWILL',
+          required: true,
+          isUpdate: _isUpdate,
+          hasExisting: _hasSavedMpin,
+        ),
         decoration: _inputDecorationWithSuffix(
-          'Password / MPIN',
+          (_isUpdate && _hasSavedMpin)
+              ? 'Leave blank to keep saved Password / MPIN'
+              : 'Password / MPIN',
           _eyeToggle(_showMpin, () => setState(() => _showMpin = !_showMpin)),
         ),
       ),
@@ -2278,10 +2348,18 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       TextFormField(
         controller: _apiKeyController,
         obscureText: !_showApiKeyGoodWell,
-        validator: (v) =>
-        v == null || v.isEmpty ? 'Please enter API Key' : null,
+        validator: (v) => BrokerSetupHelper.validateBrokerSecretValue(
+          v,
+          fieldLabel: 'Goodwill App Key',
+          required: true,
+          isUpdate: _isUpdate,
+          hasExisting: _hasSavedApiKey,
+          clientIdToCompare: _loginIdController.text,
+        ),
         decoration: _inputDecorationWithSuffix(
-          'Goodwill App Key',
+          (_isUpdate && _hasSavedApiKey)
+              ? 'Leave blank to keep saved App Key'
+              : 'Goodwill App Key',
           _eyeToggle(
             _showApiKeyGoodWell,
                 () => setState(() => _showApiKeyGoodWell = !_showApiKeyGoodWell),
@@ -2294,10 +2372,18 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       TextFormField(
         controller: _apiSecretKeyController,
         obscureText: !_showApiSecretKey,
-        validator: (v) =>
-        v == null || v.isEmpty ? 'Please enter API Secret Key' : null,
+        validator: (v) => BrokerSetupHelper.validateBrokerSecretValue(
+          v,
+          fieldLabel: 'Goodwill Secret Key',
+          required: true,
+          isUpdate: _isUpdate,
+          hasExisting: _hasSavedApiSecretKey,
+          clientIdToCompare: _loginIdController.text,
+        ),
         decoration: _inputDecorationWithSuffix(
-          'Goodwill Secret Key',
+          (_isUpdate && _hasSavedApiSecretKey)
+              ? 'Leave blank to keep saved Secret Key'
+              : 'Goodwill Secret Key',
           _eyeToggle(
             _showApiSecretKey,
                 () => setState(() => _showApiSecretKey = !_showApiSecretKey),
@@ -2305,15 +2391,21 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         ),
       ),
       const SizedBox(height: 16),
-      _sectionLabel('TOTP Key'),
+      _sectionLabel('TOTP Secret Key (Base32 Key, NOT 6-digit OTP)'),
       const SizedBox(height: 8),
       TextFormField(
         controller: _totpKeyGoodWellController,
         obscureText: !_showTotpGoodWell,
-        validator: (v) =>
-        v == null || v.isEmpty ? 'Please enter TOTP Key' : null,
+        validator: (v) => BrokerSetupHelper.validateTotpSecret(
+          v,
+          required: true,
+          isUpdate: _isUpdate,
+          hasExisting: _hasSavedTotpKey,
+        ),
         decoration: _inputDecorationWithSuffix(
-          'TOTP Key',
+          (_isUpdate && _hasSavedTotpKey)
+              ? 'Leave blank to keep saved TOTP Key'
+              : 'TOTP Secret Key',
           _eyeToggle(
             _showTotpGoodWell,
                 () => setState(() => _showTotpGoodWell = !_showTotpGoodWell),
@@ -2337,8 +2429,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       TextFormField(
         controller: _loginIdController,
         readOnly: _isUpdate,
-        validator: (v) =>
-        v == null || v.isEmpty ? 'Please enter Kite User ID' : null,
+        validator: _validateBrokerClientId,
         decoration: _inputDecorationWithSuffix(
           'e.g. AB1234',
           const Icon(Icons.badge_outlined, color: Color(0xFF9CA3AF), size: 18),
@@ -2357,10 +2448,18 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       TextFormField(
         controller: _apiKeyController,
         obscureText: !_showApiKey,
-        validator: (v) =>
-        v == null || v.isEmpty ? 'Please enter Kite API Key' : null,
+        validator: (v) => BrokerSetupHelper.validateBrokerSecretValue(
+          v,
+          fieldLabel: 'Kite API Key',
+          required: true,
+          isUpdate: _isUpdate,
+          hasExisting: _hasSavedApiKey,
+          clientIdToCompare: _loginIdController.text,
+        ),
         decoration: _inputDecorationWithSuffix(
-          'API Key from Kite Developer console',
+          (_isUpdate && _hasSavedApiKey)
+              ? 'Leave blank to keep saved Kite API Key'
+              : 'API Key from Kite Developer console',
           _eyeToggle(_showApiKey, () => setState(() => _showApiKey = !_showApiKey)),
         ),
       ),
@@ -2370,10 +2469,18 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       TextFormField(
         controller: _apiSecretKeyController,
         obscureText: !_showApiSecretKey,
-        validator: (v) =>
-        v == null || v.isEmpty ? 'Please enter Kite API Secret' : null,
+        validator: (v) => BrokerSetupHelper.validateBrokerSecretValue(
+          v,
+          fieldLabel: 'Kite API Secret',
+          required: true,
+          isUpdate: _isUpdate,
+          hasExisting: _hasSavedApiSecretKey,
+          clientIdToCompare: _loginIdController.text,
+        ),
         decoration: _inputDecorationWithSuffix(
-          'API Secret from Kite Developer console',
+          (_isUpdate && _hasSavedApiSecretKey)
+              ? 'Leave blank to keep saved Kite API Secret'
+              : 'API Secret from Kite Developer console',
           _eyeToggle(_showApiSecretKey, () => setState(() => _showApiSecretKey = !_showApiSecretKey)),
         ),
       ),
@@ -2394,8 +2501,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       TextFormField(
         controller: _loginIdController,
         readOnly: _isUpdate,
-        validator: (v) =>
-        v == null || v.isEmpty ? 'Please enter Client ID / UCC' : null,
+        validator: _validateBrokerClientId,
         decoration: _inputDecorationWithSuffix(
           'e.g. 6WAABC',
           const Icon(Icons.badge_outlined, color: Color(0xFF9CA3AF), size: 18),
@@ -2414,10 +2520,18 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       TextFormField(
         controller: _apiKeyController,
         obscureText: !_showApiKey,
-        validator: (v) =>
-        v == null || v.isEmpty ? 'Please enter Upstox API Key' : null,
+        validator: (v) => BrokerSetupHelper.validateBrokerSecretValue(
+          v,
+          fieldLabel: 'Upstox API Key',
+          required: true,
+          isUpdate: _isUpdate,
+          hasExisting: _hasSavedApiKey,
+          clientIdToCompare: _loginIdController.text,
+        ),
         decoration: _inputDecorationWithSuffix(
-          'API Key from Upstox Developer portal',
+          (_isUpdate && _hasSavedApiKey)
+              ? 'Leave blank to keep saved Upstox API Key'
+              : 'API Key from Upstox Developer portal',
           _eyeToggle(_showApiKey, () => setState(() => _showApiKey = !_showApiKey)),
         ),
       ),
@@ -2427,10 +2541,18 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       TextFormField(
         controller: _apiSecretKeyController,
         obscureText: !_showApiSecretKey,
-        validator: (v) =>
-        v == null || v.isEmpty ? 'Please enter Upstox API Secret' : null,
+        validator: (v) => BrokerSetupHelper.validateBrokerSecretValue(
+          v,
+          fieldLabel: 'Upstox API Secret',
+          required: true,
+          isUpdate: _isUpdate,
+          hasExisting: _hasSavedApiSecretKey,
+          clientIdToCompare: _loginIdController.text,
+        ),
         decoration: _inputDecorationWithSuffix(
-          'API Secret from Upstox Developer portal',
+          (_isUpdate && _hasSavedApiSecretKey)
+              ? 'Leave blank to keep saved Upstox API Secret'
+              : 'API Secret from Upstox Developer portal',
           _eyeToggle(_showApiSecretKey, () => setState(() => _showApiSecretKey = !_showApiSecretKey)),
         ),
       ),
@@ -2444,13 +2566,14 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
   }
 
   List<Widget> _buildUniversalBrokerFields(String brokerName) {
+    final brokerCode = _brokerApiKey(brokerName);
     return [
       _sectionLabel('$brokerName Client / Login ID'),
       const SizedBox(height: 8),
       TextFormField(
         controller: _loginIdController,
         readOnly: _isUpdate,
-        validator: (v) => v == null || v.isEmpty ? 'Please enter $brokerName Client ID' : null,
+        validator: _validateBrokerClientId,
         decoration: _inputDecorationWithSuffix(
           'Enter $brokerName Client ID',
           const Icon(Icons.badge_outlined, color: Color(0xFF9CA3AF), size: 18),
@@ -2469,9 +2592,18 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       TextFormField(
         controller: _apiKeyController,
         obscureText: !_showApiKey,
-        validator: (v) => v == null || v.isEmpty ? 'Please enter API Key / App ID' : null,
+        validator: (v) => BrokerSetupHelper.validateBrokerSecretValue(
+          v,
+          fieldLabel: '$brokerName API Key',
+          required: true,
+          isUpdate: _isUpdate,
+          hasExisting: _hasSavedApiKey,
+          clientIdToCompare: _loginIdController.text,
+        ),
         decoration: _inputDecorationWithSuffix(
-          'API Key from $brokerName Developer Portal',
+          (_isUpdate && _hasSavedApiKey)
+              ? 'Leave blank to keep saved API Key'
+              : 'API Key from $brokerName Developer Portal',
           _eyeToggle(_showApiKey, () => setState(() => _showApiKey = !_showApiKey)),
         ),
       ),
@@ -2481,9 +2613,18 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
       TextFormField(
         controller: _apiSecretKeyController,
         obscureText: !_showApiSecretKey,
-        validator: (v) => v == null || v.isEmpty ? 'Please enter API Secret / Token' : null,
+        validator: (v) => BrokerSetupHelper.validateBrokerSecretValue(
+          v,
+          fieldLabel: '$brokerName API Secret',
+          required: true,
+          isUpdate: _isUpdate,
+          hasExisting: _hasSavedApiSecretKey,
+          clientIdToCompare: _loginIdController.text,
+        ),
         decoration: _inputDecorationWithSuffix(
-          'API Secret or Permanent Token',
+          (_isUpdate && _hasSavedApiSecretKey)
+              ? 'Leave blank to keep saved API Secret'
+              : 'API Secret or Permanent Token',
           _eyeToggle(_showApiSecretKey, () => setState(() => _showApiSecretKey = !_showApiSecretKey)),
         ),
       ),
@@ -2494,8 +2635,21 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         controller: _mpinController,
         obscureText: !_showMpin,
         keyboardType: TextInputType.number,
+        inputFormatters: [
+          FilteringTextInputFormatter.digitsOnly,
+          LengthLimitingTextInputFormatter(8),
+        ],
+        validator: (v) => BrokerSetupHelper.validateBrokerMpin(
+          v,
+          brokerCode: brokerCode,
+          required: false,
+          isUpdate: _isUpdate,
+          hasExisting: _hasSavedMpin,
+        ),
         decoration: _inputDecorationWithSuffix(
-          '4 or 6 digit PIN',
+          (_isUpdate && _hasSavedMpin)
+              ? 'Leave blank to keep saved PIN'
+              : '4 or 6 digit PIN (optional)',
           _eyeToggle(_showMpin, () => setState(() => _showMpin = !_showMpin)),
         ),
       ),
@@ -2658,6 +2812,76 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
     );
   }
 
+  String _reviewSecretDisplay(
+    TextEditingController ctrl, {
+    bool hasSaved = false,
+  }) {
+    final len = ctrl.text.trim().length;
+    if (len > 0) return '•' * (len > 12 ? 12 : len);
+    if (_isUpdate && hasSaved) return 'Kept saved on server';
+    return 'Not set';
+  }
+
+  Widget _buildSubmitErrorBanner({bool allowBackToForm = false}) {
+    final err = _submitError;
+    if (err == null || err.trim().isEmpty) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFEF2F2),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFFCA5A5)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.error_outline_rounded, size: 18, color: Color(0xFFDC2626)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Connection Issue — Please Fix Below',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF991B1B),
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  err,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: Color(0xFF7F1D1D),
+                    height: 1.35,
+                  ),
+                ),
+                if (allowBackToForm) ...[
+                  const SizedBox(height: 6),
+                  InkWell(
+                    onTap: () => setState(() => _showReviewScreen = false),
+                    child: const Text(
+                      '← Back to Edit Credentials',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFFDC2626),
+                        decoration: TextDecoration.underline,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   // ── Review screen ──────────────────────────────────────────────────────────
   Widget _buildReviewScreen(BuildContext context) {
     return BlocBuilder<AddDematBloc, AddDematAccountState>(
@@ -2666,6 +2890,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            _buildSubmitErrorBanner(allowBackToForm: true),
             _buildReviewCard(
               title: 'Account Info',
               icon: Icons.account_circle_outlined,
@@ -2684,69 +2909,61 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
                   'Trading Platform',
                   _brokerPlatformCode(_selectedBroker),
                 ),
-                _reviewRow('Login ID', _loginIdController.text),
-                _reviewRow('Phone Number', _phoneNumberController.text.trim()),
+                _reviewRow('Login ID', _loginIdController.text.trim()),
+                _reviewRow(
+                  'Phone Number',
+                  _phoneNumberController.text.trim().isNotEmpty
+                      ? _phoneNumberController.text.trim()
+                      : (_isUpdate && _existingMaskedMobile.isNotEmpty
+                          ? _existingMaskedMobile
+                          : ''),
+                ),
                 if (_selectedBroker == 'Angel One') ...[
-                  _reviewRow('MPIN', '•' * _mpinController.text.length),
-                  _reviewRow(
-                    'TOTP Key',
-                    '•' * _totpKeyAngelController.text.length,
-                  ),
-                  _reviewRow('API Key', '•' * _apiKeyController.text.length),
+                  _reviewRow('MPIN', _reviewSecretDisplay(_mpinController, hasSaved: _hasSavedMpin)),
+                  _reviewRow('TOTP Key', _reviewSecretDisplay(_totpKeyAngelController, hasSaved: _hasSavedTotpKey)),
+                  _reviewRow('API Key', _reviewSecretDisplay(_apiKeyController, hasSaved: _hasSavedApiKey)),
                 ],
                 if (_selectedBroker == 'Motilal Oswal') ...[
-                  _reviewRow('Password', '•' * _mpinController.text.length),
-                  _reviewRow(
-                    'TOTP Key',
-                    '•' * _totpKeyMotilalController.text.length,
-                  ),
-                  _reviewRow('API Key', '•' * _apiKeyController.text.length),
-                  _reviewRow(
-                    'API Secret Key',
-                    '•' * _apiSecretKeyController.text.length,
-                  ),
+                  _reviewRow('Password', _reviewSecretDisplay(_mpinController, hasSaved: _hasSavedMpin)),
+                  _reviewRow('TOTP Key', _reviewSecretDisplay(_totpKeyMotilalController, hasSaved: _hasSavedTotpKey)),
+                  _reviewRow('API Key', _reviewSecretDisplay(_apiKeyController, hasSaved: _hasSavedApiKey)),
+                  _reviewRow('API Secret Key', _reviewSecretDisplay(_apiSecretKeyController, hasSaved: _hasSavedApiSecretKey)),
                   _reviewRow(
                     'Date of Birth (2FA)',
-                    _selectedDob != null ? _formatDob(_selectedDob!) : '',
+                    _selectedDob != null
+                        ? _formatDob(_selectedDob!)
+                        : (_isUpdate ? 'Kept saved on server' : ''),
                   ),
                 ],
                 if (_selectedBroker == 'Dhan') ...[
-                  _reviewRow('MPIN', '•' * _mpinController.text.length),
-                  _reviewRow(
-                    'TOTP Key',
-                    '•' * _totpKeyDhanController.text.length,
-                  ),
+                  _reviewRow('MPIN', _reviewSecretDisplay(_mpinController, hasSaved: _hasSavedMpin)),
+                  _reviewRow('TOTP Key', _reviewSecretDisplay(_totpKeyDhanController, hasSaved: _hasSavedTotpKey)),
                 ],
                 if (_selectedBroker == 'Profit Mart') ...[
-                  _reviewRow(
-                    'TOTP Key',
-                    '•' * _totpKeyProfitMartController.text.length,
-                  ),
-                  _reviewRow('API Key', '•' * _apiKeyController.text.length),
-                  if (_mpinController.text.trim().isNotEmpty)
-                    _reviewRow('Password', '•' * _mpinController.text.length),
-                  if (_apiSecretKeyController.text.trim().isNotEmpty)
-                    _reviewRow('API Secret', '•' * _apiSecretKeyController.text.length),
+                  _reviewRow('TOTP Key', _reviewSecretDisplay(_totpKeyProfitMartController, hasSaved: _hasSavedTotpKey)),
+                  _reviewRow('API Secret', _reviewSecretDisplay(_apiSecretKeyController, hasSaved: _hasSavedApiSecretKey || _hasSavedApiKey)),
+                  if (_mpinController.text.trim().isNotEmpty || (_isUpdate && _hasSavedMpin))
+                    _reviewRow('Password', _reviewSecretDisplay(_mpinController, hasSaved: _hasSavedMpin)),
                 ],
                 if (_selectedBroker == 'Good Well') ...[
-                  _reviewRow('Password / MPIN', '•' * _mpinController.text.length),
-                  _reviewRow('API Key (App Key)', '•' * _apiKeyController.text.length),
-                  _reviewRow('API Secret Key', '•' * _apiSecretKeyController.text.length),
-                  _reviewRow('TOTP Key', '•' * _totpKeyGoodWellController.text.length),
+                  _reviewRow('Password / MPIN', _reviewSecretDisplay(_mpinController, hasSaved: _hasSavedMpin)),
+                  _reviewRow('API Key (App Key)', _reviewSecretDisplay(_apiKeyController, hasSaved: _hasSavedApiKey)),
+                  _reviewRow('API Secret Key', _reviewSecretDisplay(_apiSecretKeyController, hasSaved: _hasSavedApiSecretKey)),
+                  _reviewRow('TOTP Key', _reviewSecretDisplay(_totpKeyGoodWellController, hasSaved: _hasSavedTotpKey)),
                 ],
                 if (_selectedBroker == 'Zerodha') ...[
-                  _reviewRow('Kite API Key', '•' * _apiKeyController.text.length),
-                  _reviewRow('Kite API Secret', '•' * _apiSecretKeyController.text.length),
+                  _reviewRow('Kite API Key', _reviewSecretDisplay(_apiKeyController, hasSaved: _hasSavedApiKey)),
+                  _reviewRow('Kite API Secret', _reviewSecretDisplay(_apiSecretKeyController, hasSaved: _hasSavedApiSecretKey)),
                 ],
                 if (_selectedBroker == 'Upstox') ...[
-                  _reviewRow('Upstox API Key', '•' * _apiKeyController.text.length),
-                  _reviewRow('Upstox API Secret', '•' * _apiSecretKeyController.text.length),
+                  _reviewRow('Upstox API Key', _reviewSecretDisplay(_apiKeyController, hasSaved: _hasSavedApiKey)),
+                  _reviewRow('Upstox API Secret', _reviewSecretDisplay(_apiSecretKeyController, hasSaved: _hasSavedApiSecretKey)),
                 ],
                 if (_selectedBroker != null && !_customFieldBrokers.contains(_selectedBroker)) ...[
-                  _reviewRow('API Key', '•' * _apiKeyController.text.length),
-                  _reviewRow('API Secret', '•' * _apiSecretKeyController.text.length),
+                  _reviewRow('API Key', _reviewSecretDisplay(_apiKeyController, hasSaved: _hasSavedApiKey)),
+                  _reviewRow('API Secret', _reviewSecretDisplay(_apiSecretKeyController, hasSaved: _hasSavedApiSecretKey)),
                 ],
-                _reviewRow('Pseudo Name', _pseudoNameController.text),
+                _reviewRow('Pseudo Name', _pseudoNameController.text.trim()),
               ],
             ),
             const SizedBox(height: 14),
@@ -2809,6 +3026,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
                     onPressed: isLoading
                         ? null
                         : () {
+                      setState(() => _submitError = null);
                       if (_isUpdate && _recordId == null) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
@@ -2905,35 +3123,16 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
 
   Widget _buildGuidedBrokerCard(String broker) {
     final apiCode = _brokerApiKey(broker);
-    final isOAuth = {
-      'PROFITMART',
-      'ZERODHA',
-      'UPSTOX',
-      'FYERS',
-      'FLATTRADE',
-      'ALICEBLUE',
-      'FIVEPAISA',
-      'KOTAKNEO',
-      'GROWW',
-    }.contains(apiCode);
-
-    final portalHint = switch (apiCode) {
-      'ANGELONE' => 'smartapi.angelbroking.com -> My Apps',
-      'MOTILAL' => 'invest.motilaloswal.com -> Trading API',
-      'PROFITMART' => 'profitmax.profitmart.in -> Profile -> API Key',
-      'DHAN' => 'web.dhan.co -> DhanHQ Trading APIs (TOTP Auto)',
-      'ZERODHA' => 'developers.kite.trade -> My Apps',
-      'UPSTOX' => 'account.upstox.com/developer/apps',
-      'GOODWILL' => 'giga.gwcindia.in / Goodwill Developer Portal',
-      _ => '$broker Developer API Portal',
-    };
-
-    final callbackUrl = '${ApiUrls.baseUrl}/api/v1/oauth/callback/$apiCode';
+    final guide = BrokerSetupHelper.guideFor(
+      brokerDisplayName: broker,
+      brokerCode: apiCode,
+    );
     final assignedIp = _ipController.text.trim();
+    final cleanIp = assignedIp.split(':').first.trim();
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(13),
       decoration: BoxDecoration(
         color: const Color(0xFFF0FDF4),
         borderRadius: BorderRadius.circular(10),
@@ -2948,9 +3147,9 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  isOAuth
-                      ? '$broker · 1-Click OAuth Setup Guide'
-                      : '$broker · Auto TOTP Setup Guide',
+                  guide.usesOAuthPopup
+                      ? '$broker · Guided OAuth Setup'
+                      : '$broker · Guided Auto-TOTP Setup',
                   style: const TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
@@ -2965,7 +3164,7 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Text(
-                  isOAuth ? 'OAuth Popup' : 'Auto Login',
+                  guide.usesOAuthPopup ? 'OAuth Popup' : 'Auto Login',
                   style: const TextStyle(
                     fontSize: 10,
                     fontWeight: FontWeight.w700,
@@ -2977,82 +3176,216 @@ class _AddChildAccountDialogState extends State<AddChildAccountDialog>
           ),
           const SizedBox(height: 6),
           Text(
-            '1. API Portal: $portalHint',
-            style: const TextStyle(fontSize: 11.5, color: Color(0xFF1F2937)),
+            'Portal: ${guide.portalLabel}',
+            style: const TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF1F2937),
+            ),
           ),
-          if (isOAuth) ...[
-            const SizedBox(height: 6),
-            Row(
-              children: [
-                Expanded(
-                  child: SelectableText(
-                    '2. Redirect URL: $callbackUrl',
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
+          const SizedBox(height: 6),
+          ...List.generate(guide.quickSteps.length, (i) {
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 3),
+              child: Text(
+                '${i + 1}. ${guide.quickSteps[i]}',
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: Color(0xFF14532D),
+                  height: 1.35,
+                ),
+              ),
+            );
+          }),
+          if (guide.callbackUrl != null) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFA7F3D0)),
+              ),
+              child: Row(
+                children: [
+                  const Text(
+                    'Redirect URL: ',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
                       color: Color(0xFF065F46),
                     ),
                   ),
-                ),
-                InkWell(
-                  onTap: () {
-                    Clipboard.setData(ClipboardData(text: callbackUrl));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Redirect URL copied! Paste it in broker API settings.'),
-                        duration: Duration(seconds: 2),
+                  Expanded(
+                    child: SelectableText(
+                      guide.callbackUrl!,
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        fontFamily: 'monospace',
+                        color: Color(0xFF047857),
                       ),
-                    );
-                  },
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    child: Icon(Icons.copy_rounded, size: 14, color: Color(0xFF047857)),
+                    ),
                   ),
-                ),
-              ],
+                  InkWell(
+                    onTap: () {
+                      Clipboard.setData(ClipboardData(text: guide.callbackUrl!));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Redirect URL copied! Paste it in broker API settings with NO spaces.'),
+                          duration: Duration(seconds: 2),
+                        ),
+                      );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFD1FAE5),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.copy_rounded, size: 12, color: Color(0xFF047857)),
+                          SizedBox(width: 4),
+                          Text(
+                            'Copy URL',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF047857),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
           if (!_isUpdate && _connectWithIp && !WalletService.instance.canAddDematAccount()) ...[
-            const SizedBox(height: 6),
-            Text(
-              '${isOAuth ? '3' : '2'}. Whitelist IP: Locked — Add minimum ₹500 to your wallet to view your assigned Static IP.',
-              style: const TextStyle(
+            const SizedBox(height: 8),
+            const Text(
+              'Whitelist IP: Locked — Add minimum ₹500 to your wallet to view your assigned Static IP.',
+              style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w600,
                 color: Color(0xFFB45309),
               ),
             ),
-          ] else if (!_isUpdate && _connectWithIp && assignedIp.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '${isOAuth ? '3' : '2'}. Whitelist IP: $assignedIp${_ipStatusMessage.isNotEmpty ? ' · $_ipStatusMessage' : ''}',
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF1E3A8A),
+          ] else if (_connectWithIp && cleanIp.isNotEmpty && cleanIp.toUpperCase() != 'WITHOUT_IP') ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEFF6FF),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFBFDBFE)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.dns_outlined, size: 13, color: Color(0xFF1D4ED8)),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Whitelist IP: $cleanIp  (Paste ONLY this IP in broker portal)',
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF1E3A8A),
+                      ),
                     ),
                   ),
-                ),
-                InkWell(
-                  onTap: () {
-                    final cleanIp = assignedIp.split(':').first.trim();
-                    Clipboard.setData(ClipboardData(text: cleanIp));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('Whitelist IP $cleanIp copied!'),
-                        duration: const Duration(seconds: 2),
+                  InkWell(
+                    onTap: () {
+                      Clipboard.setData(ClipboardData(text: cleanIp));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('Static IP $cleanIp copied! Paste ONLY this IP in broker API settings.'),
+                          duration: const Duration(seconds: 2),
+                        ),
+                      );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFDBEAFE),
+                        borderRadius: BorderRadius.circular(6),
                       ),
-                    );
-                  },
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    child: Icon(Icons.copy_rounded, size: 14, color: Color(0xFF1D4ED8)),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.copy_rounded, size: 12, color: Color(0xFF1D4ED8)),
+                          SizedBox(width: 4),
+                          Text(
+                            'Copy IP',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF1D4ED8),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          InkWell(
+            onTap: () => setState(() => _showCheatSheet = !_showCheatSheet),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  _showCheatSheet ? Icons.expand_less_rounded : Icons.help_outline_rounded,
+                  size: 14,
+                  color: const Color(0xFFB45309),
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  _showCheatSheet
+                      ? 'Hide common mistakes to avoid'
+                      : 'Common mistakes to avoid (${guide.commonMistakes.length} tips)',
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFFB45309),
                   ),
                 ),
               ],
+            ),
+          ),
+          if (_showCheatSheet) ...[
+            const SizedBox(height: 6),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFFBEB),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: const Color(0xFFFDE68A)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: guide.commonMistakes
+                    .map(
+                      (m) => Padding(
+                        padding: const EdgeInsets.only(bottom: 3),
+                        child: Text(
+                          '• $m',
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            color: Color(0xFF92400E),
+                            height: 1.35,
+                          ),
+                        ),
+                      ),
+                    )
+                    .toList(),
+              ),
             ),
           ],
         ],

@@ -27,6 +27,7 @@ import '../../../service/service_class.dart';
 import '../../../service/static_ip_service.dart';
 import '../../../service/subscription_service.dart';
 import '../../../service/wallet_service.dart';
+import '../../../utils/broker_setup_helper.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // BROKER FILTER CHIPS
@@ -299,6 +300,11 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
       'ownAccount': account['isOwn'] ?? false,
       'ip': account['ip'] ?? '',
       'portNo': account['portNo'],
+      'hasPassword': account['hasPassword'] == true,
+      'hasMpin': account['hasMpin'] == true,
+      'hasTotpKey': account['hasTotpKey'] == true,
+      'hasApiKey': account['hasApiKey'] == true,
+      'hasApiSecretKey': account['hasApiSecretKey'] == true,
       if (motilal || broker == 'PROFITMART')
         'apiSecretKey': (account['apiSecretKey']?.toString().isNotEmpty == true)
             ? account['apiSecretKey']
@@ -787,6 +793,11 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
                 'lastLoginStatus': item.lastLoginStatus ?? '',
                 'lastLoginError': item.lastLoginError ?? '',
                 'lastLoginAttempt': item.lastLoginAttempt ?? '',
+                'hasPassword': item.hasPassword,
+                'hasMpin': item.hasMpin,
+                'hasTotpKey': item.hasTotpKey,
+                'hasApiKey': item.hasApiKey,
+                'hasApiSecretKey': item.hasApiSecretKey,
               };
             }).toList();
 
@@ -1855,8 +1866,12 @@ class _ChildAccountsTabState extends State<ChildAccountsTab> {
     }
 
     if (lastStatus == 'FAILED') {
+      final brokerCode = _resolveBrokerApi(account?['broker']?.toString() ?? '');
+      final friendlyErr = lastError.isNotEmpty
+          ? BrokerSetupHelper.formatBrokerConnectionError(lastError, brokerCode: brokerCode)
+          : 'Broker authentication failed — click Edit or Connect to fix credentials';
       return Tooltip(
-        message: lastError.isNotEmpty ? 'Auth error: $lastError' : 'Broker authentication failed',
+        message: friendlyErr,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
           decoration: BoxDecoration(
@@ -3980,7 +3995,10 @@ class _AccountDetailsDialog extends StatelessWidget {
                         if (account['lastLoginError']?.toString().isNotEmpty == true)
                           _DetailField(
                             'Auth Error',
-                            account['lastLoginError'].toString(),
+                            BrokerSetupHelper.formatBrokerConnectionError(
+                              account['lastLoginError'].toString(),
+                              brokerCode: account['broker']?.toString(),
+                            ),
                           ),
                         if (account['ip']?.toString().isNotEmpty == true)
                           _DetailField('Registered IP', account['ip'].toString()),

@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../bloc/broker_o_auth_dilogue_bloc/broker_o_auth_bloc.dart';
 import '../bloc/broker_o_auth_dilogue_bloc/broker_o_auth_event.dart';
 import '../bloc/broker_o_auth_dilogue_bloc/broker_o_auth_state.dart';
+import '../utils/broker_setup_helper.dart';
 
 enum OAuthBroker { profitmart, goodwill }
 
@@ -53,6 +54,7 @@ class _OAuthLoginDialogState extends State<OAuthLoginDialog>
   // UI phase: 'initial' → 'waitingCode' → 'done'
   String _phase = 'initial';
   String? _openedUrl;
+  String? _errorText;
 
   bool get _isProfitmart => widget.broker == OAuthBroker.profitmart;
   String get _brokerName => _isProfitmart ? 'Profitmart' : 'GoodWill';
@@ -84,6 +86,7 @@ class _OAuthLoginDialogState extends State<OAuthLoginDialog>
   }
 
   void _openLoginPage(BuildContext context) {
+    setState(() => _errorText = null);
     if (_isProfitmart) {
       context
           .read<BrokerOAuthBloc>()
@@ -97,7 +100,13 @@ class _OAuthLoginDialogState extends State<OAuthLoginDialog>
 
   void _submitCode(BuildContext context) {
     final code = _codeController.text.trim();
-    if (code.isEmpty) return;
+    if (code.isEmpty) {
+      setState(() {
+        _errorText = 'Please paste the authorization code from your browser redirect URL.';
+      });
+      return;
+    }
+    setState(() => _errorText = null);
 
     if (_isProfitmart) {
       context.read<BrokerOAuthBloc>().add(
@@ -162,9 +171,14 @@ class _OAuthLoginDialogState extends State<OAuthLoginDialog>
                 ));
               }
               if (state is BrokerOAuthFailure) {
+                final friendly = BrokerSetupHelper.formatBrokerConnectionError(
+                  state.message,
+                  brokerCode: _isProfitmart ? 'PROFITMART' : 'GOODWILL',
+                );
+                setState(() => _errorText = friendly);
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
-                    content: Text(state.message),
+                    content: Text(friendly),
                     backgroundColor: const Color(0xFFDC2626),
                     behavior: SnackBarBehavior.floating,
                   ),
@@ -194,9 +208,39 @@ class _OAuthLoginDialogState extends State<OAuthLoginDialog>
                       _buildHeader(context),
                       Padding(
                         padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
-                        child: _phase == 'initial'
-                            ? _buildInitialStep(context, isLoading)
-                            : _buildCodeStep(context, isLoading),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (_errorText != null && _errorText!.isNotEmpty) ...[
+                              Container(
+                                width: double.infinity,
+                                margin: const EdgeInsets.only(bottom: 14),
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFEF2F2),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: const Color(0xFFFCA5A5)),
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Icon(Icons.error_outline_rounded, size: 16, color: Color(0xFFDC2626)),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        _errorText!,
+                                        style: const TextStyle(fontSize: 11.5, color: Color(0xFF991B1B), height: 1.35),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                            _phase == 'initial'
+                                ? _buildInitialStep(context, isLoading)
+                                : _buildCodeStep(context, isLoading),
+                          ],
+                        ),
                       ),
                     ],
                   ),
@@ -311,7 +355,90 @@ class _OAuthLoginDialogState extends State<OAuthLoginDialog>
         _infoRow(Icons.person_outlined, 'Client ID', widget.clientId),
         const SizedBox(height: 8),
         _infoRow(Icons.business_outlined, 'Broker', _brokerName),
-        const SizedBox(height: 28),
+        if (_isProfitmart) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF0FDF4),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: const Color(0xFFBBF7D0)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'ProfitMax Pre-Login Check:',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF166534)),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  '• Log in with User ID, Password & DOB (DDMMYYYY) or TOTP.\n'
+                  '• If popup shows "Access Restricted for API Only Users", contact ProfitMart Support (020 49119119) to enable Web login on your _U ID.',
+                  style: TextStyle(fontSize: 10.5, color: Color(0xFF14532D), height: 1.35),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: SelectableText(
+                        BrokerSetupHelper.callbackUrlFor('PROFITMART'),
+                        style: const TextStyle(fontSize: 10, fontFamily: 'monospace', color: Color(0xFF065F46)),
+                      ),
+                    ),
+                    InkWell(
+                      onTap: () {
+                        Clipboard.setData(
+                          ClipboardData(text: BrokerSetupHelper.callbackUrlFor('PROFITMART')),
+                        );
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Redirect URL copied!'),
+                            duration: Duration(seconds: 2),
+                          ),
+                        );
+                      },
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        child: Icon(Icons.copy_rounded, size: 14, color: Color(0xFF047857)),
+                      ),
+                    ),
+                  ],
+                ),
+                if (widget.ip != null && widget.ip!.trim().isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Whitelist IP: ${widget.ip!.split(':').first.trim()}',
+                          style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: Color(0xFF1E3A8A)),
+                        ),
+                      ),
+                      InkWell(
+                        onTap: () {
+                          final cleanIp = widget.ip!.split(':').first.trim();
+                          Clipboard.setData(ClipboardData(text: cleanIp));
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Static IP $cleanIp copied!'),
+                              duration: const Duration(seconds: 2),
+                            ),
+                          );
+                        },
+                        child: const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          child: Icon(Icons.copy_rounded, size: 14, color: Color(0xFF1D4ED8)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: 24),
         // Step indicator
         _stepIndicator(currentStep: 1),
         const SizedBox(height: 24),
