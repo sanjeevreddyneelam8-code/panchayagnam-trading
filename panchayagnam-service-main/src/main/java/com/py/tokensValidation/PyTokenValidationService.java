@@ -77,10 +77,24 @@ public class PyTokenValidationService {
     private void applyLoginCooldown(Long accountId, String reason) {
         if (accountId == null) return;
         String lower = reason != null ? reason.toLowerCase() : "";
-        boolean isRateLimit = lower.contains("exceeding access rate") || lower.contains("rate limit")
-                || lower.contains("access denied") || lower.contains("ag429") || lower.contains("429");
-        long cooldownMs = isRateLimit ? 180_000L : 20_000L;
+        long cooldownMs;
+        if (lower.contains("mpin attempts exceeded") || lower.contains("exceeded limit")
+                || lower.contains("try again after") || lower.contains("reset your mpin")
+                || lower.contains("blocked for trading") || lower.contains("ab1006")) {
+            cooldownMs = 720_000L; // 12 minutes so broker MPIN lock timer cleanly expires
+        } else if (lower.contains("exceeding access rate") || lower.contains("rate limit")
+                || lower.contains("access denied") || lower.contains("ag429") || lower.contains("429")) {
+            cooldownMs = 180_000L; // 3 minutes for WAF rate limits
+        } else {
+            cooldownMs = 60_000L; // 60 seconds for other auth errors
+        }
         loginCooldownUntilMs.put(accountId, System.currentTimeMillis() + cooldownMs);
+    }
+
+    public void clearLoginCooldown(Long accountId) {
+        if (accountId != null) {
+            loginCooldownUntilMs.remove(accountId);
+        }
     }
 
     public boolean isProtectedAccount(PyBrokerAccountEntity account) {
@@ -203,6 +217,13 @@ public class PyTokenValidationService {
     // ── REFRESH IN NEW TRANSACTION ────────────────────────────────────────────
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public String refreshTokenInNewTransaction(PyBrokerAccountEntity account) {
+        if (account == null || account.getBrokerType() == null) {
+            return null;
+        }
+        if (isInLoginCooldown(account.getId())) {
+            log.info("Skipping refreshTokenInNewTransaction for clientId={} — in active broker cooldown", account.getClientId());
+            return null;
+        }
         return switch (account.getBrokerType()) {
             case ANGELONE ->
                 refreshAngelOneToken(account);
@@ -367,6 +388,7 @@ public class PyTokenValidationService {
         } catch (Exception e) {
             log.error("Motilal token refresh failed for clientId={}. Reason: {}",
                     account.getClientId(), e.getMessage());
+            applyLoginCooldown(account.getId(), e.getMessage());
             recordAccountLoginFailure(account, "Motilal token refresh failed: " + e.getMessage());
             return null;
         }

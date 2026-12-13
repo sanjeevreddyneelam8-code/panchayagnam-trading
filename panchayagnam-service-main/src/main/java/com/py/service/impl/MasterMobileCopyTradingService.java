@@ -57,6 +57,9 @@ public class MasterMobileCopyTradingService {
     @Autowired(required = false)
     private com.py.service.PySubscriptionLifecycleService subscriptionLifecycleService;
 
+    @Autowired(required = false)
+    private com.py.ipconfig.service.BrokerProxyHttpService brokerProxyHttpService;
+
     // Track processed order IDs and website-initiated order IDs so website trades are NEVER double-executed
     private static final Set<String> WEBSITE_HANDLED_ORDER_IDS = ConcurrentHashMap.newKeySet();
     private final Set<String> processedOrderIds = ConcurrentHashMap.newKeySet();
@@ -153,10 +156,15 @@ public class MasterMobileCopyTradingService {
             }
 
             for (PyBrokerAccountEntity master : masterAccounts) {
-                String token = pyTokenValidationService != null ? pyTokenValidationService.getValidAccessToken(master.getId()) : null;
-                if (token == null && master.getToken() != null) {
-                    token = master.getToken().getAccessToken();
+                if ("DISCONNECTED".equalsIgnoreCase(master.getLastLoginStatus())) {
+                    continue;
                 }
+                if (pyTokenValidationService != null && pyTokenValidationService.isInLoginCooldown(master.getId())) {
+                    continue;
+                }
+                String token = pyTokenValidationService != null
+                        ? pyTokenValidationService.getValidAccessToken(master.getId())
+                        : (master.getToken() != null ? master.getToken().getAccessToken() : null);
                 if (token == null || token.isBlank() || token.startsWith("PAPER-")) {
                     continue;
                 }
@@ -181,16 +189,22 @@ public class MasterMobileCopyTradingService {
 
                     JSONObject orderHistory;
                     try {
-                        orderHistory = angelOneApisService.getOrderHistory(req);
+                        orderHistory = brokerProxyHttpService != null
+                                ? brokerProxyHttpService.runWithProxyContext(null, master.getClientId(), () -> angelOneApisService.getOrderHistory(req))
+                                : angelOneApisService.getOrderHistory(req);
                     } catch (Exception ex) {
                         String errMsg = ex.getMessage() != null ? ex.getMessage() : "";
-                        if (pyTokenValidationService != null && (errMsg.contains("AG8001") || errMsg.contains("AG8002")
-                                || errMsg.toLowerCase().contains("unauthorized") || errMsg.toLowerCase().contains("token"))) {
+                        if (pyTokenValidationService != null
+                                && !pyTokenValidationService.isInLoginCooldown(master.getId())
+                                && (errMsg.contains("AG8001") || errMsg.contains("AG8002")
+                                || errMsg.contains("AB1010") || errMsg.toLowerCase().contains("token"))) {
                             try {
                                 String refreshed = pyTokenValidationService.refreshTokenInNewTransaction(master);
                                 if (refreshed != null && !refreshed.isBlank()) {
                                     req.setAccessToken(refreshed.trim());
-                                    orderHistory = angelOneApisService.getOrderHistory(req);
+                                    orderHistory = brokerProxyHttpService != null
+                                            ? brokerProxyHttpService.runWithProxyContext(null, master.getClientId(), () -> angelOneApisService.getOrderHistory(req))
+                                            : angelOneApisService.getOrderHistory(req);
                                 } else {
                                     continue;
                                 }
