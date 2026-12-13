@@ -134,7 +134,12 @@ public class AngelOneApisService {
             case "AB4036" -> "Token is categorised under cautionary listings by the exchange — Angel One blocks API orders on cautionary stocks";
             default -> brokerMessage;
         };
-        return "AngelOne [" + errorCode + "]: " + friendly;
+        String detail = (brokerMessage != null && !brokerMessage.isBlank()
+                && !brokerMessage.equalsIgnoreCase(friendly)
+                && !"Login failed".equalsIgnoreCase(brokerMessage))
+                ? friendly + " [" + brokerMessage.trim() + "]"
+                : friendly;
+        return "AngelOne [" + errorCode + "]: " + detail;
     }
 
     // ─── RMS ─────────────────────────────────────────────────────────────────
