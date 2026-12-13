@@ -1367,36 +1367,161 @@ public class PyBrokerIpConfigService {
             }
         }
 
-        // Reconcile any account whose brokerRegisteredIp still displays the shared gateway IP instead of its verified exit IP
-        if (allocationRepository != null && pyBrokerAccountRepository != null) {
-            Map<Long, PyBrokerIpConfigEntity> byId = new HashMap<>();
-            for (PyBrokerIpConfigEntity cfg : allProxies) {
-                if (cfg.getId() != null) byId.put(cfg.getId(), cfg);
+        if (updatedCount > 0) {
+            reconcileExclusiveBrokerAllocations();
+        }
+        return updatedCount;
+    }
+
+    /**
+     * Reconciles all active broker accounts & allocation records so every account of the same broker
+     * has its own non-colliding exclusive proxy config & verified exit IP (prioritizing SUCCESS sessions
+     * first so live working connections stay intact).
+     */
+    @Transactional
+    public int reconcileExclusiveBrokerAllocations() {
+        if (pyBrokerAccountRepository == null || pyBrokerIpConfigRepository == null) {
+            return 0;
+        }
+        List<PyBrokerIpConfigEntity> pool = getOrderedPoolForAllocation();
+        if (pool.isEmpty()) {
+            return 0;
+        }
+
+        Map<Long, PyBrokerIpConfigEntity> cfgById = new LinkedHashMap<>();
+        Set<String> proxiedIngressIpsWithDistinctExit = new HashSet<>();
+        for (PyBrokerIpConfigEntity cfg : pool) {
+            if (cfg.getId() != null) {
+                cfgById.put(cfg.getId(), cfg);
             }
-            for (PyBrokerIpAllocationEntity alloc : allocationRepository.findByActiveTrueOrderByBrokerTypeAscSequenceNumberAsc()) {
-                if (alloc.getProxyConfigId() == null) continue;
-                PyBrokerIpConfigEntity cfg = byId.get(alloc.getProxyConfigId());
-                if (cfg == null || cfg.getVerifiedExitIp() == null || cfg.getVerifiedExitIp().isBlank()) continue;
+            if (cfg.getProxyPort() != null && cfg.getProxyPort() > 0
+                    && cfg.getVerifiedExitIp() != null && !cfg.getVerifiedExitIp().isBlank()) {
+                String ingress = extractIpAddress(cfg.getIpAddress());
                 String exit = extractIpAddress(cfg.getVerifiedExitIp());
-                PyBrokerAccountEntity acc = null;
-                if (alloc.getBrokerAccountId() != null) {
-                    acc = pyBrokerAccountRepository.findById(alloc.getBrokerAccountId()).orElse(null);
+                if (!ingress.isBlank() && !exit.isBlank() && !ingress.equals(exit)) {
+                    proxiedIngressIpsWithDistinctExit.add(ingress);
                 }
-                if (acc == null && alloc.getClientId() != null) {
-                    acc = pyBrokerAccountRepository.findByClientIdIgnoreCase(alloc.getClientId()).orElse(null);
+            }
+        }
+
+        List<PyBrokerAccountEntity> allActive = pyBrokerAccountRepository.findByActive(Boolean.TRUE);
+        if (allActive == null || allActive.isEmpty()) {
+            return 0;
+        }
+
+        Map<BrokerType, List<PyBrokerAccountEntity>> byBroker = new LinkedHashMap<>();
+        for (PyBrokerAccountEntity acc : allActive) {
+            if (acc.getBrokerType() == null || acc.getClientId() == null || acc.getClientId().isBlank()) continue;
+            byBroker.computeIfAbsent(acc.getBrokerType(), k -> new ArrayList<>()).add(acc);
+        }
+
+        int reconciled = 0;
+        for (Map.Entry<BrokerType, List<PyBrokerAccountEntity>> entry : byBroker.entrySet()) {
+            BrokerType broker = entry.getKey();
+            List<PyBrokerAccountEntity> accounts = entry.getValue();
+            // Keep currently SUCCESS sessions first so active connections keep their working IP priority
+            accounts.sort((a, b) -> {
+                int sa = "SUCCESS".equalsIgnoreCase(a.getLastLoginStatus()) ? 0 : 1;
+                int sb = "SUCCESS".equalsIgnoreCase(b.getLastLoginStatus()) ? 0 : 1;
+                if (sa != sb) return Integer.compare(sa, sb);
+                long ia = a.getId() != null ? a.getId() : Long.MAX_VALUE;
+                long ib = b.getId() != null ? b.getId() : Long.MAX_VALUE;
+                return Long.compare(ia, ib);
+            });
+
+            Map<String, PyBrokerIpAllocationEntity> allocByKey = new HashMap<>();
+            if (allocationRepository != null) {
+                for (PyBrokerIpAllocationEntity al : allocationRepository.findByBrokerTypeOrderBySequenceNumberAsc(broker)) {
+                    if (al.getConnectionKey() != null) {
+                        allocByKey.putIfAbsent(al.getConnectionKey().trim().toUpperCase(), al);
+                    }
                 }
-                if (acc != null) {
-                    String curReg = acc.getBrokerRegisteredIp() != null ? extractIpAddress(acc.getBrokerRegisteredIp()) : "";
-                    String ingress = extractIpAddress(cfg.getIpAddress());
-                    if (!exit.equals(curReg) && (curReg.isBlank() || curReg.equals(ingress))) {
-                        acc.setBrokerRegisteredIp(exit + ":8082");
+            }
+
+            Set<Long> usedConfigIds = new HashSet<>();
+            Set<String> usedExitIps = new HashSet<>();
+
+            for (PyBrokerAccountEntity acc : accounts) {
+                String normKey = normalizeConnectionKey(broker, acc.getClientId());
+                String curIp = acc.getBrokerRegisteredIp() != null ? extractIpAddress(acc.getBrokerRegisteredIp().trim()) : "";
+                boolean curUnusable = curIp.isBlank()
+                        || IpPoolSanitizerRunner.isFakeOrLoopback(curIp)
+                        || proxiedIngressIpsWithDistinctExit.contains(curIp);
+                boolean curCollides = !curUnusable && usedExitIps.contains(curIp);
+
+                PyBrokerIpAllocationEntity existingAlloc = allocByKey.get(normKey);
+                PyBrokerIpConfigEntity chosen = null;
+
+                // 1. Keep currently SUCCESS account on its existing IP if unused for this broker
+                if ("SUCCESS".equalsIgnoreCase(acc.getLastLoginStatus()) && !curUnusable && !curCollides) {
+                    for (PyBrokerIpConfigEntity cand : pool) {
+                        String exit = effectiveExitIp(cand);
+                        if (curIp.equals(exit) && !usedConfigIds.contains(cand.getId()) && !usedExitIps.contains(exit)) {
+                            chosen = cand;
+                            break;
+                        }
+                    }
+                }
+
+                // 2. Restore original proxyConfigId allocation if it gives a non-colliding proxy/exit IP
+                if (chosen == null && existingAlloc != null && existingAlloc.getProxyConfigId() != null) {
+                    PyBrokerIpConfigEntity cand = cfgById.get(existingAlloc.getProxyConfigId());
+                    if (cand != null) {
+                        String exit = effectiveExitIp(cand);
+                        boolean configFree = cand.getId() == null || !usedConfigIds.contains(cand.getId());
+                        boolean exitFree = !isExclusiveRequired(cand) || (!exit.isBlank() && !usedExitIps.contains(exit));
+                        if (configFree && exitFree) {
+                            chosen = cand;
+                        }
+                    }
+                }
+
+                // 3. Keep current account exit IP if it maps to a free proxy config in the pool
+                if (chosen == null && !curUnusable && !curCollides) {
+                    for (PyBrokerIpConfigEntity cand : pool) {
+                        String exit = effectiveExitIp(cand);
+                        boolean configFree = cand.getId() == null || !usedConfigIds.contains(cand.getId());
+                        boolean exitFree = !isExclusiveRequired(cand) || (!exit.isBlank() && !usedExitIps.contains(exit));
+                        if (curIp.equals(exit) && configFree && exitFree) {
+                            chosen = cand;
+                            break;
+                        }
+                    }
+                }
+
+                // 4. Reassign onto first unused exclusive proxy exit IP for this broker
+                if (chosen == null) {
+                    for (PyBrokerIpConfigEntity cand : pool) {
+                        String exit = effectiveExitIp(cand);
+                        boolean configFree = cand.getId() == null || !usedConfigIds.contains(cand.getId());
+                        boolean exitFree = !isExclusiveRequired(cand) || (!exit.isBlank() && !usedExitIps.contains(exit));
+                        if (configFree && exitFree) {
+                            chosen = cand;
+                            break;
+                        }
+                    }
+                }
+
+                if (chosen != null) {
+                    String exit = effectiveExitIp(chosen);
+                    if (chosen.getId() != null) {
+                        usedConfigIds.add(chosen.getId());
+                    }
+                    if (!exit.isBlank() && isExclusiveRequired(chosen)) {
+                        usedExitIps.add(exit);
+                    }
+                    persistNewAllocationRecord(broker, normKey, acc.getClientId(), acc.getId(), chosen);
+                    String expectedReg = exit + ":" + (chosen.getPortNo() != null ? chosen.getPortNo() : 8082);
+                    if (!expectedReg.equals(acc.getBrokerRegisteredIp())) {
+                        acc.setBrokerRegisteredIp(expectedReg);
                         pyBrokerAccountRepository.save(acc);
-                        log.info("[IP-AUTO-SYNC] Updated {} Registered IP from {} to verified exit IP {}",
-                                acc.getClientId(), curReg, exit);
+                        reconciled++;
+                        log.info("[IP-RECONCILE] {} ({}) assigned proxyCfgId={} exitIp={}",
+                                acc.getClientId(), broker, chosen.getId(), exit);
                     }
                 }
             }
         }
-        return updatedCount;
+        return reconciled;
     }
 }

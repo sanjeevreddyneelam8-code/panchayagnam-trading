@@ -128,20 +128,11 @@ public class IpPoolSanitizerRunner implements ApplicationRunner {
             }
         }
 
-        // Keep account brokerRegisteredIp aligned with the proxy's verified exit IP (never expose shared NAT ingress IP)
-        for (PyBrokerAccountEntity acc : brokerAccountRepository.findAll()) {
-            String curIp = acc.getBrokerRegisteredIp() != null ? acc.getBrokerRegisteredIp().split(":")[0].trim() : "";
-            if (!curIp.isBlank() && brokerProxyHttpService != null) {
-                PyBrokerIpConfigEntity resolvedProxy = brokerProxyHttpService.resolveProxyConfigByIpOrExitIp(curIp);
-                if (resolvedProxy != null && resolvedProxy.getVerifiedExitIp() != null && !resolvedProxy.getVerifiedExitIp().isBlank()) {
-                    String exitIp = resolvedProxy.getVerifiedExitIp().split(":")[0].trim();
-                    if (curIp.equals(resolvedProxy.getIpAddress()) && !exitIp.equals(curIp)) {
-                        acc.setBrokerRegisteredIp(exitIp + ":8082");
-                        brokerAccountRepository.save(acc);
-                        log.info("[IP-POOL] Rebound {} from gateway IP {} to verified exit IP {}",
-                                acc.getClientId(), curIp, exitIp);
-                    }
-                }
+        // Reconcile exclusive per-broker proxy configs & exit IPs across all active accounts before any UI/broker read
+        if (ipConfigService != null) {
+            int reconciled = ipConfigService.reconcileExclusiveBrokerAllocations();
+            if (reconciled > 0) {
+                log.info("[IP-POOL] Reconciled exclusive exit IPs across {} account(s)", reconciled);
             }
         }
 
@@ -203,7 +194,7 @@ public class IpPoolSanitizerRunner implements ApplicationRunner {
             }
         }
 
-        // 4. Keep copy-trading child table Static IPs consistent too & purge placeholder PY-* rows
+        // 4. Keep copy-trading child table Static IPs aligned with each parent PyBrokerAccountEntity & purge placeholder PY-* rows
         if (childAccountRepository != null) {
             List<PyCopyTradingChildAccountEntity> children = childAccountRepository.findAll();
             for (PyCopyTradingChildAccountEntity child : children) {
@@ -213,6 +204,19 @@ public class IpPoolSanitizerRunner implements ApplicationRunner {
                     continue;
                 }
                 String current = child.getStaticIp() != null ? child.getStaticIp().split(":")[0].trim() : "";
+                PyBrokerAccountEntity matchedAcc = child.getClientId() != null
+                        ? brokerAccountRepository.findByClientIdIgnoreCase(child.getClientId().trim()).orElse(null)
+                        : null;
+                if (matchedAcc != null && matchedAcc.getBrokerRegisteredIp() != null && !matchedAcc.getBrokerRegisteredIp().isBlank()) {
+                    String accExitIp = matchedAcc.getBrokerRegisteredIp().split(":")[0].trim();
+                    if (!accExitIp.isBlank() && !accExitIp.equals(current)) {
+                        child.setStaticIp(accExitIp);
+                        childAccountRepository.save(child);
+                        log.info("[IP-POOL] Synced child {} static_ip in DB from {} to account exit IP {}",
+                                child.getClientId(), current, accExitIp);
+                    }
+                    continue;
+                }
                 boolean isProfitMart = child.getBroker() != null && child.getBroker().toUpperCase().contains("PROFIT");
                 if (isFakeOrLoopback(current)) {
                     String targetIp = isProfitMart ? PROFITMART_STATIC_IP : PRIMARY_MULTI_BROKER_IP;
@@ -230,18 +234,6 @@ public class IpPoolSanitizerRunner implements ApplicationRunner {
                         log.info("[IP-POOL] Updated child {} static_ip in DB from {} to exit IP {}",
                                 child.getClientId(), current, resolvedExit);
                     }
-                }
-            }
-        }
-
-        // 5. Backfill existing accounts with assigned IPs into py_broker_ip_counter and py_broker_ip_allocation
-        if (ipConfigService != null) {
-            for (PyBrokerAccountEntity acc : brokerAccountRepository.findAll()) {
-                if (Boolean.TRUE.equals(acc.getActive())
-                        && acc.getBrokerRegisteredIp() != null
-                        && !acc.getBrokerRegisteredIp().isBlank()
-                        && !isFakeOrLoopback(acc.getBrokerRegisteredIp())) {
-                    ipConfigService.recordReconnectUsage(acc, false);
                 }
             }
         }

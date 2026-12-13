@@ -627,7 +627,10 @@ public class PyOwnerAdminController {
             var outcome = ipConfigService.allocateOrReuseForConnection(
                     acc.getBrokerType(), acc.getClientId(), acc.getId(), "AUTO", false);
             PyBrokerIpConfigEntity next = outcome.ipConfig();
-            resolvedFormattedIp = next.getIpAddress() + ":" + (next.getPortNo() != null ? next.getPortNo() : 8082);
+            String effectiveIp = (next.getVerifiedExitIp() != null && !next.getVerifiedExitIp().isBlank())
+                    ? next.getVerifiedExitIp().trim()
+                    : next.getIpAddress();
+            resolvedFormattedIp = effectiveIp + ":" + (next.getPortNo() != null ? next.getPortNo() : 8082);
         } else {
             String clean = rawIp.split(":")[0].trim();
             if (ipConfigService != null) {
@@ -638,7 +641,10 @@ public class PyOwnerAdminController {
                 var outcome = ipConfigService.allocateOrReuseForConnection(
                         acc.getBrokerType(), acc.getClientId(), acc.getId(), clean, false);
                 PyBrokerIpConfigEntity chosen = outcome.ipConfig();
-                resolvedFormattedIp = chosen.getIpAddress() + ":" + (chosen.getPortNo() != null ? chosen.getPortNo() : 8082);
+                String effectiveIp = (chosen.getVerifiedExitIp() != null && !chosen.getVerifiedExitIp().isBlank())
+                        ? chosen.getVerifiedExitIp().trim()
+                        : chosen.getIpAddress();
+                resolvedFormattedIp = effectiveIp + ":" + (chosen.getPortNo() != null ? chosen.getPortNo() : 8082);
             } else {
                 resolvedFormattedIp = clean + ":8082";
             }

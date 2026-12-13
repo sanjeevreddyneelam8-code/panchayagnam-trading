@@ -4,7 +4,10 @@ import com.py.common.dto.ApiResponse;
 import com.py.common.enums.BrokerType;
 import com.py.crypto.CryptoService;
 import com.py.crypto.EncryptedStringConverter;
+import com.py.demataccount.entity.PyBrokerAccountEntity;
 import com.py.demataccount.repository.PyBrokerAccountRepository;
+import com.py.entity.PyUser;
+import com.py.repo.PyUserRepository;
 import com.py.ipconfig.entity.PyBrokerIpAllocationEntity;
 import com.py.ipconfig.entity.PyBrokerIpConfigEntity;
 import com.py.ipconfig.entity.PyBrokerIpCounterEntity;
@@ -84,6 +87,9 @@ public class BrokerFcfsProxyAllocationTest {
 
     @Autowired
     private PyBrokerAccountRepository accountRepository;
+
+    @Autowired
+    private PyUserRepository pyUserRepository;
 
     @Autowired
     private BrokerProxyHttpService brokerProxyHttpService;
@@ -465,6 +471,72 @@ public class BrokerFcfsProxyAllocationTest {
         assertEquals("151.247.89.101", ctx1.exitIp());
         assertEquals("151.247.89.102", ctx2.exitIp());
         assertNotSame(ctx1.client(), ctx2.client());
+    }
+
+    @Test
+    @DisplayName("reconcileExclusiveBrokerAllocations restores distinct non-colliding exit IPs per broker & preserves SUCCESS accounts")
+    void testReconcileRestoresDistinctExclusiveIpsWhenCollapsed() {
+        PyBrokerIpConfigEntity p1 = saveProxy("62.93.164.201", 50101, "151.243.146.142", true);
+        PyBrokerIpConfigEntity p2 = saveProxy("62.93.164.201", 50101, "151.247.89.32", true);
+        p2.setProxyUsername("u_50102");
+        ipConfigRepository.save(p2);
+        PyBrokerIpConfigEntity p3 = saveProxy("62.93.164.201", 50101, "178.94.182.1", true);
+        p3.setProxyUsername("u_50103");
+        ipConfigRepository.save(p3);
+        PyBrokerIpConfigEntity p4 = saveProxy("62.93.164.201", 50101, "82.38.232.36", true);
+        p4.setProxyUsername("u_50104");
+        ipConfigRepository.save(p4);
+
+        PyUser owner = new PyUser();
+        owner.setFullName("Test Client");
+        owner.setEmail("reconcile@test.com");
+        owner.setPhoneNumber("9998887776");
+        owner.setMpin("1234");
+        owner.setRole(PyUser.Role.USER);
+        owner = pyUserRepository.save(owner);
+
+        // Simulate all 4 AngelOne + 4 ProfitMart collapsed onto the same 151.243.146.142 IP
+        String[] angIds = {"D60759", "D463572", "AACM939312", "AABW410382"};
+        for (int i = 0; i < angIds.length; i++) {
+            PyBrokerAccountEntity a = new PyBrokerAccountEntity();
+            a.setPyUser(owner);
+            a.setUserName("Ang " + i);
+            a.setClientId(angIds[i]);
+            a.setBrokerType(BrokerType.ANGELONE);
+            a.setActive(true);
+            a.setLastLoginStatus(i == 0 ? "FAILED" : "SUCCESS");
+            a.setBrokerRegisteredIp("151.243.146.142:8082");
+            accountRepository.save(a);
+        }
+        String[] pmIds = {"U8610003", "U8610001", "U8610002", "U0760002"};
+        for (int i = 0; i < pmIds.length; i++) {
+            PyBrokerAccountEntity p = new PyBrokerAccountEntity();
+            p.setPyUser(owner);
+            p.setUserName("PM " + i);
+            p.setClientId(pmIds[i]);
+            p.setBrokerType(BrokerType.PROFITMART);
+            p.setActive(true);
+            p.setLastLoginStatus(pmIds[i].equals("U0760002") ? "SUCCESS" : "DISCONNECTED");
+            p.setBrokerRegisteredIp("151.243.146.142:8082");
+            accountRepository.save(p);
+        }
+
+        ipConfigService.reconcileExclusiveBrokerAllocations();
+
+        java.util.Set<String> angExits = new java.util.HashSet<>();
+        for (String cid : angIds) {
+            angExits.add(accountRepository.findByClientIdIgnoreCase(cid).orElseThrow().getBrokerRegisteredIp());
+        }
+        assertEquals(4, angExits.size(), "All 4 AngelOne accounts must have 4 distinct exclusive exit IPs");
+
+        java.util.Set<String> pmExits = new java.util.HashSet<>();
+        for (String cid : pmIds) {
+            pmExits.add(accountRepository.findByClientIdIgnoreCase(cid).orElseThrow().getBrokerRegisteredIp());
+        }
+        assertEquals(4, pmExits.size(), "All 4 ProfitMart accounts must have 4 distinct exclusive exit IPs");
+        assertEquals("151.243.146.142:8082",
+                accountRepository.findByClientIdIgnoreCase("U0760002").orElseThrow().getBrokerRegisteredIp(),
+                "Live SUCCESS account U0760002 must preserve its working IP");
     }
 
     @Test
