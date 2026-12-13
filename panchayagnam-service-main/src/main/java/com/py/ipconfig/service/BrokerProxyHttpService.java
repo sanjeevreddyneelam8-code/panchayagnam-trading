@@ -487,6 +487,25 @@ public class BrokerProxyHttpService {
         return probeExitIp(client);
     }
 
+    /**
+     * Probes the actual live outbound IPv4 used right now for a given client account's proxy context.
+     */
+    public String probeLiveExitIpForClient(String baseUrl, String clientId) {
+        try {
+            ScopedProxyContext ctx = resolveContext(baseUrl, clientId);
+            if (ctx != null && ctx.client() != null) {
+                return probeExitIp(ctx.client());
+            }
+            OkHttpClient client = resolveClientForAccount(clientId);
+            if (client != null) {
+                return probeExitIp(client);
+            }
+        } catch (Exception e) {
+            log.warn("[PROXY-PROBE] Live outbound probe failed for clientId={}: {}", clientId, e.getMessage());
+        }
+        return null;
+    }
+
     public ProxyVerificationResult verifyProxyAndCompatibility(PyBrokerIpConfigEntity cfg, BrokerType brokerType) {
         return verifyProxyAndCompatibility(cfg, brokerType, false);
     }

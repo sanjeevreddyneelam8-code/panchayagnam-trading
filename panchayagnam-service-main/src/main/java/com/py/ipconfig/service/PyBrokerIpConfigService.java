@@ -800,8 +800,8 @@ public class PyBrokerIpConfigService {
             }
         }
 
-        // Propagate verified exit IP & compatibility onto any allocations using this proxy
-        syncExitIpPropagation(norm, actualExit, compatible, msg);
+        // Propagate verified exit IP & compatibility onto allocations linked to this proxy config ID
+        syncExitIpPropagation(cfg.getId(), norm, actualExit, compatible, msg);
 
         Map<String, Object> payload = new LinkedHashMap<>(res.toMap());
         payload.put("whitelistCompatible", compatible);

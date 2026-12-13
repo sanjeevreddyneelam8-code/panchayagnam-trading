@@ -439,13 +439,17 @@ public class UnifiedOAuthController {
                         String checksum = com.py.brokers.noren.NorenOmsBrokerService.sha256(
                                 oauthClientId + secretToUse + authCode.trim());
                         loginResult = profitmartClient.login(norenType, effectiveClientId, authCode, checksum);
-                        if ((loginResult == null || !"Ok".equalsIgnoreCase(loginResult.optString("stat", "")))
+                        String initialErr = loginResult != null ? loginResult.optString("emsg", "").toUpperCase() : "";
+                        boolean isIpRejection = initialErr.contains("INVALID_IP");
+                        if (!isIpRejection
+                                && (loginResult == null || !"Ok".equalsIgnoreCase(loginResult.optString("stat", "")))
                                 && !oauthClientId.equalsIgnoreCase(upperClientId)) {
                             String altChecksum = com.py.brokers.noren.NorenOmsBrokerService.sha256(
                                     upperClientId + secretToUse + authCode.trim());
                             loginResult = profitmartClient.login(norenType, effectiveClientId, authCode, altChecksum);
                         }
-                        if ((loginResult == null || !"Ok".equalsIgnoreCase(loginResult.optString("stat", "")))
+                        if (!isIpRejection
+                                && (loginResult == null || !"Ok".equalsIgnoreCase(loginResult.optString("stat", "")))
                                 && !secretToUse.equalsIgnoreCase(oauthClientId)) {
                             String secretChecksum = com.py.brokers.noren.NorenOmsBrokerService.sha256(
                                     secretToUse + secretToUse + authCode.trim());
@@ -553,6 +557,23 @@ public class UnifiedOAuthController {
             String errorMsg = loginResult != null
                     ? loginResult.optString("emsg", loginResult.optString("message", "Authentication rejected by broker (empty session token)"))
                     : "No response from broker";
+            if ("PROFITMART".equals(broker) && errorMsg != null && errorMsg.toUpperCase().contains("INVALID_IP")) {
+                String regIp = account.getBrokerRegisteredIp() != null ? account.getBrokerRegisteredIp().split(":")[0].trim() : "";
+                String liveIp = brokerProxyHttpService != null
+                        ? brokerProxyHttpService.probeLiveExitIpForClient(resolveBaseUrlSafe(account), effectiveClientId)
+                        : null;
+                log.warn("[PROFITMART-INVALID-IP] clientId={} registeredIp={} liveOutboundIp={}",
+                        effectiveClientId, regIp, liveIp);
+                if (liveIp != null && !liveIp.isBlank()) {
+                    if (!liveIp.equals(regIp)) {
+                        errorMsg = errorMsg + " (Server proxy live outbound IP is " + liveIp
+                                + ", NOT " + regIp + ". Update ProfitMax Primary IP Address to " + liveIp + " or refresh proxy exit IP)";
+                    } else {
+                        errorMsg = errorMsg + " (Server live outbound IP confirmed: " + liveIp
+                                + ". In ProfitMax -> Api Key Generation, ensure Primary IP Address is saved cleanly via Update — if ProfitMax rejects/keeps old IP, try another proxy)";
+                    }
+                }
+            }
             account.setLastLoginStatus("FAILED");
             account.setLastLoginError(errorMsg);
             account.setLastLoginAttempt(LocalDateTime.now());

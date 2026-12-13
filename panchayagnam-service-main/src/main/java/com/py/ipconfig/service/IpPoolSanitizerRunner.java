@@ -109,7 +109,7 @@ public class IpPoolSanitizerRunner implements ApplicationRunner {
                         && (cfg.getVerifiedExitIp() == null || cfg.getVerifiedExitIp().isBlank())) {
                     var res = brokerProxyHttpService.verifyProxyAndCompatibility(cfg, BrokerType.PROFITMART, false);
                     if (res.verifiedExitIp() != null && ipConfigService != null) {
-                        ipConfigService.syncExitIpPropagation(cfg.getIpAddress(), res.verifiedExitIp(), res.whitelistCompatible(), res.message());
+                        ipConfigService.syncExitIpPropagation(cfg.getId(), cfg.getIpAddress(), res.verifiedExitIp(), res.whitelistCompatible(), res.message());
                     }
                 }
             }
