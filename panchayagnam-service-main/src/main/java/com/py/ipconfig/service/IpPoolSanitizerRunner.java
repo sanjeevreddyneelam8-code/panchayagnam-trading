@@ -97,9 +97,22 @@ public class IpPoolSanitizerRunner implements ApplicationRunner {
         }
         ipConfigRepository.flush();
 
-        // 2. Ensure the two real multi-broker pool IPs exist in clean order: 200.97.177.140 then 62.93.164.201
+        // 2. Ensure real multi-broker pool IPs exist, and drop unproxied shadow rows sharing a proxied gateway IP
         ensurePoolIp(PRIMARY_MULTI_BROKER_IP);
-        ensurePoolIp(PROFITMART_STATIC_IP);
+        List<PyBrokerIpConfigEntity> gatewayRows = ipConfigRepository.findAllByIpAddressOrderByIdAsc(PROFITMART_STATIC_IP);
+        boolean hasProxiedGatewayRow = gatewayRows.stream()
+                .anyMatch(c -> c.getProxyPort() != null && c.getProxyPort() > 0);
+        if (hasProxiedGatewayRow) {
+            for (PyBrokerIpConfigEntity gw : gatewayRows) {
+                if (gw.getProxyPort() == null || gw.getProxyPort() <= 0) {
+                    ipConfigRepository.delete(gw);
+                    log.info("[IP-POOL] Removed unproxied shadow gateway row id={} ({})", gw.getId(), PROFITMART_STATIC_IP);
+                }
+            }
+            ipConfigRepository.flush();
+        } else {
+            ensurePoolIp(PROFITMART_STATIC_IP);
+        }
 
         // 2b. Verify configured proxies (e.g. 62.93.164.201:50101 -> exit IP 151.247.89.232) if exit IP isn't verified yet
         if (brokerProxyHttpService != null) {
@@ -115,16 +128,19 @@ public class IpPoolSanitizerRunner implements ApplicationRunner {
             }
         }
 
-        // Migrate any account referencing an unproxied NAT exit-IP shadow row back onto the proxied config IP
+        // Keep account brokerRegisteredIp aligned with the proxy's verified exit IP (never expose shared NAT ingress IP)
         for (PyBrokerAccountEntity acc : brokerAccountRepository.findAll()) {
             String curIp = acc.getBrokerRegisteredIp() != null ? acc.getBrokerRegisteredIp().split(":")[0].trim() : "";
             if (!curIp.isBlank() && brokerProxyHttpService != null) {
                 PyBrokerIpConfigEntity resolvedProxy = brokerProxyHttpService.resolveProxyConfigByIpOrExitIp(curIp);
-                if (resolvedProxy != null && !resolvedProxy.getIpAddress().equals(curIp)) {
-                    acc.setBrokerRegisteredIp(resolvedProxy.getIpAddress() + ":8082");
-                    brokerAccountRepository.save(acc);
-                    log.info("[IP-POOL] Rebound {} from NAT exit IP {} to proxy config {}:{}",
-                            acc.getClientId(), curIp, resolvedProxy.getIpAddress(), resolvedProxy.getProxyPort());
+                if (resolvedProxy != null && resolvedProxy.getVerifiedExitIp() != null && !resolvedProxy.getVerifiedExitIp().isBlank()) {
+                    String exitIp = resolvedProxy.getVerifiedExitIp().split(":")[0].trim();
+                    if (curIp.equals(resolvedProxy.getIpAddress()) && !exitIp.equals(curIp)) {
+                        acc.setBrokerRegisteredIp(exitIp + ":8082");
+                        brokerAccountRepository.save(acc);
+                        log.info("[IP-POOL] Rebound {} from gateway IP {} to verified exit IP {}",
+                                acc.getClientId(), curIp, exitIp);
+                    }
                 }
             }
         }

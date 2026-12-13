@@ -48,6 +48,31 @@ public class DailyTokenRefreshScheduler {
                         schedule.getBrokerType(), schedule.getNextTriggerTime());
             }
         }
+
+        Thread recoveryThread = new Thread(() -> {
+            try {
+                tokenRefreshSchedulerService.recoverPendingAndFailedAccounts();
+            } catch (Exception e) {
+                log.warn("Startup auto-recovery notice: {}", e.getMessage());
+            }
+        }, "startup-session-recovery");
+        recoveryThread.setDaemon(true);
+        recoveryThread.start();
+    }
+
+    // ── Pre-market recovery sweep (06:15, 08:30, 09:05 IST Mon-Fri) ──────────
+    @Scheduled(cron = "0 15 6 * * MON-FRI", zone = "Asia/Kolkata")
+    @Scheduled(cron = "0 30 8 * * MON-FRI", zone = "Asia/Kolkata")
+    @Scheduled(cron = "0 5 9 * * MON-FRI", zone = "Asia/Kolkata")
+    public void preMarketAutoRecovery() {
+        log.info("===== Pre-Market Proxy & Session Auto-Recovery =====");
+        tokenRefreshSchedulerService.recoverPendingAndFailedAccounts();
+    }
+
+    // ── Every 15 min: auto-heal any failed/expired credentials & stale proxies ─
+    @Scheduled(fixedRate = 900000, initialDelay = 180000)
+    public void periodicAutoRecovery() {
+        tokenRefreshSchedulerService.recoverPendingAndFailedAccounts();
     }
 
     // ── Every 1 min: check if any broker trigger time has arrived ─────────────

@@ -169,6 +169,33 @@ public class BrokerAccountPermanentConnectionTest {
         assertEquals(1, fallbackRes.size());
         assertEquals("OAUTH_REQUIRED", fallbackRes.get(0).getStatus());
         assertTrue(pmAcc.getActive(), "ProfitMart account must stay active for 1-click Connect OAuth fallback");
+        assertEquals("DISCONNECTED", pmAcc.getLastLoginStatus(), "OAuth-pending ProfitMart should show Connect OAuth (DISCONNECTED), not false Auth Failed");
         assertTrue(pmAcc.getLastLoginError().contains("Connect OAuth"));
+    }
+
+    @Test
+    @DisplayName("TokenRefreshSchedulerService: recoverPendingAndFailedAccounts auto-heals FAILED AngelOne account & normalizes ProfitMart DOB")
+    void testAutoRecoveryHealsFailedAngelOneAndNormalizesDob() {
+        ReflectionTestUtils.setField(tokenRefreshSchedulerService, "paperTradingEnabled", false);
+        PyTokenValidationService mockValidation = mock(PyTokenValidationService.class);
+        ReflectionTestUtils.setField(tokenRefreshSchedulerService, "pyTokenValidationService", mockValidation);
+
+        PyBrokerAccountEntity angelFailed = new PyBrokerAccountEntity();
+        angelFailed.setId(501L);
+        angelFailed.setClientId("D60759");
+        angelFailed.setBrokerType(BrokerType.ANGELONE);
+        angelFailed.setBrokerRegisteredIp("151.247.89.232:8082");
+        angelFailed.setActive(true);
+        angelFailed.setLastLoginStatus("FAILED");
+        angelFailed.setLastLoginError("Midnight timeout");
+
+        when(pyBrokerAccountRepository.findAllWithUser()).thenReturn(List.of(angelFailed));
+        when(mockValidation.refreshTokenInNewTransaction(angelFailed)).thenReturn("fresh-angel-jwt");
+
+        tokenRefreshSchedulerService.recoverPendingAndFailedAccounts();
+
+        verify(mockValidation, times(1)).refreshTokenInNewTransaction(angelFailed);
+        assertEquals("02061973", PyTokenValidationService.normalizeNorenDob("02/06/1973"));
+        assertEquals("02061973", PyTokenValidationService.normalizeNorenDob("1973-06-02"));
     }
 }

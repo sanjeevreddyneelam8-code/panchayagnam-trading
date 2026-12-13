@@ -1301,4 +1301,102 @@ public class PyBrokerIpConfigService {
         }
         target.setVerificationMessage(probe.message());
     }
+
+    /**
+     * Automatically re-probes configured proxies whose verification is missing or stale (> 20 min),
+     * keeping verifiedExitIp, OkHttpClient cache, and linked brokerRegisteredIp up to date without manual clicks.
+     */
+    @Transactional
+    public int autoVerifyStaleProxies() {
+        if (brokerProxyHttpService == null) {
+            return 0;
+        }
+        LocalDateTime cutoff = LocalDateTime.now().minusMinutes(20);
+        List<PyBrokerIpConfigEntity> allProxies = pyBrokerIpConfigRepository.findAllByOrderByIdAsc().stream()
+                .filter(c -> c.getProxyPort() != null && c.getProxyPort() > 0)
+                .filter(c -> !Boolean.FALSE.equals(c.getEnabled()))
+                .toList();
+
+        List<PyBrokerIpConfigEntity> stale = allProxies.stream()
+                .filter(c -> c.getVerifiedExitIp() == null || c.getVerifiedExitIp().isBlank()
+                        || c.getLastVerifiedAt() == null || c.getLastVerifiedAt().isBefore(cutoff)
+                        || Boolean.FALSE.equals(c.getWhitelistCompatible()))
+                .toList();
+
+        int updatedCount = 0;
+        if (!stale.isEmpty()) {
+            int threads = Math.min(16, stale.size());
+            java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(threads);
+            try {
+                List<java.util.concurrent.CompletableFuture<Map.Entry<PyBrokerIpConfigEntity, BrokerProxyHttpService.ProxyVerificationResult>>> futures =
+                        new ArrayList<>(stale.size());
+                for (PyBrokerIpConfigEntity t : stale) {
+                    futures.add(java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                        try {
+                            return Map.entry(t, brokerProxyHttpService.probeProxyCompatibilityNoSave(t, BrokerType.PROFITMART, false));
+                        } catch (Exception ex) {
+                            return null;
+                        }
+                    }, pool));
+                }
+                for (var f : futures) {
+                    try {
+                        var entry = f.get(30, java.util.concurrent.TimeUnit.SECONDS);
+                        if (entry == null || entry.getValue() == null) continue;
+                        PyBrokerIpConfigEntity cfg = entry.getKey();
+                        BrokerProxyHttpService.ProxyVerificationResult res = entry.getValue();
+                        String prevExit = cfg.getVerifiedExitIp() != null ? extractIpAddress(cfg.getVerifiedExitIp()) : "";
+                        if (res.verifiedExitIp() != null && !res.verifiedExitIp().isBlank()) {
+                            applyProbeResultOnTransactionThread(cfg, res);
+                            pyBrokerIpConfigRepository.save(cfg);
+                            if (!res.verifiedExitIp().equals(prevExit)) {
+                                brokerProxyHttpService.evictIp(cfg.getIpAddress());
+                            }
+                            updatedCount++;
+                        } else {
+                            cfg.setWhitelistCompatible(false);
+                            cfg.setVerificationMessage(res.message());
+                            cfg.setLastVerifiedAt(LocalDateTime.now());
+                            pyBrokerIpConfigRepository.save(cfg);
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            } finally {
+                pool.shutdownNow();
+            }
+        }
+
+        // Reconcile any account whose brokerRegisteredIp still displays the shared gateway IP instead of its verified exit IP
+        if (allocationRepository != null && pyBrokerAccountRepository != null) {
+            Map<Long, PyBrokerIpConfigEntity> byId = new HashMap<>();
+            for (PyBrokerIpConfigEntity cfg : allProxies) {
+                if (cfg.getId() != null) byId.put(cfg.getId(), cfg);
+            }
+            for (PyBrokerIpAllocationEntity alloc : allocationRepository.findByActiveTrueOrderByBrokerTypeAscSequenceNumberAsc()) {
+                if (alloc.getProxyConfigId() == null) continue;
+                PyBrokerIpConfigEntity cfg = byId.get(alloc.getProxyConfigId());
+                if (cfg == null || cfg.getVerifiedExitIp() == null || cfg.getVerifiedExitIp().isBlank()) continue;
+                String exit = extractIpAddress(cfg.getVerifiedExitIp());
+                PyBrokerAccountEntity acc = null;
+                if (alloc.getBrokerAccountId() != null) {
+                    acc = pyBrokerAccountRepository.findById(alloc.getBrokerAccountId()).orElse(null);
+                }
+                if (acc == null && alloc.getClientId() != null) {
+                    acc = pyBrokerAccountRepository.findByClientIdIgnoreCase(alloc.getClientId()).orElse(null);
+                }
+                if (acc != null) {
+                    String curReg = acc.getBrokerRegisteredIp() != null ? extractIpAddress(acc.getBrokerRegisteredIp()) : "";
+                    String ingress = extractIpAddress(cfg.getIpAddress());
+                    if (!exit.equals(curReg) && (curReg.isBlank() || curReg.equals(ingress))) {
+                        acc.setBrokerRegisteredIp(exit + ":8082");
+                        pyBrokerAccountRepository.save(acc);
+                        log.info("[IP-AUTO-SYNC] Updated {} Registered IP from {} to verified exit IP {}",
+                                acc.getClientId(), curReg, exit);
+                    }
+                }
+            }
+        }
+        return updatedCount;
+    }
 }

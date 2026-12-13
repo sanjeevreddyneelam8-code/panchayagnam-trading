@@ -849,7 +849,7 @@ public class PyGroupOrderService {
 
         JSONObject response;
         try {
-            response = angelOneClient.placeOrder(baseUrl, orderRequest).get();
+            response = angelOneClient.placeOrder(baseUrl, account.getClientId(), orderRequest).get();
         } catch (Exception e) {
             String msg = e.getMessage() != null ? e.getMessage() : "";
             if (msg.contains("Unauthorized access") || msg.contains("jwtToken")
@@ -859,7 +859,7 @@ public class PyGroupOrderService {
                 String freshToken = pyTokenValidationService.refreshTokenInNewTransaction(account);
                 if (freshToken != null && !freshToken.isBlank()) {
                     orderRequest.setAccessToken(freshToken);
-                    response = angelOneClient.placeOrder(baseUrl, orderRequest).get();
+                    response = angelOneClient.placeOrder(baseUrl, account.getClientId(), orderRequest).get();
                     log.info("AngelOne group order retry SUCCEEDED after token refresh for clientId={}", account.getClientId());
                 } else {
                     throw e;

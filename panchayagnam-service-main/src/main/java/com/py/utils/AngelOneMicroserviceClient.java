@@ -41,9 +41,11 @@ public class AngelOneMicroserviceClient {
     }
 
     private <T> CompletableFuture<T> supplyScopedAsync(String baseUrl, String clientId, java.util.function.Supplier<T> action) {
-        final var ctx = brokerProxyHttpService != null
-                ? brokerProxyHttpService.resolveContext(baseUrl, clientId)
-                : null;
+        final var ctx = (clientId != null && !clientId.isBlank())
+                ? (brokerProxyHttpService != null ? brokerProxyHttpService.resolveContext(baseUrl, clientId) : null)
+                : (com.py.ipconfig.service.BrokerProxyHttpService.currentContext() != null
+                    ? com.py.ipconfig.service.BrokerProxyHttpService.currentContext()
+                    : (brokerProxyHttpService != null ? brokerProxyHttpService.resolveContext(baseUrl, null) : null));
         return CompletableFuture.supplyAsync(() ->
                 brokerProxyHttpService != null && ctx != null
                         ? brokerProxyHttpService.runWithExplicitContext(ctx, action)
@@ -78,62 +80,93 @@ public class AngelOneMicroserviceClient {
     // ─── PLACE ORDER ─────────────────────────────────────────────────────────
     public CompletableFuture<JSONObject> placeOrder(
             String baseUrl, AngelOnePlaceOrderRequest request) {
-        log.info("AngelOne direct place order request | symbol={} qty={} type={}",
-                request.getTradingsymbol(),
+        return placeOrder(baseUrl, null, request);
+    }
+
+    public CompletableFuture<JSONObject> placeOrder(
+            String baseUrl, String clientId, AngelOnePlaceOrderRequest request) {
+        log.info("AngelOne direct place order request | clientId={} symbol={} qty={} type={}",
+                clientId, request.getTradingsymbol(),
                 request.getQuantity(), request.getTransactiontype());
 
-        return supplyScopedAsync(baseUrl, null, () -> angelOneApisService.placeOrder(request));
+        return supplyScopedAsync(baseUrl, clientId, () -> angelOneApisService.placeOrder(request));
     }
 
     // ─── MODIFY ORDER ────────────────────────────────────────────────────────
     public CompletableFuture<JSONObject> modifyOrder(
             String baseUrl, AngelOneModifyOrderRequest request) {
-        log.info("AngelOne direct modify order request | orderId={} symbol={} qty={} price={}",
-                request.getOrderId(), request.getTradingSymbol(),
+        return modifyOrder(baseUrl, null, request);
+    }
+
+    public CompletableFuture<JSONObject> modifyOrder(
+            String baseUrl, String clientId, AngelOneModifyOrderRequest request) {
+        log.info("AngelOne direct modify order request | clientId={} orderId={} symbol={} qty={} price={}",
+                clientId, request.getOrderId(), request.getTradingSymbol(),
                 request.getQuantity(), request.getPrice());
 
-        return supplyScopedAsync(baseUrl, null, () -> angelOneApisService.modifyOrder(request));
+        return supplyScopedAsync(baseUrl, clientId, () -> angelOneApisService.modifyOrder(request));
     }
 
     // ─── CANCEL ORDER ────────────────────────────────────────────────────────
     public CompletableFuture<JSONObject> cancelOrder(
             String baseUrl, AngelOneCancelOrderRequest request) {
-        log.info("AngelOne direct cancel order request | orderId={} variety={}",
-                request.getOrderId(), request.getVariety());
+        return cancelOrder(baseUrl, null, request);
+    }
 
-        return supplyScopedAsync(baseUrl, null, () -> angelOneApisService.cancelOrder(request));
+    public CompletableFuture<JSONObject> cancelOrder(
+            String baseUrl, String clientId, AngelOneCancelOrderRequest request) {
+        log.info("AngelOne direct cancel order request | clientId={} orderId={} variety={}",
+                clientId, request.getOrderId(), request.getVariety());
+
+        return supplyScopedAsync(baseUrl, clientId, () -> angelOneApisService.cancelOrder(request));
     }
 
     // ─── ORDER HISTORY ───────────────────────────────────────────────────────
     public CompletableFuture<JSONObject> getOrderHistory(String baseUrl,
             String apiKey, String accessToken) {
-        log.info("AngelOne order history request | baseUrl={}", baseUrl);
+        return getOrderHistory(baseUrl, null, apiKey, accessToken);
+    }
+
+    public CompletableFuture<JSONObject> getOrderHistory(String baseUrl, String clientId,
+            String apiKey, String accessToken) {
+        log.info("AngelOne order history request | clientId={} baseUrl={}", clientId, baseUrl);
 
         AngelOneOrderHistoryRequest request = new AngelOneOrderHistoryRequest();
         request.setApiKey(apiKey);
         request.setAccessToken(accessToken);
 
-        return supplyScopedAsync(baseUrl, null, () -> angelOneApisService.getOrderHistory(request));
+        return supplyScopedAsync(baseUrl, clientId, () -> angelOneApisService.getOrderHistory(request));
     }
 
     // ─── RMS ─────────────────────────────────────────────────────────────────
     public CompletableFuture<JSONObject> getRMS(String baseUrl,
             String apiKey, String accessToken) {
-        log.info("AngelOne RMS request | baseUrl={}", baseUrl);
+        return getRMS(baseUrl, null, apiKey, accessToken);
+    }
+
+    public CompletableFuture<JSONObject> getRMS(String baseUrl, String clientId,
+            String apiKey, String accessToken) {
+        log.info("AngelOne RMS request | clientId={} baseUrl={}", clientId, baseUrl);
 
         AngelOneRMSRequest request = new AngelOneRMSRequest();
         request.setApiKey(apiKey);
         request.setAccessToken(accessToken);
 
-        return supplyScopedAsync(baseUrl, null, () -> angelOneApisService.getRMS(request));
+        return supplyScopedAsync(baseUrl, clientId, () -> angelOneApisService.getRMS(request));
     }
 
     // ─── LTP ─────────────────────────────────────────────────────────────────
     public CompletableFuture<JSONObject> getLTP(String baseUrl,
             String apiKey, String accessToken,
             String exchange, String tradingSymbol, String symbolToken) {
-        log.info("AngelOne LTP request | baseUrl={} exchange={} symbol={} token={}",
-                baseUrl, exchange, tradingSymbol, symbolToken);
+        return getLTP(baseUrl, null, apiKey, accessToken, exchange, tradingSymbol, symbolToken);
+    }
+
+    public CompletableFuture<JSONObject> getLTP(String baseUrl, String clientId,
+            String apiKey, String accessToken,
+            String exchange, String tradingSymbol, String symbolToken) {
+        log.info("AngelOne LTP request | clientId={} baseUrl={} exchange={} symbol={} token={}",
+                clientId, baseUrl, exchange, tradingSymbol, symbolToken);
 
         AngelOneLtpRequest request = new AngelOneLtpRequest();
         request.setApiKey(apiKey);
@@ -142,16 +175,21 @@ public class AngelOneMicroserviceClient {
         request.setTradingSymbol(tradingSymbol);
         request.setSymbolToken(symbolToken);
 
-        return supplyScopedAsync(baseUrl, null, () -> angelOneApisService.getLTP(request));
+        return supplyScopedAsync(baseUrl, clientId, () -> angelOneApisService.getLTP(request));
     }
 
     // ─── CONVERT POSITION ────────────────────────────────────────────────────
     public CompletableFuture<JSONObject> convertPosition(String baseUrl,
             AngelOneConvertPositionRequest request) {
-        log.info("AngelOne direct convert position request | symbol={} {} -> {}",
-                request.getTradingsymbol(),
+        return convertPosition(baseUrl, null, request);
+    }
+
+    public CompletableFuture<JSONObject> convertPosition(String baseUrl, String clientId,
+            AngelOneConvertPositionRequest request) {
+        log.info("AngelOne direct convert position request | clientId={} symbol={} {} -> {}",
+                clientId, request.getTradingsymbol(),
                 request.getOldproducttype(), request.getNewproducttype());
 
-        return supplyScopedAsync(baseUrl, null, () -> angelOneApisService.convertPosition(request));
+        return supplyScopedAsync(baseUrl, clientId, () -> angelOneApisService.convertPosition(request));
     }
 }

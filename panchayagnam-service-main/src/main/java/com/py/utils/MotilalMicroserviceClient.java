@@ -43,9 +43,11 @@ public class MotilalMicroserviceClient {
     }
 
     private <T> CompletableFuture<T> supplyScopedAsync(String baseUrl, String clientId, java.util.function.Supplier<T> action) {
-        final var ctx = brokerProxyHttpService != null
-                ? brokerProxyHttpService.resolveContext(baseUrl, clientId)
-                : null;
+        final var ctx = (clientId != null && !clientId.isBlank())
+                ? (brokerProxyHttpService != null ? brokerProxyHttpService.resolveContext(baseUrl, clientId) : null)
+                : (com.py.ipconfig.service.BrokerProxyHttpService.currentContext() != null
+                    ? com.py.ipconfig.service.BrokerProxyHttpService.currentContext()
+                    : (brokerProxyHttpService != null ? brokerProxyHttpService.resolveContext(baseUrl, null) : null));
         return CompletableFuture.supplyAsync(() ->
                 brokerProxyHttpService != null && ctx != null
                         ? brokerProxyHttpService.runWithExplicitContext(ctx, action)
@@ -77,8 +79,13 @@ public class MotilalMicroserviceClient {
     // ─── GET ACCESS TOKEN — blocking (called during login flow) ──────────────
     public JSONObject getAccessToken(String baseUrl, String authToken,
             String apiKey, String apiSecret, String vendorInfo) {
+        return getAccessToken(baseUrl, null, authToken, apiKey, apiSecret, vendorInfo);
+    }
 
-        log.info("Motilal getAccessToken initiated");
+    public JSONObject getAccessToken(String baseUrl, String clientId, String authToken,
+            String apiKey, String apiSecret, String vendorInfo) {
+
+        log.info("Motilal getAccessToken initiated | clientId={}", clientId);
 
         MotilalTokenRequest request = new MotilalTokenRequest();
         request.setAuthToken(authToken);
@@ -87,8 +94,8 @@ public class MotilalMicroserviceClient {
         request.setVendorInfo(vendorInfo);
 
         long start = System.currentTimeMillis();
-        JSONObject response = runScoped(baseUrl, null, () -> motilalBrokerService.getAccessToken(request));
-        log.info("Motilal getAccessToken SUCCESS | durationMs={}", System.currentTimeMillis() - start);
+        JSONObject response = runScoped(baseUrl, clientId, () -> motilalBrokerService.getAccessToken(request));
+        log.info("Motilal getAccessToken SUCCESS | clientId={} durationMs={}", clientId, System.currentTimeMillis() - start);
         return response;
     }
 
@@ -96,8 +103,14 @@ public class MotilalMicroserviceClient {
     public CompletableFuture<JSONObject> getRMS(String baseUrl,
             String apiKey, String apiSecret,
             String vendorInfo, String authToken, String accessToken) {
+        return getRMS(baseUrl, null, apiKey, apiSecret, vendorInfo, authToken, accessToken);
+    }
 
-        log.info("Motilal RMS initiated");
+    public CompletableFuture<JSONObject> getRMS(String baseUrl, String clientId,
+            String apiKey, String apiSecret,
+            String vendorInfo, String authToken, String accessToken) {
+
+        log.info("Motilal RMS initiated | clientId={}", clientId);
 
         MotilalBaseRequest request = new MotilalBaseRequest();
         request.setApiKey(apiKey);
@@ -106,10 +119,10 @@ public class MotilalMicroserviceClient {
         request.setAuthToken(authToken);
         request.setAccessToken(accessToken);
 
-        return supplyScopedAsync(baseUrl, null, () -> {
+        return supplyScopedAsync(baseUrl, clientId, () -> {
             long start = System.currentTimeMillis();
             JSONObject result = motilalBrokerService.getRMS(request);
-            log.info("Motilal RMS SUCCESS | durationMs={}", System.currentTimeMillis() - start);
+            log.info("Motilal RMS SUCCESS | clientId={} durationMs={}", clientId, System.currentTimeMillis() - start);
             return result;
         });
     }
@@ -118,8 +131,14 @@ public class MotilalMicroserviceClient {
     public CompletableFuture<JSONObject> getOrderHistory(String baseUrl,
             String apiKey, String apiSecret,
             String vendorInfo, String authToken, String accessToken) {
+        return getOrderHistory(baseUrl, null, apiKey, apiSecret, vendorInfo, authToken, accessToken);
+    }
 
-        log.info("Motilal order history initiated");
+    public CompletableFuture<JSONObject> getOrderHistory(String baseUrl, String clientId,
+            String apiKey, String apiSecret,
+            String vendorInfo, String authToken, String accessToken) {
+
+        log.info("Motilal order history initiated | clientId={}", clientId);
 
         MotilalBaseRequest request = new MotilalBaseRequest();
         request.setApiKey(apiKey);
@@ -128,10 +147,10 @@ public class MotilalMicroserviceClient {
         request.setAuthToken(authToken);
         request.setAccessToken(accessToken);
 
-        return supplyScopedAsync(baseUrl, null, () -> {
+        return supplyScopedAsync(baseUrl, clientId, () -> {
             long start = System.currentTimeMillis();
             JSONObject result = motilalBrokerService.getOrderBook(request);
-            log.info("Motilal order history SUCCESS | durationMs={}", System.currentTimeMillis() - start);
+            log.info("Motilal order history SUCCESS | clientId={} durationMs={}", clientId, System.currentTimeMillis() - start);
             return result;
         });
     }
@@ -141,8 +160,15 @@ public class MotilalMicroserviceClient {
             String apiKey, String apiSecret, String vendorInfo,
             String authToken, String accessToken,
             String exchange, long scripCode) {
+        return getLtp(baseUrl, null, apiKey, apiSecret, vendorInfo, authToken, accessToken, exchange, scripCode);
+    }
 
-        log.info("Motilal LTP initiated | exchange={} scripCode={}", exchange, scripCode);
+    public JSONObject getLtp(String baseUrl, String clientId,
+            String apiKey, String apiSecret, String vendorInfo,
+            String authToken, String accessToken,
+            String exchange, long scripCode) {
+
+        log.info("Motilal LTP initiated | clientId={} exchange={} scripCode={}", clientId, exchange, scripCode);
 
         MotilalLtpRequest request = new MotilalLtpRequest();
         request.setApiKey(apiKey);
@@ -154,9 +180,9 @@ public class MotilalMicroserviceClient {
         request.setScripCode(scripCode);
 
         long start = System.currentTimeMillis();
-        JSONObject result = runScoped(baseUrl, null, () -> motilalBrokerService.getLtp(request));
-        log.info("Motilal LTP SUCCESS | exchange={} scripCode={} ltp={} durationMs={}",
-                exchange, scripCode,
+        JSONObject result = runScoped(baseUrl, clientId, () -> motilalBrokerService.getLtp(request));
+        log.info("Motilal LTP SUCCESS | clientId={} exchange={} scripCode={} ltp={} durationMs={}",
+                clientId, exchange, scripCode,
                 result != null ? result.optDouble("ltp", 0) : "null",
                 System.currentTimeMillis() - start);
         return result;
@@ -165,15 +191,20 @@ public class MotilalMicroserviceClient {
     // ─── PLACE ORDER — direct in-process call ─────────────────────────────────
     public CompletableFuture<JSONObject> placeOrder(String baseUrl,
             MotilalPlaceOrderRequest request) {
+        return placeOrder(baseUrl, null, request);
+    }
 
-        log.info("Motilal place order | exchange={} token={} side={}",
-                request.getExchange(), request.getSymbolToken(), request.getBuyOrSell());
+    public CompletableFuture<JSONObject> placeOrder(String baseUrl, String clientId,
+            MotilalPlaceOrderRequest request) {
 
-        return supplyScopedAsync(baseUrl, null, () -> {
+        log.info("Motilal place order | clientId={} exchange={} token={} side={}",
+                clientId, request.getExchange(), request.getSymbolToken(), request.getBuyOrSell());
+
+        return supplyScopedAsync(baseUrl, clientId, () -> {
             long start = System.currentTimeMillis();
             JSONObject json = motilalBrokerService.placeOrder(request);
-            log.info("Motilal place order SUCCESS | uniqueOrderId={} durationMs={}",
-                    json.optString("uniqueorderid"), System.currentTimeMillis() - start);
+            log.info("Motilal place order SUCCESS | clientId={} uniqueOrderId={} durationMs={}",
+                    clientId, json.optString("uniqueorderid"), System.currentTimeMillis() - start);
             return json;
         });
     }
@@ -181,14 +212,19 @@ public class MotilalMicroserviceClient {
     // ─── MODIFY ORDER — direct in-process call ────────────────────────────────
     public CompletableFuture<JSONObject> modifyOrder(String baseUrl,
             MotilalModifyOrderRequest request) {
+        return modifyOrder(baseUrl, null, request);
+    }
 
-        log.info("Motilal modify order | uniqueOrderId={}", request.getUniqueOrderId());
+    public CompletableFuture<JSONObject> modifyOrder(String baseUrl, String clientId,
+            MotilalModifyOrderRequest request) {
 
-        return supplyScopedAsync(baseUrl, null, () -> {
+        log.info("Motilal modify order | clientId={} uniqueOrderId={}", clientId, request.getUniqueOrderId());
+
+        return supplyScopedAsync(baseUrl, clientId, () -> {
             long start = System.currentTimeMillis();
             JSONObject json = motilalBrokerService.modifyOrder(request);
-            log.info("Motilal modify order SUCCESS | uniqueOrderId={} durationMs={}",
-                    json.optString("uniqueorderid"), System.currentTimeMillis() - start);
+            log.info("Motilal modify order SUCCESS | clientId={} uniqueOrderId={} durationMs={}",
+                    clientId, json.optString("uniqueorderid"), System.currentTimeMillis() - start);
             return json;
         });
     }
@@ -196,14 +232,19 @@ public class MotilalMicroserviceClient {
     // ─── CANCEL ORDER — direct in-process call ────────────────────────────────
     public CompletableFuture<JSONObject> cancelOrder(String baseUrl,
             MotilalCancelOrderRequest request) {
+        return cancelOrder(baseUrl, null, request);
+    }
 
-        log.info("Motilal cancel order | uniqueOrderId={}", request.getUniqueOrderId());
+    public CompletableFuture<JSONObject> cancelOrder(String baseUrl, String clientId,
+            MotilalCancelOrderRequest request) {
 
-        return supplyScopedAsync(baseUrl, null, () -> {
+        log.info("Motilal cancel order | clientId={} uniqueOrderId={}", clientId, request.getUniqueOrderId());
+
+        return supplyScopedAsync(baseUrl, clientId, () -> {
             long start = System.currentTimeMillis();
             JSONObject json = motilalBrokerService.cancelOrder(request);
-            log.info("Motilal cancel order SUCCESS | uniqueOrderId={} durationMs={}",
-                    json.optString("uniqueorderid"), System.currentTimeMillis() - start);
+            log.info("Motilal cancel order SUCCESS | clientId={} uniqueOrderId={} durationMs={}",
+                    clientId, json.optString("uniqueorderid"), System.currentTimeMillis() - start);
             return json;
         });
     }
@@ -211,16 +252,21 @@ public class MotilalMicroserviceClient {
     // ─── CONVERT POSITION — direct in-process call ────────────────────────────
     public CompletableFuture<JSONObject> convertPosition(String baseUrl,
             MotilalConvertPositionRequest request) {
+        return convertPosition(baseUrl, null, request);
+    }
 
-        log.info("Motilal convert position | exchange={} scripcode={} {} -> {}",
-                request.getExchange(), request.getScripcode(),
+    public CompletableFuture<JSONObject> convertPosition(String baseUrl, String clientId,
+            MotilalConvertPositionRequest request) {
+
+        log.info("Motilal convert position | clientId={} exchange={} scripcode={} {} -> {}",
+                clientId, request.getExchange(), request.getScripcode(),
                 request.getOldproduct(), request.getNewproduct());
 
-        return supplyScopedAsync(baseUrl, null, () -> {
+        return supplyScopedAsync(baseUrl, clientId, () -> {
             long start = System.currentTimeMillis();
             JSONObject json = motilalBrokerService.convertPosition(request);
-            log.info("Motilal convert position SUCCESS | exchange={} scripcode={} durationMs={}",
-                    request.getExchange(), request.getScripcode(),
+            log.info("Motilal convert position SUCCESS | clientId={} exchange={} scripcode={} durationMs={}",
+                    clientId, request.getExchange(), request.getScripcode(),
                     System.currentTimeMillis() - start);
             return json;
         });

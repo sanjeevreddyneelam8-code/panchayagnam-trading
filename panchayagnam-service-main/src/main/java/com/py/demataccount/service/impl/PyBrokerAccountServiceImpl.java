@@ -640,6 +640,19 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 log.warn("RMS failed for clientId={}: {}", account.getClientId(), e.getMessage());
                 dto.setAvailableCash(0.0);
             }
+            // Re-sync live status & token flag after getRMS in case getValidAccessToken auto-recovered this session
+            PyBrokerAccountEntity latest = account.getId() != null
+                    ? pyBrokerAccountRepository.findById(account.getId()).orElse(account)
+                    : account;
+            dto.setLastLoginStatus(latest.getLastLoginStatus());
+            dto.setLastLoginError(latest.getLastLoginError());
+            dto.setLastLoginAttempt(latest.getLastLoginAttempt());
+            boolean freshValidToken = latest.getToken() != null
+                    && StringUtils.isNotBlank(latest.getToken().getAccessToken())
+                    && !Boolean.FALSE.equals(latest.getToken().getIsActive())
+                    && (latest.getToken().getExpiresAt() == null
+                            || latest.getToken().getExpiresAt().isAfter(LocalDateTime.now()));
+            dto.setTokenUpdated("SUCCESS".equalsIgnoreCase(latest.getLastLoginStatus()) && freshValidToken);
         }
 
         return dto;
@@ -768,8 +781,21 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 return new JSONObject();
             }
             if (account.getBrokerRegisteredIp() != null && !account.getBrokerRegisteredIp().isBlank()) {
-                return angelOneClient.getRMS(getBaseUrl(account),
-                        account.getSecret().getApiKey(), accessToken).get();
+                try {
+                    return angelOneClient.getRMS(getBaseUrl(account), account.getClientId(),
+                            account.getSecret().getApiKey(), accessToken).get();
+                } catch (Throwable firstErr) {
+                    String msg = firstErr.getMessage() != null ? firstErr.getMessage() : "";
+                    if (msg.contains("AG8001") || msg.contains("AG8002") || msg.contains("AB1010")
+                            || msg.toLowerCase().contains("token") || msg.toLowerCase().contains("unauthorized")) {
+                        String fresh = pyTokenValidationService.refreshTokenInNewTransaction(account);
+                        if (fresh != null && !fresh.isBlank()) {
+                            return angelOneClient.getRMS(getBaseUrl(account), account.getClientId(),
+                                    account.getSecret().getApiKey(), fresh).get();
+                        }
+                    }
+                    throw firstErr;
+                }
             } else {
                 // Direct Angel One SmartAPI RMS call without microservice dependency
                 String url = routes.get("api.order.rms.data");
@@ -795,6 +821,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
             }
             JSONObject json = motilalClient.getRMS(
                     getBaseUrl(account),
+                    account.getClientId(),
                     account.getSecret().getApiKey(),
                     account.getSecret().getApiSecret(),
                     account.getSecret().getVenderInfo(),
@@ -802,8 +829,23 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                     accessToken).get();
 
             if (json == null || !json.optString("status", "").equalsIgnoreCase("SUCCESS")) {
-                log.warn("Motilal RMS failed for clientId={}", account.getClientId());
-                return new JSONObject();
+                log.warn("Motilal RMS failed for clientId={}; refreshing token and retrying once...", account.getClientId());
+                String fresh = pyTokenValidationService.refreshTokenInNewTransaction(account);
+                if (fresh != null && !fresh.isBlank()) {
+                    PyBrokerAccountEntity refreshedAcc = pyBrokerAccountRepository.findById(account.getId()).orElse(account);
+                    String refreshTok = refreshedAcc.getToken() != null ? refreshedAcc.getToken().getRefreshToken() : "";
+                    json = motilalClient.getRMS(
+                            getBaseUrl(refreshedAcc),
+                            refreshedAcc.getClientId(),
+                            refreshedAcc.getSecret().getApiKey(),
+                            refreshedAcc.getSecret().getApiSecret(),
+                            refreshedAcc.getSecret().getVenderInfo(),
+                            refreshTok,
+                            fresh).get();
+                }
+                if (json == null || !json.optString("status", "").equalsIgnoreCase("SUCCESS")) {
+                    return new JSONObject();
+                }
             }
             return json;
         } catch (Exception e) {
@@ -1221,7 +1263,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
 
                 JSONObject response;
                 try {
-                    response = angelOneClient.placeOrder(getBaseUrl(dematAccount), orderRequest).get();
+                    response = angelOneClient.placeOrder(getBaseUrl(dematAccount), dematAccount.getClientId(), orderRequest).get();
                 } catch (Exception e) {
                     String msg = e.getMessage() != null ? e.getMessage() : "";
                     if (msg.contains("Unauthorized access") || msg.contains("jwtToken")
@@ -1231,7 +1273,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                         String freshToken = pyTokenValidationService.refreshTokenInNewTransaction(dematAccount);
                         if (freshToken != null && !freshToken.isBlank()) {
                             orderRequest.setAccessToken(freshToken);
-                            response = angelOneClient.placeOrder(getBaseUrl(dematAccount), orderRequest).get();
+                            response = angelOneClient.placeOrder(getBaseUrl(dematAccount), dematAccount.getClientId(), orderRequest).get();
                             log.info("AngelOne placeOrder retry SUCCEEDED after token refresh for clientId={}", dematAccount.getClientId());
                         } else {
                             throw e;
@@ -1320,6 +1362,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                     try {
                         JSONObject ltpData = motilalClient.getLtp(
                                 getBaseUrl(dematAccount),
+                                dematAccount.getClientId(),
                                 secret.getApiKey(),
                                 secret.getApiSecret(),
                                 moVendor,
@@ -1366,7 +1409,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
 
                 JSONObject moResponse;
                 try {
-                    moResponse = motilalClient.placeOrder(getBaseUrl(dematAccount), placeRequest).get();
+                    moResponse = motilalClient.placeOrder(getBaseUrl(dematAccount), dematAccount.getClientId(), placeRequest).get();
                 } catch (Exception moErr) {
                     String errMsg = moErr.getCause() != null && moErr.getCause().getMessage() != null
                             ? moErr.getCause().getMessage()
@@ -1388,7 +1431,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                         if (changed) {
                             log.warn("Motilal 16387 retry for {} | exch={} token={} amo={}",
                                     request.getTradingSymbol(), moExchange, placeRequest.getSymbolToken(), placeRequest.getAmoOrder());
-                            moResponse = motilalClient.placeOrder(getBaseUrl(dematAccount), placeRequest).get();
+                            moResponse = motilalClient.placeOrder(getBaseUrl(dematAccount), dematAccount.getClientId(), placeRequest).get();
                         } else {
                             throw new RuntimeException(errMsg + String.format(
                                     " [exch=%s, token=%s, prod=%s, ord=%s, amo=%s]",
@@ -1405,7 +1448,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                                 dematAccount.getClientId(), switchedAmo);
                         try { Thread.sleep(600); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
                         try {
-                            moResponse = motilalClient.placeOrder(getBaseUrl(dematAccount), placeRequest).get();
+                            moResponse = motilalClient.placeOrder(getBaseUrl(dematAccount), dematAccount.getClientId(), placeRequest).get();
                         } catch (Exception retryErr) {
                             String retryMsg = retryErr.getCause() != null && retryErr.getCause().getMessage() != null
                                     ? retryErr.getCause().getMessage()
@@ -1419,7 +1462,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                         log.warn("Motilal 100048 (ValuePlus not allowed in this session) for {}; retrying with productType={}",
                                 request.getTradingSymbol(), fallbackProd);
                         placeRequest.setProductType(fallbackProd);
-                        moResponse = motilalClient.placeOrder(getBaseUrl(dematAccount), placeRequest).get();
+                        moResponse = motilalClient.placeOrder(getBaseUrl(dematAccount), dematAccount.getClientId(), placeRequest).get();
                     } else if (lower.contains("token") || lower.contains("unauthorized")
                             || lower.contains("expired") || lower.contains("mo800") || lower.contains("mo2006")
                             || lower.contains("session expired") || lower.contains("invalid session")
@@ -1435,7 +1478,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                             if (refreshedAcc.getSecret() != null && refreshedAcc.getSecret().getVenderInfo() != null) {
                                 placeRequest.setVendorInfo(refreshedAcc.getSecret().getVenderInfo());
                             }
-                            moResponse = motilalClient.placeOrder(getBaseUrl(dematAccount), placeRequest).get();
+                            moResponse = motilalClient.placeOrder(getBaseUrl(dematAccount), dematAccount.getClientId(), placeRequest).get();
                         } else {
                             throw moErr;
                         }
@@ -1653,6 +1696,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                             "Token unavailable for clientId: " + dematAccount.getClientId());
                     JSONObject result = angelOneClient.getOrderHistory(
                             getBaseUrl(dematAccount),
+                            dematAccount.getClientId(),
                             dematAccount.getSecret().getApiKey(),
                             accessToken).get();
                     yield normalizeAngelOneOrders(result);
@@ -1668,6 +1712,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                             "Token unavailable for clientId: " + dematAccount.getClientId());
                     JSONObject response = motilalClient.getOrderHistory(
                             getBaseUrl(dematAccount),
+                            dematAccount.getClientId(),
                             dematAccount.getSecret().getApiKey(),
                             dematAccount.getSecret().getApiSecret(),
                             dematAccount.getSecret().getVenderInfo(),
@@ -2577,7 +2622,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                     log.info("Modifying AngelOne order | clientId={} orderId={} symbol={}",
                             dematAccount.getClientId(), request.getOrderId(), request.getTradingSymbol());
 
-                    JSONObject response = angelOneClient.modifyOrder(getBaseUrl(dematAccount), modifyRequest).get();
+                    JSONObject response = angelOneClient.modifyOrder(getBaseUrl(dematAccount), dematAccount.getClientId(), modifyRequest).get();
                     String orderId = response.optString("orderId");
                     if (orderId == null || orderId.isEmpty()) {
                         audit.setStatus("FAILED");
@@ -2607,6 +2652,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                     String authToken = tokenEntity.getRefreshToken();
                     JSONObject ordersResponse = motilalClient.getOrderHistory(
                             getBaseUrl(dematAccount),
+                            dematAccount.getClientId(),
                             secret.getApiKey(), secret.getApiSecret(),
                             secret.getVenderInfo(), authToken, accessToken).get();
                     JSONArray orderData = ordersResponse.optJSONArray("data");
@@ -2637,6 +2683,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                     if ("MARKET".equalsIgnoreCase(resolvedOrderType)) {
                         JSONObject ltpData = motilalClient.getLtp(
                                 getBaseUrl(dematAccount),
+                                dematAccount.getClientId(),
                                 secret.getApiKey(), secret.getApiSecret(),
                                 secret.getVenderInfo(), authToken, accessToken,
                                 request.getExchange(), Long.parseLong(request.getSymbolToken()));
@@ -2665,7 +2712,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                     modifyRequest.setNewQuantityInLot(request.getQuantity());
                     modifyRequest.setLastModifiedTime(lastModifiedTime);
                     modifyRequest.setQtyTradedToday(qtyTradedToday);
-                    JSONObject response = motilalClient.modifyOrder(getBaseUrl(dematAccount), modifyRequest).get();
+                    JSONObject response = motilalClient.modifyOrder(getBaseUrl(dematAccount), dematAccount.getClientId(), modifyRequest).get();
                     String uniqueOrderId = response.optString("uniqueorderid", request.getOrderId());
                     audit.setStatus("SUCCESS");
                     audit.setOrderId(uniqueOrderId);
@@ -2939,7 +2986,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                     cancelRequest.setAccessToken(accessToken);
                     cancelRequest.setOrderId(request.getOrderId());
                     cancelRequest.setVariety(variety);
-                    JSONObject response = angelOneClient.cancelOrder(getBaseUrl(dematAccount), cancelRequest).get();
+                    JSONObject response = angelOneClient.cancelOrder(getBaseUrl(dematAccount), dematAccount.getClientId(), cancelRequest).get();
                     String orderId = response.optString("orderId");
                     if (orderId == null || orderId.isEmpty()) {
                         audit.setStatus("FAILED");
@@ -2973,7 +3020,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                     cancelRequest.setAuthToken(tokenEntity.getRefreshToken());
                     cancelRequest.setAccessToken(accessToken);
                     cancelRequest.setUniqueOrderId(request.getOrderId());
-                    JSONObject response = motilalClient.cancelOrder(getBaseUrl(dematAccount), cancelRequest).get();
+                    JSONObject response = motilalClient.cancelOrder(getBaseUrl(dematAccount), dematAccount.getClientId(), cancelRequest).get();
                     String uniqueOrderId = response.optString("uniqueorderid", request.getOrderId());
                     audit.setStatus("SUCCESS");
                     audit.setOrderId(uniqueOrderId);
@@ -3181,6 +3228,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
             case ANGELONE -> {
                 JSONObject result = angelOneClient.getLTP(
                         getBaseUrl(account),
+                        account.getClientId(),
                         account.getSecret().getApiKey(),
                         accessToken, exchange, tradingSymbol, symbolToken).get();
                 JSONObject data = new JSONObject();
@@ -3194,6 +3242,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
             case MOTILAL -> {
                 JSONObject result = motilalClient.getLtp(
                         getBaseUrl(account),
+                        account.getClientId(),
                         account.getSecret().getApiKey(),
                         account.getSecret().getApiSecret(),
                         account.getSecret().getVenderInfo(),
@@ -3361,7 +3410,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 convertRequest.setQuantity(request.getQuantity());
                 convertRequest.setType(request.getType());
                 try {
-                    JSONObject response = angelOneClient.convertPosition(getBaseUrl(account), convertRequest).get();
+                    JSONObject response = angelOneClient.convertPosition(getBaseUrl(account), account.getClientId(), convertRequest).get();
                     log.info("AngelOne convert position SUCCESS | clientId={}", account.getClientId());
                     return response;
                 } catch (Exception e) {
@@ -3390,7 +3439,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 convertRequest.setOldproduct(request.getOldproducttype());
                 convertRequest.setNewproduct(request.getNewproducttype());
                 try {
-                    JSONObject response = motilalClient.convertPosition(getBaseUrl(account), convertRequest).get();
+                    JSONObject response = motilalClient.convertPosition(getBaseUrl(account), account.getClientId(), convertRequest).get();
                     log.info("Motilal convert position SUCCESS | clientId={}", account.getClientId());
                     return response;
                 } catch (RuntimeException e) {

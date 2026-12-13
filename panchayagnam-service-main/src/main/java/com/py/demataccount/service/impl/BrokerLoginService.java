@@ -350,6 +350,7 @@ public class BrokerLoginService {
         // ── Step 2: Get access token ──────────────────────────────────────────
         JSONObject tokenResponse = motilalClient.getAccessToken(
                 baseUrl,
+                activeUserId,
                 loginResponse.getString("AuthToken"),
                 activeApiKey,
                 activeSecret,

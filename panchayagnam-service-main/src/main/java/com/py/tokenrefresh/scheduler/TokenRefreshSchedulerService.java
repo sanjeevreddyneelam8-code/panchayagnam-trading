@@ -55,35 +55,77 @@ public class TokenRefreshSchedulerService {
     @Autowired(required = false)
     private ProfitmartMicroserviceClient profitmartClient;
 
+    @Autowired(required = false)
+    private com.py.ipconfig.service.BrokerProxyHttpService brokerProxyHttpService;
+
+    @Autowired(required = false)
+    private com.py.ipconfig.service.PyBrokerIpConfigService pyBrokerIpConfigService;
+
+    @Autowired(required = false)
+    private com.py.tokensValidation.PyTokenValidationService pyTokenValidationService;
+
     // ── AngelOne Token Refresh ────────────────────────────────────────────────
     private void refreshAngelOneToken(PyBrokerAccountEntity account,
             TokenRefreshProgressEntity progress) {
         PyBrokerSecret secret = account.getSecret();
-        String totp = totpUtil.generate(secret.getTotpSecret());
-        String baseUrl = "http://" + account.getBrokerRegisteredIp();
+        if (secret == null || secret.getPassword() == null || secret.getPassword().isBlank()
+                || secret.getTotpSecret() == null || secret.getTotpSecret().isBlank()
+                || secret.getApiKey() == null || secret.getApiKey().isBlank()) {
+            throw new RuntimeException("AngelOne credentials (MPIN / TOTP / API Key) incomplete for " + account.getClientId());
+        }
+        String baseUrl = (account.getBrokerRegisteredIp() != null && !account.getBrokerRegisteredIp().isBlank())
+                ? "http://" + account.getBrokerRegisteredIp().trim()
+                : "http://200.97.177.140:8082";
 
         log.info("Refreshing AngelOne token | clientId={} baseUrl={}",
                 account.getClientId(), baseUrl);
 
-        JSONObject loginData = angelOneClient.login(
-                baseUrl,
-                account.getClientId(),
-                secret.getPassword(),
-                totp,
-                secret.getApiKey());
-
+        JSONObject loginData = null;
+        RuntimeException lastErr = null;
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            try {
+                String totp = totpUtil.generate(secret.getTotpSecret().trim());
+                loginData = angelOneClient.login(
+                        baseUrl,
+                        account.getClientId().trim(),
+                        secret.getPassword().trim(),
+                        totp,
+                        secret.getApiKey().trim());
+                if (loginData != null && loginData.has("jwtToken")) {
+                    break;
+                }
+                lastErr = new RuntimeException("AngelOne login returned null or missing jwtToken");
+            } catch (RuntimeException ex) {
+                lastErr = ex;
+                if (attempt == 1 && brokerProxyHttpService != null && account.getBrokerRegisteredIp() != null) {
+                    brokerProxyHttpService.evictIp(account.getBrokerRegisteredIp());
+                }
+                try { Thread.sleep(500); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+            }
+        }
         if (loginData == null || !loginData.has("jwtToken")) {
-            throw new RuntimeException("AngelOne login returned null or missing jwtToken");
+            throw lastErr != null ? lastErr : new RuntimeException("AngelOne login returned null or missing jwtToken");
         }
 
         PyBrokerToken token = account.getToken();
+        if (token == null) {
+            token = new PyBrokerToken();
+            token.setBrokerAccount(account);
+            account.setToken(token);
+        }
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime todaySixAm = now.toLocalDate().atTime(6, 0);
+        LocalDateTime nextSixAm = now.isBefore(todaySixAm) ? todaySixAm : todaySixAm.plusDays(1);
+
         token.setAccessToken(loginData.getString("jwtToken"));
         token.setRefreshToken(loginData.optString("refreshToken", ""));
         token.setFeedToken(loginData.optString("feedToken", ""));
-        token.setExpiresAt(LocalDateTime.now().plusDays(1).toLocalDate().atStartOfDay());
+        token.setIsActive(Boolean.TRUE);
+        token.setExpiresAt(nextSixAm);
 
+        account.setActive(Boolean.TRUE);
         account.setLastLoginStatus("SUCCESS");
-        account.setLastLoginAttempt(LocalDateTime.now());
+        account.setLastLoginAttempt(now);
         account.setLastLoginError(null);
         pyBrokerAccountRepository.save(account);
 
@@ -128,6 +170,7 @@ public class TokenRefreshSchedulerService {
         // Step 2 — Get AccessToken using AuthToken
         JSONObject tokenJson = motilalClient.getAccessToken(
                 baseUrl,
+                account.getClientId(),
                 authToken,
                 secret.getApiKey(),
                 secret.getApiSecret(),
@@ -142,9 +185,17 @@ public class TokenRefreshSchedulerService {
 
         // Step 3 — Save updated tokens
         PyBrokerToken token = account.getToken();
+        if (token == null) {
+            token = new PyBrokerToken();
+            token.setBrokerAccount(account);
+            account.setToken(token);
+        }
         token.setRefreshToken(authToken);       // AuthToken stored as refreshToken
         token.setAccessToken(accessToken);
-        token.setExpiresAt(LocalDateTime.now().toLocalDate().atTime(6, 0).plusDays(1));
+        token.setIsActive(Boolean.TRUE);
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime todaySixAm = now.toLocalDate().atTime(6, 0);
+        token.setExpiresAt(now.isBefore(todaySixAm) ? todaySixAm : todaySixAm.plusDays(1));
 
         account.setLastLoginStatus("SUCCESS");
         account.setLastLoginAttempt(LocalDateTime.now());
@@ -197,7 +248,9 @@ public class TokenRefreshSchedulerService {
         }
 
         try {
-            String factor2 = !totpSecret.isBlank() ? totpUtil.generate(totpSecret) : twoFa;
+            String factor2 = !totpSecret.isBlank()
+                    ? totpUtil.generate(totpSecret)
+                    : com.py.tokensValidation.PyTokenValidationService.normalizeNorenDob(twoFa);
             String baseUrl = (account.getBrokerRegisteredIp() != null && !account.getBrokerRegisteredIp().isBlank())
                     ? "http://" + account.getBrokerRegisteredIp().trim()
                     : null;
@@ -250,7 +303,8 @@ public class TokenRefreshSchedulerService {
             TokenRefreshProgressEntity progress,
             String message) {
         account.setActive(Boolean.TRUE);
-        account.setLastLoginStatus("FAILED");
+        boolean isIpError = message != null && message.toUpperCase().contains("INVALID_IP");
+        account.setLastLoginStatus(isIpError ? "FAILED" : "DISCONNECTED");
         account.setLastLoginError(message);
         account.setLastLoginAttempt(LocalDateTime.now());
         pyBrokerAccountRepository.save(account);
@@ -347,14 +401,14 @@ public class TokenRefreshSchedulerService {
                     continue;
                 }
 
-                log.error("Token refresh failed — marking account inactive | clientId={} broker={} error={}",
+                log.error("Token refresh failed — keeping account active for retry | clientId={} broker={} error={}",
                         account.getClientId(), brokerType, e.getMessage());
 
                 progress.setStatus("FAILED");
                 progress.setRemarks(e.getMessage());
 
-                // ── Mark account inactive ─────────────────────────────────────
-                account.setActive(Boolean.FALSE);
+                // Keep account active so pre-market/periodic recovery and manual reconnect continue to work
+                account.setActive(Boolean.TRUE);
                 account.setLastLoginStatus("FAILED");
                 account.setLastLoginError(e.getMessage());
                 account.setLastLoginAttempt(LocalDateTime.now());
@@ -367,5 +421,89 @@ public class TokenRefreshSchedulerService {
 
         log.info("Token refresh completed | brokerType={} total={}", brokerType, progressList.size());
         return progressList;
+    }
+
+    /**
+     * Automatically re-verifies stale proxies and recovers any active accounts whose session is
+     * missing, expired, or stuck in FAILED/DISCONNECTED state using stored headless credentials.
+     */
+    public void recoverPendingAndFailedAccounts() {
+        try {
+            if (pyBrokerIpConfigService != null) {
+                int refreshedProxies = pyBrokerIpConfigService.autoVerifyStaleProxies();
+                if (refreshedProxies > 0) {
+                    log.info("[AUTO-HEAL] Re-verified {} proxy exit IP(s)", refreshedProxies);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("[AUTO-HEAL] Proxy auto-verification notice: {}", e.getMessage());
+        }
+
+        List<PyBrokerAccountEntity> allEager = pyBrokerAccountRepository.findAllWithUser();
+        List<PyBrokerAccountEntity> activeAccounts = (allEager != null && !allEager.isEmpty())
+                ? allEager.stream().filter(a -> Boolean.TRUE.equals(a.getActive())).toList()
+                : pyBrokerAccountRepository.findByActive(Boolean.TRUE);
+        if (activeAccounts == null || activeAccounts.isEmpty()) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime todaySixAm = now.toLocalDate().atTime(6, 0);
+
+        for (PyBrokerAccountEntity acc : activeAccounts) {
+            if (isProtectedAccount(acc)) {
+                continue;
+            }
+            PyBrokerToken tok = acc.getToken();
+            boolean hasValidStatus = "SUCCESS".equalsIgnoreCase(acc.getLastLoginStatus());
+            boolean hasTokenStr = tok != null && tok.getAccessToken() != null && !tok.getAccessToken().isBlank()
+                    && !Boolean.FALSE.equals(tok.getIsActive());
+            boolean issuedBeforeSixAm = tok != null && now.isAfter(todaySixAm)
+                    && ((tok.getUpdatedAt() != null && tok.getUpdatedAt().isBefore(todaySixAm))
+                        || (tok.getUpdatedAt() == null && tok.getCreatedAt() != null && tok.getCreatedAt().isBefore(todaySixAm)));
+            boolean expired = tok == null || tok.getExpiresAt() == null || tok.getExpiresAt().isBefore(now) || issuedBeforeSixAm;
+
+            if (hasValidStatus && hasTokenStr && !expired) {
+                continue;
+            }
+
+            BrokerType bt = acc.getBrokerType();
+            if (bt == null) continue;
+
+            if (bt == BrokerType.PROFITMART) {
+                PyBrokerSecret sec = acc.getSecret();
+                boolean canQuickAuth = sec != null
+                        && sec.getPassword() != null && !sec.getPassword().isBlank()
+                        && ((sec.getTotpSecret() != null && !sec.getTotpSecret().isBlank())
+                            || (sec.getTwoFa() != null && !sec.getTwoFa().isBlank()));
+                if (canQuickAuth) {
+                    TokenRefreshProgressEntity p = new TokenRefreshProgressEntity();
+                    p.setBrokerAccountId(acc.getId());
+                    p.setClientId(acc.getClientId());
+                    p.setBrokerType(bt);
+                    p.setRefreshDate(now);
+                    refreshProfitmartToken(acc, p);
+                } else if ("FAILED".equalsIgnoreCase(acc.getLastLoginStatus())
+                        && (acc.getLastLoginError() == null || !acc.getLastLoginError().toUpperCase().contains("INVALID_IP"))) {
+                    acc.setLastLoginStatus("DISCONNECTED");
+                    if (acc.getLastLoginError() == null || acc.getLastLoginError().isBlank()) {
+                        acc.setLastLoginError("Click Link icon to sign in via ProfitMax OAuth");
+                    }
+                    pyBrokerAccountRepository.save(acc);
+                }
+                continue;
+            }
+
+            if (pyTokenValidationService != null && (bt == BrokerType.ANGELONE || bt == BrokerType.MOTILAL
+                    || bt == BrokerType.DHAN || bt == BrokerType.SHOONYA || bt == BrokerType.GOODWILL)) {
+                try {
+                    String recovered = pyTokenValidationService.refreshTokenInNewTransaction(acc);
+                    if (recovered != null && !recovered.isBlank()) {
+                        log.info("[AUTO-HEAL] Automatically recovered session for {} ({})", acc.getClientId(), bt);
+                    }
+                } catch (Exception ex) {
+                    log.warn("[AUTO-HEAL] Retry for {} ({}) failed: {}", acc.getClientId(), bt, ex.getMessage());
+                }
+            }
+        }
     }
 }

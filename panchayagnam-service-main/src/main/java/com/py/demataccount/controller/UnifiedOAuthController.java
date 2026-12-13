@@ -266,7 +266,7 @@ public class UnifiedOAuthController {
                 JSONObject loginResp = motilalClient.login(baseUrl, cid, hashedPw,
                         !twoFa.isBlank() ? twoFa : "01/01/1990", totp, apiKey, effectiveSec, vendor);
                 String authToken = loginResp.optString("AuthToken", loginResp.optString("authtoken", ""));
-                loginResult = motilalClient.getAccessToken(baseUrl, authToken, apiKey, effectiveSec, vendor);
+                loginResult = motilalClient.getAccessToken(baseUrl, cid, authToken, apiKey, effectiveSec, vendor);
             } else if ("DHAN".equals(broker)) {
                 if (dhanClient == null || mpin.isBlank() || totpSecret.isBlank()) {
                     return ResponseEntity.badRequest().body(renderErrorHtml(broker, cid,
@@ -501,7 +501,7 @@ public class UnifiedOAuthController {
                     String effectiveSec = (apiSecret != null && !apiSecret.isBlank()) ? apiSecret : apiKey;
                     JSONObject loginResp = motilalClient.login(baseUrl, effectiveClientId, hashedPassword, twoFa, totp, apiKey, effectiveSec, vendor);
                     String authToken = loginResp.optString("AuthToken", loginResp.optString("authtoken", ""));
-                    loginResult = motilalClient.getAccessToken(baseUrl, authToken, apiKey, effectiveSec, vendor);
+                    loginResult = motilalClient.getAccessToken(baseUrl, effectiveClientId, authToken, apiKey, effectiveSec, vendor);
                 }
             } else if ("DHAN".equals(broker)) {
                 if (paperTradingEnabled && isSimulated) {

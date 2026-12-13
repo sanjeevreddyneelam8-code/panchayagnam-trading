@@ -161,6 +161,13 @@ public class PyTokenValidationService {
             }
         }
 
+        if ("FAILED".equalsIgnoreCase(account.getLastLoginStatus())
+                || "DISCONNECTED".equalsIgnoreCase(account.getLastLoginStatus())) {
+            log.warn("Account {} has status {} — treating session as requiring refresh",
+                    account.getClientId(), account.getLastLoginStatus());
+            return false;
+        }
+
         if (token.getExpiresAt() == null
                 || token.getExpiresAt().isBefore(now)) {
             log.warn("Token expired at {} for clientId={}",
@@ -304,6 +311,7 @@ public class PyTokenValidationService {
             // ── Step 2: Exchange AuthToken → AccessToken ──────────────────
             JSONObject accessTokenResponse = motilalClient.getAccessToken(
                     baseUrl,
+                    account.getClientId().trim(),
                     authToken,
                     secret.getApiKey().trim(),
                     secret.getApiSecret(),
@@ -401,19 +409,12 @@ public class PyTokenValidationService {
                 recordAwaitingOAuth(account, account.getBrokerType() + " credentials missing — click Link icon to connect.");
                 return null;
             }
-            // ProfitMax OAuth App Keys cannot be refreshed via Noren QuickAuth without an explicit
-            // legacy Noren Vendor Code; QuickAuth rejects OAuth App Keys with "Invalid Vendor code".
-            boolean hasExplicitVendor = secret.getVenderInfo() != null
-                    && !secret.getVenderInfo().isBlank()
-                    && (secret.getApiKey() == null || !secret.getVenderInfo().trim().equals(secret.getApiKey().trim()));
-            if (account.getBrokerType() == BrokerType.PROFITMART && !hasExplicitVendor) {
-                log.info("PROFITMART clientId={} uses ProfitMax OAuth (no QuickAuth vendorCode) — awaiting OAuth sign-in",
-                        account.getClientId());
-                recordAwaitingOAuth(account, "Click Link icon to sign in via ProfitMax OAuth");
-                return null;
-            }
             if (secret.getPassword() == null || secret.getPassword().isBlank()) {
-                recordAccountLoginFailure(account, account.getBrokerType() + " password missing — please reconnect.");
+                if (account.getBrokerType() == BrokerType.PROFITMART) {
+                    recordAwaitingOAuth(account, "Click Link icon to sign in via ProfitMax OAuth");
+                } else {
+                    recordAccountLoginFailure(account, account.getBrokerType() + " password missing — please reconnect.");
+                }
                 return null;
             }
             String factor2 = "";
@@ -424,23 +425,30 @@ public class PyTokenValidationService {
                     factor2 = secret.getTotpSecret().trim();
                 }
             } else if (secret.getTwoFa() != null && !secret.getTwoFa().isBlank()) {
-                factor2 = secret.getTwoFa().trim();
+                factor2 = normalizeNorenDob(secret.getTwoFa());
             }
             if (factor2.isBlank()) {
-                recordAccountLoginFailure(account, account.getBrokerType() + " TOTP/2FA missing — please click Connect.");
+                if (account.getBrokerType() == BrokerType.PROFITMART) {
+                    recordAwaitingOAuth(account, "Click Link icon to sign in via ProfitMax OAuth");
+                } else {
+                    recordAccountLoginFailure(account, account.getBrokerType() + " TOTP/2FA missing — please click Connect.");
+                }
                 return null;
             }
-            String vendorCode = (secret.getVenderInfo() != null && !secret.getVenderInfo().isBlank())
-                    ? secret.getVenderInfo()
-                    : secret.getApiKey();
-            String apiSecret = (secret.getApiSecret() != null && !secret.getApiSecret().isBlank())
-                    ? secret.getApiSecret()
-                    : secret.getApiKey();
+            String cid = account.getClientId() != null ? account.getClientId().trim().toUpperCase() : "";
+            String defaultVendor = cid.endsWith("_U") ? cid : cid + "_U";
+            String rawKey = secret.getApiKey() != null ? secret.getApiKey().trim() : "";
+            String rawSec = secret.getApiSecret() != null ? secret.getApiSecret().trim() : "";
+            String rawVendor = secret.getVenderInfo() != null ? secret.getVenderInfo().trim() : "";
+            String apiSecret = !rawSec.isBlank() ? rawSec : (!rawKey.isBlank() ? rawKey : defaultVendor);
+            String vendorCode = (!rawVendor.isBlank() && !rawVendor.equals(apiSecret))
+                    ? rawVendor
+                    : ((!rawKey.isBlank() && !rawKey.equals(apiSecret)) ? rawKey : defaultVendor);
 
             JSONObject loginResp = profitmartClient.loginWithCredentials(
                     account.getBrokerType(),
                     account.getClientId(),
-                    secret.getPassword(),
+                    secret.getPassword().trim(),
                     factor2,
                     vendorCode,
                     apiSecret,
@@ -470,9 +478,11 @@ public class PyTokenValidationService {
             return saved.getAccessToken();
         } catch (Exception e) {
             String msg = e.getMessage() != null ? e.getMessage() : "";
-            if (account.getBrokerType() == BrokerType.PROFITMART && msg.toLowerCase().contains("vendor")) {
-                log.warn("PROFITMART QuickAuth rejected vendor code for clientId={} — deferring to ProfitMax OAuth",
-                        account.getClientId());
+            String lower = msg.toLowerCase();
+            if (account.getBrokerType() == BrokerType.PROFITMART
+                    && (lower.contains("vendor") || lower.contains("oauth") || lower.contains("appkey"))) {
+                log.warn("PROFITMART QuickAuth deferred for clientId={} ({}) — keeping active for Connect OAuth",
+                        account.getClientId(), msg);
                 recordAwaitingOAuth(account, "Click Link icon to sign in via ProfitMax OAuth");
                 return null;
             }
@@ -481,6 +491,17 @@ public class PyTokenValidationService {
             recordAccountLoginFailure(account, account.getBrokerType() + " token refresh failed: " + e.getMessage());
             return null;
         }
+    }
+
+    public static String normalizeNorenDob(String rawTwoFa) {
+        if (rawTwoFa == null) return "";
+        String t = rawTwoFa.trim();
+        if (t.matches("^\\d{4}[-/]\\d{2}[-/]\\d{2}$")) {
+            String digits = t.replaceAll("[^0-9]", "");
+            return digits.substring(6, 8) + digits.substring(4, 6) + digits.substring(0, 4);
+        }
+        String digits = t.replaceAll("[^0-9A-Za-z]", "");
+        return !digits.isEmpty() ? digits : t;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
