@@ -1468,6 +1468,12 @@ public class PyBrokerIpConfigService {
                             break;
                         }
                     }
+                    // Even if the pool row is temporarily disabled/unprobed, never overwrite an explicit
+                    // non-colliding public IPv4 with another broker IP on restart or 20-min auto-verify.
+                    if (chosen == null && BrokerProxyHttpService.isPublicStaticIpv4(curIp)) {
+                        usedExitIps.add(curIp);
+                        continue;
+                    }
                 }
 
                 // 2. Fall back to stored proxyConfigId allocation if current IP was blank/unusable/colliding

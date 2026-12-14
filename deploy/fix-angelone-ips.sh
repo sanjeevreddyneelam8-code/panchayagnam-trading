@@ -15,6 +15,9 @@ PG_CONTAINER="${PG_CONTAINER:-panchayagnam-postgres}"
 DB_USER_NAME="${DB_USER:-py_user}"
 DB_NAME_VAL="${DB_NAME:-panchayagnam}"
 
+echo "==> Current IP pool (py_broker_ip_config):"
+docker exec -i "$PG_CONTAINER" psql -U "$DB_USER_NAME" -d "$DB_NAME_VAL" -c "SELECT id, ip_address, proxy_port, verified_exit_ip, whitelist_compatible, enabled FROM py_broker_ip_config ORDER BY id;"
+
 echo "==> Updating ONLY ANGELONE accounts (PROFITMART untouched)..."
 docker exec -i "$PG_CONTAINER" psql -U "$DB_USER_NAME" -d "$DB_NAME_VAL" -v ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
@@ -72,7 +75,7 @@ FROM resolved r
 WHERE a.broker_type = 'ANGELONE'
   AND UPPER(a.connection_key) = r.cid;
 
--- Clear stale ANGELONE JWT session tokens so each account refreshes a clean session on its restored IP
+-- Keep ProfitMart untouched; clear stale ANGELONE JWT session tokens so they refresh cleanly on their locked IP
 UPDATE py_broker_token_table t
 SET is_active = false,
     updated_at = NOW()
@@ -89,11 +92,11 @@ WHERE broker_type IN ('ANGELONE', 'PROFITMART')
 ORDER BY broker_type, created_at ASC;
 SQL
 
-echo "==> Rebuilding & restarting core-service with boot-preservation & Invalid Token auto-refresh..."
+echo "==> Rebuilding & restarting core-service with permanent IP lock..."
 docker compose -f "$APP_DIR/deploy/docker-compose.kvm2.pg.yml" --env-file "$APP_DIR/.env" up -d --build core-service
 
 echo "==> Waiting for core-service to boot..."
-for i in $(seq 1 30); do
+for i in $(seq 1 40); do
   if curl -fsS http://127.0.0.1:8083/api/v1/market/mode >/dev/null 2>&1; then
     echo ""
     echo "==> core-service UP!"
@@ -105,3 +108,4 @@ done
 
 echo "==> Final DB verification (ANGELONE + PROFITMART):"
 docker exec -i "$PG_CONTAINER" psql -U "$DB_USER_NAME" -d "$DB_NAME_VAL" -c "SELECT broker_type, client_id, created_at, registered_ip, last_login_status FROM py_broker_master_accounts WHERE broker_type IN ('ANGELONE', 'PROFITMART') ORDER BY broker_type, created_at ASC;"
+docker exec -i "$PG_CONTAINER" psql -U "$DB_USER_NAME" -d "$DB_NAME_VAL" -c "SELECT broker_type, client_id, proxy_config_id, verified_exit_ip FROM py_broker_ip_allocation WHERE broker_type IN ('ANGELONE', 'PROFITMART') ORDER BY broker_type, sequence_number ASC;"
