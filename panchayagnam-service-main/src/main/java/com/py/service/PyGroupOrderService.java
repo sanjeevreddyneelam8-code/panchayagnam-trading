@@ -852,9 +852,11 @@ public class PyGroupOrderService {
             response = angelOneClient.placeOrder(baseUrl, account.getClientId(), orderRequest).get();
         } catch (Exception e) {
             String msg = e.getMessage() != null ? e.getMessage() : "";
-            if (msg.contains("Unauthorized access") || msg.contains("jwtToken")
-                    || msg.contains("token expired") || msg.contains("AG8001") || msg.contains("AG8002")) {
-                log.warn("AngelOne group order unauthorized for clientId={}. Refreshing token and retrying...",
+            String lowerMsg = msg.toLowerCase();
+            if (lowerMsg.contains("unauthorized access") || lowerMsg.contains("jwttoken")
+                    || lowerMsg.contains("token expired") || lowerMsg.contains("invalid token")
+                    || msg.contains("AG8001") || msg.contains("AG8002")) {
+                log.warn("AngelOne group order unauthorized/invalid token for clientId={}. Refreshing token and retrying...",
                         account.getClientId());
                 String freshToken = pyTokenValidationService.refreshTokenInNewTransaction(account);
                 if (freshToken != null && !freshToken.isBlank()) {

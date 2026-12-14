@@ -779,6 +779,7 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
             lowerRaw.contains('session unavailable') ||
             lowerRaw.contains('not connected') ||
             lowerRaw.contains('token expired') ||
+            lowerRaw.contains('invalid token') ||
             lowerRaw.contains('ag800') ||
             lowerRaw.contains('mo800') ||
             lowerRaw.contains('deactivated');

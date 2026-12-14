@@ -1266,9 +1266,11 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                     response = angelOneClient.placeOrder(getBaseUrl(dematAccount), dematAccount.getClientId(), orderRequest).get();
                 } catch (Exception e) {
                     String msg = e.getMessage() != null ? e.getMessage() : "";
-                    if (msg.contains("Unauthorized access") || msg.contains("jwtToken")
-                            || msg.contains("token expired") || msg.contains("AG8001") || msg.contains("AG8002")) {
-                        log.warn("AngelOne token expired during placeOrder for clientId={}. Refreshing via TOTP and retrying...",
+                    String lowerMsg = msg.toLowerCase();
+                    if (lowerMsg.contains("unauthorized access") || lowerMsg.contains("jwttoken")
+                            || lowerMsg.contains("token expired") || lowerMsg.contains("invalid token")
+                            || msg.contains("AG8001") || msg.contains("AG8002")) {
+                        log.warn("AngelOne token expired/invalid during placeOrder for clientId={}. Refreshing via TOTP and retrying...",
                                 dematAccount.getClientId());
                         String freshToken = pyTokenValidationService.refreshTokenInNewTransaction(dematAccount);
                         if (freshToken != null && !freshToken.isBlank()) {
