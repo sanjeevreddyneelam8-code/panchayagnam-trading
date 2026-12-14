@@ -183,6 +183,16 @@ void main() {
       );
       expect(
         BrokerSetupHelper.formatBrokerConnectionError(
+          '82.38.232.36 is not a registered IP, please check your registered IP. (AG7002)',
+          brokerCode: 'ANGELONE',
+        ),
+        allOf(
+          contains('Static IP Mismatch (82.38.232.36)'),
+          contains('(82.38.232.36)'),
+        ),
+      );
+      expect(
+        BrokerSetupHelper.formatBrokerConnectionError(
           'AngelOne [AB1007]: MPIN attempts exceeded limit. Please try again after 10 mins',
           brokerCode: 'ANGELONE',
         ),

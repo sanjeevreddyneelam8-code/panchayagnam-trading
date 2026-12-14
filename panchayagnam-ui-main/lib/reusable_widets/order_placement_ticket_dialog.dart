@@ -799,8 +799,10 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
           }
         }
 
+        final ipMatch = RegExp(r'\b(\d{1,3}(?:\.\d{1,3}){3})\b').firstMatch(rawErr);
+        final resolvedFixIp = ipMatch?.group(1) ?? LiveMarketDataService().serverOutboundIp;
         final errMsg = rawErr.contains('AG7002') || rawErr.toLowerCase().contains('not a registered ip')
-            ? '$rawErr\n\nFix: Go to smartapi.angelone.in → My Apps → Edit your App → set Static IP to ${LiveMarketDataService().serverOutboundIp} and save.'
+            ? '$rawErr\n\nFix: Go to smartapi.angelone.in → My Apps → Edit the App for ${selectedAcc.clientId.isNotEmpty ? selectedAcc.clientId : selectedAcc.name} → set Primary Static IP to $resolvedFixIp and save (or check the STATIC IP column in Account Tools).'
             : (rawErr.contains('AB4036') || rawErr.toLowerCase().contains('cautionary listing')
                 ? '$rawErr\n\nExchange surveillance/cautionary stocks (like VEDL) require manual consent in the Angel One app and cannot be placed via API. Please test with RELIANCE, ITC, INFY, HDFCBANK, or SBIN.'
                 : rawErr);

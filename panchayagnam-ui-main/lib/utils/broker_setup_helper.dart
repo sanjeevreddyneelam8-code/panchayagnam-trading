@@ -360,10 +360,12 @@ class BrokerSetupHelper {
         : (rawBroker.contains('ANGEL') ? 'ANGELONE' : rawBroker);
 
     if (lower.contains('invalid_ip') ||
+        lower.contains('ag7002') ||
+        lower.contains('not a registered ip') ||
         (lower.contains('invalid') && lower.contains('ip'))) {
       final ipMatch = RegExp(r'(\d{1,3}(?:\.\d{1,3}){3})').firstMatch(cleaned);
       final ipHint = ipMatch != null ? ' (${ipMatch.group(1)})' : '';
-      return 'Static IP Mismatch$ipHint: Whitelist ONLY the exact Static IP shown in Panchayagnam inside your broker API portal (remove old/server IPs), then retry.';
+      return 'Static IP Mismatch$ipHint: Whitelist ONLY the exact Static IP shown in Panchayagnam${ipMatch != null ? ' (${ipMatch.group(1)})' : ''} inside your broker API portal (remove old/server IPs), then retry.';
     }
 
     if (lower.contains('mpin attempts exceeded') ||
