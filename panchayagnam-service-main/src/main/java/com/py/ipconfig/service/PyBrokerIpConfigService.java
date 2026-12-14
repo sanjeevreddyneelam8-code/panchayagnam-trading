@@ -1419,11 +1419,15 @@ public class PyBrokerIpConfigService {
         for (Map.Entry<BrokerType, List<PyBrokerAccountEntity>> entry : byBroker.entrySet()) {
             BrokerType broker = entry.getKey();
             List<PyBrokerAccountEntity> accounts = entry.getValue();
-            // Keep currently SUCCESS sessions first so active connections keep their working IP priority
+            // Keep currently SUCCESS sessions first, then chronological createdAt order so accounts keep stable IP priority
             accounts.sort((a, b) -> {
                 int sa = "SUCCESS".equalsIgnoreCase(a.getLastLoginStatus()) ? 0 : 1;
                 int sb = "SUCCESS".equalsIgnoreCase(b.getLastLoginStatus()) ? 0 : 1;
                 if (sa != sb) return Integer.compare(sa, sb);
+                if (a.getCreatedAt() != null && b.getCreatedAt() != null) {
+                    int ca = a.getCreatedAt().compareTo(b.getCreatedAt());
+                    if (ca != 0) return ca;
+                }
                 long ia = a.getId() != null ? a.getId() : Long.MAX_VALUE;
                 long ib = b.getId() != null ? b.getId() : Long.MAX_VALUE;
                 return Long.compare(ia, ib);
@@ -1452,18 +1456,21 @@ public class PyBrokerIpConfigService {
                 PyBrokerIpAllocationEntity existingAlloc = allocByKey.get(normKey);
                 PyBrokerIpConfigEntity chosen = null;
 
-                // 1. Keep currently SUCCESS account on its existing IP if unused for this broker
-                if ("SUCCESS".equalsIgnoreCase(acc.getLastLoginStatus()) && !curUnusable && !curCollides) {
+                // 1. Keep account's existing non-colliding registered exit IP (for both SUCCESS and non-SUCCESS sessions)
+                // so a saved/whitelisted broker IP is never silently moved back to an older allocation on boot.
+                if (!curUnusable && !curCollides) {
                     for (PyBrokerIpConfigEntity cand : pool) {
                         String exit = effectiveExitIp(cand);
-                        if (curIp.equals(exit) && !usedConfigIds.contains(cand.getId()) && !usedExitIps.contains(exit)) {
+                        boolean configFree = cand.getId() == null || !usedConfigIds.contains(cand.getId());
+                        boolean exitFree = !isExclusiveRequired(cand) || (!exit.isBlank() && !usedExitIps.contains(exit));
+                        if (curIp.equals(exit) && configFree && exitFree) {
                             chosen = cand;
                             break;
                         }
                     }
                 }
 
-                // 2. Restore original proxyConfigId allocation if it gives a non-colliding proxy/exit IP
+                // 2. Fall back to stored proxyConfigId allocation if current IP was blank/unusable/colliding
                 if (chosen == null && existingAlloc != null && existingAlloc.getProxyConfigId() != null) {
                     PyBrokerIpConfigEntity cand = cfgById.get(existingAlloc.getProxyConfigId());
                     if (cand != null) {
@@ -1476,20 +1483,7 @@ public class PyBrokerIpConfigService {
                     }
                 }
 
-                // 3. Keep current account exit IP if it maps to a free proxy config in the pool
-                if (chosen == null && !curUnusable && !curCollides) {
-                    for (PyBrokerIpConfigEntity cand : pool) {
-                        String exit = effectiveExitIp(cand);
-                        boolean configFree = cand.getId() == null || !usedConfigIds.contains(cand.getId());
-                        boolean exitFree = !isExclusiveRequired(cand) || (!exit.isBlank() && !usedExitIps.contains(exit));
-                        if (curIp.equals(exit) && configFree && exitFree) {
-                            chosen = cand;
-                            break;
-                        }
-                    }
-                }
-
-                // 4. Reassign onto first unused exclusive proxy exit IP for this broker
+                // 3. Reassign onto first unused exclusive proxy exit IP for this broker
                 if (chosen == null) {
                     for (PyBrokerIpConfigEntity cand : pool) {
                         String exit = effectiveExitIp(cand);

@@ -540,6 +540,89 @@ public class BrokerFcfsProxyAllocationTest {
     }
 
     @Test
+    @DisplayName("reconcileExclusiveBrokerAllocations preserves distinct non-colliding registered IPs even when stale allocations differ and leaves other brokers untouched")
+    void testReconcilePreservesDistinctRegisteredIpEvenOverStaleAllocation() {
+        PyBrokerIpConfigEntity p1 = saveProxy("62.93.164.201", 50101, "151.247.89.232", true);
+        PyBrokerIpConfigEntity p2 = saveProxy("62.93.164.201", 50101, "151.247.89.32", true);
+        p2.setProxyUsername("u_50102");
+        p2 = ipConfigRepository.save(p2);
+        PyBrokerIpConfigEntity p3 = saveProxy("62.93.164.201", 50101, "178.94.182.1", true);
+        p3.setProxyUsername("u_50103");
+        p3 = ipConfigRepository.save(p3);
+        PyBrokerIpConfigEntity p4 = saveProxy("62.93.164.201", 50101, "82.38.232.36", true);
+        p4.setProxyUsername("u_50104");
+        p4 = ipConfigRepository.save(p4);
+
+        PyUser owner = new PyUser();
+        owner.setFullName("Test Client");
+        owner.setEmail("preserve@test.com");
+        owner.setPhoneNumber("9998887775");
+        owner.setMpin("1234");
+        owner.setRole(PyUser.Role.USER);
+        owner = pyUserRepository.save(owner);
+
+        // AngelOne accounts with explicit distinct exit IPs (including FAILED status)
+        PyBrokerAccountEntity d60 = new PyBrokerAccountEntity();
+        d60.setPyUser(owner);
+        d60.setUserName("D60759");
+        d60.setClientId("D60759");
+        d60.setBrokerType(BrokerType.ANGELONE);
+        d60.setActive(true);
+        d60.setLastLoginStatus("FAILED");
+        d60.setBrokerRegisteredIp("151.247.89.232:8082");
+        d60 = accountRepository.save(d60);
+
+        PyBrokerAccountEntity d46 = new PyBrokerAccountEntity();
+        d46.setPyUser(owner);
+        d46.setUserName("D463572");
+        d46.setClientId("D463572");
+        d46.setBrokerType(BrokerType.ANGELONE);
+        d46.setActive(true);
+        d46.setLastLoginStatus("SUCCESS");
+        d46.setBrokerRegisteredIp("151.247.89.32:8082");
+        d46 = accountRepository.save(d46);
+
+        // Stale allocation pointing D60759 to p4 (82.38.232.36) should NOT overwrite D60759's explicit 151.247.89.232
+        PyBrokerIpAllocationEntity stale = new PyBrokerIpAllocationEntity();
+        stale.setBrokerType(BrokerType.ANGELONE);
+        stale.setConnectionKey("D60759");
+        stale.setClientId("D60759");
+        stale.setBrokerAccountId(d60.getId());
+        stale.setSequenceNumber(1L);
+        stale.setProxyConfigId(p4.getId());
+        stale.setProxyIp(p4.getIpAddress());
+        stale.setProxyPort(p4.getProxyPort());
+        stale.setVerifiedExitIp(p4.getVerifiedExitIp());
+        stale.setWhitelistIp(p4.getVerifiedExitIp());
+        stale.setExclusiveRequired(true);
+        stale.setActive(true);
+        allocationRepository.save(stale);
+
+        // ProfitMart account on 82.38.232.36 must remain untouched
+        PyBrokerAccountEntity pm = new PyBrokerAccountEntity();
+        pm.setPyUser(owner);
+        pm.setUserName("U8610003");
+        pm.setClientId("U8610003");
+        pm.setBrokerType(BrokerType.PROFITMART);
+        pm.setActive(true);
+        pm.setLastLoginStatus("SUCCESS");
+        pm.setBrokerRegisteredIp("82.38.232.36:8082");
+        accountRepository.save(pm);
+
+        ipConfigService.reconcileExclusiveBrokerAllocations();
+
+        assertEquals("151.247.89.232:8082",
+                accountRepository.findByClientIdIgnoreCase("D60759").orElseThrow().getBrokerRegisteredIp());
+        assertEquals("151.247.89.32:8082",
+                accountRepository.findByClientIdIgnoreCase("D463572").orElseThrow().getBrokerRegisteredIp());
+        assertEquals("82.38.232.36:8082",
+                accountRepository.findByClientIdIgnoreCase("U8610003").orElseThrow().getBrokerRegisteredIp());
+        assertEquals(p1.getId(),
+                allocationRepository.findByBrokerTypeAndConnectionKey(BrokerType.ANGELONE, "D60759")
+                        .orElseThrow().getProxyConfigId());
+    }
+
+    @Test
     @DisplayName("12: Live trading stays disabled in configuration and PaperTradingService blocks live orders")
     void testLiveTradingRemainsDisabled() {
         assertFalse(paperTradingService.isLiveTradingEnabled(), "Live trading must stay disabled");
