@@ -1,11 +1,11 @@
 {
-    "name": "easy_trade_web",
-    "short_name": "easy_trade_web",
+    "name": "Panchayagnam Investments",
+    "short_name": "Panchayagnam",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#032E24",
+    "theme_color": "#059669",
+    "description": "Panchayagnam Investments — Multi-broker copy trading, auto-trading, and investment platform for Indian stock markets (NSE & BSE).",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

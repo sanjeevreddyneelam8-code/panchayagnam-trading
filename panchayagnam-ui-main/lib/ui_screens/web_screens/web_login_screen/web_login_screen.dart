@@ -154,7 +154,7 @@ class _MobileSignInBanner extends StatelessWidget {
                 ),
               ),
               Text(
-                'Institutional Multi-Broker Copy Trading',
+                'Investments · Multi-Broker Copy Trading',
                 style: TextStyle(
                   color: Color(0xFFA7F3D0),
                   fontSize: 11.5,
@@ -257,7 +257,7 @@ class _LeftHeroPanelState extends State<_LeftHeroPanel>
                         Icon(Icons.trending_up, color: Color(0xFF34D399), size: 16),
                         SizedBox(width: 6),
                         Text(
-                          'PANCHAYAGNAM · INSTITUTIONAL AUTO TRADING',
+                          'PANCHAYAGNAM INVESTMENTS · AUTO TRADING',
                           style: TextStyle(
                             color: Color(0xFF6EE7B7),
                             fontSize: 11,
