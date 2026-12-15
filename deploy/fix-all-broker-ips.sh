@@ -20,33 +20,33 @@ docker exec -i "$PG_CONTAINER" psql -U "$DB_USER_NAME" -d "$DB_NAME_VAL" \
   -c "SELECT id, ip_address, proxy_port, proxy_username, verified_exit_ip, whitelist_compatible, enabled FROM py_broker_ip_config ORDER BY id;"
 
 echo "==> Step 2: Live-probing enabled proxies via curl to refresh actual Exit IPs..."
-while IFS=$'\t' read -r cid pip pport puser ppass cur_exit; do
+while IFS=$'\t' read -r -u 3 cid pip pport puser ppass cur_exit; do
   [ -z "${cid:-}" ] && continue
   if [ -z "${pport:-}" ] || [ "$pport" = "0" ]; then
     continue
   fi
   live_ip=""
   if [ -n "${puser:-}" ]; then
-    live_ip="$(curl -4 -fsS --max-time 8 -x "http://${pip}:${pport}" --proxy-user "${puser}:${ppass}" https://api.ipify.org 2>/dev/null || true)"
+    live_ip="$(curl -4 -fsS --max-time 8 -x "http://${pip}:${pport}" --proxy-user "${puser}:${ppass}" https://api.ipify.org </dev/null 2>/dev/null || true)"
     if [ -z "$live_ip" ]; then
-      live_ip="$(curl -4 -fsS --max-time 8 -x "http://${pip}:${pport}" --proxy-user "${puser}:${ppass}" https://ifconfig.me 2>/dev/null || true)"
+      live_ip="$(curl -4 -fsS --max-time 8 -x "http://${pip}:${pport}" --proxy-user "${puser}:${ppass}" https://ifconfig.me </dev/null 2>/dev/null || true)"
     fi
   else
-    live_ip="$(curl -4 -fsS --max-time 8 -x "http://${pip}:${pport}" https://api.ipify.org 2>/dev/null || true)"
+    live_ip="$(curl -4 -fsS --max-time 8 -x "http://${pip}:${pport}" https://api.ipify.org </dev/null 2>/dev/null || true)"
   fi
   live_ip="$(printf '%s' "$live_ip" | tr -d '[:space:]')"
   if printf '%s' "$live_ip" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
     echo "   cfg id=${cid} (${pip}:${pport} user=${puser}) -> LIVE exit IP = ${live_ip} (was: ${cur_exit:-none})"
-    docker exec -i "$PG_CONTAINER" psql -U "$DB_USER_NAME" -d "$DB_NAME_VAL" -v ON_ERROR_STOP=1 \
-      -c "UPDATE py_broker_ip_config SET verified_exit_ip = '${live_ip}', whitelist_compatible = true, enabled = true, last_verified_at = NOW(), verification_message = 'Verified via live curl (${live_ip})' WHERE id = ${cid};" >/dev/null
+    docker exec "$PG_CONTAINER" psql -U "$DB_USER_NAME" -d "$DB_NAME_VAL" -v ON_ERROR_STOP=1 \
+      -c "UPDATE py_broker_ip_config SET verified_exit_ip = '${live_ip}', whitelist_compatible = true, enabled = true, last_verified_at = NOW(), verification_message = 'Verified via live curl (${live_ip})' WHERE id = ${cid};" </dev/null >/dev/null
     if [ "$live_ip" = "91.124.42.236" ]; then
       echo "   [WARN] cfg id=${cid} STILL exits via 91.124.42.236 on Proxy-Seller!"
     fi
   else
     echo "   [WARN] cfg id=${cid} (${pip}:${pport}) probe failed / timed out (kept exit IP: ${cur_exit:-none})"
   fi
-done < <(docker exec -i "$PG_CONTAINER" psql -U "$DB_USER_NAME" -d "$DB_NAME_VAL" -AtF $'\t' \
-  -c "SELECT id, COALESCE(ip_address,''), COALESCE(proxy_port,0), COALESCE(proxy_username,''), COALESCE(proxy_password,''), COALESCE(verified_exit_ip,'') FROM py_broker_ip_config WHERE COALESCE(enabled,true)=true AND COALESCE(proxy_port,0)>0 ORDER BY id;")
+done 3< <(docker exec "$PG_CONTAINER" psql -U "$DB_USER_NAME" -d "$DB_NAME_VAL" -AtF $'\t' \
+  -c "SELECT id, COALESCE(ip_address,''), COALESCE(proxy_port,0), COALESCE(proxy_username,''), COALESCE(proxy_password,''), COALESCE(verified_exit_ip,'') FROM py_broker_ip_config WHERE COALESCE(enabled,true)=true AND COALESCE(proxy_port,0)>0 ORDER BY id;" </dev/null)
 
 echo "==> Step 3: Assigning exact ANGELONE (4) + PROFITMART (4) IPs..."
 docker exec -i "$PG_CONTAINER" psql -U "$DB_USER_NAME" -d "$DB_NAME_VAL" -v ON_ERROR_STOP=1 <<'SQL'
@@ -202,6 +202,15 @@ FROM py_broker_master_accounts a
 WHERE t.broker_account_id = a.py_broker_id
   AND a.broker_type = 'ANGELONE'
   AND UPPER(a.client_id) IN ('D60759', 'AABW410382', 'AACM939312', 'D463572');
+
+-- Sync copy-trading child table static_ip to match py_broker_master_accounts
+UPDATE py_copy_trading_child_accounts c
+SET static_ip = split_part(a.registered_ip, ':', 1)
+FROM py_broker_master_accounts a
+WHERE UPPER(c.client_id) = UPPER(a.client_id)
+  AND UPPER(c.broker) = a.broker_type::text
+  AND a.broker_type IN ('ANGELONE', 'PROFITMART')
+  AND COALESCE(a.registered_ip, '') <> '';
 
 COMMIT;
 SQL
