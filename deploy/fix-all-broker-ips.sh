@@ -48,9 +48,25 @@ while IFS=$'\t' read -r -u 3 cid pip pport puser ppass cur_exit; do
 done 3< <(docker exec "$PG_CONTAINER" psql -U "$DB_USER_NAME" -d "$DB_NAME_VAL" -AtF $'\t' \
   -c "SELECT id, COALESCE(ip_address,''), COALESCE(proxy_port,0), COALESCE(proxy_username,''), COALESCE(proxy_password,''), COALESCE(verified_exit_ip,'') FROM py_broker_ip_config WHERE COALESCE(enabled,true)=true AND COALESCE(proxy_port,0)>0 ORDER BY id;" </dev/null)
 
-echo "==> Step 3: Assigning exact ANGELONE (4) + PROFITMART (4) IPs..."
+echo "==> Step 3: Releasing IP slots held by demo/seed accounts & assigning exact ANGELONE (4) + PROFITMART (4) IPs..."
 docker exec -i "$PG_CONTAINER" psql -U "$DB_USER_NAME" -d "$DB_NAME_VAL" -v ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
+
+-- Release IP pool slots held by legacy demo/seed accounts (e.g. AG789012, PM998877, Nov-2026 S559395)
+-- so they never steal 151.243.146.142 away from D60759 on core-service boot
+DELETE FROM py_broker_ip_allocation
+WHERE UPPER(connection_key) IN ('AG789012', 'PM998877')
+   OR UPPER(client_id) IN ('AG789012', 'PM998877')
+   OR (UPPER(connection_key) = 'S559395' AND EXISTS (
+         SELECT 1 FROM py_broker_master_accounts m
+         WHERE UPPER(m.client_id) = 'S559395' AND m.created_at < '2026-12-01'
+      ));
+
+UPDATE py_broker_master_accounts
+SET active = false,
+    registered_ip = NULL
+WHERE UPPER(client_id) IN ('AG789012', 'PM998877')
+   OR (UPPER(client_id) = 'S559395' AND created_at < '2026-12-01');
 
 UPDATE py_broker_ip_config
 SET enabled = true
