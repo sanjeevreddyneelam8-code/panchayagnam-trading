@@ -116,11 +116,20 @@ public class MarketRecommendationService {
             Map<String, Map<String, Object>> liveQuotes,
             MarketRegime regime,
             int maxEquities) {
+        return selectDynamicCandidates(liveQuotes, regime, maxEquities, "ALL");
+    }
+
+    public List<String> selectDynamicCandidates(
+            Map<String, Map<String, Object>> liveQuotes,
+            MarketRegime regime,
+            int maxEquities,
+            String category) {
         if (liveQuotes == null || liveQuotes.isEmpty() || maxEquities <= 0) {
             return List.of();
         }
+        String normCat = normalizeCategory(category);
 
-        record ScoredSym(String sym, double bullRank, double bearRank, double rangeActivity) {}
+        record ScoredSym(String sym, double bullRank, double bearRank, double rangeActivity, double trendQuality) {}
         List<ScoredSym> pool = new ArrayList<>();
 
         for (Map.Entry<String, Map<String, Object>> entry : liveQuotes.entrySet()) {
@@ -141,7 +150,17 @@ public class MarketRecommendationService {
             double bullRank = (pct > 0 ? (pct * 2.0 + clv * 1.5) : (pct + clv * 0.5)) * volFactor + (range * 0.35);
             double bearRank = (pct < 0 ? ((-pct) * 2.0 + (1.0 - clv) * 1.5) : (-pct + (1.0 - clv) * 0.5)) * volFactor + (range * 0.35);
             double activity = (Math.abs(pct) * 1.8 + range * 1.2) * volFactor;
-            pool.add(new ScoredSym(sym, bullRank, bearRank, activity));
+
+            // Swing/Positional prefers clean trend continuation with healthy close near high/low & high liquidity,
+            // rather than noisy one-candle whipsaws.
+            double directionalEdge = pct >= 0 ? (clv * 2.2 + Math.min(4.0, pct)) : ((1.0 - clv) * 2.2 + Math.min(4.0, -pct));
+            double trendQuality = "POSITIONAL".equals(normCat)
+                    ? (directionalEdge * 1.4 + volFactor * 1.6 - Math.max(0.0, range - 5.5) * 0.4)
+                    : ("SWING".equals(normCat)
+                        ? (directionalEdge * 1.3 + activity * 0.75 + volFactor)
+                        : (activity * 1.15 + Math.max(bullRank, bearRank) * 0.6));
+
+            pool.add(new ScoredSym(sym, bullRank, bearRank, activity, trendQuality));
         }
 
         List<ScoredSym> byBull = pool.stream()
@@ -153,9 +172,30 @@ public class MarketRecommendationService {
         List<ScoredSym> byActivity = pool.stream()
                 .sorted((a, b) -> Double.compare(b.rangeActivity(), a.rangeActivity()))
                 .toList();
+        List<ScoredSym> byTrend = pool.stream()
+                .sorted((a, b) -> Double.compare(b.trendQuality(), a.trendQuality()))
+                .toList();
 
         boolean bearBias = regime != null && regime.regime().contains("BEARISH");
         LinkedHashSet<String> chosen = new LinkedHashSet<>();
+
+        if ("SWING".equals(normCat) || "POSITIONAL".equals(normCat)) {
+            int trendQuota = (maxEquities * 2) / 3;
+            for (ScoredSym s : byTrend) {
+                if (chosen.size() >= trendQuota) break;
+                chosen.add(s.sym());
+            }
+            List<ScoredSym> secondary = bearBias ? byBear : byBull;
+            for (ScoredSym s : secondary) {
+                if (chosen.size() >= maxEquities) break;
+                chosen.add(s.sym());
+            }
+            for (ScoredSym s : byActivity) {
+                if (chosen.size() >= maxEquities) break;
+                chosen.add(s.sym());
+            }
+            return new ArrayList<>(chosen);
+        }
 
         int primaryQuota = bearBias ? (maxEquities / 4) : (maxEquities / 2);
         int secondaryQuota = bearBias ? (maxEquities / 2) : (maxEquities / 4);
@@ -175,6 +215,15 @@ public class MarketRecommendationService {
         return new ArrayList<>(chosen);
     }
 
+    public static String normalizeCategory(String raw) {
+        if (raw == null || raw.isBlank()) return "ALL";
+        String u = raw.trim().toUpperCase(Locale.ROOT);
+        if (u.contains("INTRA") || u.contains("INTER")) return "INTRADAY";
+        if (u.contains("POS")) return "POSITIONAL";
+        if (u.contains("SWING")) return "SWING";
+        return "ALL";
+    }
+
     public Map<String, Object> analyzeCandidate(
             String symbol,
             String displayName,
@@ -183,7 +232,20 @@ public class MarketRecommendationService {
             List<Map<String, Object>> daily1d,
             MarketRegime regime,
             String defaultHorizon) {
+        return analyzeCandidate(symbol, displayName, quote, intraday15m, daily1d, regime, defaultHorizon, "ALL");
+    }
 
+    public Map<String, Object> analyzeCandidate(
+            String symbol,
+            String displayName,
+            Map<String, Object> quote,
+            List<Map<String, Object>> intraday15m,
+            List<Map<String, Object>> daily1d,
+            MarketRegime regime,
+            String defaultHorizon,
+            String requestedCategory) {
+
+        String normCat = normalizeCategory(requestedCategory);
         double ltp = dbl(quote, "ltp");
         double prevClose = dbl(quote, "prevClose");
         double qHigh = dbl(quote, "high");
@@ -208,11 +270,16 @@ public class MarketRecommendationService {
         double ema50D = prevClose;
         double rsi15 = clamp(50.0 + changePct * 7.5, 18.0, 84.0);
         double rsi1D = rsi15;
-        double atr = Math.max((qHigh > qLow ? qHigh - qLow : ltp * 0.014), ltp * 0.008);
+        double intraAtr = Math.max((qHigh > qLow ? qHigh - qLow : ltp * 0.014), ltp * 0.008);
+        double dailyAtr = Math.max(intraAtr * 1.35, ltp * 0.018);
+        double atr = intraAtr;
         double vwap = (qHigh > 0 && qLow > 0) ? (qHigh + qLow + ltp) / 3.0 : ltp;
         double volSurge = 1.0;
+        double macdHist = changePct * 0.1;
         boolean swingBreakoutUp = false;
         boolean swingBreakdownDown = false;
+        boolean dailyBreakoutUp = false;
+        boolean dailyBreakdownDown = false;
 
         if (primary.size() >= 15) {
             List<Double> closes = extract(primary, "close");
@@ -224,9 +291,11 @@ public class MarketRecommendationService {
             ema21 = calcEma(closes, 21);
             rsi15 = calcRsi(closes, 14);
             double cAtr = calcAtr(highs, lows, closes, 14);
-            if (cAtr > 0) atr = cAtr;
+            if (cAtr > 0) intraAtr = cAtr;
+            atr = intraAtr;
             vwap = calcVwap(closes, highs, lows, vols);
             volSurge = calcVolumeSurge(vols);
+            macdHist = calcMacdHistogram(closes);
 
             int lookbackStart = Math.max(0, highs.size() - 13);
             int lookbackEnd = highs.size() - 1;
@@ -250,8 +319,24 @@ public class MarketRecommendationService {
             ema50D = calcEma(dCloses, Math.min(50, dCloses.size()));
             rsi1D = calcRsi(dCloses, 14);
             double dAtr = calcAtr(dHighs, dLows, dCloses, 14);
+            if (dAtr > 0) dailyAtr = dAtr;
+            double dMacd = calcMacdHistogram(dCloses);
+            if ("SWING".equals(normCat) || "POSITIONAL".equals(normCat)) {
+                macdHist = dMacd;
+            }
+            int dStart = Math.max(0, dHighs.size() - 21);
+            int dEnd = dHighs.size() - 1;
+            if (dEnd > dStart) {
+                double prev20H = Double.MIN_VALUE;
+                double prev20L = Double.MAX_VALUE;
+                for (int i = dStart; i < dEnd; i++) {
+                    prev20H = Math.max(prev20H, dHighs.get(i));
+                    prev20L = Math.min(prev20L, dLows.get(i));
+                }
+                dailyBreakoutUp = ltp >= prev20H * 0.996;
+                dailyBreakdownDown = ltp <= prev20L * 1.004;
+            }
             if (dAtr > atr && intraday15m != null && intraday15m.size() >= 15) {
-                // Blend intraday ATR with daily ATR so intraday targets are realistic and swing-aware
                 atr = (atr * 0.65) + (dAtr * 0.35);
             } else if (dAtr > 0 && (intraday15m == null || intraday15m.size() < 15)) {
                 atr = dAtr;
@@ -259,56 +344,81 @@ public class MarketRecommendationService {
         }
 
         if (atr <= 0) atr = ltp * 0.015;
+        if (dailyAtr <= 0) dailyAtr = Math.max(atr * 1.35, ltp * 0.02);
         double clv = (qHigh > qLow) ? clamp((ltp - qLow) / (qHigh - qLow), 0.0, 1.0) : 0.5;
 
         int bullPts = 0;
         int bearPts = 0;
+        int intraStrength = 0;
+        int dailyStrength = 0;
         List<String> bullReasons = new ArrayList<>();
         List<String> bearReasons = new ArrayList<>();
 
         // 1. Intraday EMA9 vs EMA21
         if (ema9 > ema21 && ltp >= ema9 * 0.997) {
-            bullPts += 20;
+            int w = "POSITIONAL".equals(normCat) ? 10 : 18;
+            bullPts += w;
+            intraStrength += 18;
             bullReasons.add("15m EMA9 > EMA21 uptrend");
         } else if (ema9 < ema21 && ltp <= ema9 * 1.003) {
-            bearPts += 20;
+            int w = "POSITIONAL".equals(normCat) ? 10 : 18;
+            bearPts += w;
+            intraStrength += 18;
             bearReasons.add("15m EMA9 < EMA21 downtrend");
         }
 
-        // 2. Daily EMA20 vs EMA50
-        if (ema20D > ema50D && ltp >= ema20D * 0.995) {
-            bullPts += 16;
-            bullReasons.add("Daily trend bullish");
-        } else if (ema20D < ema50D && ltp <= ema20D * 1.005) {
-            bearPts += 16;
-            bearReasons.add("Daily trend weak");
+        // 2. Daily EMA20 vs EMA50 structural trend
+        if (ema20D > ema50D && ltp >= ema20D * 0.993) {
+            int w = ("POSITIONAL".equals(normCat) || "SWING".equals(normCat)) ? 26 : 14;
+            bullPts += w;
+            dailyStrength += 24;
+            bullReasons.add("Daily EMA20 > EMA50 uptrend");
+        } else if (ema20D < ema50D && ltp <= ema20D * 1.007) {
+            int w = ("POSITIONAL".equals(normCat) || "SWING".equals(normCat)) ? 26 : 14;
+            bearPts += w;
+            dailyStrength += 24;
+            bearReasons.add("Daily EMA20 < EMA50 downtrend");
         }
 
-        // 3. VWAP positioning
+        // 3. VWAP positioning (strongest for intraday & entry timing)
         if (ltp > vwap * 1.001) {
-            bullPts += 18;
+            int w = "INTRADAY".equals(normCat) ? 20 : 12;
+            bullPts += w;
+            intraStrength += 15;
             bullReasons.add("Above VWAP ₹" + round2(vwap));
         } else if (ltp < vwap * 0.999) {
-            bearPts += 18;
+            int w = "INTRADAY".equals(normCat) ? 20 : 12;
+            bearPts += w;
+            intraStrength += 15;
             bearReasons.add("Below VWAP ₹" + round2(vwap));
         }
 
-        // 4. RSI momentum band
-        if (rsi15 >= 53 && rsi15 <= 72) {
+        // 4. RSI(14) momentum band (intraday uses 15m RSI, swing/positional blends daily RSI)
+        double activeRsi = ("SWING".equals(normCat) || "POSITIONAL".equals(normCat)) ? rsi1D : rsi15;
+        if (activeRsi >= 53 && activeRsi <= 72) {
             bullPts += 20;
-            bullReasons.add("Bullish RSI " + Math.round(rsi15));
-        } else if (rsi15 > 72 && rsi15 <= 81) {
+            bullReasons.add("Bullish RSI " + Math.round(activeRsi));
+        } else if (activeRsi > 72 && activeRsi <= 81) {
             bullPts += 10;
-            bullReasons.add("Strong momentum RSI " + Math.round(rsi15));
-        } else if (rsi15 <= 47 && rsi15 >= 28) {
+            bullReasons.add("Strong momentum RSI " + Math.round(activeRsi));
+        } else if (activeRsi <= 47 && activeRsi >= 28) {
             bearPts += 20;
-            bearReasons.add("Bearish RSI " + Math.round(rsi15));
-        } else if (rsi15 < 28 && rsi15 >= 19) {
+            bearReasons.add("Bearish RSI " + Math.round(activeRsi));
+        } else if (activeRsi < 28 && activeRsi >= 19) {
             bearPts += 10;
-            bearReasons.add("Heavy selling RSI " + Math.round(rsi15));
+            bearReasons.add("Heavy selling RSI " + Math.round(activeRsi));
         }
 
-        // 5. Volume surge & Breakout / Day Range position
+        // 5. MACD momentum confirmation
+        if (macdHist > 0) {
+            bullPts += 10;
+            if ("SWING".equals(normCat) || "POSITIONAL".equals(normCat)) dailyStrength += 10;
+        } else if (macdHist < 0) {
+            bearPts += 10;
+            if ("SWING".equals(normCat) || "POSITIONAL".equals(normCat)) dailyStrength += 10;
+        }
+
+        // 6. Volume surge & Breakout / Day Range position
         String setupTag = "Trend Follow";
         if (volSurge >= 1.75) {
             if (changePct >= 0) {
@@ -318,23 +428,36 @@ public class MarketRecommendationService {
                 bearPts += 16;
                 bearReasons.add(round2(volSurge) + "x sell volume");
             }
+            intraStrength += 12;
             setupTag = "Volume Surge";
         } else if (volSurge >= 1.25) {
             if (changePct >= 0) bullPts += 9;
             else bearPts += 9;
         }
 
-        if (swingBreakoutUp || (clv >= 0.75 && changePct >= 0.6)) {
+        if (("SWING".equals(normCat) || "POSITIONAL".equals(normCat)) && dailyBreakoutUp) {
+            bullPts += 18;
+            dailyStrength += 16;
+            bullReasons.add("20-Day swing high breakout");
+            setupTag = "20D Breakout";
+        } else if (("SWING".equals(normCat) || "POSITIONAL".equals(normCat)) && dailyBreakdownDown) {
+            bearPts += 18;
+            dailyStrength += 16;
+            bearReasons.add("20-Day support breakdown");
+            setupTag = "20D Breakdown";
+        } else if (swingBreakoutUp || (clv >= 0.75 && changePct >= 0.6)) {
             bullPts += 14;
+            intraStrength += 10;
             bullReasons.add("Near day/swing high breakout");
             setupTag = volSurge >= 1.4 ? "Breakout + Vol" : "Day High Breakout";
         } else if (swingBreakdownDown || (clv <= 0.25 && changePct <= -0.6)) {
             bearPts += 14;
+            intraStrength += 10;
             bearReasons.add("Day/swing low breakdown");
             setupTag = volSurge >= 1.4 ? "Breakdown + Vol" : "Support Breakdown";
         }
 
-        // 6. Broad market regime alignment
+        // 7. Broad market regime alignment
         boolean regimeBull = regime != null && regime.regime().contains("BULLISH");
         boolean regimeBear = regime != null && regime.regime().contains("BEARISH");
         if (regimeBull) {
@@ -343,87 +466,119 @@ public class MarketRecommendationService {
             bearPts += 8;
         }
 
+        String assignedCategory;
+        if (!"ALL".equals(normCat)) {
+            assignedCategory = normCat;
+        } else if ("Intraday Index".equalsIgnoreCase(defaultHorizon)) {
+            assignedCategory = "INTRADAY";
+        } else if (dailyStrength >= intraStrength + 8 && Math.abs(changePct) < 2.2) {
+            assignedCategory = Math.abs(ema20D - ema50D) / ltp > 0.025 ? "POSITIONAL" : "SWING";
+        } else if (dailyStrength >= intraStrength && (setupTag.contains("20D") || volSurge < 1.35)) {
+            assignedCategory = "SWING";
+        } else {
+            assignedCategory = "INTRADAY";
+        }
+
+        double effAtr = switch (assignedCategory) {
+            case "POSITIONAL" -> Math.max(dailyAtr * 1.9, ltp * 0.032);
+            case "SWING" -> Math.max(dailyAtr * 1.25, ltp * 0.02);
+            default -> intraAtr;
+        };
+        String horizon = switch (assignedCategory) {
+            case "POSITIONAL" -> "Positional (2-8 Weeks)";
+            case "SWING" -> "Swing (3-10 Days)";
+            default -> "Intraday (Today)";
+        };
+        if ("Intraday Index".equalsIgnoreCase(defaultHorizon)) {
+            horizon = defaultHorizon;
+        }
+        String productType = "INTRADAY".equals(assignedCategory) ? "MIS" : "CNC";
+
         String signal;
         int confidence;
         double entryLow, entryHigh, stopLoss, target1, target2;
         List<String> finalReasons;
-        String horizon = defaultHorizon;
 
-        if (bullPts >= 66 && bullPts - bearPts >= 22) {
+        if (bullPts >= 66 && bullPts - bearPts >= 20) {
             signal = "STRONG BUY";
-            confidence = (int) clamp(64 + (bullPts - bearPts) * 0.45, 76, 95);
-            entryLow = round2(Math.max(ltp - (atr * 0.22), ltp * 0.992));
-            entryHigh = round2(ltp + (atr * 0.08));
-            stopLoss = round2(ltp - (atr * 1.15));
-            target1 = round2(ltp + (atr * 2.15));
-            target2 = round2(ltp + (atr * 3.30));
+            confidence = (int) clamp(64 + (bullPts - bearPts) * 0.44, 76, 95);
+            entryLow = round2(Math.max(ltp - (effAtr * 0.24), ltp * 0.985));
+            entryHigh = round2(ltp + (effAtr * 0.08));
+            stopLoss = round2(ltp - (effAtr * 1.10));
+            target1 = round2(ltp + (effAtr * 2.15));
+            target2 = round2(ltp + (effAtr * 3.35));
             finalReasons = bullReasons;
-            if (setupTag.contains("Breakout")) horizon = "Intraday Breakout";
-        } else if (bullPts > bearPts && bullPts >= 46 && bullPts - bearPts >= 12) {
+        } else if (bullPts > bearPts && bullPts >= 46 && bullPts - bearPts >= 10) {
             signal = "BUY";
-            confidence = (int) clamp(58 + (bullPts - bearPts) * 0.45, 65, 86);
-            entryLow = round2(Math.max(ltp - (atr * 0.28), ltp * 0.99));
-            entryHigh = round2(ltp + (atr * 0.08));
-            stopLoss = round2(ltp - (atr * 1.10));
-            target1 = round2(ltp + (atr * 1.95));
-            target2 = round2(ltp + (atr * 2.95));
+            confidence = (int) clamp(58 + (bullPts - bearPts) * 0.44, 65, 86);
+            entryLow = round2(Math.max(ltp - (effAtr * 0.28), ltp * 0.98));
+            entryHigh = round2(ltp + (effAtr * 0.08));
+            stopLoss = round2(ltp - (effAtr * 1.05));
+            target1 = round2(ltp + (effAtr * 1.95));
+            target2 = round2(ltp + (effAtr * 2.95));
             finalReasons = bullReasons;
-        } else if (bearPts >= 66 && bearPts - bullPts >= 22) {
+        } else if (bearPts >= 66 && bearPts - bullPts >= 20) {
             signal = "STRONG SELL";
-            confidence = (int) clamp(64 + (bearPts - bullPts) * 0.45, 76, 95);
-            entryLow = round2(ltp - (atr * 0.08));
-            entryHigh = round2(Math.min(ltp + (atr * 0.22), ltp * 1.008));
-            stopLoss = round2(ltp + (atr * 1.15));
-            target1 = round2(ltp - (atr * 2.15));
-            target2 = round2(ltp - (atr * 3.30));
+            confidence = (int) clamp(64 + (bearPts - bullPts) * 0.44, 76, 95);
+            entryLow = round2(ltp - (effAtr * 0.08));
+            entryHigh = round2(Math.min(ltp + (effAtr * 0.24), ltp * 1.015));
+            stopLoss = round2(ltp + (effAtr * 1.10));
+            target1 = round2(ltp - (effAtr * 2.15));
+            target2 = round2(ltp - (effAtr * 3.35));
             finalReasons = bearReasons;
-            if (setupTag.contains("Breakdown")) horizon = "Intraday Breakdown";
-        } else if (bearPts > bullPts && bearPts >= 46 && bearPts - bullPts >= 12) {
+        } else if (bearPts > bullPts && bearPts >= 46 && bearPts - bullPts >= 10) {
             signal = "SELL";
-            confidence = (int) clamp(58 + (bearPts - bullPts) * 0.45, 65, 86);
-            entryLow = round2(ltp - (atr * 0.08));
-            entryHigh = round2(Math.min(ltp + (atr * 0.25), ltp * 1.008));
-            stopLoss = round2(ltp + (atr * 1.10));
-            target1 = round2(ltp - (atr * 1.95));
-            target2 = round2(ltp - (atr * 2.95));
+            confidence = (int) clamp(58 + (bearPts - bullPts) * 0.44, 65, 86);
+            entryLow = round2(ltp - (effAtr * 0.08));
+            entryHigh = round2(Math.min(ltp + (effAtr * 0.28), ltp * 1.015));
+            stopLoss = round2(ltp + (effAtr * 1.05));
+            target1 = round2(ltp - (effAtr * 1.95));
+            target2 = round2(ltp - (effAtr * 2.95));
             finalReasons = bearReasons;
         } else {
             signal = "HOLD";
             confidence = (int) clamp(48 + Math.abs(bullPts - bearPts), 48, 60);
-            entryLow = round2(ltp - (atr * 0.30));
-            entryHigh = round2(ltp + (atr * 0.20));
-            stopLoss = round2(ltp - (atr * 1.00));
-            target1 = round2(ltp + (atr * 1.50));
-            target2 = round2(ltp + (atr * 2.25));
+            entryLow = round2(ltp - (effAtr * 0.30));
+            entryHigh = round2(ltp + (effAtr * 0.20));
+            stopLoss = round2(ltp - (effAtr * 1.00));
+            target1 = round2(ltp + (effAtr * 1.55));
+            target2 = round2(ltp + (effAtr * 2.30));
             finalReasons = bullPts >= bearPts ? bullReasons : bearReasons;
         }
 
         double risk = Math.abs(ltp - stopLoss);
         double reward = Math.abs(target1 - ltp);
         double riskReward = risk > 0 ? round2(reward / risk) : 1.8;
+        double expectedGainPct = ltp > 0 ? round2((Math.abs(target1 - ltp) / ltp) * 100.0) : 0.0;
 
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("symbol", symbol);
         item.put("displayName", displayName);
+        item.put("category", assignedCategory);
+        item.put("productType", productType);
         item.put("signal", signal);
         item.put("confidence", confidence);
         item.put("setupType", setupTag);
         item.put("horizon", horizon);
         item.put("ltp", round2(ltp));
         item.put("changePct", round2(changePct));
+        item.put("expectedGainPct", expectedGainPct);
         item.put("entryLow", Math.min(entryLow, entryHigh));
         item.put("entryHigh", Math.max(entryLow, entryHigh));
         item.put("stopLoss", stopLoss);
         item.put("target1", target1);
         item.put("target2", target2);
         item.put("riskReward", riskReward);
-        item.put("rsi", round2(rsi15));
+        item.put("rsi", round2(activeRsi));
         item.put("dailyRsi", round2(rsi1D));
         item.put("ema9", round2(ema9));
         item.put("ema21", round2(ema21));
+        item.put("ema20D", round2(ema20D));
+        item.put("ema50D", round2(ema50D));
         item.put("vwap", round2(vwap));
-        item.put("atr", round2(atr));
+        item.put("atr", round2(effAtr));
         item.put("volumeSurge", round2(volSurge));
+        item.put("macdSignal", macdHist > 0 ? "BULLISH" : (macdHist < 0 ? "BEARISH" : "NEUTRAL"));
         item.put("reason", finalReasons.isEmpty()
                 ? "Live multi-timeframe price & volatility setup"
                 : String.join(" · ", finalReasons.subList(0, Math.min(3, finalReasons.size()))));
@@ -503,6 +658,25 @@ public class MarketRecommendationService {
             ema = (prices.get(i) * k) + (ema * (1.0 - k));
         }
         return ema;
+    }
+
+    private double calcMacdHistogram(List<Double> prices) {
+        if (prices == null || prices.size() < 26) return 0.0;
+        double k12 = 2.0 / 13.0;
+        double k26 = 2.0 / 27.0;
+        double k9 = 2.0 / 10.0;
+        double ema12 = prices.get(0);
+        double ema26 = prices.get(0);
+        double signal = 0.0;
+        double macd = 0.0;
+        for (int i = 1; i < prices.size(); i++) {
+            double p = prices.get(i);
+            ema12 = (p * k12) + (ema12 * (1.0 - k12));
+            ema26 = (p * k26) + (ema26 * (1.0 - k26));
+            macd = ema12 - ema26;
+            signal = i == 1 ? macd : (macd * k9) + (signal * (1.0 - k9));
+        }
+        return macd - signal;
     }
 
     private double calcRsi(List<Double> prices, int period) {

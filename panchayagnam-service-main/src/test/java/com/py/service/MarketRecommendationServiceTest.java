@@ -120,4 +120,36 @@ public class MarketRecommendationServiceTest {
         assertEquals(2, best.size());
         assertFalse(best.stream().anyMatch(m -> "FLAT".equals(m.get("symbol"))));
     }
+
+    @Test
+    @DisplayName("Intraday, Swing, and Positional categories produce distinct horizons, product types, and scaled targets")
+    void testIntradaySwingPositionalScaling() {
+        var bullRegime = new MarketRecommendationService.MarketRegime(
+                "STRONG BULLISH", 25800, 0.9, 54100, 0.8, 13.2, 68, 22, 90, 0.75, List.of());
+
+        List<Map<String, Object>> bull15m = trendingCandles(35, 1000.0, 3.0, 2.1);
+        List<Map<String, Object>> bull1d = trendingCandles(40, 880.0, 8.0, 1.9);
+        double ltp = ((Number) bull15m.get(bull15m.size() - 1).get("close")).doubleValue();
+        Map<String, Object> q = quote(ltp, ltp - 18.0, ltp + 3.0, ltp - 20.0, 3_200_000L);
+
+        Map<String, Object> intra = service.analyzeCandidate("HAL", "HAL", q, bull15m, bull1d, bullRegime, "Intraday", "INTRADAY");
+        Map<String, Object> swing = service.analyzeCandidate("HAL", "HAL", q, bull15m, bull1d, bullRegime, "Swing", "SWING");
+        Map<String, Object> pos = service.analyzeCandidate("HAL", "HAL", q, bull15m, bull1d, bullRegime, "Positional", "POSITIONAL");
+
+        assertNotNull(intra);
+        assertNotNull(swing);
+        assertNotNull(pos);
+        assertEquals("INTRADAY", intra.get("category"));
+        assertEquals("MIS", intra.get("productType"));
+        assertEquals("SWING", swing.get("category"));
+        assertEquals("CNC", swing.get("productType"));
+        assertEquals("POSITIONAL", pos.get("category"));
+        assertEquals("CNC", pos.get("productType"));
+
+        double intraT1 = ((Number) intra.get("target1")).doubleValue();
+        double swingT1 = ((Number) swing.get("target1")).doubleValue();
+        double posT1 = ((Number) pos.get("target1")).doubleValue();
+        assertTrue(swingT1 > intraT1, "Swing target should exceed intraday target");
+        assertTrue(posT1 > swingT1, "Positional target should exceed swing target");
+    }
 }

@@ -20,11 +20,14 @@ class RecommendationsView extends StatefulWidget {
 class _AiStockRecommendation {
   final String symbol;
   final String displayName;
+  final String category; // INTRADAY, SWING, POSITIONAL
+  final String productType; // MIS, CNC
   final String signal; // STRONG BUY, BUY, SELL, STRONG SELL, HOLD
   final int confidence;
   final String setupType;
   final double ltp;
   final double changePct;
+  final double expectedGainPct;
   final double entryLow;
   final double entryHigh;
   final double stopLoss;
@@ -36,17 +39,21 @@ class _AiStockRecommendation {
   final double ema21;
   final double atr;
   final double volumeSurge;
+  final String macdSignal;
   final String reason;
   final String horizon;
 
   const _AiStockRecommendation({
     required this.symbol,
     required this.displayName,
+    this.category = 'INTRADAY',
+    this.productType = 'MIS',
     required this.signal,
     required this.confidence,
     this.setupType = 'Live Momentum',
     required this.ltp,
     required this.changePct,
+    this.expectedGainPct = 2.0,
     required this.entryLow,
     required this.entryHigh,
     required this.stopLoss,
@@ -58,23 +65,40 @@ class _AiStockRecommendation {
     required this.ema21,
     required this.atr,
     this.volumeSurge = 1.0,
+    this.macdSignal = 'NEUTRAL',
     required this.reason,
     required this.horizon,
   });
 
   factory _AiStockRecommendation.fromJson(Map<String, dynamic> j) {
+    final ltpVal = (j['ltp'] as num?)?.toDouble() ?? 0.0;
+    final t1Val = (j['target1'] as num?)?.toDouble() ?? 0.0;
+    final rawCat = (j['category'] ?? '').toString().toUpperCase();
+    final hz = (j['horizon'] ?? 'Intraday (Today)').toString();
+    final resolvedCat = rawCat.isNotEmpty
+        ? rawCat
+        : (hz.toUpperCase().contains('POSITIONAL')
+            ? 'POSITIONAL'
+            : (hz.toUpperCase().contains('SWING') ? 'SWING' : 'INTRADAY'));
+    final rawExpGain = (j['expectedGainPct'] as num?)?.toDouble();
+    final expGain = rawExpGain ??
+        (ltpVal > 0 && t1Val > 0 ? ((t1Val - ltpVal).abs() / ltpVal) * 100.0 : 2.0);
+
     return _AiStockRecommendation(
       symbol: (j['symbol'] ?? '').toString().toUpperCase(),
       displayName: (j['displayName'] ?? j['symbol'] ?? '').toString(),
+      category: resolvedCat,
+      productType: (j['productType'] ?? (resolvedCat == 'INTRADAY' ? 'MIS' : 'CNC')).toString().toUpperCase(),
       signal: (j['signal'] ?? 'HOLD').toString().toUpperCase(),
       confidence: (j['confidence'] as num?)?.toInt() ?? 60,
       setupType: (j['setupType'] ?? 'Live Setup').toString(),
-      ltp: (j['ltp'] as num?)?.toDouble() ?? 0.0,
+      ltp: ltpVal,
       changePct: (j['changePct'] as num?)?.toDouble() ?? 0.0,
+      expectedGainPct: expGain,
       entryLow: (j['entryLow'] as num?)?.toDouble() ?? 0.0,
       entryHigh: (j['entryHigh'] as num?)?.toDouble() ?? 0.0,
       stopLoss: (j['stopLoss'] as num?)?.toDouble() ?? 0.0,
-      target1: (j['target1'] as num?)?.toDouble() ?? 0.0,
+      target1: t1Val,
       target2: (j['target2'] as num?)?.toDouble() ?? 0.0,
       riskReward: (j['riskReward'] as num?)?.toDouble() ?? 1.8,
       rsi: (j['rsi'] as num?)?.toDouble() ?? 50.0,
@@ -82,8 +106,9 @@ class _AiStockRecommendation {
       ema21: (j['ema21'] as num?)?.toDouble() ?? 0.0,
       atr: (j['atr'] as num?)?.toDouble() ?? 0.0,
       volumeSurge: (j['volumeSurge'] as num?)?.toDouble() ?? 1.0,
+      macdSignal: (j['macdSignal'] ?? 'NEUTRAL').toString().toUpperCase(),
       reason: (j['reason'] ?? 'Multi-timeframe momentum & VWAP setup').toString(),
-      horizon: (j['horizon'] ?? 'Intraday / Swing').toString(),
+      horizon: hz,
     );
   }
 }
@@ -106,6 +131,7 @@ class _RecommendationsViewState extends State<RecommendationsView> {
   };
 
   bool _isScanning = true;
+  String _selectedCategory = 'ALL'; // ALL, INTRADAY, SWING, POSITIONAL
   String _filterMode = 'ALL'; // ALL, STRONG_BUY, BUY, SELL, HIGH
   String _searchQuery = '';
   DateTime? _lastUpdatedAt;
@@ -153,7 +179,7 @@ class _RecommendationsViewState extends State<RecommendationsView> {
     // 1. Primary: Dynamic server-side screener across ~95 live NSE stocks + 15m/1D candles
     try {
       final url = Uri.parse(
-          '${ApiUrls.baseUrl}/api/v1/market/recommendations?limit=15&refresh=$forceRefresh');
+          '${ApiUrls.baseUrl}/api/v1/market/recommendations?limit=18&category=$_selectedCategory&refresh=$forceRefresh');
       final resp = await http
           .get(url, headers: AuthHeaderHelper.getHeaders())
           .timeout(const Duration(seconds: 12));
@@ -197,18 +223,18 @@ class _RecommendationsViewState extends State<RecommendationsView> {
       }
     } catch (_) {}
 
-    // 2. Dynamic Fallback: Rank ALL live quotes in memory by momentum & day range (never static 18)
+    // 2. Dynamic Fallback: Rank ALL live quotes in memory by momentum & day range (tailored to selected category)
     final dynamicQuotes = svc.allQuotes.values
         .where((q) => !_indexSymbols.contains(q.symbol.toUpperCase()) && q.ltp > 0)
         .toList()
       ..sort((a, b) => b.changePct.abs().compareTo(a.changePct.abs()));
 
-    final topSymbols = dynamicQuotes.take(20).map((q) => q.symbol).toList();
-    final nifty = await _analyzeSymbolLocal('NIFTY', 'NIFTY 50 Index', svc, defaultHorizon: 'Intraday Index');
-    final bankNifty = await _analyzeSymbolLocal('BANKNIFTY', 'BANK NIFTY Index', svc, defaultHorizon: 'Intraday Index');
+    final topSymbols = dynamicQuotes.take(24).map((q) => q.symbol).toList();
+    final nifty = await _analyzeSymbolLocal('NIFTY', 'NIFTY 50 Index', svc, defaultHorizon: 'Intraday Index', category: 'INTRADAY');
+    final bankNifty = await _analyzeSymbolLocal('BANKNIFTY', 'BANK NIFTY Index', svc, defaultHorizon: 'Intraday Index', category: 'INTRADAY');
 
     final analyzed = await Future.wait(
-      topSymbols.map((s) => _analyzeSymbolLocal(s, s, svc)),
+      topSymbols.map((s) => _analyzeSymbolLocal(s, s, svc, category: _selectedCategory)),
     );
     final valid = analyzed.whereType<_AiStockRecommendation>().toList()
       ..sort((a, b) => b.confidence.compareTo(a.confidence));
@@ -220,7 +246,7 @@ class _RecommendationsViewState extends State<RecommendationsView> {
       _bankNiftyPlan = bankNifty;
       _items
         ..clear()
-        ..addAll(valid.take(15));
+        ..addAll(valid.take(18));
       _lastUpdatedAt = DateTime.now();
       _isScanning = false;
     });
@@ -231,24 +257,26 @@ class _RecommendationsViewState extends State<RecommendationsView> {
     String displayName,
     LiveMarketDataService svc, {
     String defaultHorizon = 'Intraday / Swing',
+    String category = 'ALL',
   }) async {
     final q = svc.getQuote(symbol);
     double ltp = q?.ltp ?? 0.0;
     final prevClose = q != null && q.prevClose > 0 ? q.prevClose : ltp;
     double changePct = (q != null && prevClose > 0) ? ((ltp - prevClose) / prevClose) * 100.0 : (q?.changePct ?? 0.0);
 
+    final useDailyPrimary = category == 'SWING' || category == 'POSITIONAL';
     List<Map<String, dynamic>> candles = [];
     try {
-      candles = await svc.fetchCandles(symbol: symbol, timeframe: '15m');
+      candles = await svc.fetchCandles(symbol: symbol, timeframe: useDailyPrimary ? '1D' : '15m');
       if (candles.length < 15) {
-        candles = await svc.fetchCandles(symbol: symbol, timeframe: '1D');
+        candles = await svc.fetchCandles(symbol: symbol, timeframe: useDailyPrimary ? '15m' : '1D');
       }
     } catch (_) {}
 
     double ema9 = ltp;
     double ema21 = prevClose > 0 ? prevClose : ltp;
     double rsi = 50.0;
-    double atr = ltp * 0.015;
+    double atr = ltp * (category == 'POSITIONAL' ? 0.032 : (category == 'SWING' ? 0.022 : 0.015));
     double vwap = ltp;
 
     if (candles.length >= 15) {
@@ -257,8 +285,8 @@ class _RecommendationsViewState extends State<RecommendationsView> {
       final lows = candles.map((c) => (c['low'] as num).toDouble()).toList();
       final vols = candles.map((c) => (c['volume'] as num).toDouble()).toList();
       if (ltp <= 0) ltp = closes.last;
-      ema9 = _calcEma(closes, 9);
-      ema21 = _calcEma(closes, 21);
+      ema9 = _calcEma(closes, useDailyPrimary ? 20 : 9);
+      ema21 = _calcEma(closes, useDailyPrimary ? 50 : 21);
       rsi = _calcRsi(closes, 14);
       atr = _calcAtr(highs, lows, closes, 14);
       vwap = _calcVwap(closes, highs, lows, vols);
@@ -273,15 +301,24 @@ class _RecommendationsViewState extends State<RecommendationsView> {
 
     if (ltp <= 0) return null;
     if (atr <= 0) atr = ltp * 0.015;
+    final resolvedCat = category == 'ALL'
+        ? (changePct.abs() >= 1.6 ? 'INTRADAY' : (changePct.abs() >= 0.7 ? 'SWING' : 'POSITIONAL'))
+        : category;
+    final effAtr = resolvedCat == 'POSITIONAL'
+        ? math.max(atr * 1.9, ltp * 0.032)
+        : (resolvedCat == 'SWING' ? math.max(atr * 1.25, ltp * 0.020) : atr);
+    final resolvedHorizon = resolvedCat == 'POSITIONAL'
+        ? 'Positional (2-8 Weeks)'
+        : (resolvedCat == 'SWING' ? 'Swing (3-10 Days)' : 'Intraday (Today)');
 
     int bullPts = 0, bearPts = 0;
     final List<String> reasons = [];
     if (ema9 > ema21) {
       bullPts += 28;
-      reasons.add('EMA9 > EMA21');
+      reasons.add(useDailyPrimary ? 'Daily EMA20 > EMA50' : 'EMA9 > EMA21');
     } else {
       bearPts += 28;
-      reasons.add('EMA9 < EMA21');
+      reasons.add(useDailyPrimary ? 'Daily EMA20 < EMA50' : 'EMA9 < EMA21');
     }
     if (ltp >= vwap) {
       bullPts += 22;
@@ -312,20 +349,23 @@ class _RecommendationsViewState extends State<RecommendationsView> {
                     : 'HOLD';
     final int confidence = (55 + (bullPts - bearPts).abs()).clamp(55, 94);
     final isSellSig = signal.contains('SELL');
-    final entryLow = _round2(isSellSig ? ltp - (atr * 0.1) : math.max(ltp - (atr * 0.25), ltp * 0.992));
-    final entryHigh = _round2(isSellSig ? ltp + (atr * 0.25) : ltp + (atr * 0.1));
-    final sl = _round2(isSellSig ? ltp + (atr * 1.15) : ltp - (atr * 1.15));
-    final t1 = _round2(isSellSig ? ltp - (atr * 2.0) : ltp + (atr * 2.0));
-    final t2 = _round2(isSellSig ? ltp - (atr * 3.1) : ltp + (atr * 3.1));
+    final entryLow = _round2(isSellSig ? ltp - (effAtr * 0.1) : math.max(ltp - (effAtr * 0.25), ltp * 0.985));
+    final entryHigh = _round2(isSellSig ? ltp + (effAtr * 0.25) : ltp + (effAtr * 0.1));
+    final sl = _round2(isSellSig ? ltp + (effAtr * 1.15) : ltp - (effAtr * 1.15));
+    final t1 = _round2(isSellSig ? ltp - (effAtr * 2.05) : ltp + (effAtr * 2.05));
+    final t2 = _round2(isSellSig ? ltp - (effAtr * 3.15) : ltp + (effAtr * 3.15));
 
     return _AiStockRecommendation(
       symbol: symbol,
       displayName: displayName,
+      category: resolvedCat,
+      productType: resolvedCat == 'INTRADAY' ? 'MIS' : 'CNC',
       signal: signal,
       confidence: confidence,
       setupType: signal.contains('STRONG') ? 'Momentum Leader' : 'Live Scan',
       ltp: _round2(ltp),
       changePct: _round2(changePct),
+      expectedGainPct: _round2((t1 - ltp).abs() / ltp * 100.0),
       entryLow: math.min(entryLow, entryHigh),
       entryHigh: math.max(entryLow, entryHigh),
       stopLoss: sl,
@@ -335,9 +375,9 @@ class _RecommendationsViewState extends State<RecommendationsView> {
       rsi: rsi,
       ema9: ema9,
       ema21: ema21,
-      atr: atr,
+      atr: effAtr,
       reason: reasons.take(3).join(' · '),
-      horizon: defaultHorizon,
+      horizon: defaultHorizon == 'Intraday Index' ? defaultHorizon : resolvedHorizon,
     );
   }
 
@@ -549,6 +589,27 @@ class _RecommendationsViewState extends State<RecommendationsView> {
               const SizedBox(height: 18),
             ],
 
+            // Trade Style Horizon Tabs (All / Intraday / Swing / Positional)
+            Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: cardBg,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: borderCol),
+              ),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  _categoryTab('ALL', 'All Best Picks', Icons.auto_awesome_rounded, const Color(0xFF059669), isDark),
+                  _categoryTab('INTRADAY', 'Intraday (MIS · Today)', Icons.flash_on_rounded, const Color(0xFFEA580C), isDark),
+                  _categoryTab('SWING', 'Swing (3–10 Days)', Icons.trending_up_rounded, const Color(0xFF2563EB), isDark),
+                  _categoryTab('POSITIONAL', 'Positional (2–8 Weeks)', Icons.timeline_rounded, const Color(0xFF7C3AED), isDark),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
@@ -703,6 +764,42 @@ class _RecommendationsViewState extends State<RecommendationsView> {
               }).toList(),
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _categoryTab(String code, String label, IconData icon, Color accent, bool isDark) {
+    final sel = _selectedCategory == code;
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: () {
+        if (_selectedCategory == code) return;
+        setState(() => _selectedCategory = code);
+        _runAiDailyScan(forceRefresh: false);
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        decoration: BoxDecoration(
+          color: sel ? accent : (isDark ? const Color(0xFF1F2937) : const Color(0xFFF1F5F9)),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: sel ? accent : (isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1))),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: sel ? Colors.white : accent),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                color: sel ? Colors.white : (isDark ? Colors.white : const Color(0xFF0F172A)),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -863,8 +960,31 @@ class _RecommendationsViewState extends State<RecommendationsView> {
             ],
           ),
           const SizedBox(height: 6),
-          Row(
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: (r.category == 'INTRADAY'
+                          ? const Color(0xFFEA580C)
+                          : (r.category == 'SWING' ? const Color(0xFF2563EB) : const Color(0xFF7C3AED)))
+                      .withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  '${r.category} · ${r.productType}',
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w900,
+                    color: r.category == 'INTRADAY'
+                        ? const Color(0xFFEA580C)
+                        : (r.category == 'SWING' ? const Color(0xFF2563EB) : const Color(0xFF7C3AED)),
+                  ),
+                ),
+              ),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
@@ -873,12 +993,16 @@ class _RecommendationsViewState extends State<RecommendationsView> {
                 ),
                 child: Text(r.setupType, style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: Color(0xFF2563EB))),
               ),
-              const SizedBox(width: 6),
               Text(
-                'RSI ${r.rsi.toStringAsFixed(0)}${r.volumeSurge >= 1.2 ? ' · ${r.volumeSurge.toStringAsFixed(1)}x Vol' : ''}',
+                'RSI ${r.rsi.toStringAsFixed(0)}${r.volumeSurge >= 1.2 ? ' · ${r.volumeSurge.toStringAsFixed(1)}x Vol' : ''} · T1 ${r.expectedGainPct.toStringAsFixed(1)}%',
                 style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: textSub),
               ),
             ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Horizon: ${r.horizon} · MACD: ${r.macdSignal}',
+            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: textSub),
           ),
           const SizedBox(height: 10),
           Row(

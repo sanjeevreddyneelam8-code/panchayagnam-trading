@@ -70,8 +70,10 @@ public class LiveMarketDataController {
     @Autowired(required = false)
     private com.py.service.MarketRecommendationService recommendationService;
 
-    private volatile Map<String, Object> cachedRecommendationsPayload = null;
-    private volatile long lastRecommendationsEpochMs = 0L;
+    private final java.util.concurrent.ConcurrentHashMap<String, Map<String, Object>> cachedRecommendationsByCategory =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<String, Long> lastRecommendationsEpochByCategory =
+            new java.util.concurrent.ConcurrentHashMap<>();
     private static final long RECOMMENDATIONS_TTL_MS = 20_000L;
 
     private static final Set<String> NSE_INDICES = Set.of(
@@ -587,9 +589,11 @@ public class LiveMarketDataController {
     @GetMapping("/recommendations")
     public ResponseEntity<Map<String, Object>> getMarketRecommendations(
             @RequestParam(defaultValue = "false") boolean refresh,
-            @RequestParam(defaultValue = "14") int limit) {
+            @RequestParam(defaultValue = "16") int limit,
+            @RequestParam(defaultValue = "ALL") String category) {
         long now = System.currentTimeMillis();
-        int safeLimit = Math.max(4, Math.min(limit, 30));
+        int safeLimit = Math.max(4, Math.min(limit, 36));
+        String normCat = com.py.service.MarketRecommendationService.normalizeCategory(category);
 
         // Ensure fresh live quotes across all tracked NSE stocks & sectors
         if (now - lastCacheEpochMs > CACHE_TTL_MS || cachedDefaultQuotes.isEmpty() || refresh) {
@@ -601,27 +605,28 @@ public class LiveMarketDataController {
         }
         Map<String, Map<String, Object>> liveQuotes = cachedDefaultQuotes;
 
-        if (!refresh && cachedRecommendationsPayload != null
-                && (now - lastRecommendationsEpochMs) < RECOMMENDATIONS_TTL_MS) {
-            return ResponseEntity.ok(overlayLivePricesOnRecommendations(cachedRecommendationsPayload, liveQuotes));
+        Map<String, Object> cachedCat = cachedRecommendationsByCategory.get(normCat);
+        long cachedEpoch = lastRecommendationsEpochByCategory.getOrDefault(normCat, 0L);
+        if (!refresh && cachedCat != null && (now - cachedEpoch) < RECOMMENDATIONS_TTL_MS) {
+            return ResponseEntity.ok(overlayLivePricesOnRecommendations(cachedCat, liveQuotes));
         }
 
         var engine = recommendationService != null
                 ? recommendationService
                 : new com.py.service.MarketRecommendationService();
         var regime = engine.computeMarketRegime(liveQuotes);
-        List<String> dynamicCandidates = engine.selectDynamicCandidates(liveQuotes, regime, 24);
+        List<String> dynamicCandidates = engine.selectDynamicCandidates(liveQuotes, regime, 28, normCat);
 
         CompletableFuture<Map<String, Object>> niftyFut = CompletableFuture.supplyAsync(
-                () -> analyzeWithCandles(engine, "NIFTY", "NIFTY 50 Index", liveQuotes.get("NIFTY"), regime, "Intraday Index"),
+                () -> analyzeWithCandles(engine, "NIFTY", "NIFTY 50 Index", liveQuotes.get("NIFTY"), regime, "Intraday Index", "INTRADAY"),
                 executor);
         CompletableFuture<Map<String, Object>> bankFut = CompletableFuture.supplyAsync(
-                () -> analyzeWithCandles(engine, "BANKNIFTY", "BANK NIFTY Index", liveQuotes.get("BANKNIFTY"), regime, "Intraday Index"),
+                () -> analyzeWithCandles(engine, "BANKNIFTY", "BANK NIFTY Index", liveQuotes.get("BANKNIFTY"), regime, "Intraday Index", "INTRADAY"),
                 executor);
 
         List<CompletableFuture<Map<String, Object>>> stockFuts = dynamicCandidates.stream()
                 .map(sym -> CompletableFuture.supplyAsync(
-                        () -> analyzeWithCandles(engine, sym, sym, liveQuotes.get(sym), regime, "Intraday / Swing"),
+                        () -> analyzeWithCandles(engine, sym, sym, liveQuotes.get(sym), regime, "Intraday / Swing", normCat),
                         executor))
                 .toList();
 
@@ -637,6 +642,7 @@ public class LiveMarketDataController {
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("status", "SUCCESS");
+        payload.put("category", normCat);
         payload.put("source", lastSource);
         payload.put("updatedAt", System.currentTimeMillis());
         payload.put("scannedUniverseCount", liveQuotes.size());
@@ -646,8 +652,8 @@ public class LiveMarketDataController {
         payload.put("bankNiftyPlan", bankPlan);
         payload.put("items", bestPicks);
 
-        cachedRecommendationsPayload = payload;
-        lastRecommendationsEpochMs = System.currentTimeMillis();
+        cachedRecommendationsByCategory.put(normCat, payload);
+        lastRecommendationsEpochByCategory.put(normCat, System.currentTimeMillis());
         return ResponseEntity.ok(payload);
     }
 
@@ -657,10 +663,11 @@ public class LiveMarketDataController {
             String displayName,
             Map<String, Object> quote,
             com.py.service.MarketRecommendationService.MarketRegime regime,
-            String horizon) {
+            String horizon,
+            String category) {
         List<Map<String, Object>> c15m = fetchCandlesInternal(symbol, "NSE", "15m", null, 80);
-        List<Map<String, Object>> c1d = fetchCandlesInternal(symbol, "NSE", "1D", null, 80);
-        return engine.analyzeCandidate(symbol, displayName, quote, c15m, c1d, regime, horizon);
+        List<Map<String, Object>> c1d = fetchCandlesInternal(symbol, "NSE", "1D", null, 100);
+        return engine.analyzeCandidate(symbol, displayName, quote, c15m, c1d, regime, horizon, category);
     }
 
     private Map<String, Object> overlayLivePricesOnRecommendations(
