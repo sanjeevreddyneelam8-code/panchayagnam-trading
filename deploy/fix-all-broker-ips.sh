@@ -36,9 +36,10 @@ while IFS=$'\t' read -r -u 3 cid pip pport puser ppass cur_exit; do
   fi
   live_ip="$(printf '%s' "$live_ip" | tr -d '[:space:]')"
   if printf '%s' "$live_ip" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
-    echo "   cfg id=${cid} (${pip}:${pport} user=${puser}) -> LIVE exit IP = ${live_ip} (was: ${cur_exit:-none})"
+    ao_code="$(curl -4 -o /dev/null -s -w '%{http_code}' --max-time 12 -x "http://${pip}:${pport}" --proxy-user "${puser}:${ppass}" https://apiconnect.angelone.in </dev/null 2>/dev/null || echo '000')"
+    echo "   cfg id=${cid} (${pip}:${pport} user=${puser}) -> LIVE exit IP = ${live_ip} | SmartAPI HTTP=${ao_code} (was: ${cur_exit:-none})"
     docker exec "$PG_CONTAINER" psql -U "$DB_USER_NAME" -d "$DB_NAME_VAL" -v ON_ERROR_STOP=1 \
-      -c "UPDATE py_broker_ip_config SET verified_exit_ip = '${live_ip}', whitelist_compatible = true, enabled = true, last_verified_at = NOW(), verification_message = 'Verified via live curl (${live_ip})' WHERE id = ${cid};" </dev/null >/dev/null
+      -c "UPDATE py_broker_ip_config SET verified_exit_ip = '${live_ip}', whitelist_compatible = true, enabled = true, last_verified_at = NOW(), verification_message = 'Verified via live curl (${live_ip}, SmartAPI HTTP ${ao_code})' WHERE id = ${cid};" </dev/null >/dev/null
     if [ "$live_ip" = "91.124.42.236" ]; then
       echo "   [WARN] cfg id=${cid} STILL exits via 91.124.42.236 on Proxy-Seller!"
     fi
@@ -48,25 +49,53 @@ while IFS=$'\t' read -r -u 3 cid pip pport puser ppass cur_exit; do
 done 3< <(docker exec "$PG_CONTAINER" psql -U "$DB_USER_NAME" -d "$DB_NAME_VAL" -AtF $'\t' \
   -c "SELECT id, COALESCE(ip_address,''), COALESCE(proxy_port,0), COALESCE(proxy_username,''), COALESCE(proxy_password,''), COALESCE(verified_exit_ip,'') FROM py_broker_ip_config WHERE COALESCE(enabled,true)=true AND COALESCE(proxy_port,0)>0 ORDER BY id;" </dev/null)
 
-echo "==> Step 3: Releasing IP slots held by demo/seed accounts & assigning exact ANGELONE (4) + PROFITMART (4) IPs..."
+echo "==> Step 3: Removing legacy demo/seed accounts & assigning exact ANGELONE (4) + PROFITMART (4) IPs..."
 docker exec -i "$PG_CONTAINER" psql -U "$DB_USER_NAME" -d "$DB_NAME_VAL" -v ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 
--- Release IP pool slots held by legacy demo/seed accounts (e.g. AG789012, PM998877, Nov-2026 S559395)
--- so they never steal 151.243.146.142 away from D60759 on core-service boot
-DELETE FROM py_broker_ip_allocation
-WHERE UPPER(connection_key) IN ('AG789012', 'PM998877')
-   OR UPPER(client_id) IN ('AG789012', 'PM998877')
-   OR (UPPER(connection_key) = 'S559395' AND EXISTS (
-         SELECT 1 FROM py_broker_master_accounts m
-         WHERE UPPER(m.client_id) = 'S559395' AND m.created_at < '2026-12-01'
-      ));
+-- Permanently remove legacy demo/seed broker accounts (AG789012, PM998877, Nov-2026 S559395, Demo Trader / 9999999999)
+DO $$
+DECLARE
+  demo_ids BIGINT[];
+  demo_cids TEXT[];
+BEGIN
+  SELECT COALESCE(array_agg(a.py_broker_id), ARRAY[]::BIGINT[]),
+         COALESCE(array_agg(UPPER(a.client_id)), ARRAY[]::TEXT[])
+  INTO demo_ids, demo_cids
+  FROM py_broker_master_accounts a
+  LEFT JOIN py_users_table u ON u.py_id = a.py_id
+  WHERE UPPER(a.client_id) IN ('AG789012', 'PM998877', '1100345678', 'FP9876543', 'ZR123456', 'ZR442190',
+                                'UP654321', 'UP662910', 'MO554433', 'GW332211', 'GR887766', 'GR88766')
+     OR (UPPER(a.client_id) = 'S559395' AND a.created_at < '2026-12-01')
+     OR LOWER(COALESCE(u.full_name, '')) = 'demo trader'
+     OR COALESCE(u.phone_number, '') = '9999999999';
 
-UPDATE py_broker_master_accounts
-SET active = false,
-    registered_ip = NULL
-WHERE UPPER(client_id) IN ('AG789012', 'PM998877')
-   OR (UPPER(client_id) = 'S559395' AND created_at < '2026-12-01');
+  IF array_length(demo_ids, 1) IS NOT NULL THEN
+    DELETE FROM py_broker_ip_allocation
+    WHERE broker_account_id = ANY(demo_ids)
+       OR UPPER(connection_key) = ANY(demo_cids)
+       OR UPPER(client_id) = ANY(demo_cids);
+
+    IF to_regclass('py_copy_trading_child_accounts') IS NOT NULL THEN
+      DELETE FROM py_copy_trading_child_accounts WHERE UPPER(client_id) = ANY(demo_cids);
+    END IF;
+    IF to_regclass('py_token_refresh_history') IS NOT NULL THEN
+      DELETE FROM py_token_refresh_history WHERE broker_account_id = ANY(demo_ids);
+    END IF;
+    IF to_regclass('py_trade_group_members_table') IS NOT NULL THEN
+      DELETE FROM py_trade_group_members_table WHERE broker_account_id = ANY(demo_ids);
+    END IF;
+    IF to_regclass('py_group_position_table') IS NOT NULL THEN
+      DELETE FROM py_group_position_table WHERE broker_account_id = ANY(demo_ids);
+    END IF;
+    IF to_regclass('py_group_trade_log') IS NOT NULL THEN
+      DELETE FROM py_group_trade_log WHERE broker_account_id = ANY(demo_ids);
+    END IF;
+    DELETE FROM py_broker_token_table WHERE broker_account_id = ANY(demo_ids);
+    DELETE FROM py_broker_secret_table WHERE broker_account_id = ANY(demo_ids);
+    DELETE FROM py_broker_master_accounts WHERE py_broker_id = ANY(demo_ids);
+  END IF;
+END $$;
 
 UPDATE py_broker_ip_config
 SET enabled = true
@@ -231,11 +260,11 @@ WHERE UPPER(c.client_id) = UPPER(a.client_id)
 COMMIT;
 SQL
 
-echo "==> Step 4: Restarting core-service to reload OkHttp proxy cache..."
-docker compose -f "$APP_DIR/deploy/docker-compose.kvm2.pg.yml" --env-file "$APP_DIR/.env" restart core-service
+echo "==> Step 4: Rebuilding & starting core-service with demo guard + 25s proxy timeout retry..."
+docker compose -f "$APP_DIR/deploy/docker-compose.kvm2.pg.yml" --env-file "$APP_DIR/.env" up -d --build core-service
 
 echo "==> Waiting for core-service to boot..."
-for i in $(seq 1 40); do
+for i in $(seq 1 60); do
   if curl -fsS http://127.0.0.1:8083/api/v1/market/mode >/dev/null 2>&1; then
     echo ""
     echo "==> core-service UP!"

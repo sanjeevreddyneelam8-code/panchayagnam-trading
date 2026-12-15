@@ -125,7 +125,22 @@ public class ApiRequestHandler {
     private Response executeCall(Request request) throws IOException {
         OkHttpClient scopedClient = com.py.ipconfig.service.BrokerProxyHttpService.currentScopedClient();
         if (scopedClient != null) {
-            return scopedClient.newCall(request).execute();
+            try {
+                return scopedClient.newCall(request).execute();
+            } catch (IOException ex) {
+                String msg = ex.getMessage() != null ? ex.getMessage().toLowerCase() : "";
+                // Retry once on pre-connect timeouts/reset so slow proxy handshakes succeed without risk of duplicate writes
+                if (msg.contains("connect timed out") || msg.contains("failed to connect") || msg.contains("connection reset")) {
+                    log.warn("AngelOne proxy connect attempt failed ({}), retrying once...", ex.getMessage());
+                    try {
+                        Thread.sleep(400);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return scopedClient.newCall(request).execute();
+                }
+                throw ex;
+            }
         }
         if (com.py.ipconfig.service.BrokerProxyHttpService.isStrictProxyActiveInCurrentScope()) {
             throw new IOException("Strict proxy required for this AngelOne connection — blocked unintended direct Hostinger IP call.");

@@ -190,6 +190,36 @@ public class PyBrokerIpConfigService {
         return map;
     }
 
+    private static final java.util.Set<String> DEMO_SEED_CLIENT_IDS = java.util.Set.of(
+            "1100345678", "FP9876543", "AG789012", "ZR123456", "ZR442190",
+            "UP654321", "UP662910", "MO554433", "PM998877", "GW332211",
+            "GR887766", "GR88766"
+    );
+
+    private boolean isFakeDemoClientId(String rawCid) {
+        if (rawCid == null) return true;
+        String cid = rawCid.trim().toUpperCase();
+        return cid.isEmpty() || "NONE".equals(cid) || cid.matches("^PY-\\d+$") || DEMO_SEED_CLIENT_IDS.contains(cid);
+    }
+
+    private boolean isFakeDemoAccount(PyBrokerAccountEntity acc) {
+        if (acc == null || isFakeDemoClientId(acc.getClientId())) {
+            return true;
+        }
+        try {
+            if (acc.getPyUser() != null) {
+                String fullName = acc.getPyUser().getFullName() != null ? acc.getPyUser().getFullName().trim() : "";
+                String phone = acc.getPyUser().getPhoneNumber() != null ? acc.getPyUser().getPhoneNumber().trim() : "";
+                if ("Demo Trader".equalsIgnoreCase(fullName) || "9999999999".equals(phone)) {
+                    return true;
+                }
+            }
+        } catch (Exception ignored) {
+            // Lazy PyUser proxy might not be initialized in unit tests
+        }
+        return false;
+    }
+
     private Set<String> collectUsedProxyIpsForBroker(BrokerType brokerType, String excludeConnectionKey) {
         Set<String> used = new HashSet<>();
         if (brokerType == null) return used;
@@ -197,6 +227,9 @@ public class PyBrokerIpConfigService {
 
         if (allocationRepository != null) {
             for (PyBrokerIpAllocationEntity alloc : allocationRepository.findByBrokerTypeAndActiveTrueOrderBySequenceNumberAsc(brokerType)) {
+                if (isFakeDemoClientId(alloc.getConnectionKey())) {
+                    continue;
+                }
                 if (!normExclude.isEmpty() && normExclude.equalsIgnoreCase(alloc.getConnectionKey())) {
                     continue;
                 }
@@ -207,6 +240,9 @@ public class PyBrokerIpConfigService {
         }
         if (pyBrokerAccountRepository != null) {
             for (PyBrokerAccountEntity acc : pyBrokerAccountRepository.findByActiveAndBrokerType(true, brokerType)) {
+                if (isFakeDemoAccount(acc)) {
+                    continue;
+                }
                 if (!normExclude.isEmpty() && acc.getClientId() != null
                         && normExclude.equalsIgnoreCase(acc.getClientId().trim())) {
                     continue;
@@ -227,6 +263,9 @@ public class PyBrokerIpConfigService {
 
         if (allocationRepository != null) {
             for (PyBrokerIpAllocationEntity alloc : allocationRepository.findByBrokerTypeAndActiveTrueOrderBySequenceNumberAsc(brokerType)) {
+                if (isFakeDemoClientId(alloc.getConnectionKey())) {
+                    continue;
+                }
                 if (!normExclude.isEmpty() && normExclude.equalsIgnoreCase(alloc.getConnectionKey())) {
                     continue;
                 }
@@ -238,6 +277,9 @@ public class PyBrokerIpConfigService {
         }
         if (pyBrokerAccountRepository != null) {
             for (PyBrokerAccountEntity acc : pyBrokerAccountRepository.findByActiveAndBrokerType(true, brokerType)) {
+                if (isFakeDemoAccount(acc)) {
+                    continue;
+                }
                 if (!normExclude.isEmpty() && acc.getClientId() != null
                         && normExclude.equalsIgnoreCase(acc.getClientId().trim())) {
                     continue;
@@ -1412,6 +1454,7 @@ public class PyBrokerIpConfigService {
         Map<BrokerType, List<PyBrokerAccountEntity>> byBroker = new LinkedHashMap<>();
         for (PyBrokerAccountEntity acc : allActive) {
             if (acc.getBrokerType() == null || acc.getClientId() == null || acc.getClientId().isBlank()) continue;
+            if (isFakeDemoAccount(acc)) continue;
             byBroker.computeIfAbsent(acc.getBrokerType(), k -> new ArrayList<>()).add(acc);
         }
 

@@ -369,8 +369,10 @@ public class BrokerProxyHttpService {
                 ? Proxy.Type.SOCKS
                 : Proxy.Type.HTTP;
         OkHttpClient.Builder builder = new OkHttpClient.Builder()
-                .connectTimeout(12, TimeUnit.SECONDS)
-                .readTimeout(18, TimeUnit.SECONDS)
+                .connectTimeout(25, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .writeTimeout(20, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
                 .proxy(new Proxy(proxyType, new InetSocketAddress(ip, cfg.getProxyPort())));
 
         String user = cfg.getProxyUsername();
