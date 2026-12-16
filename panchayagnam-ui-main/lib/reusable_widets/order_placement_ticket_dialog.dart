@@ -720,11 +720,14 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
         final childLegs = copyReceipt?.legs.where((l) => !l.isMaster).toList() ?? [];
         final childFilled = childLegs.where((l) => l.status == 'FILLED').length;
         final childFailed = childLegs.where((l) => l.status == 'REJECTED').toList();
+        final failedPreview = childFailed
+            .map((f) => '${f.broker} ${f.clientId}: ${f.message}')
+            .join(' | ');
         final childSummary = childLegs.isEmpty
             ? ''
             : childFailed.isEmpty
                 ? ' • Copied to $childFilled/${childLegs.length} Child Demats'
-                : ' • Child Status: $childFilled/${childLegs.length} filled, ${childFailed.length} failed (${childFailed.first.clientId}: ${childFailed.first.message})';
+                : ' • Child Status: $childFilled/${childLegs.length} filled, ${childFailed.length} failed ($failedPreview)';
 
         messenger.showSnackBar(
           SnackBar(
@@ -763,7 +766,7 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
             margin: const EdgeInsets.all(16),
-            duration: Duration(seconds: childFailed.isEmpty ? 5 : 8),
+            duration: Duration(seconds: childFailed.isEmpty ? 5 : 10),
           ),
         );
       } else {

@@ -222,50 +222,81 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
         String cached = norenSymbolCache.get(cacheKey);
         if (cached != null && !cached.isBlank()) return cached;
 
-        // Parse underlying, optional strike, CE/PE/FUT from formats like NIFTY29DEC26FUT, CRUDEOIL16DEC267550CE, NIFTY 25300 CE
+        // Parse underlying, optional expiry + strike, CE/PE/FUT from AngelOne OR Noren formats
         String compact = raw.replaceAll("\\s+", "");
         String optType = compact.endsWith("CE") ? "CE" : (compact.endsWith("PE") ? "PE" : "");
         boolean isFut = compact.endsWith("FUT") || raw.contains(" FUT");
         String queryText = raw;
         String targetStrike = "";
+        String targetExpiry = "";
         java.util.regex.Matcher mOpt = java.util.regex.Pattern
-                .compile("^([A-Z&-]+?)(?:\\d{1,2}[A-Z]{3}\\d{2,4})?(\\d+)(CE|PE)$")
+                .compile("^([A-Z&-]+?)(\\d{1,2}[A-Z]{3}\\d{2,4})?(\\d+)(CE|PE)$")
+                .matcher(compact);
+        java.util.regex.Matcher mNorenOpt = java.util.regex.Pattern
+                .compile("^([A-Z&-]+?)(\\d{1,2}[A-Z]{3}\\d{2,4})?(C|P)(\\d+)$")
                 .matcher(compact);
         if (mOpt.matches()) {
             String u = mOpt.group(1);
-            targetStrike = mOpt.group(2);
-            optType = mOpt.group(3);
+            targetExpiry = mOpt.group(2) != null ? mOpt.group(2) : "";
+            targetStrike = mOpt.group(3);
+            optType = mOpt.group(4);
+            queryText = u + " " + targetStrike + " " + optType;
+        } else if (mNorenOpt.matches()) {
+            String u = mNorenOpt.group(1);
+            targetExpiry = mNorenOpt.group(2) != null ? mNorenOpt.group(2) : "";
+            optType = "C".equals(mNorenOpt.group(3)) ? "CE" : "PE";
+            targetStrike = mNorenOpt.group(4);
             queryText = u + " " + targetStrike + " " + optType;
         } else if (isFut) {
             String u = compact.replaceFirst("(?:\\d{1,2}[A-Z]{3}\\d{2,4})?FUT$", "");
             if (!u.isBlank()) queryText = u + " FUT";
         }
+        final String dayMonthExp = targetExpiry.length() >= 5 ? targetExpiry.substring(0, 5) : targetExpiry;
 
         try {
             JSONObject res = profitmartClient.searchScrip(brokerType, userId, accessToken, ex, queryText).get();
             org.json.JSONArray vals = res != null ? res.optJSONArray("values") : null;
             if ((vals == null || vals.length() == 0) && !queryText.equals(raw.split("\\s+")[0])) {
-                res = profitmartClient.searchScrip(brokerType, userId, accessToken, ex,
-                        mOpt.matches() ? mOpt.group(1) + " " + targetStrike : compact.replaceFirst("(?:\\d{1,2}[A-Z]{3}\\d{2,4})?FUT$", "")).get();
+                String fallbackQuery = !targetStrike.isEmpty()
+                        ? compact.replaceFirst("(?:\\d{1,2}[A-Z]{3}\\d{2,4})?(?:[CP]?\\d+(?:CE|PE)?)$", "") + " " + targetStrike
+                        : compact.replaceFirst("(?:\\d{1,2}[A-Z]{3}\\d{2,4})?FUT$", "");
+                res = profitmartClient.searchScrip(brokerType, userId, accessToken, ex, fallbackQuery).get();
                 vals = res != null ? res.optJSONArray("values") : null;
             }
             if (vals != null && vals.length() > 0) {
+                String strikeFallback = null;
                 for (int i = 0; i < vals.length(); i++) {
                     JSONObject v = vals.optJSONObject(i);
                     if (v == null) continue;
                     String tsym = v.optString("tsym", "").trim();
+                    String upperTsym = tsym.toUpperCase();
                     String optt = v.optString("optt", "").trim().toUpperCase();
                     String inst = v.optString("instname", "").trim().toUpperCase();
                     if (!optType.isEmpty()) {
-                        if ((optType.equals(optt) || tsym.toUpperCase().contains(optType + targetStrike) || tsym.toUpperCase().endsWith(optType))
-                                && (targetStrike.isEmpty() || tsym.contains(targetStrike))) {
+                        String norenSideChar = optType.startsWith("C") ? "C" : "P";
+                        boolean matchesSideAndStrike = (optType.equals(optt)
+                                || upperTsym.contains(norenSideChar + targetStrike)
+                                || upperTsym.contains(optType + targetStrike)
+                                || upperTsym.endsWith(optType))
+                                && (targetStrike.isEmpty() || tsym.contains(targetStrike));
+                        if (matchesSideAndStrike) {
+                            if (dayMonthExp.isEmpty() || upperTsym.contains(targetExpiry) || upperTsym.contains(dayMonthExp)) {
+                                norenSymbolCache.put(cacheKey, tsym);
+                                return tsym;
+                            }
+                            if (strikeFallback == null) strikeFallback = tsym;
+                        }
+                    } else if (isFut && inst.startsWith("FUT")) {
+                        if (dayMonthExp.isEmpty() || upperTsym.contains(targetExpiry) || upperTsym.contains(dayMonthExp)) {
                             norenSymbolCache.put(cacheKey, tsym);
                             return tsym;
                         }
-                    } else if (isFut && inst.startsWith("FUT")) {
-                        norenSymbolCache.put(cacheKey, tsym);
-                        return tsym;
+                        if (strikeFallback == null) strikeFallback = tsym;
                     }
+                }
+                if (strikeFallback != null) {
+                    norenSymbolCache.put(cacheKey, strikeFallback);
+                    return strikeFallback;
                 }
                 String first = vals.optJSONObject(0).optString("tsym", "").trim();
                 if (!first.isEmpty()) {
@@ -1499,15 +1530,53 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                         request.getQuantity(), transactionType);
 
                 String tranType = "BUY".equalsIgnoreCase(transactionType) ? "B" : "S";
+                String upperSym = request.getTradingSymbol() != null ? request.getTradingSymbol().trim().toUpperCase() : "";
+                String norenExch = request.getExchange() != null ? request.getExchange().trim().toUpperCase() : "NSE";
+                boolean isNorenDeriv = "NFO".equals(norenExch) || "BFO".equals(norenExch) || "MCX".equals(norenExch);
+                boolean isNorenOpt = upperSym.matches(".*(?:^|\\s|\\d)(CE|PE)$")
+                        || upperSym.matches("^([A-Z&-]+?)(\\d{1,2}[A-Z]{3}\\d{2,4})?(C|P)(\\d+)$");
+                boolean isNorenFut = upperSym.endsWith("FUT") || upperSym.matches(".*\\bFUT\\b.*");
+
                 String priceType = switch (request.getOrderType() != null ? request.getOrderType().toUpperCase() : "MARKET") {
                     case "LIMIT" -> "LMT";
                     case "STOPLOSS", "STOPLOSS_LIMIT" -> "SL-LMT";
                     case "STOPLOSS_MKT", "STOPLOSS_MARKET" -> "SL-MKT";
                     default -> "MKT";
                 };
+                Double reqPriceObj = request.getPrice();
+                double orderPrice = "MKT".equals(priceType) ? 0.0 : (reqPriceObj != null ? reqPriceObj : 0.0);
+
+                // NFO/BFO/MCX Options require LIMIT orders on exchange (Square-Off/Market SELLs auto-convert to Limit @ LTP)
+                if (isNorenOpt && ("MKT".equals(priceType) || orderPrice <= 0.0)) {
+                    priceType = "LMT";
+                    if (reqPriceObj != null && reqPriceObj > 0.0) {
+                        orderPrice = reqPriceObj;
+                    }
+                    if (orderPrice <= 0.0) {
+                        String tok = request.getSymbolToken();
+                        if ((tok == null || tok.isBlank())) {
+                            tok = com.py.controller.LiveMarketDataController.getTokenForSymbol(upperSym);
+                        }
+                        if (tok != null && !tok.isBlank()) {
+                            try {
+                                JSONObject qRes = profitmartClient.getQuotes(
+                                        dematAccount.getBrokerType(), dematAccount.getClientId(),
+                                        accessToken, norenExch, tok).get();
+                                if (qRes != null) {
+                                    double lp = qRes.optDouble("lp", 0.0);
+                                    if (lp > 0.0) orderPrice = lp;
+                                }
+                            } catch (Exception ignored) {}
+                        }
+                    }
+                    if (orderPrice > 0.0) {
+                        orderPrice = snapTickPrice(orderPrice);
+                    }
+                } else if ("LMT".equals(priceType) && (isNorenDeriv || isNorenOpt || isNorenFut) && orderPrice > 0.0) {
+                    orderPrice = snapTickPrice(orderPrice);
+                }
+
                 String rawProdType = request.getProductType() != null ? request.getProductType().toUpperCase() : "INTRADAY";
-                String norenExch = request.getExchange() != null ? request.getExchange().trim().toUpperCase() : "NSE";
-                boolean isNorenDeriv = "NFO".equals(norenExch) || "BFO".equals(norenExch) || "MCX".equals(norenExch);
                 String productType = switch (rawProdType) {
                     case "DELIVERY", "CNC" -> isNorenDeriv ? "M" : "C";
                     case "CARRYFORWARD", "NRML", "MARGIN" -> "M";
@@ -1523,28 +1592,76 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                         norenExch,
                         request.getTradingSymbol());
 
-                JSONObject response = profitmartClient.placeOrder(
-                        dematAccount.getBrokerType(),
-                        dematAccount.getClientId(),
-                        accessToken,
-                        norenExch,
-                        norenSymbol,
-                        tranType,
-                        request.getQuantity(),
-                        0,
-                        priceType,
-                        "MKT".equals(priceType) ? 0.0 : (request.getPrice() != null ? request.getPrice() : 0.0),
-                        null,
-                        productType,
-                        "DAY",
-                        "",
-                        "Y".equalsIgnoreCase(request.getAmo()) ? "Yes" : null).get();
+                JSONObject response = null;
+                Exception lastNorenEx = null;
+                for (int attempt = 0; attempt < 2; attempt++) {
+                    try {
+                        response = profitmartClient.placeOrder(
+                                dematAccount.getBrokerType(),
+                                dematAccount.getClientId(),
+                                accessToken,
+                                norenExch,
+                                norenSymbol,
+                                tranType,
+                                request.getQuantity(),
+                                0,
+                                priceType,
+                                "MKT".equals(priceType) ? 0.0 : orderPrice,
+                                null,
+                                productType,
+                                "DAY",
+                                "",
+                                "Y".equalsIgnoreCase(request.getAmo()) ? "Yes" : null).get();
 
-                order.orderId      = response.optString("norenordno", "");
-                order.uniqueOrderId = response.optString("norenordno", "");
+                        String stat = response != null ? response.optString("stat", "") : "";
+                        String norenOrdNo = response != null ? response.optString("norenordno", "") : "";
+                        String emsg = response != null ? response.optString("emsg", "") : "";
+                        String lowerEmsg = emsg.toLowerCase();
 
-                if (order.orderId == null || order.orderId.isEmpty()) {
-                    String emsg = response.optString("emsg", "Null response from " + dematAccount.getBrokerType());
+                        if (attempt == 0 && (norenOrdNo.isBlank() || "Not_Ok".equalsIgnoreCase(stat))
+                                && (lowerEmsg.contains("session expired") || lowerEmsg.contains("invalid session")
+                                || lowerEmsg.contains("token") || lowerEmsg.contains("unauthorized"))) {
+                            log.warn("{} session expired during placeOrder for clientId={}; refreshing and retrying...",
+                                    dematAccount.getBrokerType(), dematAccount.getClientId());
+                            String refreshed = pyTokenValidationService.refreshTokenInNewTransaction(dematAccount);
+                            if (refreshed != null && !refreshed.isBlank()) {
+                                accessToken = refreshed;
+                                continue;
+                            }
+                        }
+                        break;
+                    } catch (Exception exNoren) {
+                        lastNorenEx = exNoren;
+                        Throwable cause = exNoren.getCause() != null ? exNoren.getCause() : exNoren;
+                        String em = cause.getMessage() != null ? cause.getMessage().toLowerCase() : "";
+                        if (attempt == 0 && (em.contains("session expired") || em.contains("invalid session")
+                                || em.contains("token") || em.contains("unauthorized"))) {
+                            String refreshed = pyTokenValidationService.refreshTokenInNewTransaction(dematAccount);
+                            if (refreshed != null && !refreshed.isBlank()) {
+                                accessToken = refreshed;
+                                continue;
+                            }
+                        }
+                        if (attempt == 0 && (em.contains("timed out") || em.contains("timeout")
+                                || em.contains("gateway call failed") || em.contains("reset") || em.contains("eof"))) {
+                            try { Thread.sleep(350); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+                            continue;
+                        }
+                        throw exNoren;
+                    }
+                }
+                if (response == null && lastNorenEx != null) {
+                    throw lastNorenEx;
+                }
+
+                order.orderId      = response != null ? response.optString("norenordno", "") : "";
+                order.uniqueOrderId = order.orderId;
+
+                if (order.orderId == null || order.orderId.isEmpty()
+                        || (response != null && "Not_Ok".equalsIgnoreCase(response.optString("stat", "")))) {
+                    String emsg = response != null
+                            ? response.optString("emsg", "Rejected by " + dematAccount.getBrokerType())
+                            : ("Null response from " + dematAccount.getBrokerType());
                     audit.setStatus("FAILED");
                     audit.setRemarks(emsg);
                     individualOrderAuditRepository.save(audit);
@@ -1689,7 +1806,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
             return getPaperOrderHistory(accId, dematAccount);
         }
 
-        return switch (dematAccount.getBrokerType()) {
+        JSONObject resultJson = switch (dematAccount.getBrokerType()) {
 
             case ANGELONE -> {
                 try {
@@ -1748,11 +1865,29 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                     String accessToken = pyTokenValidationService.getValidAccessToken(accId);
                     if (accessToken == null) throw new RuntimeException(
                             "Token unavailable for clientId: " + dematAccount.getClientId());
-                    JSONArray result = profitmartClient.getOrderBook(
-                            dematAccount.getBrokerType(),
-                            dematAccount.getClientId(),
-                            accessToken).get();
-                    yield normalizeProfitmartOrders(result);
+                    JSONArray result;
+                    try {
+                        result = profitmartClient.getOrderBook(
+                                dematAccount.getBrokerType(),
+                                dematAccount.getClientId(),
+                                accessToken).get();
+                    } catch (Exception norenEx) {
+                        String em = norenEx.getMessage() != null ? norenEx.getMessage().toLowerCase() : "";
+                        if (em.contains("session") || em.contains("invalid") || em.contains("token")) {
+                            String refreshed = pyTokenValidationService.refreshTokenInNewTransaction(dematAccount);
+                            if (refreshed != null && !refreshed.isBlank()) {
+                                result = profitmartClient.getOrderBook(
+                                        dematAccount.getBrokerType(),
+                                        dematAccount.getClientId(),
+                                        refreshed).get();
+                            } else {
+                                throw norenEx;
+                            }
+                        } else {
+                            throw norenEx;
+                        }
+                    }
+                    yield normalizeProfitmartOrders(result, dematAccount.getBrokerType().name());
                 } catch (Exception e) {
                     throw new RuntimeException("Failed to fetch " + dematAccount.getBrokerType() + " order history: " + e.getMessage(), e);
                 }
@@ -1805,8 +1940,73 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 }
             }
 
-            default -> new JSONObject();
+            default -> buildOrderResponse(new JSONArray());
         };
+        return enrichOrdersWithClientAndAuditFailures(accId, dematAccount, resultJson);
+    }
+
+    private JSONObject enrichOrdersWithClientAndAuditFailures(
+            Long accId, PyBrokerAccountEntity dematAccount, JSONObject orderResp) {
+        if (orderResp == null) {
+            orderResp = buildOrderResponse(new JSONArray());
+        }
+        JSONArray data = orderResp.optJSONArray("data");
+        if (data == null) {
+            data = new JSONArray();
+            orderResp.put("data", data);
+        }
+        String clientId = dematAccount.getClientId() != null ? dematAccount.getClientId() : "";
+        String brokerName = dematAccount.getBrokerType() != null ? dematAccount.getBrokerType().name() : "BROKER";
+        java.util.Set<String> seenIds = new java.util.HashSet<>();
+        for (int i = 0; i < data.length(); i++) {
+            JSONObject o = data.optJSONObject(i);
+            if (o == null) continue;
+            if (!o.has("clientId") || o.optString("clientId", "").isBlank()) o.put("clientId", clientId);
+            if (!o.has("accId")) o.put("accId", accId);
+            if (!o.has("broker") || o.optString("broker", "").isBlank()) o.put("broker", brokerName);
+            String oid = o.optString("orderid", "");
+            if (!oid.isBlank()) seenIds.add(oid);
+        }
+
+        // Include today's pre-orderbook FAILED audits so rejected legs (e.g. session/margin/timeout) are visible
+        if (individualOrderAuditRepository != null) {
+            try {
+                LocalDate today = LocalDate.now();
+                List<IndividualOrderAuditEntity> audits =
+                        individualOrderAuditRepository.findByDematAccountIdOrderByExecutedAtDesc(accId);
+                for (IndividualOrderAuditEntity a : audits) {
+                    if (a.getExecutedAt() == null || !today.equals(a.getExecutedAt().toLocalDate())) continue;
+                    if (!"FAILED".equalsIgnoreCase(a.getStatus())) continue;
+                    String auditOid = a.getOrderId() != null && !a.getOrderId().isBlank()
+                            ? a.getOrderId()
+                            : "FAIL-" + a.getId();
+                    if (seenIds.contains(auditOid)) continue;
+                    int qty = a.getQuantity() != null ? a.getQuantity() : 0;
+                    double p = a.getPrice() != null ? a.getPrice() : 0.0;
+                    String time = a.getExecutedAt().format(java.time.format.DateTimeFormatter.ofPattern("dd-MMM-yyyy HH:mm:ss"));
+                    JSONObject obj = buildUnifiedOrder(
+                            a.getVariety() != null ? a.getVariety() : "NORMAL",
+                            a.getOrderType() != null ? a.getOrderType() : "MARKET",
+                            a.getProductType() != null ? a.getProductType() : "INTRADAY",
+                            "DAY",
+                            p, 0.0, qty, 0,
+                            a.getTradingSymbol() != null ? a.getTradingSymbol() : "",
+                            a.getTransactionType() != null ? a.getTransactionType() : "SELL",
+                            a.getExchange() != null ? a.getExchange() : "NSE",
+                            a.getSymbolToken() != null ? a.getSymbolToken() : "",
+                            p, 0, qty,
+                            auditOid, auditOid, "",
+                            "rejected",
+                            time, time,
+                            a.getRemarks() != null ? a.getRemarks() : "Order failed before reaching broker",
+                            brokerName);
+                    obj.put("clientId", clientId);
+                    obj.put("accId", accId);
+                    data.put(obj);
+                }
+            } catch (Exception ignored) {}
+        }
+        return orderResp;
     }
 
     private JSONObject getPaperOrderHistory(Long accId, PyBrokerAccountEntity dematAccount) {
@@ -1970,7 +2170,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
         }
     }
 
-    private JSONObject normalizeProfitmartOrders(JSONArray data) {
+    private JSONObject normalizeProfitmartOrders(JSONArray data, String brokerLabel) {
         try {
             if (data == null) return buildOrderResponse(new JSONArray());
             JSONArray normalized = new JSONArray();
@@ -1978,30 +2178,55 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 JSONObject o = data.getJSONObject(i);
                 int totalQty  = o.optInt("qty", 0);
                 int filledQty = o.optInt("fillshares", 0);
+                String rawTran = o.optString("trantype", "").trim().toUpperCase();
+                String txType = "B".equals(rawTran) || "BUY".equals(rawTran) ? "BUY"
+                        : ("S".equals(rawTran) || "SELL".equals(rawTran) ? "SELL" : rawTran);
+                String rawOrdType = o.optString("prctyp", "").trim().toUpperCase();
+                String ordType = switch (rawOrdType) {
+                    case "MKT" -> "MARKET";
+                    case "LMT" -> "LIMIT";
+                    case "SL-LMT" -> "STOPLOSS_LIMIT";
+                    case "SL-MKT" -> "STOPLOSS_MARKET";
+                    default -> rawOrdType;
+                };
+                String rawPrd = o.optString("prd", "").trim().toUpperCase();
+                String prodType = switch (rawPrd) {
+                    case "I" -> "INTRADAY";
+                    case "C" -> "DELIVERY";
+                    case "M" -> "CARRYFORWARD";
+                    case "H" -> "COVER";
+                    case "B" -> "BRACKET";
+                    default -> rawPrd;
+                };
+                double orderPrc = o.optDouble("prc", 0);
+                double avgPrc = o.optDouble("avgprc", 0);
+                if (avgPrc <= 0.0) avgPrc = orderPrc;
+                String remarks = o.optString("rejreason", "");
+                if (remarks.isBlank()) remarks = o.optString("emsg", "");
                 normalized.put(buildUnifiedOrder(
                         "NORMAL",
-                        o.optString("prctyp",    ""),
-                        o.optString("prd",       ""),
-                        o.optString("ret",       "DAY"),
-                        o.optDouble("prc",       0),
-                        o.optDouble("trgprc",    0),
+                        ordType,
+                        prodType,
+                        o.optString("ret", "DAY"),
+                        orderPrc,
+                        o.optDouble("trgprc", 0),
                         totalQty,
-                        o.optInt("dscqty",       0),
-                        o.optString("tsym",      ""),
-                        o.optString("trantype",  ""),
-                        o.optString("exch",      ""),
-                        o.optString("token",     ""),
-                        o.optDouble("avgprc",    0),
+                        o.optInt("dscqty", 0),
+                        o.optString("tsym", ""),
+                        txType,
+                        o.optString("exch", ""),
+                        o.optString("token", ""),
+                        avgPrc,
                         filledQty,
-                        totalQty - filledQty,
+                        Math.max(0, totalQty - filledQty),
                         o.optString("norenordno", ""),
                         o.optString("norenordno", ""),
-                        o.optString("exch_tm",    ""),
+                        o.optString("exch_tm", ""),
                         mapProfitmartStatus(o.optString("status", "")),
-                        o.optString("norentm",    ""),
-                        o.optString("exch_tm",    ""),
-                        o.optString("rejreason",  ""),
-                        "PROFITMART"));
+                        o.optString("norentm", ""),
+                        o.optString("exch_tm", ""),
+                        remarks,
+                        brokerLabel != null ? brokerLabel : "PROFITMART"));
             }
             return buildOrderResponse(normalized);
         } catch (Exception e) {
@@ -2269,7 +2494,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
         if (accessToken == null) throw new RuntimeException(
                 "Token unavailable for clientId: " + account.getClientId());
 
-        return switch (account.getBrokerType()) {
+        JSONObject rawPositions = switch (account.getBrokerType()) {
 
             case ANGELONE -> {
                 SmartConnect smartConnect = new SmartConnect(account.getSecret().getApiKey());
@@ -2279,15 +2504,29 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
 
             case PROFITMART, SHOONYA, FLATTRADE -> {
                 try {
-                    JSONArray result = profitmartClient.getPositions(
-                            account.getBrokerType(),
-                            account.getClientId(),
-                            accessToken).get();
-                    JSONObject response = new JSONObject();
-                    response.put("status",  true);
-                    response.put("message", "SUCCESS");
-                    response.put("data",    result != null ? result : new JSONArray());
-                    yield response;
+                    JSONArray result;
+                    try {
+                        result = profitmartClient.getPositions(
+                                account.getBrokerType(),
+                                account.getClientId(),
+                                accessToken).get();
+                    } catch (Exception norenEx) {
+                        String em = norenEx.getMessage() != null ? norenEx.getMessage().toLowerCase() : "";
+                        if (em.contains("session") || em.contains("invalid") || em.contains("token")) {
+                            String refreshed = pyTokenValidationService.refreshTokenInNewTransaction(account);
+                            if (refreshed != null && !refreshed.isBlank()) {
+                                result = profitmartClient.getPositions(
+                                        account.getBrokerType(),
+                                        account.getClientId(),
+                                        refreshed).get();
+                            } else {
+                                throw norenEx;
+                            }
+                        } else {
+                            throw norenEx;
+                        }
+                    }
+                    yield normalizeProfitmartPositions(result, account);
                 } catch (Exception e) {
                     throw new RuntimeException("Failed to fetch " + account.getBrokerType() + " positions: " + e.getMessage(), e);
                 }
@@ -2346,6 +2585,89 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
             default -> throw new IllegalArgumentException(
                     "Positions not supported for broker: " + account.getBrokerType());
         };
+        if (rawPositions == null) {
+            rawPositions = new JSONObject().put("status", true).put("data", new JSONArray());
+        }
+        JSONArray posArr = rawPositions.optJSONArray("data");
+        if (posArr != null) {
+            String cid = account.getClientId() != null ? account.getClientId() : "";
+            String brokerLabel = account.getBrokerType() != null ? account.getBrokerType().name() : "BROKER";
+            for (int i = 0; i < posArr.length(); i++) {
+                JSONObject row = posArr.optJSONObject(i);
+                if (row == null) continue;
+                if (!row.has("clientId") || row.optString("clientId", "").isBlank()) row.put("clientId", cid);
+                if (!row.has("accId")) row.put("accId", accId);
+                if (!row.has("broker") || row.optString("broker", "").isBlank()) row.put("broker", brokerLabel);
+            }
+        }
+        return rawPositions;
+    }
+
+    private JSONObject normalizeProfitmartPositions(JSONArray data, PyBrokerAccountEntity account) {
+        JSONArray normalized = new JSONArray();
+        if (data != null) {
+            String brokerLabel = account != null && account.getBrokerType() != null
+                    ? account.getBrokerType().name()
+                    : "PROFITMART";
+            String clientId = account != null && account.getClientId() != null ? account.getClientId() : "";
+            for (int i = 0; i < data.length(); i++) {
+                JSONObject o = data.optJSONObject(i);
+                if (o == null) continue;
+                String tsym = o.optString("tsym", "").trim();
+                String exch = o.optString("exch", "NSE").trim();
+                String tok = o.optString("token", "").trim();
+                String rawPrd = o.optString("prd", "I").trim().toUpperCase();
+                String prodType = switch (rawPrd) {
+                    case "I" -> "INTRADAY";
+                    case "C" -> "DELIVERY";
+                    case "M" -> "CARRYFORWARD";
+                    case "H" -> "COVER";
+                    case "B" -> "BRACKET";
+                    default -> rawPrd;
+                };
+                int dayBuy = o.optInt("daybuyqty", 0);
+                int daySell = o.optInt("daysellqty", 0);
+                int cfBuy = o.optInt("cfbuyqty", 0);
+                int cfSell = o.optInt("cfsellqty", 0);
+                int totalBuy = dayBuy + cfBuy;
+                int totalSell = daySell + cfSell;
+                int netQty = o.has("netqty") ? o.optInt("netqty", totalBuy - totalSell) : (totalBuy - totalSell);
+                double buyAvg = o.optDouble("daybuyavgprc", 0.0);
+                if (buyAvg <= 0.0) buyAvg = o.optDouble("netavgprc", 0.0);
+                double sellAvg = o.optDouble("daysellavgprc", 0.0);
+                double netAvg = o.optDouble("netavgprc", buyAvg > 0.0 ? buyAvg : sellAvg);
+                double ltp = o.optDouble("lp", netAvg);
+                double urmtom = o.optDouble("urmtom", 0.0);
+                double rpnl = o.optDouble("rpnl", 0.0);
+                double pnl = (urmtom != 0.0 || rpnl != 0.0) ? (urmtom + rpnl) : ((ltp - netAvg) * netQty);
+
+                JSONObject p = new JSONObject();
+                p.put("tradingsymbol", tsym);
+                p.put("tsym", tsym);
+                p.put("exchange", exch);
+                p.put("symboltoken", tok);
+                p.put("producttype", prodType);
+                p.put("prd", rawPrd);
+                p.put("netqty", netQty);
+                p.put("buyqty", totalBuy);
+                p.put("sellqty", totalSell);
+                p.put("buyavgprice", round(buyAvg > 0.0 ? buyAvg : netAvg));
+                p.put("sellavgprice", round(sellAvg));
+                p.put("avgprice", round(netAvg));
+                p.put("ltp", round(ltp));
+                p.put("unrealised", round(urmtom));
+                p.put("realised", round(rpnl));
+                p.put("pnl", round(pnl));
+                p.put("broker", brokerLabel);
+                p.put("clientId", clientId);
+                if (account != null) p.put("accId", account.getId());
+                normalized.put(p);
+            }
+        }
+        return new JSONObject()
+                .put("status", true)
+                .put("message", "SUCCESS")
+                .put("data", normalized);
     }
 
     // ── HOLDINGS ──────────────────────────────────────────────────────────────

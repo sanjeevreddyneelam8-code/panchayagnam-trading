@@ -996,6 +996,9 @@ public class PyGroupOrderService {
         String amo          = null;
 
         String norenSymbol = stock.getTradingSymbol() != null ? stock.getTradingSymbol().trim().toUpperCase() : "";
+        boolean isNorenOpt = norenSymbol.matches(".*(?:^|\\s|\\d)(CE|PE)$")
+                || norenSymbol.matches("^([A-Z&-]+?)(\\d{1,2}[A-Z]{3}\\d{2,4})?(C|P)(\\d+)$");
+        String resolvedNorenTok = stock.getSymbolToken() != null ? stock.getSymbolToken() : "";
         if (!isGrpDerivEx && "NSE".equals(rawGrpExch) && !norenSymbol.endsWith("-EQ") && !norenSymbol.endsWith("-BE") && !norenSymbol.contains(" ")) {
             norenSymbol = norenSymbol + "-EQ";
         } else if (isGrpDerivEx) {
@@ -1003,6 +1006,7 @@ public class PyGroupOrderService {
                 String compact = norenSymbol.replaceAll("\\s+", "");
                 String query = compact;
                 String targetStrike = "";
+                String targetExpiry = "";
                 String optT = compact.endsWith("CE") ? "CE" : (compact.endsWith("PE") ? "PE" : "");
                 boolean isFut = compact.endsWith("FUT");
                 java.util.regex.Matcher mOpt = java.util.regex.Pattern
@@ -1012,28 +1016,77 @@ public class PyGroupOrderService {
                     targetStrike = mOpt.group(2);
                     optT = mOpt.group(3);
                     query = mOpt.group(1) + " " + targetStrike + " " + optT;
+                    java.util.regex.Matcher mWithExp = java.util.regex.Pattern
+                            .compile("^([A-Z&-]+?)(\\d{1,2}[A-Z]{3}\\d{2,4})(\\d+)(CE|PE)$")
+                            .matcher(compact);
+                    if (mWithExp.matches()) {
+                        targetExpiry = mWithExp.group(2);
+                    }
                 } else if (isFut) {
                     query = compact.replaceFirst("(?:\\d{1,2}[A-Z]{3}\\d{2,4})?FUT$", "") + " FUT";
                 }
+                String dayMonthExp = targetExpiry.length() >= 5 ? targetExpiry.substring(0, 5) : targetExpiry;
                 JSONObject sRes = profitmartMicroserviceClient.searchScrip(account.getBrokerType(), userId, susertoken, rawGrpExch, query).get();
                 org.json.JSONArray vals = sRes != null ? sRes.optJSONArray("values") : null;
                 if (vals != null && vals.length() > 0) {
+                    String fallbackTsym = null;
+                    String fallbackTok = null;
                     for (int idx = 0; idx < vals.length(); idx++) {
                         JSONObject item = vals.optJSONObject(idx);
                         if (item == null) continue;
                         String tsym = item.optString("tsym", "").trim();
+                        String upperT = tsym.toUpperCase();
                         String optt = item.optString("optt", "").trim().toUpperCase();
                         String inst = item.optString("instname", "").trim().toUpperCase();
-                        if (!optT.isEmpty() && (optT.equals(optt) || tsym.contains(targetStrike))) {
-                            norenSymbol = tsym;
-                            break;
+                        if (!optT.isEmpty() && (optT.equals(optt) || upperT.contains(targetStrike))) {
+                            if (dayMonthExp.isEmpty() || upperT.contains(targetExpiry) || upperT.contains(dayMonthExp)) {
+                                norenSymbol = tsym;
+                                resolvedNorenTok = item.optString("token", resolvedNorenTok);
+                                fallbackTsym = null;
+                                break;
+                            }
+                            if (fallbackTsym == null) {
+                                fallbackTsym = tsym;
+                                fallbackTok = item.optString("token", resolvedNorenTok);
+                            }
                         } else if (isFut && inst.startsWith("FUT")) {
-                            norenSymbol = tsym;
-                            break;
+                            if (dayMonthExp.isEmpty() || upperT.contains(targetExpiry) || upperT.contains(dayMonthExp)) {
+                                norenSymbol = tsym;
+                                resolvedNorenTok = item.optString("token", resolvedNorenTok);
+                                fallbackTsym = null;
+                                break;
+                            }
+                            if (fallbackTsym == null) {
+                                fallbackTsym = tsym;
+                                fallbackTok = item.optString("token", resolvedNorenTok);
+                            }
                         }
+                    }
+                    if (fallbackTsym != null) {
+                        norenSymbol = fallbackTsym;
+                        resolvedNorenTok = fallbackTok;
                     }
                 }
             } catch (Exception ignored) {}
+        }
+
+        if (isNorenOpt && ("MKT".equals(priceType) || price <= 0.0)) {
+            priceType = "LMT";
+            if (stock.getPrice() != null && stock.getPrice() > 0.0) {
+                price = stock.getPrice();
+            }
+            if (price <= 0.0 && resolvedNorenTok != null && !resolvedNorenTok.isBlank()) {
+                try {
+                    JSONObject qRes = profitmartMicroserviceClient.getQuotes(
+                            account.getBrokerType(), userId, susertoken, rawGrpExch, resolvedNorenTok).get();
+                    if (qRes != null && qRes.optDouble("lp", 0.0) > 0.0) {
+                        price = qRes.optDouble("lp", 0.0);
+                    }
+                } catch (Exception ignored) {}
+            }
+            if (price > 0.0) {
+                price = Math.round(price * 20.0) / 20.0;
+            }
         }
 
         log.info("{} group order | symbol={} resolvedNoren={} qty={} tranType={} priceType={} prd={}",

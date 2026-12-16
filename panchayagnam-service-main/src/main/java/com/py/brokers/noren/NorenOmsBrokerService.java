@@ -334,10 +334,11 @@ public class NorenOmsBrokerService {
         payload.put("exch", exchange != null ? exchange.trim().toUpperCase() : "NSE");
         payload.put("tsym", tradingSymbol != null ? tradingSymbol.trim() : "");
         payload.put("qty", String.valueOf(quantity));
-        payload.put("prc", String.valueOf(price));
+        String normPriceType = priceType != null ? priceType.trim().toUpperCase() : "MKT";
+        payload.put("prc", ("MKT".equals(normPriceType) && price <= 0.0) ? "0" : String.valueOf(price));
         payload.put("prd", productType != null ? productType : "I");
         payload.put("trantype", tranType != null ? tranType : "B");
-        payload.put("prctyp", priceType != null ? priceType : "MKT");
+        payload.put("prctyp", normPriceType);
         payload.put("ret", (retention != null && !retention.isBlank()) ? retention : "DAY");
         payload.put("ordersource", "API");
         if (triggerPrice != null && triggerPrice > 0) {

@@ -28,6 +28,9 @@ class _OrdersViewState extends State<OrdersView> {
 
   final List<Map<String, dynamic>> _orders = [];
   bool _isLoadingOrders = false;
+  int _syncedBrokers = 0;
+  int _totalBrokers = 0;
+  final List<String> _syncErrors = [];
   DateTime? _lastOrdersFetch;
   Timer? _orderTimer;
 
@@ -44,85 +47,251 @@ class _OrdersViewState extends State<OrdersView> {
     super.dispose();
   }
 
+  static String _normalizeSide(String raw) {
+    final s = raw.trim().toUpperCase();
+    if (s == 'B' || s == 'BUY') return 'BUY';
+    if (s == 'S' || s == 'SELL') return 'SELL';
+    return s.isEmpty ? 'BUY' : s;
+  }
+
+  static String _normalizeOrderType(String raw) {
+    final t = raw.trim().toUpperCase();
+    switch (t) {
+      case 'MKT':
+        return 'MARKET';
+      case 'LMT':
+        return 'LIMIT';
+      case 'SL-LMT':
+        return 'STOPLOSS_LIMIT';
+      case 'SL-MKT':
+        return 'STOPLOSS_MARKET';
+      default:
+        return t.isEmpty ? 'MARKET' : t;
+    }
+  }
+
+  static String _normalizeProduct(String raw) {
+    final p = raw.trim().toUpperCase();
+    switch (p) {
+      case 'I':
+        return 'INTRADAY';
+      case 'C':
+        return 'DELIVERY';
+      case 'M':
+        return 'CARRYFORWARD';
+      case 'H':
+        return 'COVER';
+      case 'B':
+        return 'BRACKET';
+      default:
+        return p.isEmpty ? 'INTRADAY' : p;
+    }
+  }
+
+  static int _parseTimeSortKey(String timeStr) {
+    final t = timeStr.trim();
+    if (t.isEmpty) return 0;
+    try {
+      for (final fmt in const [
+        'dd-MMM-yyyy HH:mm:ss',
+        'HH:mm:ss dd-MM-yyyy',
+        'yyyy-MM-ddTHH:mm:ss',
+        'yyyy-MM-dd HH:mm:ss',
+      ]) {
+        try {
+          return DateFormat(fmt).parse(t).millisecondsSinceEpoch;
+        } catch (_) {}
+      }
+      final hhmmss = RegExp(r'(\d{2}):(\d{2}):(\d{2})').firstMatch(t);
+      if (hhmmss != null) {
+        final h = int.parse(hhmmss.group(1)!);
+        final m = int.parse(hhmmss.group(2)!);
+        final s = int.parse(hhmmss.group(3)!);
+        final now = DateTime.now();
+        return DateTime(now.year, now.month, now.day, h, m, s).millisecondsSinceEpoch;
+      }
+    } catch (_) {}
+    return 0;
+  }
+
   Future<void> _fetchRealOrders() async {
+    if (_isLoadingOrders) return;
     final engine = CopyTradingEngine()..syncWithStorage();
     final accounts = engine.accounts.where((a) => a.isActive).toList();
     if (accounts.isEmpty) return;
 
     _lastOrdersFetch = DateTime.now();
+    if (mounted) {
+      setState(() => _isLoadingOrders = true);
+    }
+
     try {
       final headers = Map<String, String>.from(AuthHeaderHelper.getHeaders());
       final List<Map<String, dynamic>> fetched = [];
+      final List<String> errors = [];
+      int syncedCount = 0;
 
-      for (final acc in accounts) {
-        if (acc.id.isEmpty) continue;
-        final url = '${ApiUrls.baseUrl}/pyBrokerApi/order/history?accId=${acc.id}';
-        final resp = await http.get(Uri.parse(url), headers: headers).timeout(const Duration(seconds: 8));
-        if (resp.statusCode == 200) {
-          final decoded = jsonDecode(resp.body);
-          List<dynamic> list = [];
-          if (decoded is Map && decoded['data'] is List) {
-            list = decoded['data'] as List;
-          } else if (decoded is List) {
-            list = decoded;
+      // Fetch ALL active broker accounts in parallel so one timeout/error never hides ProfitMart or other brokers
+      final perAccResults = await Future.wait(accounts.map((acc) async {
+        final int? accId = engine.resolveNumericAccId(acc);
+        if (accId == null || accId <= 0) {
+          return (acc, <Map<String, dynamic>>[], 'Missing server ID');
+        }
+        try {
+          final url = '${ApiUrls.baseUrl}/pyBrokerApi/order/history?accId=$accId';
+          final resp = await http.get(Uri.parse(url), headers: headers).timeout(const Duration(seconds: 20));
+          if (resp.statusCode == 200) {
+            final decoded = jsonDecode(resp.body);
+            List<dynamic> list = [];
+            if (decoded is Map && decoded['data'] is List) {
+              list = decoded['data'] as List;
+            } else if (decoded is List) {
+              list = decoded;
+            }
+            final List<Map<String, dynamic>> rows = [];
+            for (final item in list) {
+              if (item is! Map) continue;
+              final orderId = (item['orderid'] ?? item['orderId'] ?? item['uniqueOrderId'] ?? '').toString();
+              final sym = (item['tradingsymbol'] ?? item['tradingSymbol'] ?? item['symbol'] ?? item['tsym'] ?? '').toString();
+              if (orderId.isEmpty && sym.isEmpty) continue;
+
+              final time = (item['updatetime'] ?? item['ordertime'] ?? item['exchtime'] ?? item['time'] ?? 'Today').toString();
+              final side = _normalizeSide((item['transactiontype'] ?? item['trantype'] ?? item['side'] ?? 'BUY').toString());
+              final orderType = _normalizeOrderType((item['ordertype'] ?? item['prctyp'] ?? item['type'] ?? 'MARKET').toString());
+              final product = _normalizeProduct((item['producttype'] ?? item['prd'] ?? item['product'] ?? 'INTRADAY').toString());
+              final filledQty = (item['filledshares'] ?? item['fillshares'] ?? item['quantity'] ?? item['qty'] ?? '0').toString();
+              final totalQty = (item['quantity'] ?? item['qty'] ?? filledQty).toString();
+              final avgP = double.tryParse((item['averageprice'] ?? item['avgprc'] ?? '0').toString()) ?? 0.0;
+              final ordP = double.tryParse((item['price'] ?? item['prc'] ?? '0').toString()) ?? 0.0;
+              final price = avgP > 0 ? avgP : ordP;
+              final status = (item['status'] ?? item['orderstatus'] ?? 'COMPLETE').toString().toUpperCase();
+              final clientId = (item['clientId'] ?? acc.clientId).toString().trim();
+              final brokerName = (item['broker'] ?? acc.broker).toString().trim().toUpperCase();
+              final remarks = (item['text'] ?? item['rejreason'] ?? item['remarks'] ?? '').toString().trim();
+
+              rows.add({
+                'orderId': orderId.isNotEmpty ? orderId : 'ORD-${DateTime.now().millisecondsSinceEpoch % 1000000}',
+                'time': time,
+                'sortTs': _parseTimeSortKey(time),
+                'symbol': sym,
+                'side': side,
+                'type': orderType,
+                'product': product,
+                'qty': '$filledQty / $totalQty',
+                'price': price,
+                'status': status,
+                'clientId': clientId,
+                'broker': brokerName,
+                'remarks': remarks,
+                'source': '$brokerName ($clientId)',
+                'latency': '${acc.lastLatencyMs > 0 ? acc.lastLatencyMs : 11}ms',
+              });
+            }
+            return (acc, rows, '');
+          } else {
+            String errMsg = 'HTTP ${resp.statusCode}';
+            try {
+              final d = jsonDecode(resp.body);
+              if (d is Map && d['message'] != null) errMsg = d['message'].toString();
+            } catch (_) {}
+            return (acc, <Map<String, dynamic>>[], errMsg);
           }
+        } catch (e) {
+          return (acc, <Map<String, dynamic>>[], e.toString().replaceFirst('Exception: ', ''));
+        }
+      }).toList());
 
-          for (final item in list) {
-            if (item is! Map) continue;
-            final orderId = (item['orderid'] ?? item['orderId'] ?? item['uniqueOrderId'] ?? '').toString();
-            final sym = (item['tradingsymbol'] ?? item['tradingSymbol'] ?? item['symbol'] ?? '').toString();
-            if (orderId.isEmpty && sym.isEmpty) continue;
+      for (final res in perAccResults) {
+        final acc = res.$1;
+        final rows = res.$2;
+        final err = res.$3;
+        if (err.isEmpty) {
+          syncedCount++;
+          fetched.addAll(rows);
+        } else {
+          errors.add('${acc.broker} ${acc.clientId}: $err');
+        }
+      }
 
-            final time = (item['updatetime'] ?? item['ordertime'] ?? item['time'] ?? 'Today').toString();
-            final side = (item['transactiontype'] ?? item['side'] ?? 'BUY').toString().toUpperCase();
-            final orderType = (item['ordertype'] ?? item['type'] ?? 'MARKET').toString().toUpperCase();
-            final product = (item['producttype'] ?? item['product'] ?? 'MIS').toString().toUpperCase();
-            final filledQty = (item['filledshares'] ?? item['quantity'] ?? item['qty'] ?? '0').toString();
-            final totalQty = (item['quantity'] ?? item['qty'] ?? filledQty).toString();
-            final price = double.tryParse((item['averageprice'] ?? item['price'] ?? '0').toString()) ?? 0.0;
-            final status = (item['status'] ?? item['orderstatus'] ?? 'COMPLETED').toString().toUpperCase();
-
-            fetched.add({
-              'orderId': orderId.isNotEmpty ? orderId : 'ORD-${DateTime.now().millisecondsSinceEpoch % 1000000}',
-              'time': time,
-              'symbol': sym,
-              'side': side,
-              'type': orderType,
-              'product': product,
-              'qty': '$filledQty / $totalQty',
-              'price': price,
-              'status': status,
-              'source': '${acc.broker} Live Gateway',
-              'latency': '${acc.lastLatencyMs > 0 ? acc.lastLatencyMs : 11}ms',
-            });
+      // Also include recent in-memory REJECTED copy-trading legs that failed before reaching broker OrderBook
+      final existingKeys = fetched
+          .map((o) => '${(o['clientId'] ?? '').toString().toUpperCase()}|${(o['symbol'] ?? '').toString().toUpperCase()}|${o['side']}')
+          .toSet();
+      for (final receipt in engine.executionHistory) {
+        final now = DateTime.now();
+        if (receipt.timestamp.year != now.year || receipt.timestamp.month != now.month || receipt.timestamp.day != now.day) {
+          continue;
+        }
+        final formattedTime = DateFormat('dd-MMM-yyyy HH:mm:ss').format(receipt.timestamp);
+        for (final leg in receipt.legs) {
+          if (leg.status == 'REJECTED') {
+            final key = '${leg.clientId.toUpperCase()}|${receipt.symbol.toUpperCase()}|${leg.side.toUpperCase()}';
+            if (!existingKeys.contains(key)) {
+              fetched.add({
+                'orderId': leg.orderId.isNotEmpty ? leg.orderId : receipt.tradeId,
+                'time': formattedTime,
+                'sortTs': receipt.timestamp.millisecondsSinceEpoch,
+                'symbol': receipt.symbol,
+                'side': leg.side.toUpperCase(),
+                'type': _normalizeOrderType(receipt.orderType),
+                'product': _normalizeProduct(receipt.productType),
+                'qty': '0 / ${leg.qty}',
+                'price': leg.price,
+                'status': 'REJECTED',
+                'clientId': leg.clientId,
+                'broker': leg.broker.toUpperCase(),
+                'remarks': leg.message,
+                'source': '${leg.broker.toUpperCase()} (${leg.clientId})',
+                'latency': '${leg.latencyMs}ms',
+              });
+              existingKeys.add(key);
+            }
           }
         }
       }
+
+      fetched.sort((a, b) => ((b['sortTs'] as int?) ?? 0).compareTo((a['sortTs'] as int?) ?? 0));
 
       if (mounted) {
         setState(() {
           _orders.clear();
           _orders.addAll(fetched);
+          _syncedBrokers = syncedCount;
+          _totalBrokers = accounts.length;
+          _syncErrors
+            ..clear()
+            ..addAll(errors);
         });
       }
     } catch (e) {
       debugPrint('Error fetching broker order history: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _isLoadingOrders = false);
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final filtered = _orders.where((o) {
-      if (_filter == 'COMPLETED' && o['status'] != 'COMPLETED') return false;
+      final st = (o['status'] ?? '').toString().toUpperCase();
+      if (_filter == 'COMPLETED' && st != 'COMPLETE' && st != 'COMPLETED') return false;
+      if (_filter == 'REJECTED' && st != 'REJECTED' && st != 'FAILED' && st != 'CANCELLED') return false;
       if (_filter == 'BUY' && o['side'] != 'BUY') return false;
       if (_filter == 'SELL' && o['side'] != 'SELL') return false;
       if (_searchQuery.isNotEmpty &&
           !o['symbol'].toString().toLowerCase().contains(_searchQuery.toLowerCase()) &&
-          !o['orderId'].toString().toLowerCase().contains(_searchQuery.toLowerCase())) {
+          !o['orderId'].toString().toLowerCase().contains(_searchQuery.toLowerCase()) &&
+          !(o['clientId'] ?? '').toString().toLowerCase().contains(_searchQuery.toLowerCase()) &&
+          !(o['broker'] ?? '').toString().toLowerCase().contains(_searchQuery.toLowerCase())) {
         return false;
       }
       return true;
     }).toList();
+
+    final displayTotal = _totalBrokers > 0 ? _totalBrokers : CopyTradingEngine().totalAccountsCount;
+    final hasSyncWarnings = _syncErrors.isNotEmpty;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
@@ -139,26 +308,62 @@ class _OrdersViewState extends State<OrdersView> {
                   children: [
                     const Text('Consolidated Order Book', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Color(0xFF111827))),
                     const SizedBox(height: 4),
-                    Text('Live execution stream across all 8 synchronized Demat accounts in real-time.', style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600)),
+                    Text('Per-account live orders & rejections across all $displayTotal connected Demat accounts.', style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600)),
                   ],
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFECFDF5),
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: const Color(0xFFA7F3D0)),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.sync_rounded, size: 14, color: Color(0xFF059669)),
-                      const SizedBox(width: 4),
-                      Text('${CopyTradingEngine().totalAccountsCount} / ${CopyTradingEngine().totalAccountsCount} Brokers Synced (Sub-15ms)', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF065F46))),
-                    ],
-                  ),
+                Row(
+                  children: [
+                    IconButton(
+                      tooltip: 'Refresh Orders',
+                      onPressed: _isLoadingOrders ? null : _fetchRealOrders,
+                      icon: const Icon(Icons.refresh_rounded, size: 18, color: Color(0xFF059669)),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: hasSyncWarnings ? const Color(0xFFFEF3C7) : const Color(0xFFECFDF5),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: hasSyncWarnings ? const Color(0xFFFCD34D) : const Color(0xFFA7F3D0)),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            hasSyncWarnings ? Icons.warning_amber_rounded : Icons.sync_rounded,
+                            size: 14,
+                            color: hasSyncWarnings ? const Color(0xFFB45309) : const Color(0xFF059669),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '$_syncedBrokers / $displayTotal Brokers Synced',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.bold,
+                              color: hasSyncWarnings ? const Color(0xFF92400E) : const Color(0xFF065F46),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
+            if (hasSyncWarnings) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEF2F2),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFFFECACA)),
+                ),
+                child: Text(
+                  'Some broker order books could not sync (${_syncErrors.join(' · ')})',
+                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF991B1B)),
+                ),
+              ),
+            ],
             const SizedBox(height: 18),
 
             // Filter row
@@ -167,12 +372,12 @@ class _OrdersViewState extends State<OrdersView> {
                 // Filter chips
                 Wrap(
                   spacing: 8,
-                  children: ['ALL', 'COMPLETED', 'BUY', 'SELL'].map((f) {
+                  children: ['ALL', 'COMPLETED', 'REJECTED', 'BUY', 'SELL'].map((f) {
                     final isSel = _filter == f;
                     return ChoiceChip(
                       label: Text(f, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: isSel ? Colors.white : const Color(0xFF475569))),
                       selected: isSel,
-                      selectedColor: const Color(0xFF059669),
+                      selectedColor: f == 'REJECTED' ? const Color(0xFFDC2626) : const Color(0xFF059669),
                       backgroundColor: Colors.white,
                       onSelected: (_) => setState(() => _filter = f),
                     );
@@ -181,11 +386,11 @@ class _OrdersViewState extends State<OrdersView> {
                 const Spacer(),
                 // Search box
                 SizedBox(
-                  width: 240,
+                  width: 260,
                   height: 38,
                   child: TextField(
                     decoration: InputDecoration(
-                      hintText: 'Search order ID or scrip...',
+                      hintText: 'Search scrip, client ID, or broker...',
                       hintStyle: const TextStyle(fontSize: 12),
                       prefixIcon: const Icon(Icons.search, size: 16),
                       contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
@@ -265,84 +470,129 @@ class _OrdersViewState extends State<OrdersView> {
                     itemBuilder: (ctx, idx) {
                       final o = filtered[idx];
                       final isBuy = o['side'] == 'BUY';
+                      final status = (o['status'] ?? '').toString().toUpperCase();
+                      final isRejected = status == 'REJECTED' || status == 'FAILED' || status == 'CANCELLED';
+                      final isOpen = status == 'OPEN' || status.contains('PENDING');
+                      final statusBg = isRejected
+                          ? const Color(0xFFFEF2F2)
+                          : (isOpen ? const Color(0xFFFEF3C7) : const Color(0xFFECFDF5));
+                      final statusFg = isRejected
+                          ? const Color(0xFFDC2626)
+                          : (isOpen ? const Color(0xFFB45309) : const Color(0xFF059669));
+                      final clientId = (o['clientId'] ?? '').toString();
+                      final brokerName = (o['broker'] ?? '').toString();
+                      final remarks = (o['remarks'] ?? '').toString();
 
                       return Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-                        child: Row(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Expanded(
-                              flex: 2,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(o['time'], style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                                  Text(o['orderId'], style: TextStyle(fontSize: 10.5, color: Colors.grey.shade500, fontFamily: 'monospace')),
-                                ],
-                              ),
-                            ),
-                            Expanded(
-                              flex: 3,
-                              child: Text(o['symbol'], style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Color(0xFF1E293B))),
-                            ),
-                            Expanded(
-                              flex: 2,
-                              child: Row(
-                                children: [
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: isBuy ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2),
-                                      borderRadius: BorderRadius.circular(4),
-                                    ),
-                                    child: Text(
-                                      o['side'],
-                                      style: TextStyle(
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w900,
-                                        color: isBuy ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                            Row(
+                              children: [
+                                Expanded(
+                                  flex: 2,
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(o['time'], style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                                      Text(o['orderId'], style: TextStyle(fontSize: 10.5, color: Colors.grey.shade500, fontFamily: 'monospace')),
+                                    ],
+                                  ),
+                                ),
+                                Expanded(
+                                  flex: 3,
+                                  child: Text(o['symbol'], style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Color(0xFF1E293B))),
+                                ),
+                                Expanded(
+                                  flex: 2,
+                                  child: Row(
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: isBuy ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2),
+                                          borderRadius: BorderRadius.circular(4),
+                                        ),
+                                        child: Text(
+                                          o['side'],
+                                          style: TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w900,
+                                            color: isBuy ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                                          ),
+                                        ),
                                       ),
-                                    ),
+                                      const SizedBox(width: 6),
+                                      Flexible(
+                                        child: Text(
+                                          '${o['type']} • ${o['product']}',
+                                          style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                  const SizedBox(width: 6),
-                                  Text('${o['type']} • ${o['product']}', style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
-                                ],
-                              ),
-                            ),
-                            Expanded(
-                              flex: 2,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(o['qty'], style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
-                                  Text('Across ${CopyTradingEngine().totalAccountsCount} Brokers', style: const TextStyle(fontSize: 10, color: Color(0xFF059669))),
-                                ],
-                              ),
-                            ),
-                            Expanded(
-                              flex: 2,
-                              child: Text('₹${(o['price'] as double).toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
-                            ),
-                            Expanded(
-                              flex: 2,
-                              child: Row(
-                                children: [
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFECFDF5),
-                                      borderRadius: BorderRadius.circular(4),
-                                    ),
-                                    child: Text(o['status'], style: const TextStyle(color: Color(0xFF059669), fontSize: 10, fontWeight: FontWeight.bold)),
+                                ),
+                                Expanded(
+                                  flex: 2,
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(o['qty'], style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                                      Text(
+                                        clientId.isNotEmpty ? '$brokerName · $clientId' : brokerName,
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w600,
+                                          color: isRejected ? const Color(0xFFDC2626) : const Color(0xFF047857),
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                  const SizedBox(width: 4),
-                                  Text(o['latency'], style: TextStyle(fontSize: 9.5, color: Colors.grey.shade500, fontFamily: 'monospace')),
-                                ],
+                                ),
+                                Expanded(
+                                  flex: 2,
+                                  child: Text('₹${(o['price'] as double).toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
+                                ),
+                                Expanded(
+                                  flex: 2,
+                                  child: Row(
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: statusBg,
+                                          borderRadius: BorderRadius.circular(4),
+                                        ),
+                                        child: Text(status, style: TextStyle(color: statusFg, fontSize: 10, fontWeight: FontWeight.bold)),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(o['latency'], style: TextStyle(fontSize: 9.5, color: Colors.grey.shade500, fontFamily: 'monospace')),
+                                    ],
+                                  ),
+                                ),
+                                Expanded(
+                                  flex: 2,
+                                  child: Text(o['source'], style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.grey.shade700), overflow: TextOverflow.ellipsis),
+                                ),
+                              ],
+                            ),
+                            if (remarks.isNotEmpty && isRejected) ...[
+                              const SizedBox(height: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFEF2F2),
+                                  borderRadius: BorderRadius.circular(5),
+                                  border: Border.all(color: const Color(0xFFFECACA)),
+                                ),
+                                child: Text(
+                                  'Broker Reason: $remarks',
+                                  style: const TextStyle(fontSize: 10.5, color: Color(0xFF991B1B), fontWeight: FontWeight.w600),
+                                ),
                               ),
-                            ),
-                            Expanded(
-                              flex: 2,
-                              child: Text(o['source'], style: TextStyle(fontSize: 11, color: Colors.grey.shade700)),
-                            ),
+                            ],
                           ],
                         ),
                       );
@@ -455,20 +705,24 @@ class _PositionsViewState extends State<PositionsView> {
   }
 
   Future<void> _fetchRealPositions() async {
+    if (_isLoadingPositions) return;
     final engine = CopyTradingEngine()..syncWithStorage();
     final accounts = engine.accounts.where((a) => a.isActive).toList();
     if (accounts.isEmpty) return;
 
     _lastPositionsFetch = DateTime.now();
+    _isLoadingPositions = true;
     try {
       final headers = Map<String, String>.from(AuthHeaderHelper.getHeaders());
       final Map<String, Map<String, dynamic>> aggregated = {};
 
-      for (final acc in accounts) {
-        if (acc.id.isEmpty) continue;
-        final url = '${ApiUrls.baseUrl}/pyBrokerApi/order/positions?accId=${acc.id}';
-        final resp = await http.get(Uri.parse(url), headers: headers).timeout(const Duration(seconds: 8));
-        if (resp.statusCode == 200) {
+      final perAccFutures = accounts.map((acc) async {
+        final int? accId = engine.resolveNumericAccId(acc);
+        if (accId == null || accId <= 0) return <Map<String, dynamic>>[];
+        try {
+          final url = '${ApiUrls.baseUrl}/pyBrokerApi/order/positions?accId=$accId';
+          final resp = await http.get(Uri.parse(url), headers: headers).timeout(const Duration(seconds: 15));
+          if (resp.statusCode != 200) return <Map<String, dynamic>>[];
           final decoded = jsonDecode(resp.body);
           List<dynamic> posList = [];
           if (decoded is Map && decoded['data'] is List) {
@@ -476,49 +730,89 @@ class _PositionsViewState extends State<PositionsView> {
           } else if (decoded is List) {
             posList = decoded;
           }
-
+          final legs = <Map<String, dynamic>>[];
           for (final item in posList) {
             if (item is! Map) continue;
-            final sym = (item['tradingsymbol'] ?? item['tradingSymbol'] ?? item['symbol'] ?? '').toString();
+            final sym = (item['tradingsymbol'] ?? item['tradingSymbol'] ?? item['tsym'] ?? item['symbol'] ?? '').toString().trim();
             if (sym.isEmpty) continue;
 
             final netQty = int.tryParse((item['netqty'] ?? item['netQty'] ?? item['quantity'] ?? '0').toString()) ?? 0;
-            final buyQty = int.tryParse((item['buyqty'] ?? item['buyQty'] ?? '0').toString()) ?? 0;
-            final sellQty = int.tryParse((item['sellqty'] ?? item['sellQty'] ?? '0').toString()) ?? 0;
+            final buyQty = int.tryParse((item['buyqty'] ?? item['buyQty'] ?? item['daybuyqty'] ?? '0').toString()) ?? 0;
+            final sellQty = int.tryParse((item['sellqty'] ?? item['sellQty'] ?? item['daysellqty'] ?? '0').toString()) ?? 0;
             final effectiveQty = netQty != 0 ? netQty : (buyQty - sellQty);
-            if (effectiveQty == 0) continue; // Skip closed positions
+            if (effectiveQty == 0) continue;
 
-            final avgPrice = double.tryParse((item['buyavgprice'] ?? item['avgprice'] ?? item['avgPrice'] ?? '0').toString()) ?? 0.0;
-            final ltp = double.tryParse((item['ltp'] ?? '0').toString()) ?? avgPrice;
-            final pnl = double.tryParse((item['pnl'] ?? item['m2m'] ?? item['unrealised'] ?? '0').toString()) ?? ((ltp - avgPrice) * effectiveQty);
-            final prod = (item['producttype'] ?? item['productType'] ?? 'INTRADAY').toString().toUpperCase();
-            final isOvernight = prod.contains('DELIVERY') || prod.contains('CNC') || prod.contains('CARRYFORWARD') || prod.contains('NRML');
+            final avgPrice = double.tryParse((item['buyavgprice'] ?? item['avgprice'] ?? item['netavgprc'] ?? item['daybuyavgprc'] ?? '0').toString()) ?? 0.0;
+            final ltp = double.tryParse((item['ltp'] ?? item['lp'] ?? '0').toString()) ?? avgPrice;
+            final pnl = double.tryParse((item['pnl'] ?? item['m2m'] ?? item['unrealised'] ?? item['urmtom'] ?? '0').toString()) ?? ((ltp - avgPrice) * effectiveQty);
+            final rawProd = (item['producttype'] ?? item['productType'] ?? item['prd'] ?? 'INTRADAY').toString().toUpperCase();
+            final normProd = rawProd == 'I'
+                ? 'INTRADAY'
+                : (rawProd == 'C'
+                    ? 'DELIVERY'
+                    : (rawProd == 'M' ? 'CARRYFORWARD' : rawProd));
+            final exch = (item['exchange'] ?? item['exch'] ?? 'NSE').toString().toUpperCase();
+            final symTok = (item['symboltoken'] ?? item['symbolToken'] ?? item['token'] ?? '').toString();
+            legs.add({
+              'accId': accId,
+              'clientId': (item['clientId'] ?? acc.clientId).toString().trim(),
+              'broker': (item['broker'] ?? acc.broker).toString().trim().toUpperCase(),
+              'symbol': sym,
+              'exchange': exch,
+              'symbolToken': symTok,
+              'productType': normProd,
+              'netQty': effectiveQty,
+              'avgPrice': avgPrice,
+              'ltp': ltp > 0 ? ltp : avgPrice,
+              'pnl': pnl,
+            });
+          }
+          return legs;
+        } catch (_) {
+          return <Map<String, dynamic>>[];
+        }
+      }).toList();
 
-            if (!aggregated.containsKey(sym)) {
-              aggregated[sym] = {
-                'symbol': sym,
-                'product': prod.contains('DELIVERY') || prod.contains('CNC')
-                    ? 'DELIVERY (CNC)'
-                    : (prod.contains('CARRYFORWARD') || prod.contains('NRML') ? 'CARRYFORWARD (NRML)' : 'INTRADAY (MIS)'),
-                'isOvernight': isOvernight,
-                'totalQty': effectiveQty,
-                'avgPrice': avgPrice,
-                'ltp': ltp,
-                'protection': 'PROTECTED',
-                'slPrice': effectiveQty > 0 ? (avgPrice * 0.90) : (avgPrice * 1.10),
-                'targetPrice': effectiveQty > 0 ? (avgPrice * 1.20) : (avgPrice * 0.80),
-                'isExpanded': false,
-                'totalPnl': pnl,
-              };
-            } else {
-              final existing = aggregated[sym]!;
-              final prevQty = existing['totalQty'] as int;
-              final newQty = prevQty + effectiveQty;
-              final newAvg = newQty != 0 ? (((existing['avgPrice'] as double) * prevQty + avgPrice * effectiveQty) / newQty) : avgPrice;
-              existing['totalQty'] = newQty;
-              existing['avgPrice'] = newAvg;
-              existing['totalPnl'] = (existing['totalPnl'] as double) + pnl;
-            }
+      final allPerAcc = await Future.wait(perAccFutures);
+      for (final legList in allPerAcc) {
+        for (final leg in legList) {
+          final sym = leg['symbol'] as String;
+          final effectiveQty = leg['netQty'] as int;
+          final avgPrice = leg['avgPrice'] as double;
+          final ltp = leg['ltp'] as double;
+          final pnl = leg['pnl'] as double;
+          final prod = leg['productType'] as String;
+          final isOvernight = prod.contains('DELIVERY') || prod.contains('CNC') || prod.contains('CARRYFORWARD') || prod.contains('NRML');
+          final groupKey = '$sym|$prod';
+
+          if (!aggregated.containsKey(groupKey)) {
+            aggregated[groupKey] = {
+              'symbol': sym,
+              'exchange': leg['exchange'],
+              'productType': prod,
+              'product': prod.contains('DELIVERY') || prod.contains('CNC')
+                  ? 'DELIVERY (CNC)'
+                  : (prod.contains('CARRYFORWARD') || prod.contains('NRML') ? 'CARRYFORWARD (NRML)' : 'INTRADAY (MIS)'),
+              'isOvernight': isOvernight,
+              'totalQty': effectiveQty,
+              'avgPrice': avgPrice,
+              'ltp': ltp,
+              'protection': 'PROTECTED',
+              'slPrice': effectiveQty > 0 ? (avgPrice * 0.90) : (avgPrice * 1.10),
+              'targetPrice': effectiveQty > 0 ? (avgPrice * 1.20) : (avgPrice * 0.80),
+              'isExpanded': false,
+              'totalPnl': pnl,
+              'accountLegs': <Map<String, dynamic>>[leg],
+            };
+          } else {
+            final existing = aggregated[groupKey]!;
+            final prevQty = existing['totalQty'] as int;
+            final newQty = prevQty + effectiveQty;
+            final newAvg = newQty != 0 ? (((existing['avgPrice'] as double) * prevQty + avgPrice * effectiveQty) / newQty) : avgPrice;
+            existing['totalQty'] = newQty;
+            existing['avgPrice'] = newAvg;
+            existing['totalPnl'] = (existing['totalPnl'] as double) + pnl;
+            (existing['accountLegs'] as List<Map<String, dynamic>>).add(leg);
           }
         }
       }
@@ -527,15 +821,20 @@ class _PositionsViewState extends State<PositionsView> {
         setState(() {
           _positions.clear();
           for (final entry in aggregated.values) {
-            final totalQty = entry['totalQty'] as int;
-            final totalPnl = entry['totalPnl'] as double;
-            entry['breakdown'] = _buildDynamicBreakdown(totalQty, totalPnl);
+            final legs = (entry['accountLegs'] as List<Map<String, dynamic>>);
+            entry['breakdown'] = legs.map((l) => {
+              'broker': '${l['broker']} (${l['clientId']})',
+              'qty': l['netQty'],
+              'pnl': double.parse(((l['pnl'] as num).toDouble()).toStringAsFixed(1)),
+            }).toList();
             _positions.add(entry);
           }
         });
       }
     } catch (e) {
       debugPrint('Error fetching broker positions: $e');
+    } finally {
+      _isLoadingPositions = false;
     }
   }
 
@@ -552,7 +851,23 @@ class _PositionsViewState extends State<PositionsView> {
         final avg = p['avgPrice'] as double;
         final livePnl = (q.ltp - avg) * qty;
         p['totalPnl'] = livePnl;
-        p['breakdown'] = _buildDynamicBreakdown(qty, livePnl);
+        final legs = p['accountLegs'] as List<Map<String, dynamic>>?;
+        if (legs != null && legs.isNotEmpty) {
+          p['breakdown'] = legs.map((l) {
+            final lQty = l['netQty'] as int;
+            final lAvg = l['avgPrice'] as double;
+            final lPnl = (q.ltp - lAvg) * lQty;
+            l['ltp'] = q.ltp;
+            l['pnl'] = lPnl;
+            return {
+              'broker': '${l['broker']} (${l['clientId']})',
+              'qty': lQty,
+              'pnl': double.parse(lPnl.toStringAsFixed(1)),
+            };
+          }).toList();
+        } else {
+          p['breakdown'] = _buildDynamicBreakdown(qty, livePnl);
+        }
         changed = true;
       }
     }
@@ -578,23 +893,101 @@ class _PositionsViewState extends State<PositionsView> {
     return sum;
   }
 
-  void _squareOffPosition(int idx) {
+  Future<void> _squareOffPosition(int idx) async {
+    if (idx < 0 || idx >= _positions.length) return;
     final pos = _positions[idx];
-    final sym = pos['symbol'];
-    setState(() {
-      _positions.removeAt(idx);
-    });
-    ScaffoldMessenger.of(context).showSnackBar(
+    final sym = (pos['symbol'] ?? '').toString();
+    final legs = List<Map<String, dynamic>>.from(pos['accountLegs'] as List? ?? []);
+    if (legs.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No live broker leg details found for $sym. Refreshing positions...')),
+      );
+      await _fetchRealPositions();
+      return;
+    }
+
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(
       SnackBar(
-        content: Row(
-          children: [
-            const Icon(Icons.check_circle_rounded, color: Colors.white, size: 18),
-            const SizedBox(width: 8),
-            Expanded(child: Text('Position "$sym" squared off across all 8 connected Demats at Market!')),
-          ],
-        ),
-        backgroundColor: const Color(0xFFDC2626),
+        content: Text('Squaring off $sym across ${legs.length} Demat account(s)...'),
+        backgroundColor: const Color(0xFF1E293B),
         behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 2),
+      ),
+    );
+
+    final headersBase = Map<String, String>.from(AuthHeaderHelper.getHeaders());
+    final upperSym = sym.toUpperCase();
+    final isOption = RegExp(r'(?:^|\s|\d)(CE|PE)$').hasMatch(upperSym) ||
+        RegExp(r'^([A-Z&-]+?)(\d{1,2}[A-Z]{3}\d{2,4})?(C|P)(\d+)$').hasMatch(upperSym);
+
+    final outcomes = await Future.wait(legs.map((leg) async {
+      final int netQty = (leg['netQty'] as num).toInt();
+      if (netQty == 0) return (true, '${leg['broker']} ${leg['clientId']}', 'Already flat');
+      final side = netQty > 0 ? 'SELL' : 'BUY';
+      final endpoint = side == 'BUY'
+          ? '${ApiUrls.baseUrl}/pyBrokerApi/order/buy'
+          : '${ApiUrls.baseUrl}/pyBrokerApi/order/sell';
+      final legLtp = (leg['ltp'] as num?)?.toDouble() ?? (pos['ltp'] as num?)?.toDouble() ?? 0.0;
+      final orderType = isOption ? 'LIMIT' : 'MARKET';
+      final double rawPrice = orderType == 'MARKET' ? 0.0 : legLtp;
+      final double price = (orderType == 'LIMIT' && rawPrice > 0)
+          ? ((rawPrice * 20.0).round() / 20.0)
+          : rawPrice;
+      final headers = Map<String, String>.from(headersBase);
+      final idemKey = 'SQOFF-${leg['clientId']}-${DateTime.now().millisecondsSinceEpoch}';
+      headers['Idempotency-Key'] = idemKey;
+
+      try {
+        final resp = await http.post(
+          Uri.parse(endpoint),
+          headers: headers,
+          body: jsonEncode({
+            'accId': leg['accId'],
+            'clientId': leg['clientId'],
+            'tradingSymbol': leg['symbol'],
+            if ((leg['symbolToken'] ?? '').toString().isNotEmpty) 'symbolToken': leg['symbolToken'],
+            'exchange': leg['exchange'] ?? 'NSE',
+            'quantity': netQty.abs(),
+            'orderType': orderType,
+            'price': price,
+            'productType': leg['productType'] ?? 'INTRADAY',
+            'variety': 'NORMAL',
+            'amo': 'N',
+            'idempotencyKey': idemKey,
+          }),
+        ).timeout(const Duration(seconds: 30));
+
+        if (resp.statusCode == 200 || resp.statusCode == 201) {
+          return (true, '${leg['broker']} ${leg['clientId']}', 'Exited');
+        }
+        String err = 'HTTP ${resp.statusCode}';
+        try {
+          final dec = jsonDecode(resp.body);
+          if (dec is Map && dec['message'] != null) err = dec['message'].toString();
+        } catch (_) {}
+        return (false, '${leg['broker']} ${leg['clientId']}', err);
+      } catch (e) {
+        return (false, '${leg['broker']} ${leg['clientId']}', e.toString());
+      }
+    }).toList());
+
+    final okCount = outcomes.where((o) => o.$1).length;
+    final failedList = outcomes.where((o) => !o.$1).map((o) => '${o.$2}: ${o.$3}').toList();
+
+    await _fetchRealPositions();
+
+    if (!mounted) return;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          failedList.isEmpty
+              ? 'Squared off "$sym" in all $okCount/${legs.length} connected Demat(s)!'
+              : 'Square Off $sym: $okCount/${legs.length} succeeded. Failed: ${failedList.join(' | ')}',
+        ),
+        backgroundColor: failedList.isEmpty ? const Color(0xFF059669) : const Color(0xFFDC2626),
+        behavior: SnackBarBehavior.floating,
+        duration: Duration(seconds: failedList.isEmpty ? 4 : 9),
       ),
     );
   }
@@ -1221,7 +1614,10 @@ class _PositionsViewState extends State<PositionsView> {
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
                                         Text('${qty > 0 ? '+' : ''}$qty', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: qty > 0 ? const Color(0xFF059669) : const Color(0xFFDC2626))),
-                                        Text('${CopyTradingEngine().totalAccountsCount} Brokers Pooled', style: const TextStyle(fontSize: 10, color: Color(0xFF64748B))),
+                                        Text(
+                                          '${(p['accountLegs'] as List?)?.length ?? 1} / ${CopyTradingEngine().totalAccountsCount} Demats Open',
+                                          style: const TextStyle(fontSize: 10, color: Color(0xFF64748B)),
+                                        ),
                                       ],
                                     ),
                                   ),
@@ -1327,7 +1723,12 @@ class _PositionsViewState extends State<PositionsView> {
                                     child: Row(
                                       children: [
                                         OutlinedButton(
-                                          onPressed: () => _squareOffPosition(idx),
+                                          onPressed: () {
+                                            final origIdx = _positions.indexOf(p);
+                                            if (origIdx >= 0) {
+                                              _squareOffPosition(origIdx);
+                                            }
+                                          },
                                           style: OutlinedButton.styleFrom(
                                             foregroundColor: const Color(0xFFDC2626),
                                             side: const BorderSide(color: Color(0xFFFECACA)),

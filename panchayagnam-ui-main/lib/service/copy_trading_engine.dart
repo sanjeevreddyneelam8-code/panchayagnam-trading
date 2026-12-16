@@ -98,6 +98,7 @@ class ChildAccountConfig {
   }
 
   ChildAccountConfig copyWith({
+    String? id,
     bool? isMaster,
     double? multiplier,
     bool? isActive,
@@ -114,7 +115,7 @@ class ChildAccountConfig {
     List<ChildAccountOrderRecord>? orderHistory,
   }) {
     return ChildAccountConfig(
-      id: id,
+      id: id ?? this.id,
       name: name,
       broker: broker,
       clientId: clientId,
@@ -603,8 +604,15 @@ class CopyTradingEngine extends ChangeNotifier {
       // 1. Authoritative sync from server PostgreSQL database:
       // Fetches master Demat + linked child Demats across all laptops!
       Set<String>? verifiedServerCids;
+      final Map<String, String> cidToServerId = {};
       try {
         final serverAccounts = await ServiceClass().fetchDematAccountsApi(pyUserId);
+        for (final srv in serverAccounts) {
+          final scid = srv.clientId.trim().toUpperCase();
+          if (scid.isNotEmpty && srv.id > 0) {
+            cidToServerId[scid] = srv.id.toString();
+          }
+        }
         if (ServiceClass.lastDematFetchSucceeded) {
           verifiedServerCids = serverAccounts
               .map((a) => (a.clientId ?? '').trim().toUpperCase())
@@ -613,6 +621,12 @@ class CopyTradingEngine extends ChangeNotifier {
           syncWithStorage(notify: false);
           final beforeLen = _accounts.length;
           _accounts.removeWhere((a) => !verifiedServerCids!.contains(a.clientId.trim().toUpperCase()));
+          for (int i = 0; i < _accounts.length; i++) {
+            final srvId = cidToServerId[_accounts[i].clientId.trim().toUpperCase()];
+            if (srvId != null && _accounts[i].id != srvId) {
+              _accounts[i] = _accounts[i].copyWith(id: srvId);
+            }
+          }
           if (_accounts.length != beforeLen) {
             _syncMergedToStorage(pushToServer: false);
           }
@@ -652,11 +666,15 @@ class CopyTradingEngine extends ChangeNotifier {
               final bal = (raw['balance'] as num?)?.toDouble() ?? 0.0;
               final broker = (raw['broker'] ?? 'ANGELONE').toString();
               final name = (raw['name'] ?? '$broker Demat').toString();
+              final realServerId = cidToServerId[cidUpper];
 
               if (existingIdx >= 0) {
                 final lockUntil = _pendingLocalOverrideUntil[cidUpper];
                 if (lockUntil != null && DateTime.now().isBefore(lockUntil)) {
                   continue;
+                }
+                if (realServerId != null && _accounts[existingIdx].id != realServerId) {
+                  _accounts[existingIdx] = _accounts[existingIdx].copyWith(id: realServerId);
                 }
                 _accounts[existingIdx].multiplier = mult;
                 _accounts[existingIdx].isActive = active;
@@ -664,7 +682,7 @@ class CopyTradingEngine extends ChangeNotifier {
                 _accounts[existingIdx].status = active ? 'ONLINE' : 'PAUSED';
               } else {
                 _accounts.add(ChildAccountConfig(
-                  id: 'copy_${raw['id'] ?? cid}_${DateTime.now().millisecondsSinceEpoch}',
+                  id: realServerId ?? 'copy_${raw['id'] ?? cid}_${DateTime.now().millisecondsSinceEpoch}',
                   name: name,
                   broker: broker,
                   clientId: cid,
@@ -1125,6 +1143,32 @@ class CopyTradingEngine extends ChangeNotifier {
     return receipt;
   }
 
+  int? resolveNumericAccId(ChildAccountConfig account) {
+    int? accId = int.tryParse(account.id);
+    if (accId != null && accId > 0) return accId;
+    try {
+      final pKey = permanentAccountsKey();
+      final tKey = tradingAccountsKey();
+      final permRaw = (pKey.isNotEmpty ? html.window.localStorage[pKey] : null) ??
+          (tKey.isNotEmpty ? html.window.localStorage[tKey] : null);
+      if (permRaw != null) {
+        final decoded = jsonDecode(permRaw);
+        if (decoded is List) {
+          for (final item in decoded) {
+            if (item is Map) {
+              final c = (item['clientId'] ?? item['loginId'] ?? '').toString().trim().toUpperCase();
+              if (c == account.clientId.trim().toUpperCase() && item['id'] != null) {
+                accId = int.tryParse(item['id'].toString());
+                if (accId != null && accId > 0) return accId;
+              }
+            }
+          }
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
   Future<LiveOrderResult> _dispatchLiveOrder({
     required ChildAccountConfig account,
     required String symbol,
@@ -1142,32 +1186,11 @@ class CopyTradingEngine extends ChangeNotifier {
       final endpoint = side.toUpperCase() == 'BUY'
           ? '${ApiUrls.baseUrl}/pyBrokerApi/order/buy'
           : '${ApiUrls.baseUrl}/pyBrokerApi/order/sell';
-      int? accId = int.tryParse(account.id);
-      if (accId == null || accId <= 0) {
-        try {
-          final pKey = permanentAccountsKey();
-          final tKey = tradingAccountsKey();
-          final permRaw = (pKey.isNotEmpty ? html.window.localStorage[pKey] : null) ??
-              (tKey.isNotEmpty ? html.window.localStorage[tKey] : null);
-          if (permRaw != null) {
-            final decoded = jsonDecode(permRaw);
-            if (decoded is List) {
-              for (final item in decoded) {
-                if (item is Map) {
-                  final c = (item['clientId'] ?? item['loginId'] ?? '').toString().trim().toUpperCase();
-                  if (c == account.clientId.trim().toUpperCase() && item['id'] != null) {
-                    accId = int.tryParse(item['id'].toString());
-                    if (accId != null && accId > 0) break;
-                  }
-                }
-              }
-            }
-          }
-        } catch (_) {}
-      }
+      final int? accId = resolveNumericAccId(account);
 
+      final copyIdemKey = 'COPY-${account.clientId}-${DateTime.now().millisecondsSinceEpoch}';
       final headers = Map<String, String>.from(AuthHeaderHelper.getHeaders());
-      headers['Idempotency-Key'] = 'COPY-${account.clientId}-${DateTime.now().millisecondsSinceEpoch}';
+      headers['Idempotency-Key'] = copyIdemKey;
 
       final cleanProd = productType.contains('INTRADAY') || productType.contains('MIS')
           ? 'INTRADAY'
@@ -1251,6 +1274,7 @@ class CopyTradingEngine extends ChangeNotifier {
           'productType': cleanProd,
           'variety': isAmo ? 'AMO' : 'NORMAL',
           'amo': isAmo ? 'Y' : 'N',
+          'idempotencyKey': copyIdemKey,
         }),
       ).timeout(const Duration(seconds: 45));
 
@@ -1285,6 +1309,8 @@ class CopyTradingEngine extends ChangeNotifier {
         if (allowRetry &&
             (lowerErr.contains('token unavailable') ||
                 lowerErr.contains('session unavailable') ||
+                lowerErr.contains('session expired') ||
+                lowerErr.contains('invalid session') ||
                 lowerErr.contains('not connected') ||
                 lowerErr.contains('token expired') ||
                 lowerErr.contains('ag800') ||
@@ -1295,7 +1321,7 @@ class CopyTradingEngine extends ChangeNotifier {
             accId: accId,
           );
           if (rec['success'] == true) {
-            return _dispatchLiveOrder(
+            return await _dispatchLiveOrder(
               account: account,
               symbol: symbol,
               side: side,
@@ -1306,6 +1332,7 @@ class CopyTradingEngine extends ChangeNotifier {
               exchangeOverride: exchangeOverride,
               symbolTokenOverride: symbolTokenOverride,
               allowRetry: false,
+              isAmo: isAmo,
             );
           }
           if (rec['message'] != null && rec['message'].toString().isNotEmpty) {
@@ -1323,13 +1350,15 @@ class CopyTradingEngine extends ChangeNotifier {
   Future<int> emergencySquareOffAll() async {
     int squaredCount = 0;
     final headers = Map<String, String>.from(AuthHeaderHelper.getHeaders());
-    for (final acc in _accounts.where((a) => a.isActive && a.clientId.isNotEmpty)) {
-      final int? accId = int.tryParse(acc.id);
-      if (accId == null || accId <= 0) continue;
+    final activeAccs = _accounts.where((a) => a.isActive && a.clientId.isNotEmpty).toList();
+    final futures = activeAccs.map((acc) async {
+      final int? accId = resolveNumericAccId(acc);
+      if (accId == null || accId <= 0) return 0;
+      int accSquared = 0;
       try {
         final posResp = await http
             .get(Uri.parse('${ApiUrls.baseUrl}/pyBrokerApi/order/positions?accId=$accId'), headers: headers)
-            .timeout(const Duration(seconds: 8));
+            .timeout(const Duration(seconds: 15));
         if (posResp.statusCode == 200) {
           final decoded = jsonDecode(posResp.body);
           final List<dynamic> list = decoded is Map && decoded['data'] is List
@@ -1339,30 +1368,40 @@ class CopyTradingEngine extends ChangeNotifier {
             if (item is! Map) continue;
             final netQty = int.tryParse((item['netqty'] ?? item['netQty'] ?? '0').toString()) ?? 0;
             if (netQty == 0) continue;
-            final tsym = (item['tradingsymbol'] ?? item['tradingSymbol'] ?? '').toString();
-            final ex = (item['exchange'] ?? 'NSE').toString();
-            final prod = (item['producttype'] ?? item['productType'] ?? 'INTRADAY').toString();
-            final symTok = (item['symboltoken'] ?? item['symbolToken'] ?? '').toString();
+            final tsym = (item['tradingsymbol'] ?? item['tradingSymbol'] ?? item['tsym'] ?? '').toString();
+            final ex = (item['exchange'] ?? item['exch'] ?? 'NSE').toString();
+            final prod = (item['producttype'] ?? item['productType'] ?? item['prd'] ?? 'INTRADAY').toString();
+            final symTok = (item['symboltoken'] ?? item['symbolToken'] ?? item['token'] ?? '').toString();
+            final ltp = double.tryParse((item['ltp'] ?? item['lp'] ?? '0').toString()) ?? 0.0;
             if (tsym.isEmpty) continue;
             final exitSide = netQty > 0 ? 'SELL' : 'BUY';
+            final upperTsym = tsym.toUpperCase();
+            final isOpt = RegExp(r'(?:^|\s|\d)(CE|PE)$').hasMatch(upperTsym) ||
+                RegExp(r'^([A-Z&-]+?)(\d{1,2}[A-Z]{3}\d{2,4})?(C|P)(\\d+)$').hasMatch(upperTsym);
             final res = await _dispatchLiveOrder(
               account: acc,
               symbol: tsym,
               side: exitSide,
               qty: netQty.abs(),
-              price: 0.0,
-              orderType: 'MARKET',
+              price: isOpt ? ltp : 0.0,
+              orderType: isOpt ? 'LIMIT' : 'MARKET',
               productType: prod,
               exchangeOverride: ex,
               symbolTokenOverride: symTok,
             );
             if (res.success) {
               acc.lastOrderId = res.orderId;
-              squaredCount++;
+              accSquared++;
             }
           }
         }
       } catch (_) {}
+      return accSquared;
+    }).toList();
+
+    final counts = await Future.wait(futures);
+    for (final c in counts) {
+      squaredCount += c;
     }
     notifyListeners();
     return squaredCount;
