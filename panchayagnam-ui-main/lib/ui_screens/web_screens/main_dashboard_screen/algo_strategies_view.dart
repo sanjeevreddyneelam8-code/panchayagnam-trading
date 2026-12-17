@@ -10,6 +10,7 @@ import '../../../constants/api_url_constants.dart';
 import '../../../constants/auth_header_helper.dart';
 import '../../../service/copy_trading_engine.dart';
 import '../../../service/live_market_data_service.dart';
+import '../../../service/strategy_engine_service.dart';
 import '../../../reusable_widets/copy_trade_receipt_dialog.dart';
 import '../../../service/theme_mode_service.dart';
 
@@ -499,6 +500,31 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     final engine = CopyTradingEngine()..syncWithStorage();
     engine.addListener(_onCopyEngineChanged);
     engine.fetchServerChildAccountsAndBalances();
+    final savedCustom = StrategyEngineService.loadSavedStrategies();
+    for (final s in savedCustom.reversed) {
+      if (!_strategies.any((ex) => ex.id == s.id)) {
+        _strategies.insert(
+          0,
+          AlgoStrategyModel(
+            id: s.id,
+            name: s.name,
+            instrument: s.instrument,
+            timeframe: s.timeframe,
+            strategyType: s.strategyType,
+            indicatorRule: s.indicatorRule,
+            stopLossPct: s.stopLossPct,
+            targetPct: s.targetPct,
+            status: s.status,
+            deployedBrokers: const ['Synced'],
+            todayPnl: 0.0,
+            signalsTriggered: 0,
+            winRate: s.winRate,
+            capitalRequired: s.capitalRequired,
+            createdAt: s.createdAt,
+          ),
+        );
+      }
+    }
     _syncDeployedBrokersFromEngine();
     for (final s in _strategies) {
       s.todayPnl = 0.0;
@@ -703,11 +729,11 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
   void _startLivePnlStream() {
     _livePnlTimer?.cancel();
-    _livePnlTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+    _livePnlTimer = Timer.periodic(const Duration(seconds: 2), (_) {
       if (!mounted) return;
       final svc = LiveMarketDataService();
       svc.fetchNow();
-      final scanInterval = _autoExecuteArmed ? 15 : 25;
+      final scanInterval = _autoExecuteArmed ? 10 : 20;
       if (_lastSignalScanAt == null || DateTime.now().difference(_lastSignalScanAt!).inSeconds >= scanInterval) {
         _refreshLiveSignals();
       }
@@ -1424,6 +1450,21 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                   createdAt: DateFormat('yyyy-MM-dd').format(DateTime.now()),
                 );
 
+                StrategyEngineService.saveStrategy(SavedAlgoStrategyRecord(
+                  id: newStrat.id,
+                  name: newStrat.name,
+                  instrument: newStrat.instrument,
+                  timeframe: newStrat.timeframe,
+                  strategyType: newStrat.strategyType,
+                  indicatorRule: newStrat.indicatorRule,
+                  stopLossPct: newStrat.stopLossPct,
+                  targetPct: newStrat.targetPct,
+                  status: newStrat.status,
+                  winRate: newStrat.winRate,
+                  capitalRequired: newStrat.capitalRequired,
+                  createdAt: newStrat.createdAt,
+                ));
+
                 setState(() {
                   _strategies.insert(0, newStrat);
                   _tabController.animateTo(0); // Switch to deployed strategies tab
@@ -1824,8 +1865,26 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   }
 
   void _deployReadyMadeStrategy(String name, String instrument, String type, String rule) {
-    final id = 'AUTO-10${_strategies.length + 1}';
+    final id = 'USR-${DateTime.now().millisecondsSinceEpoch % 100000}';
     final dateStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final liveBrokers = CopyTradingEngine().accounts
+        .where((a) => a.isActive)
+        .map((a) => '${a.broker} (${a.clientId} · ${a.multiplier}x)')
+        .toList();
+    StrategyEngineService.saveStrategy(SavedAlgoStrategyRecord(
+      id: id,
+      name: name,
+      instrument: instrument,
+      timeframe: '5m / Live',
+      strategyType: type,
+      indicatorRule: rule,
+      stopLossPct: 1.0,
+      targetPct: 2.5,
+      status: 'RUNNING',
+      winRate: 0.0,
+      capitalRequired: 'Live Margin',
+      createdAt: dateStr,
+    ));
     setState(() {
       _strategies.insert(
         0,
@@ -1833,17 +1892,17 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           id: id,
           name: name,
           instrument: instrument,
-          timeframe: '5m / Real-time',
+          timeframe: '5m / Live',
           strategyType: type,
           indicatorRule: rule,
           stopLossPct: 1.0,
           targetPct: 2.5,
           status: 'RUNNING',
-          deployedBrokers: ['Dhan (1x)', 'Zerodha (1x)', 'Upstox (1x)', 'AngelOne (1x)', 'Motilal (1x)', 'Profitmart (1x)', 'Goodwill (1x)', 'Groww (1x)'],
+          deployedBrokers: liveBrokers.isNotEmpty ? liveBrokers : const ['Connect Demat'],
           todayPnl: 0.0,
           signalsTriggered: 0,
-          winRate: 75.0,
-          capitalRequired: '₹1,50,000',
+          winRate: 0.0,
+          capitalRequired: 'Live Margin',
           createdAt: dateStr,
         ),
       );
@@ -3449,6 +3508,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                         const SizedBox(width: 8),
                         IconButton(
                           onPressed: () {
+                            StrategyEngineService.removeStrategy(s.id);
                             setState(() => _strategies.remove(s));
                           },
                           icon: const Icon(Icons.delete_outline_rounded, size: 18, color: Colors.redAccent),
@@ -3579,14 +3639,23 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     ),
                     const SizedBox(width: 10),
                     ElevatedButton.icon(
-                      onPressed: () {
-                        setState(() => _isGeneratingAiStrategy = true);
-                        Future.delayed(const Duration(milliseconds: 900), () {
-                          if (!mounted) return;
-                          setState(() => _isGeneratingAiStrategy = false);
-                          _showAiGeneratedStrategyDialog(context);
-                        });
-                      },
+                      onPressed: _isGeneratingAiStrategy
+                          ? null
+                          : () async {
+                              setState(() => _isGeneratingAiStrategy = true);
+                              try {
+                                final spec = await StrategyEngineService.compileAndBacktestPrompt(_aiPromptCtrl.text);
+                                if (!mounted) return;
+                                setState(() => _isGeneratingAiStrategy = false);
+                                _showAiGeneratedStrategyDialog(context, spec);
+                              } catch (e) {
+                                if (!mounted) return;
+                                setState(() => _isGeneratingAiStrategy = false);
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('Compilation error: $e'), backgroundColor: const Color(0xFFDC2626)),
+                                );
+                              }
+                            },
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF2563EB),
                         foregroundColor: Colors.white,
@@ -3834,20 +3903,27 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     );
   }
 
-  void _showAiGeneratedStrategyDialog(BuildContext context) {
+  void _showAiGeneratedStrategyDialog(BuildContext context, CompiledStrategySpec spec) {
+    final bt = spec.backtest;
+    final retCol = bt.netReturnPct >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626);
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.check_circle_rounded, color: Color(0xFF059669)),
-            SizedBox(width: 8),
-            Text('AI Strategy Compiled Successfully!', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            const Icon(Icons.check_circle_rounded, color: Color(0xFF059669)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Compiled & Backtested: ${spec.underlying}',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+            ),
           ],
         ),
         content: SizedBox(
-          width: 460,
+          width: 490,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -3855,35 +3931,128 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(8)),
-                child: Text('Rule Logic: "${_aiPromptCtrl.text}"', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF334155))),
+                child: Text('Rule Logic: "${spec.ruleSummary}"', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF334155))),
               ),
               const SizedBox(height: 14),
-              const Text('Compiled Algorithmic Parameters:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+              const Text('Resolved Live Parameters & Historical Backtest:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
               const SizedBox(height: 8),
-              _buildParamRow('Instrument Target', 'BANKNIFTY Weekly Derivatives'),
-              _buildParamRow('Entry Window', '09:20:00 AM (Tick-by-tick trigger)'),
-              _buildParamRow('Leg 1 & Leg 2', 'Sell ATM Call & Sell ATM Put (0.50 Delta)'),
-              _buildParamRow('Stop Loss Structure', '25% on each individual leg (SL-M)'),
-              _buildParamRow('Backtested Sharpe Ratio', '2.68 · Win Rate: 74.5% · Max DD: -4.2%'),
-              _buildParamRow('Multi-Broker Routing', 'ALL ${CopyTradingEngine().totalAccountsCount} Brokers (Sub-15ms Replication)'),
+              _buildParamRow('Instrument Target', '${spec.tradableSymbol} (${spec.exchange})'),
+              _buildParamRow('Execution Side / Product', '${spec.side} · ${spec.productType} · ${spec.timeframe}'),
+              _buildParamRow('Live Market LTP', spec.liveLtp > 0 ? '₹${spec.liveLtp.toStringAsFixed(2)} (Lot ${spec.lotSize})' : 'Resolved on execution'),
+              _buildParamRow('Stop Loss / Target', 'SL ${spec.stopLossPct.toStringAsFixed(1)}% · Target ${spec.targetPct.toStringAsFixed(1)}%'),
+              const Divider(height: 16),
+              _buildParamRow('Exchange Candles Tested', '${bt.candlesTested} bars (${bt.dateRange})'),
+              _buildParamRow('Backtest Result', '${bt.totalTrades} trades · Win ${bt.winRatePct.toStringAsFixed(1)}% · Max DD -${bt.maxDrawdownPct.toStringAsFixed(2)}%'),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Measured ROI / Sharpe', style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
+                    Text(
+                      '${bt.netReturnPct >= 0 ? '+' : ''}${bt.netReturnPct.toStringAsFixed(2)}% · Sharpe ${bt.sharpeEstimate.toStringAsFixed(2)} (PF ${bt.profitFactor.toStringAsFixed(2)})',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: retCol),
+                    ),
+                  ],
+                ),
+              ),
+              _buildParamRow('Multi-Broker Routing', 'ALL ${CopyTradingEngine().totalAccountsCount} Connected Brokers'),
             ],
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Edit Rules')),
-          ElevatedButton.icon(
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          OutlinedButton.icon(
             onPressed: () {
-              final cnt = CopyTradingEngine().totalAccountsCount;
+              final id = 'USR-${DateTime.now().millisecondsSinceEpoch % 100000}';
+              final created = DateFormat('yyyy-MM-dd').format(DateTime.now());
+              StrategyEngineService.saveStrategy(SavedAlgoStrategyRecord(
+                id: id,
+                name: spec.name,
+                instrument: spec.tradableSymbol,
+                timeframe: '${spec.timeframe} · Live',
+                strategyType: '${spec.side} · ${spec.productType}',
+                indicatorRule: spec.ruleSummary,
+                stopLossPct: spec.stopLossPct,
+                targetPct: spec.targetPct,
+                status: 'RUNNING',
+                winRate: bt.winRatePct,
+                capitalRequired: '₹${(spec.liveLtp * spec.lotSize).toStringAsFixed(0)}',
+                createdAt: created,
+              ));
+              setState(() {
+                _strategies.insert(
+                  0,
+                  AlgoStrategyModel(
+                    id: id,
+                    name: spec.name,
+                    instrument: spec.tradableSymbol,
+                    timeframe: '${spec.timeframe} · Live',
+                    strategyType: '${spec.side} · ${spec.productType}',
+                    indicatorRule: spec.ruleSummary,
+                    stopLossPct: spec.stopLossPct,
+                    targetPct: spec.targetPct,
+                    status: 'RUNNING',
+                    deployedBrokers: CopyTradingEngine().accounts.where((a) => a.isActive).map((a) => '${a.broker} (${a.clientId})').toList(),
+                    todayPnl: 0.0,
+                    signalsTriggered: 0,
+                    winRate: bt.winRatePct,
+                    capitalRequired: '₹${(spec.liveLtp * spec.lotSize).toStringAsFixed(0)}',
+                    createdAt: created,
+                  ),
+                );
+              });
               Navigator.pop(ctx);
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
-                  content: Text('AI Strategy deployed across all $cnt connected brokers! Live condition engine active.'),
+                  content: Text('Saved "${spec.name}" to Deployed Strategies!'),
                   backgroundColor: const Color(0xFF059669),
                 ),
               );
             },
+            icon: const Icon(Icons.bookmark_add_rounded, size: 16),
+            label: const Text('Save Only'),
+          ),
+          ElevatedButton.icon(
+            onPressed: () async {
+              final id = 'USR-${DateTime.now().millisecondsSinceEpoch % 100000}';
+              final created = DateFormat('yyyy-MM-dd').format(DateTime.now());
+              StrategyEngineService.saveStrategy(SavedAlgoStrategyRecord(
+                id: id,
+                name: spec.name,
+                instrument: spec.tradableSymbol,
+                timeframe: '${spec.timeframe} · Live',
+                strategyType: '${spec.side} · ${spec.productType}',
+                indicatorRule: spec.ruleSummary,
+                stopLossPct: spec.stopLossPct,
+                targetPct: spec.targetPct,
+                status: 'RUNNING',
+                winRate: bt.winRatePct,
+                capitalRequired: '₹${(spec.liveLtp * spec.lotSize).toStringAsFixed(0)}',
+                createdAt: created,
+              ));
+              Navigator.pop(ctx);
+              final engine = CopyTradingEngine()..syncWithStorage();
+              final execLtp = spec.liveLtp > 0
+                  ? spec.liveLtp
+                  : (LiveMarketDataService().getQuote(spec.underlying)?.ltp ?? 0.0);
+              final isOpt = spec.exchange == 'NFO' || spec.exchange == 'BFO' || spec.exchange == 'MCX';
+              final receipt = await engine.replicateTrade(
+                symbol: spec.tradableSymbol,
+                side: spec.side,
+                baseQty: spec.lotSize,
+                price: execLtp,
+                orderType: isOpt ? 'LIMIT' : 'MARKET',
+                productType: spec.productType,
+                lotSize: spec.lotSize,
+                exchange: spec.exchange,
+              );
+              if (mounted) {
+                CopyTradeReceiptDialog.show(context, receipt);
+              }
+            },
             icon: const Icon(Icons.rocket_launch_rounded, size: 16),
-            label: Text('Deploy (${CopyTradingEngine().totalAccountsCount} Brokers)'),
+            label: Text('Execute Live (${CopyTradingEngine().totalAccountsCount} Brokers)'),
             style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
           ),
         ],

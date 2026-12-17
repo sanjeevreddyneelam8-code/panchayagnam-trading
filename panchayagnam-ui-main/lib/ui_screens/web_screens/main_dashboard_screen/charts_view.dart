@@ -110,9 +110,9 @@ class _ChartsViewState extends State<ChartsView> {
   bool _showVwap = true;
   bool _showBb = false;
   bool _showVolume = true;
-  bool _showRsi = true;
+  bool _showRsi = false;
   int _chartEngineMode = 0; // 0 = Pro Live (Panchayagnam Chart + Drawing Tools), 1 = Built-in Canvas
-  bool _tvDarkTheme = true;
+  bool _tvDarkTheme = false;
   int _tvViewNonce = 0;
   html.IFrameElement? _tvIframe;
   StreamSubscription<html.MessageEvent>? _iframeMsgSub;
@@ -214,10 +214,22 @@ class _ChartsViewState extends State<ChartsView> {
       if (payload is String) {
         payload = jsonDecode(payload);
       }
-      if (payload is Map && payload['type'] == 'loadOlder') {
-        final beforeSec = (payload['beforeSec'] as num?)?.toInt();
-        if (beforeSec != null && beforeSec > 0) {
-          _loadOlderCandlesBefore(beforeSec);
+      if (payload is Map) {
+        final msgType = payload['type'];
+        if (msgType == 'loadOlder') {
+          final beforeSec = (payload['beforeSec'] as num?)?.toInt();
+          if (beforeSec != null && beforeSec > 0) {
+            _loadOlderCandlesBefore(beforeSec);
+          }
+        } else if (msgType == 'quickOrder') {
+          final side = (payload['side'] ?? 'BUY').toString().toUpperCase();
+          _executeQuickTrade(side == 'SELL' ? 'SELL' : 'BUY');
+        } else if (msgType == 'switchRangePreset') {
+          final tf = (payload['timeframe'] ?? '').toString();
+          if (tf.isNotEmpty && tf != _timeframe) {
+            setState(() => _timeframe = tf);
+            _loadCandlesForSelected();
+          }
         }
       }
     } catch (_) {}
@@ -237,7 +249,7 @@ class _ChartsViewState extends State<ChartsView> {
         exchange: _selectedInstrument.exchange,
         timeframe: _timeframe,
         endMs: utcEndMs,
-        limit: 600,
+        limit: 1200,
       );
       if (!mounted) return;
       final existingFirstMs = _candles.first.timestamp.millisecondsSinceEpoch;
@@ -300,14 +312,25 @@ class _ChartsViewState extends State<ChartsView> {
         _dayChangePct = q.changePct != 0 ? q.changePct : ((_dayChange / base) * 100);
 
         final last = _candles.last;
-        final newHigh = q.high > 0 ? math.max(last.high, q.high) : math.max(last.high, _currentLtp);
-        final newLow = q.low > 0 ? math.min(last.low, q.low) : math.min(last.low, _currentLtp);
+        // Sanity check: ignore corrupt/out-of-scale tick (>12% jump in 1s vs last close)
+        if (last.close > 0 && ((_currentLtp - last.close).abs() / last.close) > 0.12) {
+          return;
+        }
+        // Only apply day High/Low/Volume to Daily ('1D') bars; intraday bars must ONLY use live LTP
+        // so day-wide High/Low/Volume never creates one giant oversized candle on the right edge!
+        final isDaily = _timeframe == '1D';
+        final newHigh = isDaily && q.high > 0
+            ? math.max(last.high, math.max(q.high, _currentLtp))
+            : math.max(last.high, _currentLtp);
+        final newLow = isDaily && q.low > 0
+            ? math.min(last.low, math.min(q.low, _currentLtp))
+            : math.min(last.low, _currentLtp);
 
         final updatedLast = last.copyWith(
           close: _currentLtp,
           high: newHigh,
           low: newLow,
-          volume: q.volume > 0 ? q.volume : last.volume,
+          volume: isDaily && q.volume > 0 ? q.volume : last.volume,
         );
         _candles[_candles.length - 1] = updatedLast;
         _lastFetchTime = DateTime.now();
@@ -367,6 +390,7 @@ class _ChartsViewState extends State<ChartsView> {
         symbol: cleanSym,
         exchange: _selectedInstrument.exchange,
         timeframe: _timeframe,
+        limit: 1500,
       );
       if (liveCandles.isNotEmpty) {
         final List<ChartCandle> parsed = [];
@@ -762,20 +786,36 @@ class _ChartsViewState extends State<ChartsView> {
   #py-center-wm .wm-sym { font-size:38px; font-weight:900; letter-spacing:2px; color:$textHex; }
   #py-center-wm .wm-sub { font-size:13px; font-weight:800; letter-spacing:3px; color:#059669; margin-top:4px; }
   #py-brand-badge {
-    position:absolute; bottom:32px; left:12px; z-index:22; pointer-events:none;
-    display:flex; align-items:center; gap:6px; background:$legendBg; padding:4px 9px 4px 6px;
-    border-radius:999px; border:1px solid $borderHex; box-shadow:0 2px 8px rgba(0,0,0,0.18);
+    position:absolute; bottom:34px; left:12px; z-index:22; pointer-events:none;
+    display:flex; align-items:center; gap:7px; padding:4px 10px 4px 7px;
+    border-radius:6px; background:${dark ? 'rgba(19, 23, 34, 0.72)' : 'rgba(255, 255, 255, 0.78)'};
   }
-  #py-brand-badge img { width:18px; height:18px; border-radius:50%; object-fit:cover; }
-  #py-brand-badge span { font-size:11px; font-weight:800; color:$textHex; letter-spacing:0.2px; }
+  #py-brand-badge svg { width:18px; height:18px; flex-shrink:0; }
+  #py-brand-badge span { font-size:14px; font-weight:900; color:$textHex; letter-spacing:-0.2px; }
   #tv-legend {
-    position:absolute; top:8px; left:10px; right:80px; z-index:20;
-    background:$legendBg; padding:5px 10px; border-radius:6px;
-    border:1px solid $borderHex; color:$textHex; font-size:11.5px; font-weight:600;
-    display:flex; flex-wrap:wrap; gap:10px; align-items:center; pointer-events:none;
+    position:absolute; top:8px; left:10px; right:82px; z-index:20;
+    color:$textHex; font-size:12px; font-weight:600;
+    display:flex; flex-direction:column; gap:5px; align-items:flex-start; pointer-events:none;
   }
-  .tag-green { color:#26a69a; }
-  .tag-red { color:#ef5350; }
+  .tv-leg-row {
+    display:flex; flex-wrap:wrap; gap:10px; align-items:center;
+    background:$legendBg; padding:4px 10px; border-radius:6px;
+  }
+  .tv-order-strip {
+    display:flex; align-items:center; gap:6px; pointer-events:auto;
+  }
+  .tv-trade-box {
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    min-width:68px; padding:3px 9px; border-radius:5px; cursor:pointer; background:$bgHex;
+    font-weight:800; line-height:1.15; transition:transform 0.1s;
+  }
+  .tv-trade-box:hover { transform:scale(1.03); }
+  .tv-trade-sell { border:1.5px solid #f23645; color:#f23645; }
+  .tv-trade-buy { border:1.5px solid #2962ff; color:#2962ff; }
+  .tv-trade-box small { font-size:8.5px; letter-spacing:0.4px; }
+  .tv-spread { font-size:10px; font-weight:700; color:$subHex; }
+  .tag-green { color:#089981; }
+  .tag-red { color:#f23645; }
   .tag-ema9 { color:#38bdf8; }
   .tag-ema { color:#f59e0b; }
   .tag-ema50 { color:#a855f7; }
@@ -791,7 +831,7 @@ class _ChartsViewState extends State<ChartsView> {
     background:$legendBg; padding:2px 6px; border-radius:4px;
   }
   #tv-bottom-bar {
-    height:28px; min-height:28px; background:$panelHex; border-top:1px solid $borderHex;
+    height:30px; min-height:30px; background:$bgHex; border-top:1px solid $borderHex;
     display:flex; align-items:center; justify-content:space-between; padding:0 10px; font-size:11px; color:$subHex; z-index:25;
   }
   .tv-b-group { display:flex; align-items:center; gap:4px; }
@@ -834,16 +874,36 @@ class _ChartsViewState extends State<ChartsView> {
         <div class="wm-sub">PANCHAYAGNAM INVESTMENTS</div>
       </div>
       <div id="tv-legend">
-        <span style="font-weight:800;">${_selectedInstrument.name} · $_timeframe</span>
-        <span id="leg-ohlc">Live Spot Feed</span>
-        <span id="leg-vol" style="color:$subHex;"></span>
-        ${_showEma ? '<span class="tag-ema9" id="leg-ema9">EMA(9)</span><span class="tag-ema" id="leg-ema">EMA(20)</span>' : ''}
-        ${_showEma50 ? '<span class="tag-ema50" id="leg-ema50">EMA(50)</span>' : ''}
-        ${_showVwap ? '<span class="tag-vwap" id="leg-vwap">VWAP</span>' : ''}
-        ${_showBb ? '<span class="tag-bb">BB(20,2)</span>' : ''}
+        <div class="tv-leg-row">
+          <span style="display:inline-flex;align-items:center;gap:5px;font-weight:800;">
+            <span style="width:8px;height:8px;border-radius:50%;background:#089981;display:inline-block;"></span>
+            ${_selectedInstrument.name} · $_timeframe · ${_selectedInstrument.exchange}
+          </span>
+          <span id="leg-ohlc">Live Spot Feed</span>
+          ${_showEma ? '<span class="tag-ema9" id="leg-ema9">EMA(9)</span><span class="tag-ema" id="leg-ema">EMA(20)</span>' : ''}
+          ${_showEma50 ? '<span class="tag-ema50" id="leg-ema50">EMA(50)</span>' : ''}
+          ${_showVwap ? '<span class="tag-vwap" id="leg-vwap">VWAP</span>' : ''}
+          ${_showBb ? '<span class="tag-bb">BB(20,2)</span>' : ''}
+        </div>
+        <div class="tv-order-strip">
+          <button class="tv-trade-box tv-trade-sell" onclick="placeQuickOrder('SELL')" title="Click to Sell ${_selectedInstrument.name}">
+            <span id="leg-sell-px">${_currentLtp.toStringAsFixed(2)}</span>
+            <small>SELL</small>
+          </button>
+          <span class="tv-spread">0.05</span>
+          <button class="tv-trade-box tv-trade-buy" onclick="placeQuickOrder('BUY')" title="Click to Buy ${_selectedInstrument.name}">
+            <span id="leg-buy-px">${_currentLtp.toStringAsFixed(2)}</span>
+            <small>BUY</small>
+          </button>
+          <span id="leg-vol" style="color:$subHex;margin-left:8px;font-size:11px;font-weight:700;"></span>
+        </div>
       </div>
       <div id="py-brand-badge">
-        <img src="https://www.panchayagnam.com/favicon.png" alt="Panchayagnam" onerror="this.style.display='none'" />
+        <svg viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <rect width="28" height="28" rx="6" fill="#059669"/>
+          <path d="M7 19L12.2 13.4L15.6 16.5L21 9.5" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="21" cy="9.5" r="2.2" fill="#34D399"/>
+        </svg>
         <span>Panchayagnam</span>
       </div>
       <canvas id="tv-draw-canvas"></canvas>
@@ -855,9 +915,13 @@ class _ChartsViewState extends State<ChartsView> {
     </div>
     <div id="tv-bottom-bar">
       <div class="tv-b-group">
-        <button class="tv-b-btn" onclick="setVisibleBars(60)">1D</button>
-        <button class="tv-b-btn" onclick="setVisibleBars(160)">5D</button>
-        <button class="tv-b-btn" onclick="setVisibleBars(340)">1M</button>
+        <button class="tv-b-btn" onclick="selectRangePreset('1D', 60)">1D</button>
+        <button class="tv-b-btn" onclick="selectRangePreset('5D', 180)">5D</button>
+        <button class="tv-b-btn" onclick="selectRangePreset('1M', 380)">1M</button>
+        <button class="tv-b-btn" onclick="selectRangePreset('3M', 720)">3M</button>
+        <button class="tv-b-btn" onclick="selectRangePreset('6M', 980)">6M</button>
+        <button class="tv-b-btn" onclick="selectRangePreset('1Y', 252)">1Y</button>
+        <button class="tv-b-btn" onclick="selectRangePreset('5Y', 1260)">5Y</button>
         <button class="tv-b-btn" onclick="fitChartView()">All</button>
       </div>
       <div class="tv-b-group">
@@ -965,11 +1029,11 @@ class _ChartsViewState extends State<ChartsView> {
       mainSeries.setData(candles);
     } else {
       mainSeries = chart.addCandlestickSeries({
-        upColor: '#26a69a',
-        downColor: '#ef5350',
+        upColor: '#089981',
+        downColor: '#f23645',
         borderVisible: false,
-        wickUpColor: '#26a69a',
-        wickDownColor: '#ef5350',
+        wickUpColor: '#089981',
+        wickDownColor: '#f23645',
       });
       mainSeries.setData(candles);
     }
@@ -980,7 +1044,7 @@ class _ChartsViewState extends State<ChartsView> {
         priceFormat: { type: 'volume' },
         priceScaleId: '',
       });
-      volSeries.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+      volSeries.priceScale().applyOptions({ scaleMargins: { top: 0.78, bottom: 0 } });
       volSeries.setData(vols);
     }
 
@@ -1138,6 +1202,21 @@ class _ChartsViewState extends State<ChartsView> {
       autoScaleOn = !autoScaleOn;
       chart.priceScale('right').applyOptions({ autoScale: autoScaleOn });
       document.getElementById('scale-auto').classList.toggle('active', autoScaleOn);
+    };
+    window.placeQuickOrder = function(side) {
+      try {
+        window.parent.postMessage({ type: 'quickOrder', side: side }, '*');
+      } catch (_) {}
+    };
+    window.selectRangePreset = function(preset, bars) {
+      var curTf = '$_timeframe';
+      if ((preset === '1Y' || preset === '5Y') && curTf !== '1D') {
+        try {
+          window.parent.postMessage({ type: 'switchRangePreset', timeframe: '1D', preset: preset }, '*');
+        } catch (_) {}
+        return;
+      }
+      window.setVisibleBars(bars);
     };
     window.setVisibleBars = function(bars) {
       var n = candles.length;
@@ -1369,7 +1448,7 @@ class _ChartsViewState extends State<ChartsView> {
     var requestedBeforeTs = {};
     chart.timeScale().subscribeVisibleTimeRangeChange(redraw);
     chart.timeScale().subscribeVisibleLogicalRangeChange(function(range) {
-      if (range && range.from < 20 && candles.length > 0) {
+      if (range && range.from < 60 && candles.length > 0) {
         var firstTs = candles[0].time;
         if (!requestedBeforeTs[firstTs]) {
           requestedBeforeTs[firstTs] = true;
@@ -1432,15 +1511,22 @@ class _ChartsViewState extends State<ChartsView> {
           return;
         }
         if (msg.type === 'tick' && candles.length > 0) {
-          var lastTime = candles[candles.length - 1].time;
+          var lastBar = candles[candles.length - 1];
+          var lastTime = lastBar.time;
+          lastBar.open = msg.open;
+          lastBar.high = msg.high;
+          lastBar.low = msg.low;
+          lastBar.close = msg.close;
           if (isOhlcType) {
             mainSeries.update({ time: lastTime, open: msg.open, high: msg.high, low: msg.low, close: msg.close });
           } else {
             mainSeries.update({ time: lastTime, value: msg.close });
           }
-          if (volSeries && msg.volume) {
-            volSeries.update({ time: lastTime, value: msg.volume, color: msg.close >= msg.open ? 'rgba(38, 166, 154, 0.45)' : 'rgba(239, 83, 80, 0.45)' });
-          }
+          var sellEl = document.getElementById('leg-sell-px');
+          var buyEl = document.getElementById('leg-buy-px');
+          if (sellEl) sellEl.textContent = msg.close.toFixed(2);
+          if (buyEl) buyEl.textContent = msg.close.toFixed(2);
+          updateLegend(lastBar, null, null, null, null, null, null);
           redraw();
         }
       } catch (_) {}

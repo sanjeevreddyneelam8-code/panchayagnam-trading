@@ -17,6 +17,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 import org.springframework.http.ResponseEntity;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.web.bind.annotation.*;
 
 import java.net.URI;
@@ -245,9 +246,12 @@ public class LiveMarketDataController {
 
     private volatile Map<String, Map<String, Object>> cachedDefaultQuotes = new ConcurrentHashMap<>();
     private volatile long lastCacheEpochMs = 0L;
+    private volatile boolean quotesRefreshRunning = false;
     private volatile String lastSource = "LIVE_NSE";
     private volatile long growwBlockedUntilMs = 0L;
-    private static final long CACHE_TTL_MS = 1500L;
+    private volatile long lastYahooFallbackMs = 0L;
+    private static final long CACHE_TTL_MS = 700L;
+    private static final long COMMODITY_CACHE_TTL_MS = 1800L;
 
     // MCX commodity active future token cache (refreshed every 6 hours)
     private final Map<String, String[]> mcxTokenCache = new ConcurrentHashMap<>(); // sym -> [token, tradingsymbol]
@@ -255,6 +259,65 @@ public class LiveMarketDataController {
     private volatile boolean mcxWarmupRunning = false;
     private volatile Map<String, Map<String, Object>> cachedCommodityQuotes = new ConcurrentHashMap<>();
     private volatile long lastCommodityCacheMs = 0L;
+    private volatile boolean commodityRefreshRunning = false;
+
+    @Scheduled(fixedDelay = 900L, initialDelay = 3000L)
+    public void backgroundRefreshLiveQuotes() {
+        refreshDefaultQuotesAsync(false);
+    }
+
+    @Scheduled(fixedDelay = 2500L, initialDelay = 4500L)
+    public void backgroundRefreshCommodities() {
+        refreshCommoditiesAsync();
+    }
+
+    private void refreshDefaultQuotesAsync(boolean force) {
+        if (quotesRefreshRunning) return;
+        long now = System.currentTimeMillis();
+        if (!force && !cachedDefaultQuotes.isEmpty() && (now - lastCacheEpochMs) < CACHE_TTL_MS) return;
+        quotesRefreshRunning = true;
+        executor.submit(() -> {
+            try {
+                Map<String, Map<String, Object>> fresh = fetchAllLiveQuotes(DEFAULT_SYMBOLS);
+                if (!fresh.isEmpty()) {
+                    Map<String, Map<String, Object>> merged = new ConcurrentHashMap<>(cachedDefaultQuotes);
+                    merged.putAll(fresh);
+                    cachedDefaultQuotes = merged;
+                    lastCacheEpochMs = System.currentTimeMillis();
+                }
+            } catch (Exception e) {
+                log.debug("Background quotes refresh skipped: {}", e.getMessage());
+            } finally {
+                quotesRefreshRunning = false;
+            }
+        });
+    }
+
+    private void refreshCommoditiesAsync() {
+        if (commodityRefreshRunning) return;
+        long now = System.currentTimeMillis();
+        if (!cachedCommodityQuotes.isEmpty() && (now - lastCommodityCacheMs) < COMMODITY_CACHE_TTL_MS) return;
+        commodityRefreshRunning = true;
+        executor.submit(() -> {
+            try {
+                Map<String, Map<String, Object>> fresh = fetchMcxCommoditiesLive();
+                if (!fresh.isEmpty()) {
+                    cachedCommodityQuotes = new ConcurrentHashMap<>(fresh);
+                    lastCommodityCacheMs = System.currentTimeMillis();
+                } else {
+                    Map<String, Map<String, Object>> liveGlobal = fetchLiveCommoditiesFromYahoo();
+                    if (!liveGlobal.isEmpty()) {
+                        cachedCommodityQuotes = new ConcurrentHashMap<>(liveGlobal);
+                        lastCommodityCacheMs = System.currentTimeMillis();
+                    }
+                }
+            } catch (Exception e) {
+                log.debug("Background commodities refresh skipped: {}", e.getMessage());
+            } finally {
+                commodityRefreshRunning = false;
+            }
+        });
+    }
 
     // Rate limiter lock for Angel One searchScrip (max ~2 req/sec to avoid AB1004/rate-limit)
     private final Object searchRateLock = new Object();
@@ -560,12 +623,14 @@ public class LiveMarketDataController {
 
         if (symbols == null || symbols.isBlank()) {
             long now = System.currentTimeMillis();
-            if (now - lastCacheEpochMs > CACHE_TTL_MS || cachedDefaultQuotes.isEmpty()) {
+            if (cachedDefaultQuotes.isEmpty()) {
                 Map<String, Map<String, Object>> fresh = fetchAllLiveQuotes(DEFAULT_SYMBOLS);
                 if (!fresh.isEmpty()) {
-                    cachedDefaultQuotes = fresh;
+                    cachedDefaultQuotes = new ConcurrentHashMap<>(fresh);
                     lastCacheEpochMs = now;
                 }
+            } else if ((now - lastCacheEpochMs) > CACHE_TTL_MS) {
+                refreshDefaultQuotesAsync(true);
             }
             result = cachedDefaultQuotes;
         } else {
@@ -574,7 +639,21 @@ public class LiveMarketDataController {
                 String clean = raw.trim().toUpperCase();
                 if (!clean.isEmpty()) requested.add(clean);
             }
-            result = fetchAllLiveQuotes(requested);
+            Map<String, Map<String, Object>> fastMap = new LinkedHashMap<>();
+            List<String> toFetch = new ArrayList<>();
+            boolean cacheWarm = (System.currentTimeMillis() - lastCacheEpochMs) < 1500L;
+            for (String sym : requested) {
+                Map<String, Object> c = cachedDefaultQuotes.get(sym);
+                if (c != null && cacheWarm) {
+                    fastMap.put(sym, c);
+                } else {
+                    toFetch.add(sym);
+                }
+            }
+            if (!toFetch.isEmpty()) {
+                fastMap.putAll(fetchAllLiveQuotes(toFetch));
+            }
+            result = fastMap;
         }
 
         Map<String, Object> body = new LinkedHashMap<>();
@@ -711,19 +790,21 @@ public class LiveMarketDataController {
     public ResponseEntity<Map<String, Object>> getLiveCommodities() {
         long now = System.currentTimeMillis();
         String commSource = "ANGELONE_LIVE_MCX";
-        if (now - lastCommodityCacheMs > CACHE_TTL_MS || cachedCommodityQuotes.isEmpty()) {
+        if (cachedCommodityQuotes.isEmpty()) {
             Map<String, Map<String, Object>> fresh = fetchMcxCommoditiesLive();
             if (!fresh.isEmpty()) {
-                cachedCommodityQuotes = fresh;
+                cachedCommodityQuotes = new ConcurrentHashMap<>(fresh);
                 lastCommodityCacheMs = now;
             } else {
                 Map<String, Map<String, Object>> liveGlobal = fetchLiveCommoditiesFromYahoo();
                 if (!liveGlobal.isEmpty()) {
-                    cachedCommodityQuotes = liveGlobal;
+                    cachedCommodityQuotes = new ConcurrentHashMap<>(liveGlobal);
                     lastCommodityCacheMs = now;
                     commSource = "YAHOO_LIVE_COMMODITY_INR";
                 }
             }
+        } else if ((now - lastCommodityCacheMs) > COMMODITY_CACHE_TTL_MS) {
+            refreshCommoditiesAsync();
         }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("status", "SUCCESS");
@@ -1405,9 +1486,9 @@ public class LiveMarketDataController {
                 case "1D", "1d" -> 1440;
                 default -> 5;
             };
-            int safeLimit = Math.max(50, Math.min(limit, 1500));
+            int safeLimit = Math.max(50, Math.min(limit, 2500));
             long effectiveEndMs = (endMs != null && endMs > 0) ? endMs : System.currentTimeMillis();
-            long lookbackDays = mins >= 1440 ? 1460L : (mins >= 60 ? 200L : (mins >= 15 ? 60L : (mins >= 5 ? 35L : 5L)));
+            long lookbackDays = mins >= 1440 ? 5475L : (mins >= 60 ? 700L : (mins >= 15 ? 58L : (mins >= 5 ? 55L : 18L)));
             long startMs = effectiveEndMs - (lookbackDays * 86_400_000L);
 
             long nowMs = System.currentTimeMillis();
@@ -1457,8 +1538,11 @@ public class LiveMarketDataController {
                     }
                 }
             }
-            if (candles.isEmpty()) {
-                candles = fetchYahooCandles(clean, ex, timeframe, effectiveEndMs, safeLimit);
+            if (candles.isEmpty() || (mins >= 1440 && candles.size() < safeLimit)) {
+                List<Map<String, Object>> yahooCandles = fetchYahooCandles(clean, ex, timeframe, effectiveEndMs, safeLimit);
+                if (yahooCandles.size() > candles.size()) {
+                    candles = yahooCandles;
+                }
             }
         } catch (Exception e) {
             log.debug("fetchCandlesInternal error for {}: {}", symbol, e.getMessage());
@@ -1480,10 +1564,10 @@ public class LiveMarketDataController {
             };
             long endSec = Math.max(1L, endMs / 1000L);
             long windowSec = switch (yfInterval) {
-                case "1d" -> 1825L * 86400L;
+                case "1d" -> 5475L * 86400L;
                 case "60m" -> 700L * 86400L;
-                case "15m", "5m" -> 55L * 86400L;
-                default -> 6L * 86400L;
+                case "15m", "5m" -> 58L * 86400L;
+                default -> 7L * 86400L;
             };
             long startSec = Math.max(0L, endSec - windowSec);
             String url = "https://query1.finance.yahoo.com/v8/finance/chart/"
@@ -1606,12 +1690,17 @@ public class LiveMarketDataController {
             }
         }
         if (!stillMissing.isEmpty()) {
-            Map<String, Map<String, Object>> yahooQuotes = fetchFromYahooBatch(stillMissing);
-            if (!yahooQuotes.isEmpty()) {
-                boolean hadPrior = !quotes.isEmpty();
-                quotes.putAll(yahooQuotes);
-                if (!hadPrior) {
-                    lastSource = "YAHOO_LIVE_NSE";
+            long nowMs = System.currentTimeMillis();
+            boolean shouldFetchYahoo = quotes.isEmpty() || stillMissing.size() <= 10 || (nowMs - lastYahooFallbackMs) >= 12_000L;
+            if (shouldFetchYahoo) {
+                if (stillMissing.size() > 10) lastYahooFallbackMs = nowMs;
+                Map<String, Map<String, Object>> yahooQuotes = fetchFromYahooBatch(stillMissing);
+                if (!yahooQuotes.isEmpty()) {
+                    boolean hadPrior = !quotes.isEmpty();
+                    quotes.putAll(yahooQuotes);
+                    if (!hadPrior) {
+                        lastSource = "YAHOO_LIVE_NSE";
+                    }
                 }
             }
         }
@@ -1714,27 +1803,39 @@ public class LiveMarketDataController {
                 return out;
             }
 
-            // Angel One batch limit is 50 tokens per request
-            for (int start = 0; start < Math.max(1, nseTokenList.size()); start += 45) {
-                JSONArray chunk = new JSONArray();
-                int end = Math.min(nseTokenList.size(), start + 45);
-                for (int i = start; i < end; i++) {
+            // Angel One batch limit is 50 tokens per request — fetch chunks in parallel for sub-second updates
+            List<CompletableFuture<JSONObject>> batchFutures = new ArrayList<>();
+            int maxIter = Math.max(1, nseTokenList.size());
+            for (int start = 0; start < maxIter; start += 45) {
+                final int chunkStart = start;
+                final JSONArray chunk = new JSONArray();
+                int end = Math.min(nseTokenList.size(), chunkStart + 45);
+                for (int i = chunkStart; i < end; i++) {
                     chunk.put(nseTokenList.get(i));
                 }
-
-                JSONObject exchangeTokens = new JSONObject();
-                if (chunk.length() > 0) exchangeTokens.put("NSE", chunk);
-                if (start == 0 && bseTokens.length() > 0) exchangeTokens.put("BSE", bseTokens);
-
-                JSONObject payload = new JSONObject();
-                payload.put("mode", "OHLC");
-                payload.put("exchangeTokens", exchangeTokens);
-
-                JSONObject resp = apiRequestHandler.postRequest(
-                        angelAcc.getSecret().getApiKey(),
-                        routes.get("api.market.data"),
-                        payload,
-                        accessToken);
+                batchFutures.add(CompletableFuture.supplyAsync(() -> {
+                    try {
+                        JSONObject exchangeTokens = new JSONObject();
+                        if (chunk.length() > 0) exchangeTokens.put("NSE", chunk);
+                        if (chunkStart == 0 && bseTokens.length() > 0) exchangeTokens.put("BSE", bseTokens);
+                        JSONObject payload = new JSONObject();
+                        payload.put("mode", "OHLC");
+                        payload.put("exchangeTokens", exchangeTokens);
+                        return apiRequestHandler.postRequest(
+                                angelAcc.getSecret().getApiKey(),
+                                routes.get("api.market.data"),
+                                payload,
+                                accessToken);
+                    } catch (Throwable exChunk) {
+                        return null;
+                    }
+                }, executor));
+            }
+            for (CompletableFuture<JSONObject> bf : batchFutures) {
+                JSONObject resp = null;
+                try {
+                    resp = bf.get(4, TimeUnit.SECONDS);
+                } catch (Exception ignored) {}
 
                 if (resp == null || !resp.optBoolean("status", false)) {
                     continue;

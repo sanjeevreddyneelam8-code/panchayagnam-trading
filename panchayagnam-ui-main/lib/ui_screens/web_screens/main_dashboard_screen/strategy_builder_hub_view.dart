@@ -1,6 +1,8 @@
-import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import '../../../service/copy_trading_engine.dart';
+import '../../../service/live_market_data_service.dart';
+import '../../../service/strategy_engine_service.dart';
 import '../../../service/theme_mode_service.dart';
 import '../../../reusable_widets/copy_trade_receipt_dialog.dart';
 import 'options_chain_view.dart';
@@ -17,22 +19,22 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
 
   // AI Builder State
   final TextEditingController _aiPromptCtrl = TextEditingController(
-    text: 'At 09:20 AM sell ATM Call & Put for Bank Nifty with 25% stop loss per leg, square off at 03:15 PM',
+    text: 'Buy Reliance on 5m EMA 9/21 crossover with 1% SL and 2% target',
   );
   bool _isGenerating = false;
+  bool _isBacktestingVisual = false;
 
   // Visual Rule Builder State
-  String _selectedInstrument = 'BANKNIFTY-OPT';
+  String _selectedInstrument = 'RELIANCE-EQ';
   String _selectedTimeframe = '5m';
   late final TextEditingController _entryCtrl1 =
       TextEditingController(text: '9 EMA crosses above 21 EMA');
   late final TextEditingController _entryCtrl2 =
       TextEditingController(text: 'RSI(14) > 55');
   late final TextEditingController _stopLossCtrl =
-      TextEditingController(text: '20.0%');
+      TextEditingController(text: '1.0');
   late final TextEditingController _targetCtrl =
-      TextEditingController(text: '40.0%');
-  bool _enableTrailing = true;
+      TextEditingController(text: '2.0');
 
   @override
   void dispose() {
@@ -44,29 +46,66 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
     super.dispose();
   }
 
-  void _generateAiStrategy() {
+  Future<void> _generateAiStrategy() async {
+    if (_isGenerating) return;
     setState(() => _isGenerating = true);
-    Future.delayed(const Duration(milliseconds: 900), () {
+    try {
+      final spec = await StrategyEngineService.compileAndBacktestPrompt(_aiPromptCtrl.text);
       if (!mounted) return;
       setState(() => _isGenerating = false);
-      _showGeneratedStrategyDialog();
-    });
+      _showCompiledSpecDialog(spec);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isGenerating = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Strategy compilation error: $e'),
+          backgroundColor: const Color(0xFFDC2626),
+        ),
+      );
+    }
   }
 
-  void _showGeneratedStrategyDialog() {
+  void _saveSpecToMyStrategies(CompiledStrategySpec spec) {
+    final nowStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final id = 'USR-${DateTime.now().millisecondsSinceEpoch % 100000}';
+    StrategyEngineService.saveStrategy(SavedAlgoStrategyRecord(
+      id: id,
+      name: spec.name,
+      instrument: spec.tradableSymbol,
+      timeframe: '${spec.timeframe} · Live',
+      strategyType: '${spec.side} · ${spec.productType}',
+      indicatorRule: spec.ruleSummary,
+      stopLossPct: spec.stopLossPct,
+      targetPct: spec.targetPct,
+      status: 'RUNNING',
+      winRate: spec.backtest.winRatePct,
+      capitalRequired: '₹${(spec.liveLtp * spec.lotSize).toStringAsFixed(0)}',
+      createdAt: nowStr,
+    ));
+  }
+
+  void _showCompiledSpecDialog(CompiledStrategySpec spec) {
+    final bt = spec.backtest;
+    final retColor = bt.netReturnPct >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626);
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.auto_awesome_rounded, color: Color(0xFF2563EB)),
-            SizedBox(width: 8),
-            Text('AI Strategy Compiled Successfully!', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            const Icon(Icons.auto_awesome_rounded, color: Color(0xFF2563EB)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Compiled & Backtested: ${spec.underlying}',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+            ),
           ],
         ),
         content: SizedBox(
-          width: 460,
+          width: 490,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -74,40 +113,77 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(8)),
-                child: Text('Prompt: "${_aiPromptCtrl.text}"', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF334155))),
+                child: Text('Rule: "${spec.ruleSummary}"', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF334155))),
               ),
               const SizedBox(height: 14),
-              const Text('Generated Algorithmic Rules & Execution Parameters:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+              const Text('Live Resolved Instrument & Backtest Results (Real Exchange Candles):', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
               const SizedBox(height: 8),
-              _buildParamRow('Instrument', 'BANKNIFTY Weekly Derivatives (ATM CE & PE)'),
-              _buildParamRow('Trigger Condition', '09:20:00 AM mechanical entry (sub-15ms)'),
-              _buildParamRow('Risk Management', '25% SL per leg (SL-M orders placed at exchange)'),
-              _buildParamRow('Exit Window', '03:15:00 PM auto square-off (All Brokers)'),
-              _buildParamRow('Sharpe Ratio', '2.68 · Win Rate: 74.5% · Max DD: -4.2%'),
-              _buildParamRow('Demat Replication', '${CopyTradingEngine().totalAccountsCount} Brokers (Sub-15ms Synchronized)'),
+              _buildParamRow('Tradable Target', '${spec.tradableSymbol} (${spec.exchange})'),
+              _buildParamRow('Side & Product', '${spec.side} · ${spec.productType} · ${spec.timeframe}'),
+              _buildParamRow('Live Market LTP', spec.liveLtp > 0 ? '₹${spec.liveLtp.toStringAsFixed(2)} (Lot ${spec.lotSize})' : 'Fetching on order'),
+              _buildParamRow('Risk Config', 'SL ${spec.stopLossPct.toStringAsFixed(1)}% · Target ${spec.targetPct.toStringAsFixed(1)}%'),
+              const Divider(height: 16),
+              _buildParamRow('Candles Tested', '${bt.candlesTested} bars (${bt.dateRange})'),
+              _buildParamRow('Historical Signals', '${bt.totalTrades} trades (${bt.wins} wins)'),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Measured Backtest', style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
+                    Text(
+                      'ROI ${bt.netReturnPct >= 0 ? '+' : ''}${bt.netReturnPct.toStringAsFixed(2)}% · Win ${bt.winRatePct.toStringAsFixed(1)}% · Max DD -${bt.maxDrawdownPct.toStringAsFixed(2)}%',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: retColor),
+                    ),
+                  ],
+                ),
+              ),
+              _buildParamRow('Profit Factor / Sharpe', '${bt.profitFactor.toStringAsFixed(2)} · Sharpe ${bt.sharpeEstimate.toStringAsFixed(2)}'),
+              _buildParamRow('Demat Replication', '${CopyTradingEngine().totalAccountsCount} Connected Brokers'),
             ],
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Edit Rules')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+          OutlinedButton.icon(
+            onPressed: () {
+              _saveSpecToMyStrategies(spec);
+              Navigator.pop(ctx);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text('Saved "${spec.name}" to Deployed Strategies! Open Algo Strategies to manage it.'),
+                  backgroundColor: const Color(0xFF2563EB),
+                ),
+              );
+            },
+            icon: const Icon(Icons.bookmark_add_rounded, size: 16),
+            label: const Text('Save Strategy'),
+          ),
           ElevatedButton.icon(
             onPressed: () async {
+              _saveSpecToMyStrategies(spec);
               Navigator.pop(ctx);
-              final engine = CopyTradingEngine();
+              final engine = CopyTradingEngine()..syncWithStorage();
+              final execLtp = spec.liveLtp > 0
+                  ? spec.liveLtp
+                  : (LiveMarketDataService().getQuote(spec.underlying)?.ltp ?? 0.0);
+              final isOpt = spec.exchange == 'NFO' || spec.exchange == 'BFO' || spec.exchange == 'MCX';
               final result = await engine.replicateTrade(
-                symbol: 'BANKNIFTY 52000 STRADDLE',
-                side: 'SELL',
-                baseQty: 30,
-                price: 395.0,
-                orderType: 'MARKET',
-                productType: 'INTRADAY (MIS)',
+                symbol: spec.tradableSymbol,
+                side: spec.side,
+                baseQty: spec.lotSize,
+                price: execLtp,
+                orderType: isOpt ? 'LIMIT' : 'MARKET',
+                productType: spec.productType,
+                lotSize: spec.lotSize,
+                exchange: spec.exchange,
               );
               if (mounted) {
                 CopyTradeReceiptDialog.show(context, result);
               }
             },
             icon: const Icon(Icons.rocket_launch_rounded, size: 16),
-            label: Text('Deploy to All ${CopyTradingEngine().totalAccountsCount} Brokers (Sub-15ms)'),
+            label: Text('Execute Live (${CopyTradingEngine().totalAccountsCount} Brokers)'),
             style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
           ),
         ],
@@ -372,7 +448,7 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
                     labelText: 'Instrument Target',
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                   ),
-                  items: ['BANKNIFTY-OPT', 'NIFTY50-INDEX', 'RELIANCE-EQ', 'FINNIFTY-OPT'].map((i) => DropdownMenuItem(value: i, child: Text(i))).toList(),
+                  items: ['RELIANCE-EQ', 'NIFTY50-INDEX', 'BANKNIFTY-OPT', 'TCS-EQ', 'INFY-EQ', 'HDFCBANK-EQ', 'SBIN-EQ', 'TATASTEEL-EQ'].map((i) => DropdownMenuItem(value: i, child: Text(i))).toList(),
                   onChanged: (v) => setState(() => _selectedInstrument = v!),
                 ),
               ),
@@ -384,7 +460,7 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
                     labelText: 'Candle Timeframe',
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                   ),
-                  items: ['1m', '3m', '5m', '15m', '1h', 'Daily'].map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
+                  items: ['1m', '5m', '15m', '1h', '1D'].map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
                   onChanged: (v) => setState(() => _selectedTimeframe = v!),
                 ),
               ),
@@ -470,17 +546,22 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
           const SizedBox(height: 20),
 
           ElevatedButton.icon(
-            onPressed: () {
-              final cnt = CopyTradingEngine().totalAccountsCount;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('Visual Strategy Saved & Deployed across all $cnt Brokers! Live engine monitoring ticks.'),
-                  backgroundColor: const Color(0xFF059669),
-                ),
-              );
-            },
-            icon: const Icon(Icons.save_rounded, size: 16),
-            label: Text('Save & Deploy Strategy (${CopyTradingEngine().totalAccountsCount} Brokers)'),
+            onPressed: _isBacktestingVisual
+                ? null
+                : () async {
+                    setState(() => _isBacktestingVisual = true);
+                    final prompt = '$_selectedInstrument $_selectedTimeframe ${_entryCtrl1.text} ${_entryCtrl2.text} SL ${_stopLossCtrl.text}% Target ${_targetCtrl.text}%';
+                    final spec = await StrategyEngineService.compileAndBacktestPrompt(prompt);
+                    if (!mounted) return;
+                    setState(() => _isBacktestingVisual = false);
+                    _showCompiledSpecDialog(spec);
+                  },
+            icon: _isBacktestingVisual
+                ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                : const Icon(Icons.analytics_rounded, size: 16),
+            label: Text(_isBacktestingVisual
+                ? 'Backtesting Real Candles...'
+                : 'Backtest & Deploy (${CopyTradingEngine().totalAccountsCount} Brokers)'),
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFF059669),
               foregroundColor: Colors.white,
@@ -496,10 +577,10 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
   // 4. Pre-Built Templates Section
   Widget _buildTemplatesSection(Color cardColor, Color borderColor, Color textColor, Color subTextColor) {
     final templates = [
-      {'title': '9:20 AM Bank Nifty Short Straddle', 'cagr': '+68.4%', 'sharpe': 2.65, 'dd': '-4.8%', 'type': 'Options Selling'},
-      {'title': 'Nifty 15m Momentum Breakout', 'cagr': '+52.0%', 'sharpe': 2.32, 'dd': '-5.6%', 'type': 'Trend Following'},
-      {'title': 'VWAP Pullback Intraday Scalper', 'cagr': '+44.2%', 'sharpe': 2.15, 'dd': '-3.8%', 'type': 'Equity Scalping'},
-      {'title': 'Iron Condor 4-Legged Defined Risk', 'cagr': '+38.5%', 'sharpe': 3.10, 'dd': '-2.4%', 'type': 'Delta Neutral'},
+      {'title': '9:20 AM Bank Nifty Short Straddle', 'prompt': 'Sell BANKNIFTY 5m ATM Call Put Straddle 25% SL 50% Target', 'type': 'Options Selling'},
+      {'title': 'Nifty 15m Momentum Breakout', 'prompt': 'Buy NIFTY 15m EMA 9/21 Breakout 0.8% SL 2.0% Target', 'type': 'Trend Following'},
+      {'title': 'Reliance 5m EMA + RSI Scalper', 'prompt': 'Buy RELIANCE 5m EMA 9/21 RSI(14) 0.8% SL 1.6% Target', 'type': 'Equity Scalping'},
+      {'title': 'Tata Steel Swing Breakout', 'prompt': 'Buy TATASTEEL Daily Positional EMA 9/21 2.0% SL 5.0% Target', 'type': 'Swing Trading'},
     ];
 
     return GridView.builder(
@@ -526,27 +607,33 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
                     decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(4)),
-                    child: Text(t['type'] as String, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF1D4ED8))),
+                    child: Text(t['type']!, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF1D4ED8))),
                   ),
-                  Text('Sharpe: ${t['sharpe']}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFF059669))),
+                  const Text('Live Candles Backtest', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFF059669))),
                 ],
               ),
               const SizedBox(height: 8),
-              Text(t['title'] as String, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: textColor)),
+              Text(t['title']!, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: textColor)),
               const Spacer(),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('CAGR: ${t['cagr']} | Max DD: ${t['dd']}', style: TextStyle(fontSize: 11, color: subTextColor, fontWeight: FontWeight.bold)),
+                  Expanded(
+                    child: Text(t['prompt']!, style: TextStyle(fontSize: 10.5, color: subTextColor, fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis),
+                  ),
+                  const SizedBox(width: 8),
                   ElevatedButton(
-                    onPressed: () {
-                      final cnt = CopyTradingEngine().totalAccountsCount;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Cloned "${t['title']}". Deployed across $cnt Brokers!'), backgroundColor: const Color(0xFF059669)),
-                      );
-                    },
+                    onPressed: _isGenerating
+                        ? null
+                        : () async {
+                            setState(() => _isGenerating = true);
+                            final spec = await StrategyEngineService.compileAndBacktestPrompt(t['prompt']!);
+                            if (!mounted) return;
+                            setState(() => _isGenerating = false);
+                            _showCompiledSpecDialog(spec);
+                          },
                     style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6)),
-                    child: Text('Deploy (${CopyTradingEngine().totalAccountsCount} Brokers)', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                    child: const Text('Backtest & Deploy', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                   ),
                 ],
               ),

@@ -589,23 +589,40 @@ class _RecommendationsViewState extends State<RecommendationsView> {
               const SizedBox(height: 18),
             ],
 
-            // Trade Style Horizon Tabs (All / Intraday / Swing / Positional)
+            // Trade Style Horizon Tabs (ALL / INTRADAY / SWING / POSITIONAL)
             Container(
-              padding: const EdgeInsets.all(6),
+              width: double.infinity,
+              padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
                 color: cardBg,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: borderCol),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: borderCol, width: 1.2),
               ),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  _categoryTab('ALL', 'All Best Picks', Icons.auto_awesome_rounded, const Color(0xFF059669), isDark),
-                  _categoryTab('INTRADAY', 'Intraday (MIS · Today)', Icons.flash_on_rounded, const Color(0xFFEA580C), isDark),
-                  _categoryTab('SWING', 'Swing (3–10 Days)', Icons.trending_up_rounded, const Color(0xFF2563EB), isDark),
-                  _categoryTab('POSITIONAL', 'Positional (2–8 Weeks)', Icons.timeline_rounded, const Color(0xFF7C3AED), isDark),
-                ],
+              child: LayoutBuilder(
+                builder: (ctx, constraints) {
+                  final wide = constraints.maxWidth >= 680;
+                  final tabs = [
+                    _categoryTab('ALL', 'ALL PICKS', 'Top Combined Setups', Icons.auto_awesome_rounded, const Color(0xFF059669), isDark),
+                    _categoryTab('INTRADAY', 'INTRADAY', 'MIS · Same Day', Icons.flash_on_rounded, const Color(0xFFEA580C), isDark),
+                    _categoryTab('SWING', 'SWING', '3–10 Days · CNC', Icons.trending_up_rounded, const Color(0xFF2563EB), isDark),
+                    _categoryTab('POSITIONAL', 'POSITIONAL', '2–8 Weeks · CNC', Icons.timeline_rounded, const Color(0xFF7C3AED), isDark),
+                  ];
+                  if (wide) {
+                    return Row(
+                      children: [
+                        for (int i = 0; i < tabs.length; i++) ...[
+                          if (i > 0) const SizedBox(width: 10),
+                          Expanded(child: tabs[i]),
+                        ],
+                      ],
+                    );
+                  }
+                  return Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    children: tabs,
+                  );
+                },
               ),
             ),
             const SizedBox(height: 12),
@@ -768,10 +785,10 @@ class _RecommendationsViewState extends State<RecommendationsView> {
     );
   }
 
-  Widget _categoryTab(String code, String label, IconData icon, Color accent, bool isDark) {
+  Widget _categoryTab(String code, String title, String subtitle, IconData icon, Color accent, bool isDark) {
     final sel = _selectedCategory == code;
     return InkWell(
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(11),
       onTap: () {
         if (_selectedCategory == code) return;
         setState(() => _selectedCategory = code);
@@ -779,23 +796,63 @@ class _RecommendationsViewState extends State<RecommendationsView> {
       },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: BoxDecoration(
-          color: sel ? accent : (isDark ? const Color(0xFF1F2937) : const Color(0xFFF1F5F9)),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: sel ? accent : (isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1))),
+          color: sel ? accent : (isDark ? const Color(0xFF1F2937) : const Color(0xFFF8FAFC)),
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(
+            color: sel ? accent : accent.withOpacity(0.42),
+            width: sel ? 2.0 : 1.3,
+          ),
+          boxShadow: sel
+              ? [
+                  BoxShadow(
+                    color: accent.withOpacity(0.28),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
+                ]
+              : null,
         ),
         child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 15, color: sel ? Colors.white : accent),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-                color: sel ? Colors.white : (isDark ? Colors.white : const Color(0xFF0F172A)),
+            Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: sel ? Colors.white.withOpacity(0.22) : accent.withOpacity(0.14),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Icon(icon, size: 19, color: sel ? Colors.white : accent),
+            ),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.4,
+                      color: sel ? Colors.white : (isDark ? Colors.white : const Color(0xFF0F172A)),
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 1),
+                  Text(
+                    subtitle,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: sel ? Colors.white.withOpacity(0.92) : (isDark ? const Color(0xFFCBD5E1) : accent),
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
               ),
             ),
           ],
@@ -966,19 +1023,26 @@ class _RecommendationsViewState extends State<RecommendationsView> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                 decoration: BoxDecoration(
                   color: (r.category == 'INTRADAY'
                           ? const Color(0xFFEA580C)
                           : (r.category == 'SWING' ? const Color(0xFF2563EB) : const Color(0xFF7C3AED)))
-                      .withOpacity(0.12),
-                  borderRadius: BorderRadius.circular(4),
+                      .withOpacity(0.16),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                    color: (r.category == 'INTRADAY'
+                            ? const Color(0xFFEA580C)
+                            : (r.category == 'SWING' ? const Color(0xFF2563EB) : const Color(0xFF7C3AED)))
+                        .withOpacity(0.45),
+                  ),
                 ),
                 child: Text(
                   '${r.category} · ${r.productType}',
                   style: TextStyle(
-                    fontSize: 9.5,
+                    fontSize: 11.5,
                     fontWeight: FontWeight.w900,
+                    letterSpacing: 0.3,
                     color: r.category == 'INTRADAY'
                         ? const Color(0xFFEA580C)
                         : (r.category == 'SWING' ? const Color(0xFF2563EB) : const Color(0xFF7C3AED)),
