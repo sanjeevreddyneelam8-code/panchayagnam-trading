@@ -12,6 +12,7 @@ import '../../../constants/chart_indicator_catalog.dart';
 import '../../../models/ScripInfo.dart';
 import '../../../reusable_widets/order_placement_ticket_dialog.dart';
 import '../../../service/live_market_data_service.dart';
+import '../../../service/pine_script_interpreter.dart';
 import '../../../service/theme_mode_service.dart';
 
 /// Real OHLC Candle model for technical chart rendering
@@ -1157,13 +1158,43 @@ class _ChartsViewState extends State<ChartsView> {
       ]);
     }
 
-    // Compute custom / imported outside scripts + activated Marketplace catalog items
+    // Compute custom / imported outside scripts (REAL PineScriptInterpreter) + activated Marketplace items
     final customOverlays = <Map<String, dynamic>>[];
-    final combinedCustomScripts = <_ImportedIndicatorScript>[
-      ..._importedScripts.where((s) => s.enabled),
-      ..._activeMarketplaceScripts.where((s) => s.enabled),
-    ];
-    for (final script in combinedCustomScripts) {
+    final customSubPanePlots = <Map<String, dynamic>>[];
+    final customHLines = <double>[];
+
+    for (final script in _importedScripts.where((s) => s.enabled)) {
+      final execRes = PineScriptInterpreter.execute(
+        code: script.rawCode,
+        candles: candleData,
+        fallbackName: script.name,
+        fallbackPlotKind: script.plotKind,
+        fallbackPeriod: script.period,
+        defaultColorHex: script.colorHex,
+      );
+      for (final op in execRes.overlayPlots) {
+        customOverlays.add({
+          'id': '${script.id}_${op.id}',
+          'name': op.title,
+          'color': op.colorHex,
+          'lineWidth': op.lineWidth,
+          'points': op.points,
+        });
+      }
+      for (final sp in execRes.subPanePlots) {
+        customSubPanePlots.add({
+          'id': '${script.id}_${sp.id}',
+          'name': sp.title,
+          'color': sp.colorHex,
+          'lineWidth': sp.lineWidth,
+          'points': sp.points,
+        });
+      }
+      customHLines.addAll(execRes.horizontalLines);
+      markers.addAll(execRes.markers);
+    }
+
+    for (final script in _activeMarketplaceScripts.where((s) => s.enabled)) {
       final pts = <Map<String, dynamic>>[];
       if (script.plotKind == 'vwap') {
         pts.addAll(vwapData);
@@ -1177,7 +1208,6 @@ class _ChartsViewState extends State<ChartsView> {
           pts.add({'time': sortedTimes[i], 'value': double.parse((sum / (i - start + 1)).toStringAsFixed(2))});
         }
       } else {
-        // Default: EMA(script.period) — and if strategy_ema, emit markers too
         final kCust = 2.0 / (script.period + 1.0);
         double ev = 0.0;
         int prevSide = 0;
@@ -1234,6 +1264,8 @@ class _ChartsViewState extends State<ChartsView> {
       'pivots': pivotLevels,
       'oiLevels': oiLevels,
       'customOverlays': customOverlays,
+      'customSubPanePlots': customSubPanePlots,
+      'customHLines': customHLines,
     };
   }
 
@@ -1263,6 +1295,9 @@ class _ChartsViewState extends State<ChartsView> {
     final pivotsData = series['pivots']!;
     final oiLevelsData = series['oiLevels']!;
     final customOverlaysData = series['customOverlays']!;
+    final customSubPanePlotsData = (series['customSubPanePlots'] as List?) ?? const [];
+    final customHLinesData = (series['customHLines'] as List?) ?? const [];
+    final hasCustomSubPane = customSubPanePlotsData.isNotEmpty;
     final activeCustomNames = [
       ..._importedScripts.where((s) => s.enabled),
       ..._activeMarketplaceScripts.where((s) => s.enabled),
@@ -1362,13 +1397,14 @@ class _ChartsViewState extends State<ChartsView> {
   .tag-st { color:#10b981; }
   .tag-sma { color:#f97316; }
   .tag-don { color:#06b6d4; }
-  #tv-rsi-wrap, #tv-macd-wrap {
+  #tv-rsi-wrap, #tv-macd-wrap, #tv-custom-osc-wrap {
     height:112px; min-height:112px; border-top:1px solid $borderHex; position:relative; background:$bgHex;
   }
   #tv-rsi-wrap { display:${_showRsi ? 'block' : 'none'}; }
   #tv-macd-wrap { display:${_showMacd ? 'block' : 'none'}; }
-  #tv-rsi-chart, #tv-macd-chart { width:100%; height:100%; }
-  #tv-rsi-label, #tv-macd-label {
+  #tv-custom-osc-wrap { display:${hasCustomSubPane ? 'block' : 'none'}; }
+  #tv-rsi-chart, #tv-macd-chart, #tv-custom-osc-chart { width:100%; height:100%; }
+  #tv-rsi-label, #tv-macd-label, #tv-custom-osc-label {
     position:absolute; top:4px; left:10px; z-index:20; font-size:10.5px; font-weight:800; color:$subHex; pointer-events:none;
     background:$legendBg; padding:2px 6px; border-radius:4px;
   }
@@ -1475,6 +1511,10 @@ class _ChartsViewState extends State<ChartsView> {
       <div id="tv-macd-label">MACD (12, 26, 9): <span id="leg-macd">--</span></div>
       <div id="tv-macd-chart"></div>
     </div>
+    <div id="tv-custom-osc-wrap">
+      <div id="tv-custom-osc-label">Custom Script Oscillator: <span id="leg-custom-osc">Active</span></div>
+      <div id="tv-custom-osc-chart"></div>
+    </div>
     <div id="tv-bottom-bar">
       <div class="tv-b-group">
         <button class="tv-b-btn" onclick="selectRangePreset('1D', 60)">1D</button>
@@ -1571,6 +1611,8 @@ class _ChartsViewState extends State<ChartsView> {
     var chartPivots = ${jsonEncode(pivotsData)};
     var chartOiLevels = ${jsonEncode(oiLevelsData)};
     var customOverlays = ${jsonEncode(customOverlaysData)};
+    var customSubPlots = ${jsonEncode(customSubPanePlotsData)};
+    var customHLines = ${jsonEncode(customHLinesData)};
 
     var mainSeries;
     var isOhlcType = (chartType === 'Candles' || chartType === 'Hollow' || chartType === 'Bars');
@@ -1708,7 +1750,7 @@ class _ChartsViewState extends State<ChartsView> {
         var co = customOverlays[ci];
         var cs = chart.addLineSeries({
           color: co.color || '#0ea5e9',
-          lineWidth: 1.8,
+          lineWidth: co.lineWidth || 1.8,
           title: co.name || 'Custom',
           lastValueVisible: false,
           priceLineVisible: false,
@@ -1718,22 +1760,65 @@ class _ChartsViewState extends State<ChartsView> {
       }
     }
 
-    // ── Synchronized RSI(14) & MACD Sub-Panes ──
+    // ── Synchronized RSI(14), MACD & Custom Script Oscillator Sub-Panes ──
     var rsiChart = null;
     var rsiSeries = null;
     var macdChart = null;
     var macdLineSeries = null;
     var macdSigSeries = null;
     var macdHistSeries = null;
+    var customOscChart = null;
+    var customOscSeriesList = [];
     var syncingRange = false;
     function syncAllSubCharts(r) {
       if (syncingRange || !r) return;
       syncingRange = true;
       if (rsiChart) rsiChart.timeScale().setVisibleLogicalRange(r);
       if (macdChart) macdChart.timeScale().setVisibleLogicalRange(r);
+      if (customOscChart) customOscChart.timeScale().setVisibleLogicalRange(r);
       syncingRange = false;
     }
     chart.timeScale().subscribeVisibleLogicalRangeChange(syncAllSubCharts);
+
+    if (Array.isArray(customSubPlots) && customSubPlots.length > 0) {
+      var coContainer = document.getElementById('tv-custom-osc-chart');
+      customOscChart = LightweightCharts.createChart(coContainer, {
+        layout: { background: { type: 'solid', color: '$bgHex' }, textColor: '$subHex', attributionLogo: false },
+        grid: { vertLines: { color: '$gridHex' }, horzLines: { color: '$gridHex' } },
+        crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+        rightPriceScale: { borderColor: '$borderHex', autoScale: true },
+        timeScale: { borderColor: '$borderHex', visible: false, rightOffset: 8, barSpacing: 9 },
+        handleScroll: { mouseWheel: true, pressedMouseMove: true },
+        handleScale: { mouseWheel: true, pinch: true },
+      });
+      var oscNames = [];
+      for (var si = 0; si < customSubPlots.length; si++) {
+        var sp = customSubPlots[si];
+        var ss = customOscChart.addLineSeries({
+          color: sp.color || '#8b5cf6',
+          lineWidth: sp.lineWidth || 1.8,
+          title: sp.name || 'Osc',
+        });
+        ss.setData(sp.points || []);
+        customOscSeriesList.push(ss);
+        oscNames.push(sp.name || 'Plot');
+        if (si === 0 && Array.isArray(customHLines)) {
+          for (var hi = 0; hi < customHLines.length; hi++) {
+            ss.createPriceLine({ price: customHLines[hi], color: 'rgba(148,163,184,0.6)', lineWidth: 1, lineStyle: 2, axisLabelVisible: true });
+          }
+        }
+      }
+      var legCustomOsc = document.getElementById('leg-custom-osc');
+      if (legCustomOsc) legCustomOsc.textContent = oscNames.join(' · ');
+      customOscChart.timeScale().subscribeVisibleLogicalRangeChange(function(r) {
+        if (syncingRange || !r) return;
+        syncingRange = true;
+        chart.timeScale().setVisibleLogicalRange(r);
+        if (rsiChart) rsiChart.timeScale().setVisibleLogicalRange(r);
+        if (macdChart) macdChart.timeScale().setVisibleLogicalRange(r);
+        syncingRange = false;
+      });
+    }
 
     if (${_showRsi ? 'true' : 'false'}) {
       var rsiContainer = document.getElementById('tv-rsi-chart');
@@ -1929,6 +2014,10 @@ class _ChartsViewState extends State<ChartsView> {
       if (macdChart) {
         var mc = document.getElementById('tv-macd-chart');
         macdChart.applyOptions({ width: mc.clientWidth, height: mc.clientHeight });
+      }
+      if (customOscChart) {
+        var cc = document.getElementById('tv-custom-osc-chart');
+        customOscChart.applyOptions({ width: cc.clientWidth, height: cc.clientHeight });
       }
       redraw();
     }
@@ -2723,6 +2812,88 @@ class _ChartsViewState extends State<ChartsView> {
     int periodVal = 21;
     String colorHex = '#0ea5e9';
     String? fileStatus;
+    PineExecutionResult? testPreview;
+
+    List<Map<String, dynamic>> currentCandleMaps() {
+      final map = <int, Map<String, dynamic>>{};
+      for (final c in _candles) {
+        final tSec = (c.timestamp.millisecondsSinceEpoch ~/ 1000) + 19800;
+        map[tSec] = {
+          'time': tSec,
+          'open': c.open,
+          'high': c.high,
+          'low': c.low,
+          'close': c.close,
+          'volume': c.volume,
+        };
+      }
+      final keys = map.keys.toList()..sort();
+      return [for (final k in keys) map[k]!];
+    }
+
+    PineExecutionResult runPreview() {
+      final raw = codeCtrl.text.trim().isEmpty
+          ? 'indicator("${nameCtrl.text.trim().isEmpty ? 'Custom Script' : nameCtrl.text.trim()}", overlay=true)\nplot(ta.ema(close, $periodVal), title="EMA($periodVal)", color=$colorHex)'
+          : codeCtrl.text;
+      return PineScriptInterpreter.execute(
+        code: raw,
+        candles: currentCandleMaps(),
+        fallbackName: nameCtrl.text.trim().isEmpty ? 'Custom Script' : nameCtrl.text.trim(),
+        fallbackPlotKind: fallbackKind,
+        fallbackPeriod: periodVal,
+        defaultColorHex: colorHex,
+      );
+    }
+
+    const presets = <({String label, String name, String code})>[
+      (
+        label: 'EMA 9/21 Crossover',
+        name: 'EMA 9/21 Live Strategy',
+        code: '//@version=5\n'
+            'strategy("EMA 9/21 Live Strategy", overlay=true)\n'
+            'fast = ta.ema(close, 9)\n'
+            'slow = ta.ema(close, 21)\n'
+            'plot(fast, title="EMA 9", color=color.green, linewidth=2)\n'
+            'plot(slow, title="EMA 21", color=color.red, linewidth=2)\n'
+            'if ta.crossover(fast, slow)\n'
+            '    strategy.entry("Buy", strategy.long)\n'
+            'if ta.crossunder(fast, slow)\n'
+            '    strategy.entry("Sell", strategy.short)',
+      ),
+      (
+        label: 'Supertrend (10,3)',
+        name: 'Supertrend (10, 3) Pro',
+        code: '//@version=5\n'
+            'strategy("Supertrend (10, 3) Pro", overlay=true)\n'
+            '[st, dir] = ta.supertrend(3, 10)\n'
+            'plot(st, title="Supertrend", color=color.blue, linewidth=2)\n'
+            'plotshape(dir < 0 and dir[1] > 0, title="BUY", location=location.belowbar, color=color.green)\n'
+            'plotshape(dir > 0 and dir[1] < 0, title="SELL", location=location.abovebar, color=color.red)',
+      ),
+      (
+        label: 'RSI (14) Oscillator',
+        name: 'RSI 14 Signal Pane',
+        code: '//@version=5\n'
+            'indicator("RSI 14 Signal Pane", overlay=false)\n'
+            'r = ta.rsi(close, 14)\n'
+            'plot(r, title="RSI(14)", color=color.purple, linewidth=2)\n'
+            'hline(70, title="OB", color=color.red)\n'
+            'hline(30, title="OS", color=color.green)\n'
+            'plotshape(ta.crossover(r, 30), title="RSI BUY", location=location.belowbar, color=color.green)\n'
+            'plotshape(ta.crossunder(r, 70), title="RSI SELL", location=location.abovebar, color=color.red)',
+      ),
+      (
+        label: 'MACD (12,26,9)',
+        name: 'MACD Signal Crossover',
+        code: '//@version=5\n'
+            'indicator("MACD Signal Crossover", overlay=false)\n'
+            '[macdLine, sigLine, hist] = ta.macd(close, 12, 26, 9)\n'
+            'plot(macdLine, title="MACD", color=color.blue)\n'
+            'plot(sigLine, title="Signal", color=color.orange)\n'
+            'plotshape(ta.crossover(macdLine, sigLine), title="MACD BUY", location=location.belowbar, color=color.green)\n'
+            'plotshape(ta.crossunder(macdLine, sigLine), title="MACD SELL", location=location.abovebar, color=color.red)',
+      ),
+    ];
 
     _setDialogPointerBlock(true);
     showDialog<void>(
@@ -2748,7 +2919,7 @@ class _ChartsViewState extends State<ChartsView> {
             ],
           ),
           content: SizedBox(
-            width: 520,
+            width: 560,
             child: SingleChildScrollView(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2784,6 +2955,7 @@ class _ChartsViewState extends State<ChartsView> {
                                   nameCtrl.text = f.name.replaceAll(RegExp(r'\.(pine|txt|json|js)$', caseSensitive: false), '');
                                 }
                                 fileStatus = 'Loaded ${f.name} (${txt.length} chars)';
+                                testPreview = runPreview();
                               });
                             });
                             reader.readAsText(f);
@@ -2822,7 +2994,7 @@ class _ChartsViewState extends State<ChartsView> {
                         child: DropdownButtonFormField<String>(
                           value: fallbackKind,
                           decoration: InputDecoration(
-                            labelText: 'Plot Engine (auto-detected if Pine)',
+                            labelText: 'Fallback Engine (if plotless)',
                             border: OutlineInputBorder(borderRadius: BorderRadius.circular(9)),
                             isDense: true,
                           ),
@@ -2847,7 +3019,7 @@ class _ChartsViewState extends State<ChartsView> {
                           initialValue: '$periodVal',
                           keyboardType: TextInputType.number,
                           decoration: InputDecoration(
-                            labelText: 'Length / Period',
+                            labelText: 'Default Period',
                             border: OutlineInputBorder(borderRadius: BorderRadius.circular(9)),
                             isDense: true,
                           ),
@@ -2858,7 +3030,7 @@ class _ChartsViewState extends State<ChartsView> {
                         ),
                       ),
                       const SizedBox(width: 12),
-                      const Text('Line Color:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                      const Text('Color:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                       const SizedBox(width: 8),
                       for (final cHex in const ['#0ea5e9', '#ec4899', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444'])
                         GestureDetector(
@@ -2880,16 +3052,66 @@ class _ChartsViewState extends State<ChartsView> {
                     ],
                   ),
                   const SizedBox(height: 10),
+                  const Text('Quick Pine Script Presets (Click to Load Real Script):', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF475569))),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: presets.map((p) => ActionChip(
+                      label: Text(p.label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () {
+                        setDlg(() {
+                          nameCtrl.text = p.name;
+                          codeCtrl.text = p.code;
+                          testPreview = runPreview();
+                        });
+                      },
+                    )).toList(),
+                  ),
+                  const SizedBox(height: 10),
                   TextField(
                     controller: codeCtrl,
-                    maxLines: 6,
+                    maxLines: 7,
                     style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
                     decoration: InputDecoration(
-                      labelText: 'Paste External / Purchased Pine Script or Custom Code',
-                      hintText: '//@version=5\nindicator("Smart Institutional EMA", overlay=true)\nlen = input.int(21)\nplot(ta.ema(close, len))',
+                      labelText: 'Paste External / Purchased Pine Script (Executed Live Bar-by-Bar)',
+                      hintText: '//@version=5\nindicator("Dual EMA + RSI Signals", overlay=true)\nfast = ta.ema(close, 9)\nslow = ta.ema(close, 21)\nplot(fast, title="EMA 9", color=color.green)\nplot(slow, title="EMA 21", color=color.red)\nplotshape(ta.crossover(fast, slow), title="BUY", location=location.belowbar)',
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(9)),
                     ),
                   ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: () => setDlg(() => testPreview = runPreview()),
+                        icon: const Icon(Icons.play_arrow_rounded, size: 17, color: Color(0xFF059669)),
+                        label: Text('Run & Test on ${_selectedInstrument.name} Candles', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF059669))),
+                      ),
+                    ],
+                  ),
+                  if (testPreview != null) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFECFDF5),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFFA7F3D0)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('LIVE TEST OUTPUT (${_selectedInstrument.name} · ${_candles.length} bars): ${testPreview!.title}', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Color(0xFF065F46))),
+                          const SizedBox(height: 3),
+                          Text(
+                            '${testPreview!.summary} • Latest Signal: ${testPreview!.lastSignal}',
+                            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF047857)),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -2898,9 +3120,13 @@ class _ChartsViewState extends State<ChartsView> {
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
             ElevatedButton.icon(
               onPressed: () {
+                final execPreview = runPreview();
+                final rawText = codeCtrl.text.trim().isEmpty
+                    ? 'indicator("${nameCtrl.text.trim().isEmpty ? 'Custom Script' : nameCtrl.text.trim()}", overlay=true)\nplot(ta.ema(close, $periodVal), title="EMA($periodVal)", color=$colorHex)'
+                    : codeCtrl.text;
                 final script = _parseExternalScript(
-                  customName: nameCtrl.text,
-                  rawCode: codeCtrl.text.isEmpty ? 'indicator("${nameCtrl.text.isEmpty ? 'Custom Script' : nameCtrl.text}")' : codeCtrl.text,
+                  customName: nameCtrl.text.trim().isEmpty ? execPreview.title : nameCtrl.text.trim(),
+                  rawCode: rawText,
                   sourceSection: selectedSection,
                   fallbackKind: fallbackKind,
                   fallbackPeriod: periodVal,
@@ -2912,6 +3138,12 @@ class _ChartsViewState extends State<ChartsView> {
                 });
                 onImported();
                 Navigator.pop(ctx);
+                ScaffoldMessenger.of(this.context).showSnackBar(
+                  SnackBar(
+                    content: Text('Executed "${script.name}" live on ${_selectedInstrument.name}: ${execPreview.summary}'),
+                    backgroundColor: const Color(0xFF059669),
+                  ),
+                );
               },
               style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2962FF), foregroundColor: Colors.white),
               icon: const Icon(Icons.add_chart_rounded, size: 16),

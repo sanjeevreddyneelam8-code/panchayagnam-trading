@@ -10,6 +10,7 @@ import '../../../constants/api_url_constants.dart';
 import '../../../constants/auth_header_helper.dart';
 import '../../../service/copy_trading_engine.dart';
 import '../../../service/live_market_data_service.dart';
+import '../../../service/pine_script_interpreter.dart';
 import '../../../service/strategy_engine_service.dart';
 import '../../../reusable_widets/copy_trade_receipt_dialog.dart';
 import '../../../service/theme_mode_service.dart';
@@ -1718,10 +1719,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                               iconColor: const Color(0xFFE11D48),
                               iconBg: const Color(0xFFFFE4E6),
                               title: 'Strategy Simulator',
-                              description: 'Replay a past day and trade its real option chain',
+                              description: 'Replay historical candles & live option chain',
                               onTap: () {
                                 Navigator.pop(ctx);
-                                _tabController.animateTo(1);
+                                _showStrategySimulatorDialog();
                               },
                             ),
                           ],
@@ -1924,259 +1925,1010 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   }
 
   void _showAiStrategyPromptDialog() {
-    final promptCtrl = TextEditingController(text: 'Buy NIFTY 50 Call when 15m RSI crosses 60 and price is above VWAP. Sell if trailing SL is 0.8% or target 2.0%.');
-
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Row(
-          children: [
-            Icon(Icons.auto_awesome_rounded, color: Color(0xFF10B981)),
-            SizedBox(width: 10),
-            Text('Create Strategy Using AI', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-          ],
-        ),
-        content: SizedBox(
-          width: 500,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Describe your trading idea in plain English:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF4B5563))),
-              const SizedBox(height: 8),
-              TextField(
-                controller: promptCtrl,
-                maxLines: 4,
-                decoration: InputDecoration(
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                  filled: true,
-                  fillColor: const Color(0xFFF9FAFB),
-                  hintText: 'e.g. When Bank Nifty opens gap up by 0.5% and 5m candle breaks high, buy ATM CE...',
-                ),
-              ),
-              const SizedBox(height: 12),
-              const Text('Quick Prompts:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280))),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  'RSI 60 Breakout Scalper',
-                  'Delta Neutral Short Straddle',
-                  'EMA 9/21 Dynamic Trend',
-                  'VWAP Reversion Scalp',
-                ].map((p) => InkWell(
-                  onTap: () => promptCtrl.text = p,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFECFDF5),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(p, style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF047857))),
-                  ),
-                )).toList(),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          ElevatedButton.icon(
-            onPressed: () {
-              final text = promptCtrl.text.trim();
-              if (text.isEmpty) return;
-              Navigator.pop(ctx);
-              _deployReadyMadeStrategy('AI: ${text.length > 30 ? text.substring(0, 30) : text}...', 'NIFTY50-INDEX', 'AI Synthesized Rule', text);
-            },
-            icon: const Icon(Icons.bolt_rounded, size: 16),
-            label: Text('Generate & Deploy (${CopyTradingEngine().totalAccountsCount} Brokers)'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF059669),
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-            ),
-          ),
-        ],
-      ),
+    final promptCtrl = TextEditingController(
+      text: 'Buy Reliance on 5m EMA 9/21 crossover with 1.0% SL and 2.5% target',
     );
-  }
-
-  void _showOptionWizardDialog() {
-    String strikeMode = 'ATM (At the Money)';
-    String strategyStructure = 'Short Straddle (Sell CE + Sell PE)';
-    double slPct = 25.0;
+    bool compiling = false;
 
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (context, setDlgState) => AlertDialog(
+        builder: (ctx, setDlg) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           title: const Row(
             children: [
-              Icon(Icons.auto_fix_high_rounded, color: Color(0xFF059669)),
+              Icon(Icons.auto_awesome_rounded, color: Color(0xFF10B981)),
               SizedBox(width: 10),
-              Text('Panchayagnam Option Wizard', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+              Text('Create & Backtest Strategy Using AI', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
             ],
           ),
           content: SizedBox(
-            width: 500,
+            width: 520,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('OPTION STRUCTURE', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280))),
-                const SizedBox(height: 6),
-                DropdownButtonFormField<String>(
-                  value: strategyStructure,
-                  items: const [
-                    DropdownMenuItem(value: 'Short Straddle (Sell CE + Sell PE)', child: Text('Short Straddle (ATM CE + ATM PE)')),
-                    DropdownMenuItem(value: 'Short Strangle (Sell OTM CE + Sell OTM PE)', child: Text('Short Strangle (OTM 1 Strike)')),
-                    DropdownMenuItem(value: 'Iron Condor (4-Legs Hedged)', child: Text('Iron Condor (Delta 20 / 10 Wings)')),
-                  ],
-                  onChanged: (v) => setDlgState(() => strategyStructure = v!),
+                const Text('Describe your rule (compiles & backtests on real exchange candles):', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF4B5563))),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: promptCtrl,
+                  maxLines: 4,
                   decoration: InputDecoration(
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    filled: true,
+                    fillColor: const Color(0xFFF9FAFB),
+                    hintText: 'e.g. Buy NIFTY 15m EMA 9/21 crossover with 0.8% SL and 2.0% target...',
                   ),
                 ),
-                const SizedBox(height: 14),
-                const Text('STRIKE SELECTION', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280))),
+                const SizedBox(height: 12),
+                const Text('Quick Prompts:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280))),
                 const SizedBox(height: 6),
-                DropdownButtonFormField<String>(
-                  value: strikeMode,
-                  items: const [
-                    DropdownMenuItem(value: 'ATM (At the Money)', child: Text('ATM (Delta ~0.50)')),
-                    DropdownMenuItem(value: 'OTM 1 Strike', child: Text('OTM 1 (Delta ~0.35)')),
-                    DropdownMenuItem(value: 'OTM 2 Strikes', child: Text('OTM 2 (Delta ~0.20)')),
-                  ],
-                  onChanged: (v) => setDlgState(() => strikeMode = v!),
-                  decoration: InputDecoration(
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Text('STOP LOSS PER LEG: ${slPct.toStringAsFixed(0)}%', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280))),
-                Slider(
-                  value: slPct,
-                  min: 10.0,
-                  max: 60.0,
-                  divisions: 10,
-                  activeColor: const Color(0xFF059669),
-                  label: '${slPct.toStringAsFixed(0)}%',
-                  onChanged: (v) => setDlgState(() => slPct = v),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    'Buy NIFTY 15m RSI 60 Breakout 0.8% SL 2.0% Target',
+                    'Sell BANKNIFTY 5m Short Straddle 25% SL',
+                    'Buy RELIANCE 5m EMA 9/21 Trend 1.0% SL 2.5% Target',
+                    'Buy HDFCBANK 15m VWAP Reversion 1.0% SL 2.0% Target',
+                  ].map((p) => InkWell(
+                    onTap: () => setDlg(() => promptCtrl.text = p),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFECFDF5),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(p, style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF047857))),
+                    ),
+                  )).toList(),
                 ),
               ],
             ),
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-            ElevatedButton(
-              onPressed: () {
-                Navigator.pop(ctx);
-                _deployReadyMadeStrategy('Option Wizard: $strategyStructure', 'BANKNIFTY-OPT', 'Guided Option Selling', 'Entry 09:20 AM, $strikeMode, SL ${slPct.toStringAsFixed(0)}%');
-              },
+            ElevatedButton.icon(
+              onPressed: compiling
+                  ? null
+                  : () async {
+                      final text = promptCtrl.text.trim();
+                      if (text.isEmpty) return;
+                      setDlg(() => compiling = true);
+                      final spec = await StrategyEngineService.compileAndBacktestPrompt(text);
+                      if (!mounted) return;
+                      Navigator.pop(ctx);
+                      _showAiGeneratedStrategyDialog(context, spec);
+                    },
+              icon: compiling
+                  ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                  : const Icon(Icons.analytics_rounded, size: 16),
+              label: Text(compiling ? 'Backtesting Real Candles...' : 'Compile & Backtest Live'),
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFF059669),
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
               ),
-              child: Text('Deploy Option Strategy (${CopyTradingEngine().totalAccountsCount} Brokers)'),
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  void _showOptionWizardDialog() {
+    String underlying = 'NIFTY';
+    String strikeMode = 'ATM';
+    String strategyStructure = 'Short Straddle (Sell CE + Sell PE)';
+    double slPct = 25.0;
+    int lots = 1;
+    bool loadingChain = true;
+    bool executing = false;
+    Map<String, dynamic>? chainData;
+    String? chainErr;
+
+    Future<void> loadChain(StateSetter setDlg) async {
+      setDlg(() {
+        loadingChain = true;
+        chainErr = null;
+      });
+      final res = await LiveMarketDataService().fetchOptionChain(underlying, force: true);
+      if (!mounted) return;
+      setDlg(() {
+        loadingChain = false;
+        chainData = res;
+        if (res == null || res['strikes'] is! List || (res['strikes'] as List).isEmpty) {
+          chainErr = 'Live option chain unavailable right now for $underlying.';
+        }
+      });
+    }
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDlg) {
+          if (loadingChain && chainData == null && chainErr == null) {
+            Future.microtask(() => loadChain(setDlg));
+          }
+          final strikes = (chainData?['strikes'] as List?)?.whereType<Map>().toList() ?? [];
+          int atmIdx = strikes.indexWhere((r) => r['isAtm'] == true);
+          if (atmIdx < 0 && strikes.isNotEmpty) atmIdx = strikes.length ~/ 2;
+          final offset = strikeMode == 'OTM1' ? 1 : (strikeMode == 'OTM2' ? 2 : 0);
+          final ceRow = strikes.isNotEmpty ? Map<String, dynamic>.from(strikes[(atmIdx + offset).clamp(0, strikes.length - 1)]) : null;
+          final peRow = strikes.isNotEmpty ? Map<String, dynamic>.from(strikes[(atmIdx - offset).clamp(0, strikes.length - 1)]) : null;
+          final double spot = (chainData?['spot'] as num?)?.toDouble() ?? 0.0;
+          final int lotSize = (chainData?['lotSize'] as num?)?.toInt() ?? (underlying == 'BANKNIFTY' ? 15 : 75);
+          final String ceSym = (ceRow?['callSymbol'] ?? '$underlying CE').toString();
+          final double ceLtp = (ceRow?['callLtp'] as num?)?.toDouble() ?? 0.0;
+          final String peSym = (peRow?['putSymbol'] ?? '$underlying PE').toString();
+          final double peLtp = (peRow?['putLtp'] as num?)?.toDouble() ?? 0.0;
+          final String legSide = strategyStructure.startsWith('Long') ? 'BUY' : 'SELL';
+          final String exch = (chainData?['exchange'] ?? (underlying == 'SENSEX' ? 'BFO' : 'NFO')).toString();
+
+          return AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            title: const Row(
+              children: [
+                Icon(Icons.auto_fix_high_rounded, color: Color(0xFF059669)),
+                SizedBox(width: 10),
+                Text('Live Option Chain Wizard', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+              ],
+            ),
+            content: SizedBox(
+              width: 530,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: underlying,
+                          items: const [
+                            DropdownMenuItem(value: 'NIFTY', child: Text('NIFTY 50')),
+                            DropdownMenuItem(value: 'BANKNIFTY', child: Text('BANK NIFTY')),
+                            DropdownMenuItem(value: 'FINNIFTY', child: Text('FIN NIFTY')),
+                            DropdownMenuItem(value: 'SENSEX', child: Text('SENSEX')),
+                          ],
+                          onChanged: (v) {
+                            if (v == null) return;
+                            underlying = v;
+                            chainData = null;
+                            loadChain(setDlg);
+                          },
+                          decoration: InputDecoration(labelText: 'Underlying', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: strikeMode,
+                          items: const [
+                            DropdownMenuItem(value: 'ATM', child: Text('ATM Strike')),
+                            DropdownMenuItem(value: 'OTM1', child: Text('OTM 1 Strike')),
+                            DropdownMenuItem(value: 'OTM2', child: Text('OTM 2 Strikes')),
+                          ],
+                          onChanged: (v) => setDlg(() => strikeMode = v ?? 'ATM'),
+                          decoration: InputDecoration(labelText: 'Strike Offset', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    value: strategyStructure,
+                    items: const [
+                      DropdownMenuItem(value: 'Short Straddle (Sell CE + Sell PE)', child: Text('Short Straddle (Sell CE + Sell PE)')),
+                      DropdownMenuItem(value: 'Short Strangle (Sell OTM CE + Sell OTM PE)', child: Text('Short Strangle (Sell OTM CE + PE)')),
+                      DropdownMenuItem(value: 'Long Straddle (Buy CE + Buy PE)', child: Text('Long Straddle (Buy CE + Buy PE)')),
+                    ],
+                    onChanged: (v) => setDlg(() => strategyStructure = v!),
+                    decoration: InputDecoration(labelText: 'Option Structure', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: loadingChain
+                        ? const Row(children: [SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)), SizedBox(width: 10), Text('Fetching Live Option Chain & Strikes...')])
+                        : (chainErr != null
+                            ? Text(chainErr!, style: const TextStyle(color: Color(0xFFDC2626), fontSize: 12))
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('$underlying Spot: ₹${spot.toStringAsFixed(2)} • Lot: $lotSize • Expiry: ${chainData?['expiry'] ?? 'Current'}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: Color(0xFF0F172A))),
+                                  const SizedBox(height: 6),
+                                  Text('Leg 1 ($legSide): $ceSym  @ ₹${ceLtp.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF059669))),
+                                  Text('Leg 2 ($legSide): $peSym  @ ₹${peLtp.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF2563EB))),
+                                  const SizedBox(height: 4),
+                                  Text('Combined Straddle/Strangle Premium: ₹${(ceLtp + peLtp).toStringAsFixed(2)} • Qty: ${lots * lotSize} ($lots lot)', style: const TextStyle(fontSize: 11.5, color: Color(0xFF475569))),
+                                ],
+                              )),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Text('Lots: $lots', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                      const SizedBox(width: 10),
+                      IconButton(onPressed: () => setDlg(() => lots = (lots - 1).clamp(1, 50)), icon: const Icon(Icons.remove_circle_outline, size: 18)),
+                      IconButton(onPressed: () => setDlg(() => lots = (lots + 1).clamp(1, 50)), icon: const Icon(Icons.add_circle_outline, size: 18)),
+                      const Spacer(),
+                      Text('SL/Leg: ${slPct.toStringAsFixed(0)}%', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                    ],
+                  ),
+                  Slider(
+                    value: slPct,
+                    min: 10.0,
+                    max: 60.0,
+                    divisions: 10,
+                    activeColor: const Color(0xFF059669),
+                    onChanged: (v) => setDlg(() => slPct = v),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+              OutlinedButton(
+                onPressed: ceRow == null
+                    ? null
+                    : () {
+                        Navigator.pop(ctx);
+                        _deployReadyMadeStrategy(
+                          'Option Wizard: $strategyStructure',
+                          '$underlying-OPT',
+                          '$legSide $ceSym + $peSym',
+                          'Live Strikes $ceSym (₹$ceLtp) & $peSym (₹$peLtp) • SL ${slPct.toStringAsFixed(0)}%',
+                        );
+                      },
+                child: const Text('Save Strategy'),
+              ),
+              ElevatedButton.icon(
+                onPressed: (ceRow == null || peRow == null || executing)
+                    ? null
+                    : () async {
+                        setDlg(() => executing = true);
+                        final engine = CopyTradingEngine()..syncWithStorage();
+                        final qty = lots * lotSize;
+                        final r1 = await engine.replicateTrade(
+                          symbol: ceSym,
+                          symbolToken: (ceRow['callToken'] ?? '').toString(),
+                          side: legSide,
+                          baseQty: qty,
+                          price: ceLtp,
+                          orderType: 'LIMIT',
+                          productType: 'INTRADAY',
+                          lotSize: lotSize,
+                          exchange: exch,
+                        );
+                        final r2 = await engine.replicateTrade(
+                          symbol: peSym,
+                          symbolToken: (peRow['putToken'] ?? '').toString(),
+                          side: legSide,
+                          baseQty: qty,
+                          price: peLtp,
+                          orderType: 'LIMIT',
+                          productType: 'INTRADAY',
+                          lotSize: lotSize,
+                          exchange: exch,
+                        );
+                        _deployReadyMadeStrategy(
+                          'Option Wizard: $ceSym + $peSym',
+                          '$underlying-OPT',
+                          'Live 2-Leg Options ($legSide)',
+                          'Executed $ceSym @ ₹$ceLtp + $peSym @ ₹$peLtp',
+                        );
+                        if (!mounted) return;
+                        Navigator.pop(ctx);
+                        CopyTradeReceiptDialog.show(context, r2.totalAccountsFilled >= r1.totalAccountsFilled ? r2 : r1);
+                      },
+                icon: executing
+                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    : const Icon(Icons.rocket_launch_rounded, size: 16),
+                label: Text('Execute Both Legs Live (${CopyTradingEngine().totalAccountsCount} Brokers)'),
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
 
   void _showPineScriptBridgeDialog() {
+    String selectedSym = 'RELIANCE';
+    String selectedTf = '5m';
+    int qty = 1;
+    final codeCtrl = TextEditingController(
+      text: '//@version=5\n'
+          'strategy("EMA 9/21 Breakout", overlay=true)\n'
+          'fast = ta.ema(close, 9)\n'
+          'slow = ta.ema(close, 21)\n'
+          'if ta.crossover(fast, slow)\n'
+          '    strategy.entry("Buy", strategy.long)\n'
+          'if ta.crossunder(fast, slow)\n'
+          '    strategy.entry("Sell", strategy.short)',
+    );
+    bool running = false;
+    bool executing = false;
+    PineExecutionResult? execRes;
+    double resolvedLtp = LiveMarketDataService().getQuote(selectedSym)?.ltp ?? 0.0;
+
+    Future<void> runPineBacktest(StateSetter setDlg) async {
+      setDlg(() => running = true);
+      final rawCandles = await LiveMarketDataService().fetchCandles(
+        symbol: selectedSym,
+        exchange: selectedSym == 'SENSEX' ? 'BSE' : 'NSE',
+        timeframe: selectedTf,
+        limit: 600,
+      );
+      final converted = <Map<String, dynamic>>[];
+      for (final c in rawCandles) {
+        final tsMs = (c['ts'] as num?)?.toInt() ?? 0;
+        if (tsMs <= 0) continue;
+        converted.add({
+          'time': (tsMs ~/ 1000) + 19800,
+          'open': (c['open'] as num?)?.toDouble() ?? 0.0,
+          'high': (c['high'] as num?)?.toDouble() ?? 0.0,
+          'low': (c['low'] as num?)?.toDouble() ?? 0.0,
+          'close': (c['close'] as num?)?.toDouble() ?? 0.0,
+          'volume': (c['volume'] as num?)?.toInt() ?? 0,
+        });
+      }
+      final q = LiveMarketDataService().getQuote(selectedSym);
+      final ltp = (q != null && q.ltp > 0) ? q.ltp : (converted.isNotEmpty ? (converted.last['close'] as num).toDouble() : 0.0);
+      final res = PineScriptInterpreter.execute(code: codeCtrl.text, candles: converted, fallbackName: '$selectedSym Pine Strategy');
+      if (!mounted) return;
+      setDlg(() {
+        running = false;
+        execRes = res;
+        resolvedLtp = ltp;
+      });
+    }
+
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Row(
-          children: [
-            Icon(Icons.code_rounded, color: Color(0xFF059669)),
-            SizedBox(width: 10),
-            Text('TradingView Pine Script Bridge', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-          ],
-        ),
-        content: SizedBox(
-          width: 520,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDlg) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Row(
             children: [
-              const Text('Webhook URL (Paste into TradingView Alert):', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280))),
-              const SizedBox(height: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF0F9FF),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: const Color(0xFFBAE6FD)),
-                ),
-                child: const Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'https://api.panchayagnam.com/webhook/tradingview/bridge',
-                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF047857)),
-                      ),
-                    ),
-                    Icon(Icons.copy_rounded, size: 16, color: Color(0xFF059669)),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 14),
-              const Text('Alert Message Template (JSON):', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280))),
-              const SizedBox(height: 6),
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF1E293B),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Text(
-                  '{\n  "ticker": "{{ticker}}",\n  "action": "{{strategy.order.action}}",\n  "quantity": {{strategy.order.contracts}},\n  "price": {{close}},\n  "replicateAll8Demats": true\n}',
-                  style: TextStyle(fontFamily: 'monospace', fontSize: 11, color: Color(0xFF34D399)),
-                ),
-              ),
+              Icon(Icons.code_rounded, color: Color(0xFF059669)),
+              SizedBox(width: 10),
+              Text('Live Pine Script Strategy Runner', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
             ],
           ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
-          ElevatedButton.icon(
-            onPressed: () {
-              Navigator.pop(ctx);
-              _deployReadyMadeStrategy('TradingView Pine Script Alert Replicator', 'NIFTY50-INDEX', 'TradingView Webhook Bridge', 'Replicates {{strategy.order.action}} simultaneously to 8 accounts');
-            },
-            icon: const Icon(Icons.check_rounded, size: 16),
-            label: const Text('Save & Arm Pine Webhook'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF059669),
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          content: SizedBox(
+            width: 560,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: selectedSym,
+                          items: const ['RELIANCE', 'HDFCBANK', 'TCS', 'INFY', 'SBIN', 'NIFTY', 'BANKNIFTY']
+                              .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                              .toList(),
+                          onChanged: (v) => setDlg(() => selectedSym = v ?? 'RELIANCE'),
+                          decoration: InputDecoration(labelText: 'Instrument', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: selectedTf,
+                          items: const ['1m', '5m', '15m', '1h', '1D'].map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
+                          onChanged: (v) => setDlg(() => selectedTf = v ?? '5m'),
+                          decoration: InputDecoration(labelText: 'Timeframe', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        width: 90,
+                        child: TextFormField(
+                          initialValue: '$qty',
+                          keyboardType: TextInputType.number,
+                          decoration: InputDecoration(labelText: 'Qty', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                          onChanged: (v) => qty = (int.tryParse(v) ?? 1).clamp(1, 5000),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: codeCtrl,
+                    maxLines: 8,
+                    style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                    decoration: InputDecoration(
+                      labelText: 'Paste Your TradingView Pine Script Strategy (Real Bar-by-Bar Execution)',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  ElevatedButton.icon(
+                    onPressed: running ? null : () => runPineBacktest(setDlg),
+                    icon: running
+                        ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                        : const Icon(Icons.play_arrow_rounded, size: 17),
+                    label: Text(running ? 'Running on Live Candles...' : 'Run & Backtest Pine Script Live'),
+                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+                  ),
+                  if (execRes != null) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFECFDF5),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFA7F3D0)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('${execRes!.title} • $selectedSym ($selectedTf) @ ₹${resolvedLtp.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: Color(0xFF065F46))),
+                          const SizedBox(height: 4),
+                          Text('Result: ${execRes!.summary}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF047857))),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Latest Live Candle Signal: ${execRes!.lastSignal}',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w900,
+                              color: execRes!.lastSignal == 'BUY'
+                                  ? const Color(0xFF059669)
+                                  : (execRes!.lastSignal == 'SELL' ? const Color(0xFFDC2626) : const Color(0xFF475569)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
           ),
-        ],
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+            OutlinedButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                _deployReadyMadeStrategy(
+                  execRes?.title ?? '$selectedSym Pine Script',
+                  selectedSym == 'NIFTY' ? 'NIFTY50-INDEX' : (selectedSym == 'BANKNIFTY' ? 'BANKNIFTY-OPT' : '$selectedSym-EQ'),
+                  'Pine Script Live Strategy',
+                  codeCtrl.text.replaceAll('\n', ' '),
+                );
+              },
+              child: const Text('Save Strategy'),
+            ),
+            ElevatedButton.icon(
+              onPressed: executing
+                  ? null
+                  : () async {
+                      if (execRes == null) await runPineBacktest(setDlg);
+                      final sig = execRes?.lastSignal ?? 'BUY';
+                      final side = sig == 'SELL' ? 'SELL' : 'BUY';
+                      final tradable = _toTradableSymbol(selectedSym);
+                      setDlg(() => executing = true);
+                      final engine = CopyTradingEngine()..syncWithStorage();
+                      final receipt = await engine.replicateTrade(
+                        symbol: tradable,
+                        side: side,
+                        baseQty: qty,
+                        price: resolvedLtp > 0 ? resolvedLtp : await _resolveLiveLtp(tradable),
+                        orderType: 'MARKET',
+                        productType: 'INTRADAY',
+                        lotSize: 1,
+                        exchange: 'NSE',
+                      );
+                      if (!mounted) return;
+                      Navigator.pop(ctx);
+                      CopyTradeReceiptDialog.show(context, receipt);
+                    },
+              icon: executing
+                  ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                  : const Icon(Icons.bolt_rounded, size: 16),
+              label: Text('Execute ${execRes?.lastSignal == 'SELL' ? 'SELL' : 'BUY'} Signal Live (${CopyTradingEngine().totalAccountsCount} Brokers)'),
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
+            ),
+          ],
+        ),
       ),
     );
   }
 
   void _showScalperDialog() {
-    _deployReadyMadeStrategy('1-Contract Momentum Scalper', 'BANKNIFTY-OPT', 'Micro Scalper Engine', 'Fast 10pt SL / 25pt Target on Bank Nifty ATM CE/PE');
+    String symbol = 'RELIANCE';
+    int qty = 1;
+    bool busy = false;
+    final qtyCtrl = TextEditingController(text: '1');
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDlg) {
+          final q = LiveMarketDataService().getQuote(symbol);
+          final ltp = q?.ltp ?? 0.0;
+          final pct = q?.changePct ?? 0.0;
+          Future<void> scalp(String side) async {
+            setDlg(() => busy = true);
+            final tradable = _toTradableSymbol(symbol);
+            final px = ltp > 0 ? ltp : await _resolveLiveLtp(tradable);
+            final engine = CopyTradingEngine()..syncWithStorage();
+            final receipt = await engine.replicateTrade(
+              symbol: tradable,
+              side: side,
+              baseQty: qty,
+              price: px,
+              orderType: 'MARKET',
+              productType: 'INTRADAY',
+              lotSize: 1,
+              exchange: 'NSE',
+            );
+            if (!mounted) return;
+            setDlg(() => busy = false);
+            CopyTradeReceiptDialog.show(context, receipt);
+          }
+
+          return AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            title: const Row(
+              children: [
+                Icon(Icons.flash_on_rounded, color: Color(0xFFD97706)),
+                SizedBox(width: 8),
+                Text('1-Click Live Scalper Terminal', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+              ],
+            ),
+            content: SizedBox(
+              width: 440,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DropdownButtonFormField<String>(
+                    value: symbol,
+                    items: const ['RELIANCE', 'HDFCBANK', 'SBIN', 'INFY', 'TCS', 'NIFTY', 'BANKNIFTY', 'TATASTEEL']
+                        .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                        .toList(),
+                    onChanged: (v) => setDlg(() => symbol = v ?? 'RELIANCE'),
+                    decoration: InputDecoration(labelText: 'Scalp Instrument', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFE2E8F0))),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text('Live LTP: ₹${ltp.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+                        Text('${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(2)}%', style: TextStyle(fontWeight: FontWeight.w800, color: pct >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626))),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: qtyCtrl,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    onChanged: (v) => qty = (int.tryParse(v) ?? 1).clamp(1, 50000),
+                    decoration: InputDecoration(labelText: 'Quantity', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: busy ? null : () => scalp('BUY'),
+                          icon: const Icon(Icons.trending_up_rounded, size: 17),
+                          label: const Text('BUY DIP LIVE', style: TextStyle(fontWeight: FontWeight.w800)),
+                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 14)),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: busy ? null : () => scalp('SELL'),
+                          icon: const Icon(Icons.trending_down_rounded, size: 17),
+                          label: const Text('SELL RISE LIVE', style: TextStyle(fontWeight: FontWeight.w800)),
+                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFDC2626), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 14)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+            ],
+          );
+        },
+      ),
+    );
   }
 
   void _showSignalBridgeDialog() {
-    _deployReadyMadeStrategy('Excel / Webhook Signal Bridge', 'MULTI-ASSET', 'REST API Bridge', 'Receives external Buy/Sell triggers from Excel or HTTP and replicates to 8 brokers');
+    String symbol = 'RELIANCE';
+    String side = 'BUY';
+    String product = 'INTRADAY';
+    int qty = 1;
+    bool firing = false;
+    final qtyCtrl = TextEditingController(text: '1');
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDlg) {
+          final endpoint = '${ApiUrls.baseUrl}/pyBrokerApi/order/${side.toLowerCase()}';
+          final tradable = _toTradableSymbol(symbol);
+          final ltp = LiveMarketDataService().getQuote(symbol)?.ltp ?? 0.0;
+          final payloadJson = jsonEncode({
+            'symbol': tradable,
+            'exchange': 'NSE',
+            'quantity': qty,
+            'orderType': 'MARKET',
+            'productType': product,
+          });
+
+          return AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            title: const Row(
+              children: [
+                Icon(Icons.sensors_rounded, color: Color(0xFF0D9488)),
+                SizedBox(width: 8),
+                Text('Live Signal Bridge & Trigger', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+              ],
+            ),
+            content: SizedBox(
+              width: 510,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: symbol,
+                          items: const ['RELIANCE', 'HDFCBANK', 'SBIN', 'INFY', 'TCS', 'NIFTY', 'BANKNIFTY', 'TATASTEEL']
+                              .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                              .toList(),
+                          onChanged: (v) => setDlg(() => symbol = v ?? 'RELIANCE'),
+                          decoration: InputDecoration(labelText: 'Target Stock', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: side,
+                          items: const [
+                            DropdownMenuItem(value: 'BUY', child: Text('BUY')),
+                            DropdownMenuItem(value: 'SELL', child: Text('SELL')),
+                          ],
+                          onChanged: (v) => setDlg(() => side = v ?? 'BUY'),
+                          decoration: InputDecoration(labelText: 'Side', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        width: 85,
+                        child: TextField(
+                          controller: qtyCtrl,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                          onChanged: (v) => qty = (int.tryParse(v) ?? 1).clamp(1, 50000),
+                          decoration: InputDecoration(labelText: 'Qty', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  const Text('Live Backend Endpoint & Payload (for Excel / Webhook / Scripts):', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF475569))),
+                  const SizedBox(height: 6),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(color: const Color(0xFF0F172A), borderRadius: BorderRadius.circular(8)),
+                    child: SelectableText(
+                      'POST $endpoint\n$payloadJson',
+                      style: const TextStyle(fontFamily: 'monospace', fontSize: 11, color: Color(0xFF34D399)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+              ElevatedButton.icon(
+                onPressed: firing
+                    ? null
+                    : () async {
+                        setDlg(() => firing = true);
+                        final px = ltp > 0 ? ltp : await _resolveLiveLtp(tradable);
+                        final engine = CopyTradingEngine()..syncWithStorage();
+                        final receipt = await engine.replicateTrade(
+                          symbol: tradable,
+                          side: side,
+                          baseQty: qty,
+                          price: px,
+                          orderType: 'MARKET',
+                          productType: product,
+                          lotSize: 1,
+                          exchange: 'NSE',
+                        );
+                        if (!mounted) return;
+                        Navigator.pop(ctx);
+                        CopyTradeReceiptDialog.show(context, receipt);
+                      },
+                icon: firing
+                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    : const Icon(Icons.bolt_rounded, size: 16),
+                label: Text('Fire $side Signal Live ($tradable · ${CopyTradingEngine().totalAccountsCount} Brokers)'),
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488), foregroundColor: Colors.white),
+              ),
+            ],
+          );
+        },
+      ),
+    );
   }
 
   void _showStockBagDialog() {
-    _deployReadyMadeStrategy('Nifty Heavyweights StockBag', 'EQUITY-BASKET', 'Basket Execution', '25% Reliance + 25% HDFC Bank + 25% ICICI Bank + 25% Infosys');
+    double totalBudget = 50000.0;
+    final budgetCtrl = TextEditingController(text: '50000');
+    final legs = <Map<String, dynamic>>[
+      {'symbol': 'RELIANCE', 'weight': 25.0},
+      {'symbol': 'HDFCBANK', 'weight': 25.0},
+      {'symbol': 'ICICIBANK', 'weight': 25.0},
+      {'symbol': 'INFY', 'weight': 25.0},
+    ];
+    bool executing = false;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDlg) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Row(
+            children: [
+              Icon(Icons.shopping_bag_outlined, color: Color(0xFFEA580C)),
+              SizedBox(width: 8),
+              Text('Weighted Equity StockBag Basket', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+            ],
+          ),
+          content: SizedBox(
+            width: 520,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: budgetCtrl,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  onChanged: (v) => setDlg(() => totalBudget = (double.tryParse(v) ?? 50000).clamp(1000, 10000000)),
+                  decoration: InputDecoration(
+                    labelText: 'Total Basket Capital (₹)',
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                for (final leg in legs) ...[
+                  Builder(builder: (_) {
+                    final sym = leg['symbol'] as String;
+                    final wt = (leg['weight'] as num).toDouble();
+                    final ltp = LiveMarketDataService().getQuote(sym)?.ltp ?? 0.0;
+                    final alloc = totalBudget * (wt / 100.0);
+                    final qty = ltp > 0 ? (alloc ~/ ltp).clamp(1, 50000) : 1;
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(child: Text(sym, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13))),
+                          Text('${wt.toStringAsFixed(0)}%', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFFEA580C))),
+                          const SizedBox(width: 14),
+                          Text(ltp > 0 ? 'LTP ₹${ltp.toStringAsFixed(1)}' : 'Live on exec', style: const TextStyle(fontSize: 11.5, color: Color(0xFF475569))),
+                          const SizedBox(width: 14),
+                          Text('Qty: $qty', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: Color(0xFF059669))),
+                        ],
+                      ),
+                    );
+                  }),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton.icon(
+              onPressed: executing
+                  ? null
+                  : () async {
+                      setDlg(() => executing = true);
+                      final engine = CopyTradingEngine()..syncWithStorage();
+                      CopyExecutionReceipt? lastReceipt;
+                      for (final leg in legs) {
+                        final sym = leg['symbol'] as String;
+                        final wt = (leg['weight'] as num).toDouble();
+                        final px = await _resolveLiveLtp(sym);
+                        final alloc = totalBudget * (wt / 100.0);
+                        final qty = px > 0 ? (alloc ~/ px).clamp(1, 50000) : 1;
+                        lastReceipt = await engine.replicateTrade(
+                          symbol: '$sym-EQ',
+                          side: 'BUY',
+                          baseQty: qty,
+                          price: px,
+                          orderType: 'MARKET',
+                          productType: 'DELIVERY',
+                          lotSize: 1,
+                          exchange: 'NSE',
+                        );
+                      }
+                      _deployReadyMadeStrategy(
+                        'StockBag Basket (₹${totalBudget.toStringAsFixed(0)})',
+                        'EQUITY-BASKET',
+                        'Weighted Equity Basket',
+                        '25% RELIANCE + 25% HDFCBANK + 25% ICICIBANK + 25% INFY',
+                      );
+                      if (!mounted) return;
+                      Navigator.pop(ctx);
+                      if (lastReceipt != null) {
+                        CopyTradeReceiptDialog.show(context, lastReceipt);
+                      }
+                    },
+              icon: executing
+                  ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                  : const Icon(Icons.rocket_launch_rounded, size: 16),
+              label: Text('Execute StockBag Live (${CopyTradingEngine().totalAccountsCount} Brokers)'),
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEA580C), foregroundColor: Colors.white),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showStrategySimulatorDialog() {
+    String symbol = 'NIFTY';
+    String timeframe = '15m';
+    String rule = 'EMA 9/21 Crossover Breakout';
+    bool running = false;
+    CompiledStrategySpec? simSpec;
+    Map<String, dynamic>? liveOc;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDlg) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Row(
+            children: [
+              Icon(Icons.history_rounded, color: Color(0xFFE11D48)),
+              SizedBox(width: 8),
+              Text('Real Candle & Option Chain Strategy Simulator', style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800)),
+            ],
+          ),
+          content: SizedBox(
+            width: 530,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        value: symbol,
+                        items: const ['NIFTY', 'BANKNIFTY', 'RELIANCE', 'HDFCBANK', 'SBIN', 'TCS'].map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
+                        onChanged: (v) => setDlg(() => symbol = v ?? 'NIFTY'),
+                        decoration: InputDecoration(labelText: 'Instrument', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        value: timeframe,
+                        items: const ['5m', '15m', '1h', '1D'].map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
+                        onChanged: (v) => setDlg(() => timeframe = v ?? '15m'),
+                        decoration: InputDecoration(labelText: 'Timeframe', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  value: rule,
+                  items: const [
+                    DropdownMenuItem(value: 'EMA 9/21 Crossover Breakout', child: Text('EMA 9/21 Crossover Breakout')),
+                    DropdownMenuItem(value: 'Supertrend (10, 3) Trend Following', child: Text('Supertrend (10, 3) Trend Following')),
+                    DropdownMenuItem(value: 'RSI (14) Mean Reversion', child: Text('RSI (14) Mean Reversion')),
+                    DropdownMenuItem(value: 'VWAP Session Reclaim', child: Text('VWAP Session Reclaim')),
+                  ],
+                  onChanged: (v) => setDlg(() => rule = v ?? 'EMA 9/21 Crossover Breakout'),
+                  decoration: InputDecoration(labelText: 'Simulation Rule', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                ),
+                const SizedBox(height: 12),
+                ElevatedButton.icon(
+                  onPressed: running
+                      ? null
+                      : () async {
+                          setDlg(() => running = true);
+                          final spec = await StrategyEngineService.compileAndBacktestPrompt('Buy $symbol $timeframe $rule 1.0% SL 2.2% Target');
+                          Map<String, dynamic>? oc;
+                          if (symbol == 'NIFTY' || symbol == 'BANKNIFTY') {
+                            oc = await LiveMarketDataService().fetchOptionChain(symbol);
+                          }
+                          if (!mounted) return;
+                          setDlg(() {
+                            running = false;
+                            simSpec = spec;
+                            liveOc = oc;
+                          });
+                        },
+                  icon: running
+                      ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : const Icon(Icons.play_circle_fill_rounded, size: 17),
+                  label: Text(running ? 'Replaying Real Exchange Candles...' : 'Run Historical & Option Chain Replay'),
+                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFE11D48), foregroundColor: Colors.white),
+                ),
+                if (simSpec != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFE2E8F0))),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Replay Complete: ${simSpec!.backtest.candlesTested} Exchange Bars (${simSpec!.backtest.dateRange})', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                        const SizedBox(height: 4),
+                        Text('Trades: ${simSpec!.backtest.totalTrades} (${simSpec!.backtest.wins} wins) • Win Rate: ${simSpec!.backtest.winRatePct.toStringAsFixed(1)}% • Max DD: -${simSpec!.backtest.maxDrawdownPct.toStringAsFixed(2)}%', style: const TextStyle(fontSize: 12)),
+                        Text('Simulated ROI: ${simSpec!.backtest.netReturnPct >= 0 ? '+' : ''}${simSpec!.backtest.netReturnPct.toStringAsFixed(2)}% • Profit Factor: ${simSpec!.backtest.profitFactor.toStringAsFixed(2)}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: simSpec!.backtest.netReturnPct >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626))),
+                        if (liveOc != null && liveOc!['strikes'] is List && (liveOc!['strikes'] as List).isNotEmpty) ...[
+                          const Divider(height: 12),
+                          Text('Live Option Chain ATM (${liveOc!['atm']}): Expiry ${liveOc!['expiry'] ?? 'Current'} • Lot ${liveOc!['lotSize']}', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF2563EB))),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+            if (simSpec != null)
+              ElevatedButton.icon(
+                onPressed: () {
+                  final s = simSpec!;
+                  Navigator.pop(ctx);
+                  _showAiGeneratedStrategyDialog(context, s);
+                },
+                icon: const Icon(Icons.rocket_launch_rounded, size: 16),
+                label: const Text('Deploy Simulated Strategy'),
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _showAdvancedWizardDialog() {
@@ -2192,6 +2944,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     String indicator = 'EMA Crossover (9, 21)';
     double sl = 0.5;
     double target = 1.5;
+    bool backtesting = false;
 
     showDialog(
       context: context,
@@ -2202,7 +2955,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             children: [
               Icon(Icons.psychology_rounded, color: Color(0xFF059669)),
               SizedBox(width: 8),
-              Text('Create Visual Rule Strategy', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+              Text('Create & Backtest Visual Rule Strategy', style: TextStyle(fontSize: 17.5, fontWeight: FontWeight.w700)),
             ],
           ),
           content: SizedBox(
@@ -2237,7 +2990,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                                 DropdownMenuItem(value: 'NIFTY50-INDEX', child: Text('NIFTY 50')),
                                 DropdownMenuItem(value: 'BANKNIFTY-INDEX', child: Text('BANK NIFTY')),
                                 DropdownMenuItem(value: 'RELIANCE-EQ', child: Text('RELIANCE')),
-                                DropdownMenuItem(value: 'TATAMOTORS-EQ', child: Text('TATAMOTORS')),
+                                DropdownMenuItem(value: 'HDFCBANK-EQ', child: Text('HDFCBANK')),
+                                DropdownMenuItem(value: 'TCS-EQ', child: Text('TCS')),
+                                DropdownMenuItem(value: 'INFY-EQ', child: Text('INFY')),
                               ],
                               onChanged: (val) => setDlgState(() => instrument = val!),
                               decoration: InputDecoration(
@@ -2343,45 +3098,43 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               onPressed: () => Navigator.of(ctx).pop(),
               child: const Text('Cancel'),
             ),
-            ElevatedButton(
-              onPressed: () {
-                if (nameCtrl.text.trim().isEmpty) return;
-                setState(() {
-                  _strategies.add(
-                    AlgoStrategyModel(
-                      id: 'AUTO-10${_strategies.length + 1}',
-                      name: nameCtrl.text.trim(),
-                      instrument: instrument,
-                      timeframe: timeframe,
-                      strategyType: 'Custom Rule Strategy',
-                      indicatorRule: indicator,
-                      stopLossPct: sl,
-                      targetPct: target,
-                      status: 'RUNNING',
-                      deployedBrokers: ['Dhan (1x)', 'Zerodha (1x)'],
-                      todayPnl: 0.0,
-                      signalsTriggered: 0,
-                      winRate: 68.0,
-                      capitalRequired: '₹75,000',
-                      createdAt: DateFormat('yyyy-MM-dd').format(DateTime.now()),
-                    ),
-                  );
-                });
-                Navigator.of(ctx).pop();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Strategy created and activated for paper execution!'),
-                    backgroundColor: Color(0xFF10B981),
-                    behavior: SnackBarBehavior.floating,
-                  ),
-                );
-              },
+            ElevatedButton.icon(
+              onPressed: backtesting
+                  ? null
+                  : () async {
+                      final title = nameCtrl.text.trim().isNotEmpty ? nameCtrl.text.trim() : '$instrument $indicator';
+                      setDlgState(() => backtesting = true);
+                      final spec = await StrategyEngineService.compileAndBacktestPrompt(
+                        'Buy $instrument $timeframe $indicator SL $sl% Target $target% Name:$title',
+                      );
+                      final finalSpec = CompiledStrategySpec(
+                        name: title,
+                        underlying: spec.underlying,
+                        tradableSymbol: spec.tradableSymbol,
+                        exchange: spec.exchange,
+                        side: spec.side,
+                        timeframe: timeframe,
+                        ruleSummary: '$indicator · SL $sl% · Target $target%',
+                        productType: spec.productType,
+                        stopLossPct: sl,
+                        targetPct: target,
+                        liveLtp: spec.liveLtp,
+                        lotSize: spec.lotSize,
+                        backtest: spec.backtest,
+                      );
+                      if (!mounted) return;
+                      Navigator.of(ctx).pop();
+                      _showAiGeneratedStrategyDialog(this.context, finalSpec);
+                    },
+              icon: backtesting
+                  ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                  : const Icon(Icons.analytics_rounded, size: 16),
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFF059669),
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
               ),
-              child: const Text('Create & Activate Strategy'),
+              label: Text(backtesting ? 'Backtesting Real Candles...' : 'Backtest & Deploy Live'),
             ),
           ],
         ),
