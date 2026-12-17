@@ -255,6 +255,7 @@ class _ChartsViewState extends State<ChartsView> {
     _iframeMsgSub = html.window.onMessage.listen(_handleIframeMessage);
     _loadCandlesForSelected();
     LiveMarketDataService().addListener(_syncLiveQuote);
+    LiveMarketDataService().setActiveWatchSymbol(_selectedInstrument.name);
     LiveMarketDataService().start();
     _syncLiveQuote();
     _startLivePriceTicker();
@@ -264,6 +265,7 @@ class _ChartsViewState extends State<ChartsView> {
   void dispose() {
     _openDialogDepth = 0;
     _setDialogPointerBlock(false);
+    LiveMarketDataService().setActiveWatchSymbol(null);
     _iframeMsgSub?.cancel();
     LiveMarketDataService().removeListener(_syncLiveQuote);
     _liveTicker?.cancel();
@@ -471,6 +473,24 @@ class _ChartsViewState extends State<ChartsView> {
     }
   }
 
+  DateTime? _currentIntradayBucketStartUtc(DateTime nowUtc, String tf) {
+    if (tf == '1D') return null;
+    final ist = nowUtc.toUtc().add(const Duration(hours: 5, minutes: 30));
+    if (ist.weekday == DateTime.saturday || ist.weekday == DateTime.sunday) return null;
+    final minsOfDay = ist.hour * 60 + ist.minute;
+    if (minsOfDay < 555 || minsOfDay >= 930) return null; // Outside 09:15 - 15:30 IST
+    final step = switch (tf) {
+      '1m' => 1,
+      '15m' => 15,
+      '1h' => 60,
+      _ => 5,
+    };
+    final relMins = minsOfDay - 555;
+    final bucketMins = 555 + ((relMins ~/ step) * step);
+    final istBucket = DateTime.utc(ist.year, ist.month, ist.day, bucketMins ~/ 60, bucketMins % 60);
+    return istBucket.subtract(const Duration(hours: 5, minutes: 30));
+  }
+
   /// Live ticker syncing real NSE/Angel One market ticks continuously into the chart
   void _syncLiveQuote() {
     if (!mounted || _candles.isEmpty) return;
@@ -480,37 +500,60 @@ class _ChartsViewState extends State<ChartsView> {
     final q = svc.getQuote(cleanSym) ?? svc.getQuote(nameSym);
 
     if (q != null && q.ltp > 0) {
-      setState(() {
-        _currentLtp = q.ltp;
-        final base = q.prevClose > 0 ? q.prevClose : (_basePrices[_selectedInstrument.name] ?? q.ltp);
-        _dayChange = _currentLtp - base;
-        _dayChangePct = q.changePct != 0 ? q.changePct : ((_dayChange / base) * 100);
+      final base = q.prevClose > 0 ? q.prevClose : (_basePrices[_selectedInstrument.name] ?? q.ltp);
+      final nextDayChange = q.ltp - base;
+      final nextDayChangePct = q.changePct != 0 ? q.changePct : ((nextDayChange / base) * 100);
+      final last = _candles.last;
+      // Sanity check: ignore corrupt/out-of-scale tick (>12% jump in 1s vs last close)
+      if (last.close > 0 && ((q.ltp - last.close).abs() / last.close) > 0.12) {
+        return;
+      }
 
-        final last = _candles.last;
-        // Sanity check: ignore corrupt/out-of-scale tick (>12% jump in 1s vs last close)
-        if (last.close > 0 && ((_currentLtp - last.close).abs() / last.close) > 0.12) {
-          return;
-        }
-        // Only apply day High/Low/Volume to Daily ('1D') bars; intraday bars must ONLY use live LTP
-        // so day-wide High/Low/Volume never creates one giant oversized candle on the right edge!
-        final isDaily = _timeframe == '1D';
+      final priceChanged = _currentLtp != q.ltp || _dayChange != nextDayChange || _candles.last.close != q.ltp;
+      final isDaily = _timeframe == '1D';
+      final bucketUtc = _currentIntradayBucketStartUtc(DateTime.now().toUtc(), _timeframe);
+      final isNewIntradayBar = !isDaily &&
+          bucketUtc != null &&
+          bucketUtc.millisecondsSinceEpoch > last.timestamp.millisecondsSinceEpoch;
+
+      late final ChartCandle updatedLast;
+      if (isNewIntradayBar) {
+        final openPx = last.close > 0 ? last.close : q.ltp;
+        updatedLast = ChartCandle(
+          timestamp: bucketUtc.toLocal(),
+          open: openPx,
+          high: math.max(openPx, q.ltp),
+          low: math.min(openPx, q.ltp),
+          close: q.ltp,
+          volume: 0,
+        );
+        _candles.add(updatedLast);
+      } else {
         final newHigh = isDaily && q.high > 0
-            ? math.max(last.high, math.max(q.high, _currentLtp))
-            : math.max(last.high, _currentLtp);
+            ? math.max(last.high, math.max(q.high, q.ltp))
+            : math.max(last.high, q.ltp);
         final newLow = isDaily && q.low > 0
-            ? math.min(last.low, math.min(q.low, _currentLtp))
-            : math.min(last.low, _currentLtp);
-
-        final updatedLast = last.copyWith(
-          close: _currentLtp,
+            ? math.min(last.low, math.min(q.low, q.ltp))
+            : math.min(last.low, q.ltp);
+        updatedLast = last.copyWith(
+          close: q.ltp,
           high: newHigh,
           low: newLow,
           volume: isDaily && q.volume > 0 ? q.volume : last.volume,
         );
         _candles[_candles.length - 1] = updatedLast;
-        _lastFetchTime = DateTime.now();
-        _pushLiveTickToTradingView(updatedLast);
-      });
+      }
+
+      _lastFetchTime = DateTime.now();
+      _pushLiveTickToTradingView(updatedLast);
+
+      if (priceChanged || isNewIntradayBar) {
+        setState(() {
+          _currentLtp = q.ltp;
+          _dayChange = nextDayChange;
+          _dayChangePct = nextDayChangePct;
+        });
+      }
     }
   }
 
@@ -534,7 +577,7 @@ class _ChartsViewState extends State<ChartsView> {
 
   void _startLivePriceTicker() {
     _liveTicker?.cancel();
-    _liveTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+    _liveTicker = Timer.periodic(const Duration(milliseconds: 450), (_) {
       if (!mounted || _candles.isEmpty) return;
       _syncLiveQuote();
     });
@@ -544,6 +587,7 @@ class _ChartsViewState extends State<ChartsView> {
   Future<void> _loadCandlesForSelected() async {
     _hasMoreHistory = true;
     _loadingOlder = false;
+    LiveMarketDataService().setActiveWatchSymbol(_selectedInstrument.name);
     setState(() {
       _isLoading = true;
     });
@@ -2130,15 +2174,21 @@ class _ChartsViewState extends State<ChartsView> {
         }
         if (msg.type === 'tick' && candles.length > 0) {
           var lastBar = candles[candles.length - 1];
-          var lastTime = lastBar.time;
-          lastBar.open = msg.open;
-          lastBar.high = msg.high;
-          lastBar.low = msg.low;
-          lastBar.close = msg.close;
-          if (isOhlcType) {
-            mainSeries.update({ time: lastTime, open: msg.open, high: msg.high, low: msg.low, close: msg.close });
+          var targetTime = lastBar.time;
+          if (msg.time && msg.time > lastBar.time) {
+            lastBar = { time: msg.time, open: msg.open, high: msg.high, low: msg.low, close: msg.close };
+            candles.push(lastBar);
+            targetTime = msg.time;
           } else {
-            mainSeries.update({ time: lastTime, value: msg.close });
+            lastBar.open = msg.open;
+            lastBar.high = msg.high;
+            lastBar.low = msg.low;
+            lastBar.close = msg.close;
+          }
+          if (isOhlcType) {
+            mainSeries.update({ time: targetTime, open: msg.open, high: msg.high, low: msg.low, close: msg.close });
+          } else {
+            mainSeries.update({ time: targetTime, value: msg.close });
           }
           var sellEl = document.getElementById('leg-sell-px');
           var buyEl = document.getElementById('leg-buy-px');

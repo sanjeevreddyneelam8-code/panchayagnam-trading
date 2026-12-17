@@ -244,14 +244,24 @@ public class LiveMarketDataController {
 
     private final ExecutorService executor = Executors.newFixedThreadPool(24);
 
+    private static final List<String> PRIORITY_SYMBOLS = List.of(
+            "NIFTY", "BANKNIFTY", "SENSEX", "INDIAVIX", "FINNIFTY",
+            "RELIANCE", "HDFCBANK", "INFY", "TCS", "ICICIBANK", "SBIN", "TATAMOTORS"
+    );
+
     private volatile Map<String, Map<String, Object>> cachedDefaultQuotes = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Long> activeWatchSymbols = new ConcurrentHashMap<>();
     private volatile long lastCacheEpochMs = 0L;
+    private volatile long lastPriorityCacheEpochMs = 0L;
     private volatile boolean quotesRefreshRunning = false;
+    private volatile boolean priorityRefreshRunning = false;
     private volatile String lastSource = "LIVE_NSE";
     private volatile long growwBlockedUntilMs = 0L;
     private volatile long lastYahooFallbackMs = 0L;
-    private static final long CACHE_TTL_MS = 700L;
-    private static final long COMMODITY_CACHE_TTL_MS = 1800L;
+    private final Semaphore growwConcurrencyLimiter = new Semaphore(6);
+    private static final long CACHE_TTL_MS = 1800L;
+    private static final long PRIORITY_CACHE_TTL_MS = 380L;
+    private static final long COMMODITY_CACHE_TTL_MS = 1500L;
 
     // MCX commodity active future token cache (refreshed every 6 hours)
     private final Map<String, String[]> mcxTokenCache = new ConcurrentHashMap<>(); // sym -> [token, tradingsymbol]
@@ -261,14 +271,63 @@ public class LiveMarketDataController {
     private volatile long lastCommodityCacheMs = 0L;
     private volatile boolean commodityRefreshRunning = false;
 
-    @Scheduled(fixedDelay = 900L, initialDelay = 3000L)
+    @Scheduled(fixedDelay = 450L, initialDelay = 2000L)
+    public void backgroundRefreshPriorityQuotes() {
+        refreshPriorityQuotesAsync();
+    }
+
+    @Scheduled(fixedDelay = 2500L, initialDelay = 3000L)
     public void backgroundRefreshLiveQuotes() {
         refreshDefaultQuotesAsync(false);
     }
 
-    @Scheduled(fixedDelay = 2500L, initialDelay = 4500L)
+    @Scheduled(fixedDelay = 2000L, initialDelay = 4500L)
     public void backgroundRefreshCommodities() {
         refreshCommoditiesAsync();
+    }
+
+    private void trackWatchSymbols(Collection<String> symbols) {
+        if (symbols == null || symbols.isEmpty()) return;
+        long now = System.currentTimeMillis();
+        for (String sym : symbols) {
+            if (sym != null && !sym.isBlank() && activeWatchSymbols.size() < 24) {
+                activeWatchSymbols.put(sym.trim().toUpperCase(), now);
+            }
+        }
+    }
+
+    private List<String> buildPriorityWatchList() {
+        LinkedHashSet<String> set = new LinkedHashSet<>(PRIORITY_SYMBOLS);
+        long cutoff = System.currentTimeMillis() - 45_000L;
+        activeWatchSymbols.entrySet().removeIf(e -> e.getValue() < cutoff);
+        for (String s : activeWatchSymbols.keySet()) {
+            if (set.size() >= 18) break;
+            set.add(s);
+        }
+        return new ArrayList<>(set);
+    }
+
+    private void refreshPriorityQuotesAsync() {
+        if (priorityRefreshRunning) return;
+        long now = System.currentTimeMillis();
+        if (!cachedDefaultQuotes.isEmpty() && (now - lastPriorityCacheEpochMs) < PRIORITY_CACHE_TTL_MS) return;
+        priorityRefreshRunning = true;
+        executor.submit(() -> {
+            try {
+                List<String> priority = buildPriorityWatchList();
+                Map<String, Map<String, Object>> fresh = fetchAllLiveQuotes(priority);
+                if (!fresh.isEmpty()) {
+                    Map<String, Map<String, Object>> merged = new ConcurrentHashMap<>(cachedDefaultQuotes);
+                    merged.putAll(fresh);
+                    cachedDefaultQuotes = merged;
+                    lastPriorityCacheEpochMs = System.currentTimeMillis();
+                }
+            } catch (Exception e) {
+                log.debug("Priority quotes refresh skipped: {}", e.getMessage());
+            } finally {
+                priorityRefreshRunning = false;
+            }
+        });
     }
 
     private void refreshDefaultQuotesAsync(boolean force) {
@@ -639,9 +698,11 @@ public class LiveMarketDataController {
                 String clean = raw.trim().toUpperCase();
                 if (!clean.isEmpty()) requested.add(clean);
             }
+            trackWatchSymbols(requested);
             Map<String, Map<String, Object>> fastMap = new LinkedHashMap<>();
             List<String> toFetch = new ArrayList<>();
-            boolean cacheWarm = (System.currentTimeMillis() - lastCacheEpochMs) < 1500L;
+            long latestEpoch = Math.max(lastPriorityCacheEpochMs, lastCacheEpochMs);
+            boolean cacheWarm = (System.currentTimeMillis() - latestEpoch) < PRIORITY_CACHE_TTL_MS;
             for (String sym : requested) {
                 Map<String, Object> c = cachedDefaultQuotes.get(sym);
                 if (c != null && cacheWarm) {
@@ -651,7 +712,12 @@ public class LiveMarketDataController {
                 }
             }
             if (!toFetch.isEmpty()) {
-                fastMap.putAll(fetchAllLiveQuotes(toFetch));
+                Map<String, Map<String, Object>> liveFetched = fetchAllLiveQuotes(toFetch);
+                if (!liveFetched.isEmpty()) {
+                    cachedDefaultQuotes.putAll(liveFetched);
+                    lastPriorityCacheEpochMs = System.currentTimeMillis();
+                }
+                fastMap.putAll(liveFetched);
             }
             result = fastMap;
         }
@@ -1671,7 +1737,8 @@ public class LiveMarketDataController {
                 missing.add(sym);
             }
         }
-        if (!missing.isEmpty() && System.currentTimeMillis() >= growwBlockedUntilMs) {
+        // Query Groww smoothly when <= 24 priority/active symbols need ticks (avoids 100-req burst 429)
+        if (!missing.isEmpty() && missing.size() <= 24 && System.currentTimeMillis() >= growwBlockedUntilMs) {
             Map<String, Map<String, Object>> growwQuotes = fetchFromGrowwBatch(missing);
             if (!growwQuotes.isEmpty()) {
                 quotes.putAll(growwQuotes);
@@ -1679,7 +1746,7 @@ public class LiveMarketDataController {
                     lastSource = "GROWW_LIVE_NSE";
                 }
             } else if (missing.size() >= 2) {
-                growwBlockedUntilMs = System.currentTimeMillis() + 300_000L;
+                growwBlockedUntilMs = System.currentTimeMillis() + 12_000L;
             }
         }
 
@@ -1691,9 +1758,9 @@ public class LiveMarketDataController {
         }
         if (!stillMissing.isEmpty()) {
             long nowMs = System.currentTimeMillis();
-            boolean shouldFetchYahoo = quotes.isEmpty() || stillMissing.size() <= 10 || (nowMs - lastYahooFallbackMs) >= 12_000L;
+            boolean shouldFetchYahoo = quotes.isEmpty() || stillMissing.size() <= 20 || (nowMs - lastYahooFallbackMs) >= 1_200L;
             if (shouldFetchYahoo) {
-                if (stillMissing.size() > 10) lastYahooFallbackMs = nowMs;
+                if (stillMissing.size() > 20) lastYahooFallbackMs = nowMs;
                 Map<String, Map<String, Object>> yahooQuotes = fetchFromYahooBatch(stillMissing);
                 if (!yahooQuotes.isEmpty()) {
                     boolean hadPrior = !quotes.isEmpty();
@@ -1708,19 +1775,107 @@ public class LiveMarketDataController {
         return quotes;
     }
 
-    private Map<String, Map<String, Object>> fetchFromYahooBatch(List<String> symbols) {
-        Map<String, CompletableFuture<Map<String, Object>>> futures = new LinkedHashMap<>();
-        for (String sym : symbols) {
-            futures.put(sym, CompletableFuture.supplyAsync(() -> fetchYahooQuoteSingle(sym), executor));
+    private Map<String, Map<String, Object>> fetchFromYahooSparkChunk(List<String> chunkSymbols) {
+        Map<String, Map<String, Object>> out = new LinkedHashMap<>();
+        if (chunkSymbols == null || chunkSymbols.isEmpty()) return out;
+        try {
+            Map<String, String> yahooToSym = new LinkedHashMap<>();
+            List<String> yfTickers = new ArrayList<>(chunkSymbols.size());
+            for (String sym : chunkSymbols) {
+                String yt = toYahooTicker(sym, BSE_INDICES.contains(sym) ? "BSE" : "NSE");
+                yahooToSym.put(yt.toUpperCase(), sym);
+                yfTickers.add(URLEncoder.encode(yt, StandardCharsets.UTF_8));
+            }
+            String url = "https://query1.finance.yahoo.com/v7/finance/spark?symbols="
+                    + String.join(",", yfTickers)
+                    + "&range=1d&interval=1m";
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                    .header("Accept", "application/json")
+                    .timeout(Duration.ofSeconds(4))
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() != 200 || resp.body() == null || resp.body().isBlank()) {
+                return out;
+            }
+            JSONObject root = new JSONObject(resp.body());
+            JSONObject spark = root.optJSONObject("spark");
+            JSONArray results = spark != null ? spark.optJSONArray("result") : null;
+            if (results == null) return out;
+
+            for (int i = 0; i < results.length(); i++) {
+                JSONObject r = results.optJSONObject(i);
+                if (r == null) continue;
+                String yt = r.optString("symbol", "").toUpperCase();
+                String origSym = yahooToSym.get(yt);
+                if (origSym == null) continue;
+                JSONArray respArr = r.optJSONArray("response");
+                if (respArr == null || respArr.length() == 0) continue;
+                JSONObject meta = respArr.getJSONObject(0).optJSONObject("meta");
+                if (meta == null) continue;
+
+                double ltp = meta.optDouble("regularMarketPrice", 0.0);
+                if (ltp <= 0.0) continue;
+                double prevClose = meta.optDouble("chartPreviousClose", meta.optDouble("previousClose", ltp));
+                double change = meta.has("fulldayChange")
+                        ? meta.optDouble("fulldayChange", ltp - prevClose) : (ltp - prevClose);
+                double changePct = meta.has("fulldayChangePercent")
+                        ? meta.optDouble("fulldayChangePercent", prevClose > 0 ? (change / prevClose) * 100.0 : 0.0)
+                        : (prevClose > 0 ? (change / prevClose) * 100.0 : 0.0);
+                double high = meta.optDouble("regularMarketDayHigh", Math.max(ltp, prevClose));
+                double low = meta.optDouble("regularMarketDayLow", Math.min(ltp, prevClose));
+                long volume = meta.optLong("regularMarketVolume", 0L);
+
+                Map<String, Object> q = new LinkedHashMap<>();
+                q.put("symbol", origSym);
+                q.put("ltp", round2(ltp));
+                q.put("prevClose", round2(prevClose));
+                q.put("change", round2(change));
+                q.put("changePct", round2(changePct));
+                q.put("high", round2(high));
+                q.put("low", round2(low));
+                q.put("volume", volume);
+                out.put(origSym, q);
+            }
+        } catch (Exception e) {
+            log.debug("Yahoo spark batch skipped: {}", e.getMessage());
         }
+        return out;
+    }
+
+    private Map<String, Map<String, Object>> fetchFromYahooBatch(List<String> symbols) {
         Map<String, Map<String, Object>> quotes = new LinkedHashMap<>();
-        for (Map.Entry<String, CompletableFuture<Map<String, Object>>> entry : futures.entrySet()) {
+        List<CompletableFuture<Map<String, Map<String, Object>>>> chunkFutures = new ArrayList<>();
+        for (int start = 0; start < symbols.size(); start += 20) {
+            List<String> sub = symbols.subList(start, Math.min(symbols.size(), start + 20));
+            chunkFutures.add(CompletableFuture.supplyAsync(() -> fetchFromYahooSparkChunk(sub), executor));
+        }
+        for (CompletableFuture<Map<String, Map<String, Object>>> cf : chunkFutures) {
             try {
-                Map<String, Object> q = entry.getValue().get(6, TimeUnit.SECONDS);
-                if (q != null && !q.isEmpty()) {
-                    quotes.put(entry.getKey(), q);
-                }
-            } catch (Exception ignored) {
+                Map<String, Map<String, Object>> chunkMap = cf.get(5, TimeUnit.SECONDS);
+                if (chunkMap != null) quotes.putAll(chunkMap);
+            } catch (Exception ignored) {}
+        }
+
+        // Single fallback only for any symbol missed by Spark (and capped to avoid 100-req slowdown)
+        List<String> missing = new ArrayList<>();
+        for (String s : symbols) {
+            if (!quotes.containsKey(s)) missing.add(s);
+        }
+        if (!missing.isEmpty() && missing.size() <= 15) {
+            Map<String, CompletableFuture<Map<String, Object>>> futures = new LinkedHashMap<>();
+            for (String sym : missing) {
+                futures.put(sym, CompletableFuture.supplyAsync(() -> fetchYahooQuoteSingle(sym), executor));
+            }
+            for (Map.Entry<String, CompletableFuture<Map<String, Object>>> entry : futures.entrySet()) {
+                try {
+                    Map<String, Object> q = entry.getValue().get(4, TimeUnit.SECONDS);
+                    if (q != null && !q.isEmpty()) {
+                        quotes.put(entry.getKey(), q);
+                    }
+                } catch (Exception ignored) {}
             }
         }
         return quotes;
@@ -1895,7 +2050,10 @@ public class LiveMarketDataController {
     }
 
     private Map<String, Object> fetchGrowwSingle(String symbol) {
+        boolean acquired = false;
         try {
+            acquired = growwConcurrencyLimiter.tryAcquire(2, TimeUnit.SECONDS);
+            if (!acquired) return null;
             String growwSymbol = switch (symbol.toUpperCase().trim()) {
                 case "REC" -> "RECLTD";
                 case "TATAMOTORS" -> "TMPV";
@@ -1951,6 +2109,10 @@ public class LiveMarketDataController {
         } catch (Exception e) {
             log.debug("Groww quote fetch skipped for {}: {}", symbol, e.getMessage());
             return null;
+        } finally {
+            if (acquired) {
+                growwConcurrencyLimiter.release();
+            }
         }
     }
 

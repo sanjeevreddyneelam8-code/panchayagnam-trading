@@ -57,20 +57,57 @@ class LiveMarketDataService extends ChangeNotifier {
   final Map<String, DateTime> _lastOptionChainFetch = {};
   final Set<String> _inFlightOptionChains = {};
   Timer? _pollTimer;
+  Timer? _priorityTimer;
   bool _isFetching = false;
+  bool _isFetchingPriority = false;
   bool _isFetchingCommodities = false;
   bool _isLiveConnected = false;
   DateTime? _lastUpdated;
   DateTime? _lastQuotesFetch;
+  DateTime? _lastPriorityFetch;
   DateTime? _lastCommoditiesFetch;
   DateTime? _backoffUntil;
   int _backoffSeconds = 4;
   String _serverOutboundIp = '200.97.177.140';
+  String? _activeWatchSymbol;
 
-  static const Duration _quotesPollInterval = Duration(milliseconds: 900);
-  static const Duration _minQuotesCooldown = Duration(milliseconds: 600);
-  static const Duration _minCommoditiesCooldown = Duration(milliseconds: 1200);
-  static const Duration _minOptionChainCooldown = Duration(milliseconds: 1500);
+  static const List<String> _prioritySymbols = [
+    'NIFTY',
+    'BANKNIFTY',
+    'SENSEX',
+    'INDIAVIX',
+    'RELIANCE',
+    'HDFCBANK',
+    'INFY',
+    'TCS',
+    'ICICIBANK',
+  ];
+
+  static const Duration _priorityPollInterval = Duration(milliseconds: 500);
+  static const Duration _quotesPollInterval = Duration(milliseconds: 1500);
+  static const Duration _minPriorityCooldown = Duration(milliseconds: 350);
+  static const Duration _minQuotesCooldown = Duration(milliseconds: 1100);
+  static const Duration _minCommoditiesCooldown = Duration(milliseconds: 1000);
+  static const Duration _minOptionChainCooldown = Duration(milliseconds: 1200);
+
+  void setActiveWatchSymbol(String? rawSymbol) {
+    if (rawSymbol == null || rawSymbol.trim().isEmpty) {
+      _activeWatchSymbol = null;
+      return;
+    }
+    var clean = rawSymbol
+        .toUpperCase()
+        .replaceAll('-EQ', '')
+        .replaceAll(' 50', '')
+        .replaceAll(' ', '')
+        .trim();
+    if (clean == 'NIFTY50') clean = 'NIFTY';
+    if (clean == 'BANKNIFTY') clean = 'BANKNIFTY';
+    if (_activeWatchSymbol != clean) {
+      _activeWatchSymbol = clean;
+      fetchPriorityNow(force: true);
+    }
+  }
 
   bool get isLiveConnected => _isLiveConnected;
   DateTime? get lastUpdated => _lastUpdated;
@@ -138,14 +175,79 @@ class LiveMarketDataService extends ChangeNotifier {
   void start() {
     if (_pollTimer != null && _pollTimer!.isActive) return;
     _fetchServerModeAndIp();
-    fetchNow();
+    fetchPriorityNow(force: true);
+    fetchNow(force: true);
     fetchCommoditiesNow();
-    // Poll quotes & commodities periodically while the tab is visible
+    // Sub-second priority lane for header indices & active chart stock
+    _priorityTimer?.cancel();
+    _priorityTimer = Timer.periodic(_priorityPollInterval, (_) {
+      if (_isTabHidden || _isBackingOff) return;
+      fetchPriorityNow();
+    });
+    // Full 100+ stock universe & commodity poll
     _pollTimer = Timer.periodic(_quotesPollInterval, (_) {
       if (_isTabHidden || _isBackingOff) return;
       fetchNow();
       fetchCommoditiesNow();
     });
+  }
+
+  Future<void> fetchPriorityNow({bool force = false}) async {
+    if (_isFetchingPriority) return;
+    if (!force && (_isTabHidden || _isBackingOff)) return;
+    final now = DateTime.now();
+    if (!force &&
+        _lastPriorityFetch != null &&
+        now.difference(_lastPriorityFetch!) < _minPriorityCooldown) {
+      return;
+    }
+    _isFetchingPriority = true;
+    _lastPriorityFetch = now;
+    try {
+      final syms = <String>[..._prioritySymbols];
+      final watch = _activeWatchSymbol;
+      if (watch != null && watch.isNotEmpty && !syms.contains(watch)) {
+        syms.add(watch);
+      }
+      final resp = await http
+          .get(Uri.parse('${ApiUrls.baseUrl}/api/v1/market/quotes?symbols=${Uri.encodeComponent(syms.join(','))}'))
+          .timeout(const Duration(seconds: 5));
+
+      if (resp.statusCode == 429 || resp.statusCode == 503) {
+        _triggerBackoff();
+        return;
+      }
+      if (resp.statusCode == 200) {
+        _resetBackoff();
+        final decoded = jsonDecode(resp.body);
+        if (decoded is Map<String, dynamic> && decoded['data'] is Map) {
+          final dataMap = Map<String, dynamic>.from(decoded['data'] as Map);
+          bool updated = false;
+          dataMap.forEach((k, v) {
+            if (v is Map) {
+              final symKey = k.toString().toUpperCase();
+              final q = LiveQuote.fromJson(k.toString(), Map<String, dynamic>.from(v));
+              if (q.ltp > 0) {
+                final prev = _quotes[symKey];
+                if (prev == null || prev.ltp != q.ltp || prev.volume != q.volume) {
+                  updated = true;
+                }
+                _quotes[symKey] = q;
+              }
+            }
+          });
+          _isLiveConnected = true;
+          _lastUpdated = DateTime.now();
+          if (updated) {
+            notifyListeners();
+          }
+        }
+      }
+    } catch (_) {
+      // Do not trigger heavy backoff on priority fast-lane timeouts
+    } finally {
+      _isFetchingPriority = false;
+    }
   }
 
   Future<void> _fetchServerModeAndIp() async {
