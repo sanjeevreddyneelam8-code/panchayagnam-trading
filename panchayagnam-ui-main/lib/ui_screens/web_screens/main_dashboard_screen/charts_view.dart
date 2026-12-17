@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart' show DateFormat;
 import '../../../constants/api_url_constants.dart';
 import '../../../constants/auth_header_helper.dart';
+import '../../../constants/chart_indicator_catalog.dart';
 import '../../../models/ScripInfo.dart';
 import '../../../reusable_widets/order_placement_ticket_dialog.dart';
 import '../../../service/live_market_data_service.dart';
@@ -182,6 +183,7 @@ class _ChartsViewState extends State<ChartsView> {
   bool _showRsi = false;
   bool _showMacd = false;
   final List<_ImportedIndicatorScript> _importedScripts = [];
+  final List<_ImportedIndicatorScript> _activeMarketplaceScripts = [];
   int _openDialogDepth = 0;
   int _chartEngineMode = 0; // 0 = Pro Live (Panchayagnam Chart + Drawing Tools), 1 = Built-in Canvas
   bool _tvDarkTheme = false;
@@ -299,13 +301,51 @@ class _ChartsViewState extends State<ChartsView> {
             ..addAll(decoded.whereType<Map>().map((e) => _ImportedIndicatorScript.fromJson(Map<String, dynamic>.from(e))));
         }
       }
+      final mktRaw = html.window.localStorage['py_marketplace_scripts_v1'];
+      if (mktRaw != null && mktRaw.trim().isNotEmpty) {
+        final decoded = jsonDecode(mktRaw);
+        if (decoded is List) {
+          _activeMarketplaceScripts
+            ..clear()
+            ..addAll(decoded.whereType<Map>().map((e) => _ImportedIndicatorScript.fromJson(Map<String, dynamic>.from(e))));
+        }
+      }
     } catch (_) {}
   }
 
   void _saveImportedScripts() {
     try {
       html.window.localStorage['py_custom_indicators_v1'] = jsonEncode(_importedScripts.map((e) => e.toJson()).toList());
+      html.window.localStorage['py_marketplace_scripts_v1'] = jsonEncode(_activeMarketplaceScripts.map((e) => e.toJson()).toList());
     } catch (_) {}
+  }
+
+  bool _isCatalogEntryActive(String id) {
+    return _activeMarketplaceScripts.any((s) => s.id == id && s.enabled);
+  }
+
+  void _toggleCatalogEntry(ChartIndicatorEntry entry) {
+    setState(() {
+      final idx = _activeMarketplaceScripts.indexWhere((s) => s.id == entry.id);
+      if (idx >= 0) {
+        _activeMarketplaceScripts.removeAt(idx);
+      } else {
+        _activeMarketplaceScripts.add(_ImportedIndicatorScript(
+          id: entry.id,
+          name: entry.name,
+          sourceSection: 'marketplace',
+          typeTag: entry.pill,
+          author: entry.author,
+          rawCode: entry.description,
+          plotKind: entry.engineKind,
+          period: entry.period,
+          multiplier: entry.multiplier,
+          colorHex: entry.colorHex,
+          enabled: true,
+        ));
+      }
+      _saveImportedScripts();
+    });
   }
 
   /// Parses external / purchased Pine Script or JSON/text rules into a live chart script
@@ -1117,9 +1157,13 @@ class _ChartsViewState extends State<ChartsView> {
       ]);
     }
 
-    // Compute custom / imported outside scripts
+    // Compute custom / imported outside scripts + activated Marketplace catalog items
     final customOverlays = <Map<String, dynamic>>[];
-    for (final script in _importedScripts.where((s) => s.enabled)) {
+    final combinedCustomScripts = <_ImportedIndicatorScript>[
+      ..._importedScripts.where((s) => s.enabled),
+      ..._activeMarketplaceScripts.where((s) => s.enabled),
+    ];
+    for (final script in combinedCustomScripts) {
       final pts = <Map<String, dynamic>>[];
       if (script.plotKind == 'vwap') {
         pts.addAll(vwapData);
@@ -1219,8 +1263,10 @@ class _ChartsViewState extends State<ChartsView> {
     final pivotsData = series['pivots']!;
     final oiLevelsData = series['oiLevels']!;
     final customOverlaysData = series['customOverlays']!;
-    final activeCustomNames = _importedScripts
-        .where((s) => s.enabled)
+    final activeCustomNames = [
+      ..._importedScripts.where((s) => s.enabled),
+      ..._activeMarketplaceScripts.where((s) => s.enabled),
+    ]
         .map((s) => '<span style="color:${s.colorHex};font-weight:700;">${const HtmlEscape().convert(s.name)}</span>')
         .join(' ');
     double periodHigh = 0.0;
@@ -2207,7 +2253,10 @@ class _ChartsViewState extends State<ChartsView> {
   }
 
   Widget _buildTradingViewWidget({String suffix = 'main'}) {
-    final activeCustSig = _importedScripts.where((s) => s.enabled).map((s) => '${s.id}_${s.period}').join(',');
+    final activeCustSig = [
+      ..._importedScripts.where((s) => s.enabled),
+      ..._activeMarketplaceScripts.where((s) => s.enabled),
+    ].map((s) => '${s.id}_${s.period}').join(',');
     final indSig = '$_showEma-$_showEma50-$_showSma-$_showSma200-$_showVwap-$_showBb-$_showSupertrend-$_showDonchian-$_showPivots-$_showPatterns-$_showOiLevels-$_showFundamentals-$_strategySupertrend-$_strategyEmaCross-$_showVolume-$_showRsi-$_showMacd-$activeCustSig';
     final viewId = 'py-tv-live-$suffix-${_selectedInstrument.tradingSymbol}-$_timeframe-$_chartType-$indSig-$_tvDarkTheme-$_tvViewNonce';
     final htmlDoc = _buildTradingViewHtml();
@@ -3098,6 +3147,28 @@ class _ChartsViewState extends State<ChartsView> {
             return true;
           }).toList();
 
+          final visibleCatalog = ChartIndicatorCatalog.allItems.where((cat) {
+            if (q.isNotEmpty) {
+              final hay = '${cat.name} ${cat.author} ${cat.description} ${cat.section} ${cat.pill}'.toLowerCase();
+              if (!hay.contains(q)) return false;
+              if (activePill != 'All' && cat.pill != activePill) return false;
+              return true;
+            }
+            if (activeSection == 'My scripts' || activeSection == 'Purchased') return false;
+            final secMatch = switch (activeSection) {
+              'Marketplace' => cat.section == 'Marketplace' || cat.author.isNotEmpty,
+              'Technicals' => cat.section == 'Technicals' || cat.pill == 'Indicators',
+              'Fundamentals' => cat.section == 'Fundamentals' || cat.pill == 'Profiles',
+              "Editors' picks" => cat.section == "Editors' picks" || cat.pill == 'Patterns',
+              'Top' => cat.section == 'Top' || cat.pill == 'Strategies',
+              'Trending' => cat.section == 'Trending' || cat.pill == 'Options',
+              _ => true,
+            };
+            if (!secMatch) return false;
+            if (activePill != 'All' && cat.pill != activePill) return false;
+            return true;
+          }).toList();
+
           final visiblePersonal = _importedScripts.where((s) {
             if (q.isNotEmpty) {
               final hay = '${s.name} ${s.plotKind} ${s.author}'.toLowerCase();
@@ -3110,6 +3181,8 @@ class _ChartsViewState extends State<ChartsView> {
             if (activePill != 'All' && s.typeTag != activePill) return false;
             return true;
           }).toList();
+
+          final int totalMatched = visiblePersonal.length + visibleBuiltIn.length + visibleCatalog.length;
 
           Widget sidebarGroup(String header, List<({String id, String label, IconData icon})> items) {
             return Column(
@@ -3281,7 +3354,10 @@ class _ChartsViewState extends State<ChartsView> {
                                 child: Row(
                                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
-                                    const Text('SCRIPT NAME', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF64748B))),
+                                    Text(
+                                      'SCRIPT NAME ($totalMatched available)',
+                                      style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF64748B)),
+                                    ),
                                     if (activeSection == 'My scripts' || activeSection == 'Purchased')
                                       TextButton.icon(
                                         onPressed: () {
@@ -3300,129 +3376,227 @@ class _ChartsViewState extends State<ChartsView> {
                                 ),
                               ),
                               Expanded(
-                                child: ListView(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                  children: [
-                                    for (final ps in visiblePersonal)
-                                      ListTile(
-                                        dense: true,
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                        tileColor: ps.enabled ? const Color(0xFFEEF2FF) : null,
-                                        leading: Icon(
-                                          ps.enabled ? Icons.check_circle_rounded : Icons.code_rounded,
-                                          color: ps.enabled ? const Color(0xFF2962FF) : const Color(0xFF64748B),
-                                          size: 19,
+                                child: (activeSection == 'My scripts' || activeSection == 'Purchased') && visiblePersonal.isEmpty && q.isEmpty
+                                    ? Center(
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 20),
+                                          child: Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                activeSection == 'Purchased' ? Icons.account_balance_wallet_outlined : Icons.code_rounded,
+                                                size: 38,
+                                                color: const Color(0xFF94A3B8),
+                                              ),
+                                              const SizedBox(height: 10),
+                                              Text(
+                                                activeSection == 'Purchased'
+                                                    ? 'No outside / purchased indicators imported yet'
+                                                    : 'No custom personal scripts saved yet',
+                                                style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: Color(0xFF334155)),
+                                              ),
+                                              const SizedBox(height: 6),
+                                              const Text(
+                                                'Import any outside Pine Script (.pine / .txt / .json) or paste custom indicator logic to plot it live on Panchayagnam charts.',
+                                                textAlign: TextAlign.center,
+                                                style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                                              ),
+                                              const SizedBox(height: 12),
+                                              ElevatedButton.icon(
+                                                onPressed: () {
+                                                  _openImportOutsideScriptDialog(
+                                                    defaultSection: activeSection == 'My scripts' ? 'my_scripts' : 'purchased',
+                                                    onImported: () => setDlg(() {}),
+                                                  );
+                                                },
+                                                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2962FF), foregroundColor: Colors.white),
+                                                icon: const Icon(Icons.file_download_outlined, size: 16),
+                                                label: const Text('Import Outside / Purchased Script', style: TextStyle(fontWeight: FontWeight.w700)),
+                                              ),
+                                            ],
+                                          ),
                                         ),
-                                        title: Text(ps.name, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF131722))),
-                                        subtitle: Text('${ps.author} • ${ps.plotKind.toUpperCase()}(${ps.period})', style: const TextStyle(fontSize: 11)),
-                                        trailing: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                              decoration: BoxDecoration(color: const Color(0xFFE0E7FF), borderRadius: BorderRadius.circular(4)),
-                                              child: Text(ps.typeTag.toUpperCase(), style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: Color(0xFF2962FF))),
-                                            ),
-                                            IconButton(
-                                              icon: const Icon(Icons.delete_outline_rounded, size: 17, color: Color(0xFFEF4444)),
-                                              tooltip: 'Remove Imported Script',
-                                              onPressed: () {
+                                      )
+                                    : ListView.builder(
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                        itemCount: totalMatched,
+                                        itemBuilder: (context, idx) {
+                                          if (idx < visiblePersonal.length) {
+                                            final ps = visiblePersonal[idx];
+                                            return ListTile(
+                                              dense: true,
+                                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                              tileColor: ps.enabled ? const Color(0xFFEEF2FF) : null,
+                                              leading: Icon(
+                                                ps.enabled ? Icons.check_circle_rounded : Icons.code_rounded,
+                                                color: ps.enabled ? const Color(0xFF2962FF) : const Color(0xFF64748B),
+                                                size: 19,
+                                              ),
+                                              title: Text(ps.name, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF131722))),
+                                              subtitle: Text('${ps.author} • ${ps.plotKind.toUpperCase()}(${ps.period})', style: const TextStyle(fontSize: 11)),
+                                              trailing: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Container(
+                                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                    decoration: BoxDecoration(color: const Color(0xFFE0E7FF), borderRadius: BorderRadius.circular(4)),
+                                                    child: Text(ps.typeTag.toUpperCase(), style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: Color(0xFF2962FF))),
+                                                  ),
+                                                  IconButton(
+                                                    icon: const Icon(Icons.delete_outline_rounded, size: 17, color: Color(0xFFEF4444)),
+                                                    tooltip: 'Remove Imported Script',
+                                                    onPressed: () {
+                                                      setState(() {
+                                                        _importedScripts.removeWhere((x) => x.id == ps.id);
+                                                        _saveImportedScripts();
+                                                      });
+                                                      setDlg(() {});
+                                                    },
+                                                  ),
+                                                ],
+                                              ),
+                                              onTap: () {
                                                 setState(() {
-                                                  _importedScripts.removeWhere((x) => x.id == ps.id);
+                                                  ps.enabled = !ps.enabled;
                                                   _saveImportedScripts();
                                                 });
                                                 setDlg(() {});
                                               },
-                                            ),
-                                          ],
-                                        ),
-                                        onTap: () {
-                                          setState(() {
-                                            ps.enabled = !ps.enabled;
-                                            _saveImportedScripts();
-                                          });
-                                          setDlg(() {});
-                                        },
-                                      ),
-                                    if ((activeSection == 'My scripts' || activeSection == 'Purchased') && visiblePersonal.isEmpty && q.isEmpty)
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 20),
-                                        child: Column(
-                                          children: [
-                                            Icon(
-                                              activeSection == 'Purchased' ? Icons.account_balance_wallet_outlined : Icons.code_rounded,
-                                              size: 38,
-                                              color: const Color(0xFF94A3B8),
-                                            ),
-                                            const SizedBox(height: 10),
-                                            Text(
-                                              activeSection == 'Purchased'
-                                                  ? 'No outside / purchased indicators imported yet'
-                                                  : 'No custom personal scripts saved yet',
-                                              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: Color(0xFF334155)),
-                                            ),
-                                            const SizedBox(height: 6),
-                                            const Text(
-                                              'Import any outside Pine Script (.pine / .txt / .json) or paste custom indicator logic to plot it live on Panchayagnam charts.',
-                                              textAlign: TextAlign.center,
-                                              style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
-                                            ),
-                                            const SizedBox(height: 12),
-                                            ElevatedButton.icon(
-                                              onPressed: () {
-                                                _openImportOutsideScriptDialog(
-                                                  defaultSection: activeSection == 'My scripts' ? 'my_scripts' : 'purchased',
-                                                  onImported: () => setDlg(() {}),
-                                                );
+                                            );
+                                          }
+
+                                          final builtInIdx = idx - visiblePersonal.length;
+                                          if (builtInIdx < visibleBuiltIn.length) {
+                                            final item = visibleBuiltIn[builtInIdx];
+                                            return ListTile(
+                                              dense: true,
+                                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                              tileColor: item.active ? const Color(0xFFEEF2FF) : null,
+                                              leading: Icon(
+                                                item.active ? Icons.check_circle_rounded : Icons.functions_rounded,
+                                                color: item.active ? const Color(0xFF2962FF) : const Color(0xFF64748B),
+                                                size: 19,
+                                              ),
+                                              title: Text(
+                                                item.name,
+                                                style: TextStyle(
+                                                  fontSize: 13,
+                                                  fontWeight: item.active ? FontWeight.w800 : FontWeight.w600,
+                                                  color: item.active ? const Color(0xFF1D4ED8) : const Color(0xFF131722),
+                                                ),
+                                              ),
+                                              subtitle: Text(item.subtitle, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                                              trailing: Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: item.active ? const Color(0xFF2962FF) : const Color(0xFFF1F5F9),
+                                                  borderRadius: BorderRadius.circular(4),
+                                                ),
+                                                child: Text(
+                                                  item.active ? 'ACTIVE' : item.badge,
+                                                  style: TextStyle(
+                                                    fontSize: 9.5,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: item.active ? Colors.white : const Color(0xFF475569),
+                                                  ),
+                                                ),
+                                              ),
+                                              onTap: () {
+                                                item.toggle();
+                                                setDlg(() {});
                                               },
-                                              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2962FF), foregroundColor: Colors.white),
-                                              icon: const Icon(Icons.file_download_outlined, size: 16),
-                                              label: const Text('Import Outside / Purchased Script', style: TextStyle(fontWeight: FontWeight.w700)),
+                                            );
+                                          }
+
+                                          final cat = visibleCatalog[builtInIdx - visibleBuiltIn.length];
+                                          final isActive = _isCatalogEntryActive(cat.id);
+                                          final badgeCol = Color(int.parse(cat.colorHex.replaceFirst('#', '0xFF')));
+                                          return InkWell(
+                                            onTap: () {
+                                              _toggleCatalogEntry(cat);
+                                              setDlg(() {});
+                                            },
+                                            borderRadius: BorderRadius.circular(8),
+                                            child: Container(
+                                              margin: const EdgeInsets.symmetric(vertical: 2),
+                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                              decoration: BoxDecoration(
+                                                color: isActive ? const Color(0xFFEEF2FF) : Colors.transparent,
+                                                borderRadius: BorderRadius.circular(8),
+                                              ),
+                                              child: Row(
+                                                children: [
+                                                  CircleAvatar(
+                                                    radius: 17,
+                                                    backgroundColor: badgeCol.withOpacity(0.14),
+                                                    child: Text(
+                                                      cat.avatarTag,
+                                                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: badgeCol),
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 11),
+                                                  Expanded(
+                                                    child: Column(
+                                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                                      children: [
+                                                        Row(
+                                                          children: [
+                                                            Flexible(
+                                                              child: Text(
+                                                                cat.name,
+                                                                maxLines: 1,
+                                                                overflow: TextOverflow.ellipsis,
+                                                                style: TextStyle(
+                                                                  fontSize: 13,
+                                                                  fontWeight: FontWeight.w700,
+                                                                  color: isActive ? const Color(0xFF1D4ED8) : const Color(0xFF131722),
+                                                                ),
+                                                              ),
+                                                            ),
+                                                          ],
+                                                        ),
+                                                        const SizedBox(height: 2),
+                                                        Text(
+                                                          cat.description,
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow.ellipsis,
+                                                          style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 10),
+                                                  Column(
+                                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                                    children: [
+                                                      Container(
+                                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                                        decoration: BoxDecoration(
+                                                          color: isActive ? const Color(0xFF2962FF) : const Color(0xFFECFDF5),
+                                                          borderRadius: BorderRadius.circular(5),
+                                                        ),
+                                                        child: Text(
+                                                          isActive ? 'ACTIVE ✓' : cat.badgeText,
+                                                          style: TextStyle(
+                                                            fontSize: 10,
+                                                            fontWeight: FontWeight.w800,
+                                                            color: isActive ? Colors.white : const Color(0xFF047857),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      const SizedBox(height: 2),
+                                                      Text(
+                                                        '${cat.usersLabel} traders',
+                                                        style: const TextStyle(fontSize: 9.5, color: Color(0xFF94A3B8), fontWeight: FontWeight.w600),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ],
+                                              ),
                                             ),
-                                          ],
-                                        ),
-                                      ),
-                                    for (final item in visibleBuiltIn)
-                                      ListTile(
-                                        dense: true,
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                        tileColor: item.active ? const Color(0xFFEEF2FF) : null,
-                                        leading: Icon(
-                                          item.active ? Icons.check_circle_rounded : Icons.functions_rounded,
-                                          color: item.active ? const Color(0xFF2962FF) : const Color(0xFF64748B),
-                                          size: 19,
-                                        ),
-                                        title: Text(
-                                          item.name,
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: item.active ? FontWeight.w800 : FontWeight.w600,
-                                            color: item.active ? const Color(0xFF1D4ED8) : const Color(0xFF131722),
-                                          ),
-                                        ),
-                                        subtitle: Text(item.subtitle, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
-                                        trailing: Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            color: item.active ? const Color(0xFF2962FF) : const Color(0xFFF1F5F9),
-                                            borderRadius: BorderRadius.circular(4),
-                                          ),
-                                          child: Text(
-                                            item.active ? 'ACTIVE' : item.badge,
-                                            style: TextStyle(
-                                              fontSize: 9.5,
-                                              fontWeight: FontWeight.w800,
-                                              color: item.active ? Colors.white : const Color(0xFF475569),
-                                            ),
-                                          ),
-                                        ),
-                                        onTap: () {
-                                          item.toggle();
-                                          setDlg(() {});
+                                          );
                                         },
                                       ),
-                                  ],
-                                ),
                               ),
                             ],
                           ),
@@ -3473,6 +3647,7 @@ class _ChartsViewState extends State<ChartsView> {
                               for (final s in _importedScripts) {
                                 s.enabled = false;
                               }
+                              _activeMarketplaceScripts.clear();
                               _saveImportedScripts();
                             });
                             setDlg(() {});
@@ -3517,7 +3692,8 @@ class _ChartsViewState extends State<ChartsView> {
         (_strategyEmaCross ? 1 : 0) +
         (_showRsi ? 1 : 0) +
         (_showMacd ? 1 : 0) +
-        _importedScripts.where((s) => s.enabled).length;
+        _importedScripts.where((s) => s.enabled).length +
+        _activeMarketplaceScripts.where((s) => s.enabled).length;
 
     return Scaffold(
       backgroundColor: Colors.white,
