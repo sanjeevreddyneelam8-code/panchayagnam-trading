@@ -105,9 +105,9 @@ class _ChartsViewState extends State<ChartsView> {
   late ScripInfo _selectedInstrument;
   String _timeframe = '15m'; // 1m, 5m, 15m, 1h, 1D
   String _chartType = 'Candles'; // Candles, Hollow, Bars, Line, Area
-  bool _showEma = true;
+  bool _showEma = false;
   bool _showEma50 = false;
-  bool _showVwap = true;
+  bool _showVwap = false;
   bool _showBb = false;
   bool _showVolume = true;
   bool _showRsi = false;
@@ -1051,29 +1051,29 @@ class _ChartsViewState extends State<ChartsView> {
     var ema9Series = null;
     var emaSeries = null;
     if (${_showEma ? 'true' : 'false'}) {
-      ema9Series = chart.addLineSeries({ color: '#38bdf8', lineWidth: 1.4, title: 'EMA 9' });
+      ema9Series = chart.addLineSeries({ color: '#38bdf8', lineWidth: 1.4, title: 'EMA 9', lastValueVisible: false, priceLineVisible: false });
       ema9Series.setData(ema9s);
-      emaSeries = chart.addLineSeries({ color: '#f59e0b', lineWidth: 1.8, title: 'EMA 20' });
+      emaSeries = chart.addLineSeries({ color: '#f59e0b', lineWidth: 1.8, title: 'EMA 20', lastValueVisible: false, priceLineVisible: false });
       emaSeries.setData(emas);
     }
 
     var ema50Series = null;
     if (${_showEma50 ? 'true' : 'false'}) {
-      ema50Series = chart.addLineSeries({ color: '#a855f7', lineWidth: 1.8, title: 'EMA 50' });
+      ema50Series = chart.addLineSeries({ color: '#a855f7', lineWidth: 1.8, title: 'EMA 50', lastValueVisible: false, priceLineVisible: false });
       ema50Series.setData(ema50s);
     }
 
     var vwapSeries = null;
     if (${_showVwap ? 'true' : 'false'}) {
-      vwapSeries = chart.addLineSeries({ color: '#ec4899', lineWidth: 1.5, lineStyle: 2, title: 'VWAP' });
+      vwapSeries = chart.addLineSeries({ color: '#ec4899', lineWidth: 1.5, lineStyle: 2, title: 'VWAP', lastValueVisible: false, priceLineVisible: false });
       vwapSeries.setData(vwaps);
     }
 
     var bbUpperSeries = null;
     var bbLowerSeries = null;
     if (${_showBb ? 'true' : 'false'}) {
-      bbUpperSeries = chart.addLineSeries({ color: 'rgba(96, 165, 250, 0.85)', lineWidth: 1.2, title: 'BB Upper' });
-      bbLowerSeries = chart.addLineSeries({ color: 'rgba(96, 165, 250, 0.85)', lineWidth: 1.2, title: 'BB Lower' });
+      bbUpperSeries = chart.addLineSeries({ color: 'rgba(96, 165, 250, 0.85)', lineWidth: 1.2, title: 'BB Upper', lastValueVisible: false, priceLineVisible: false });
+      bbLowerSeries = chart.addLineSeries({ color: 'rgba(96, 165, 250, 0.85)', lineWidth: 1.2, title: 'BB Lower', lastValueVisible: false, priceLineVisible: false });
       bbUpperSeries.setData(bbUp);
       bbLowerSeries.setData(bbLo);
     }
@@ -1955,283 +1955,366 @@ class _ChartsViewState extends State<ChartsView> {
     ).whenComplete(() => _setDialogPointerBlock(false));
   }
 
+  void _openChartStyleDialog() {
+    _setDialogPointerBlock(true);
+    const styles = [
+      ('Candles', 'Candles', Icons.candlestick_chart_rounded),
+      ('Hollow', 'Hollow Candles', Icons.candlestick_chart_outlined),
+      ('Bars', 'OHLC Bars', Icons.bar_chart_rounded),
+      ('Line', 'Line', Icons.show_chart_rounded),
+      ('Area', 'Area', Icons.area_chart_rounded),
+    ];
+    showDialog<void>(
+      context: context,
+      barrierColor: Colors.black38,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: const Text('Chart Style', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+        content: SizedBox(
+          width: 280,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: styles.map((s) {
+              final sel = _chartType == s.$1;
+              return ListTile(
+                dense: true,
+                leading: Icon(s.$3, color: sel ? const Color(0xFF2962FF) : const Color(0xFF475569)),
+                title: Text(s.$2, style: TextStyle(fontWeight: sel ? FontWeight.w800 : FontWeight.w600, color: sel ? const Color(0xFF2962FF) : const Color(0xFF0F172A))),
+                trailing: sel ? const Icon(Icons.check_rounded, color: Color(0xFF2962FF), size: 18) : null,
+                onTap: () {
+                  setState(() => _chartType = s.$1);
+                  Navigator.pop(ctx);
+                },
+              );
+            }).toList(),
+          ),
+        ),
+      ),
+    ).whenComplete(() => _setDialogPointerBlock(false));
+  }
+
+  void _openIndicatorsDialog() {
+    _setDialogPointerBlock(true);
+    showDialog<void>(
+      context: context,
+      barrierColor: Colors.black38,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDlg) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: const Row(
+            children: [
+              Icon(Icons.functions_rounded, color: Color(0xFF2962FF), size: 20),
+              SizedBox(width: 8),
+              Text('Indicators & Display', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
+            ],
+          ),
+          content: SizedBox(
+            width: 340,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CheckboxListTile(
+                  dense: true,
+                  title: const Text('EMA (9 & 20)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                  subtitle: const Text('Fast & Medium Moving Averages', style: TextStyle(fontSize: 11)),
+                  value: _showEma,
+                  onChanged: (v) {
+                    setState(() => _showEma = v ?? false);
+                    setDlg(() {});
+                  },
+                ),
+                CheckboxListTile(
+                  dense: true,
+                  title: const Text('EMA (50)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                  subtitle: const Text('Medium-Term Trend Line', style: TextStyle(fontSize: 11)),
+                  value: _showEma50,
+                  onChanged: (v) {
+                    setState(() => _showEma50 = v ?? false);
+                    setDlg(() {});
+                  },
+                ),
+                CheckboxListTile(
+                  dense: true,
+                  title: const Text('VWAP', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                  subtitle: const Text('Volume Weighted Average Price', style: TextStyle(fontSize: 11)),
+                  value: _showVwap,
+                  onChanged: (v) {
+                    setState(() => _showVwap = v ?? false);
+                    setDlg(() {});
+                  },
+                ),
+                CheckboxListTile(
+                  dense: true,
+                  title: const Text('Bollinger Bands (20, 2)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                  value: _showBb,
+                  onChanged: (v) {
+                    setState(() => _showBb = v ?? false);
+                    setDlg(() {});
+                  },
+                ),
+                CheckboxListTile(
+                  dense: true,
+                  title: const Text('Volume Overlay', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                  value: _showVolume,
+                  onChanged: (v) {
+                    setState(() => _showVolume = v ?? true);
+                    setDlg(() {});
+                  },
+                ),
+                CheckboxListTile(
+                  dense: true,
+                  title: const Text('RSI (14) Oscillator Pane', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                  value: _showRsi,
+                  onChanged: (v) {
+                    setState(() => _showRsi = v ?? false);
+                    setDlg(() {});
+                  },
+                ),
+                const Divider(),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Renderer Mode', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                    SegmentedButton<int>(
+                      segments: const [
+                        ButtonSegment(value: 0, label: Text('Pro Live', style: TextStyle(fontSize: 11))),
+                        ButtonSegment(value: 1, label: Text('Canvas', style: TextStyle(fontSize: 11))),
+                      ],
+                      selected: {_chartEngineMode},
+                      onSelectionChanged: (set) {
+                        setState(() => _chartEngineMode = set.first);
+                        setDlg(() {});
+                      },
+                      style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Done')),
+          ],
+        ),
+      ),
+    ).whenComplete(() => _setDialogPointerBlock(false));
+  }
+
   @override
   Widget build(BuildContext context) {
     final isPos = _dayChange >= 0;
-    final changeColor = isPos ? const Color(0xFF16A34A) : const Color(0xFFDC2626);
-    final activeCandle = _hoverCandle ?? (_candles.isNotEmpty ? _candles.last : null);
+    final changeColor = isPos ? const Color(0xFF089981) : const Color(0xFFF23645);
+    final activeIndicatorCount = (_showEma ? 1 : 0) + (_showEma50 ? 1 : 0) + (_showVwap ? 1 : 0) + (_showBb ? 1 : 0) + (_showRsi ? 1 : 0);
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: Colors.white,
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // ── Single Compact Full-Width Control & Quote Bar ──────────────
+          // ── TradingView-Style Single Clean Top Toolbar ─────────────────
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            height: 44,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
             decoration: const BoxDecoration(
               color: Colors.white,
-              border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
+              border: Border(bottom: BorderSide(color: Color(0xFFE0E3EB))),
             ),
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
-                  // Instrument Dropdown (38+ Indian Indices & NSE Stocks)
-                  Container(
-                    height: 34,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF1F5F9),
-                      borderRadius: BorderRadius.circular(7),
-                      border: Border.all(color: const Color(0xFFCBD5E1)),
-                    ),
-                    child: DropdownButtonHideUnderline(
-                      child: DropdownButton<ScripInfo>(
-                        value: _selectedInstrument,
-                        isDense: true,
-                        items: _chartInstruments.map((item) {
-                          return DropdownMenuItem<ScripInfo>(
-                            value: item,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(item.name, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800)),
-                                const SizedBox(width: 5),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                                  decoration: BoxDecoration(
-                                    color: item.instrumentType == 'INDEX' ? const Color(0xFFE0E7FF) : const Color(0xFFECFDF5),
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                  child: Text(
-                                    item.exchange,
-                                    style: TextStyle(
-                                      fontSize: 9,
-                                      fontWeight: FontWeight.w800,
-                                      color: item.instrumentType == 'INDEX' ? const Color(0xFF3730A3) : const Color(0xFF047857),
-                                    ),
-                                  ),
-                                ),
-                              ],
+                  // Clickable Symbol Picker (Modal dialog blocks iframe click bleed cleanly)
+                  InkWell(
+                    onTap: _openIndianStockSearchDialog,
+                    borderRadius: BorderRadius.circular(6),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: const Color(0xFFE0E3EB)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.search_rounded, size: 15, color: Color(0xFF131722)),
+                          const SizedBox(width: 6),
+                          Text(_selectedInstrument.name, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: Color(0xFF131722))),
+                          const SizedBox(width: 5),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: _selectedInstrument.instrumentType == 'INDEX' ? const Color(0xFFE0E7FF) : const Color(0xFFECFDF5),
+                              borderRadius: BorderRadius.circular(4),
                             ),
-                          );
-                        }).toList(),
-                        onChanged: (val) {
-                          if (val != null) {
-                            setState(() => _selectedInstrument = val);
-                            _loadCandlesForSelected();
-                          }
+                            child: Text(
+                              _selectedInstrument.exchange,
+                              style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w800,
+                                color: _selectedInstrument.instrumentType == 'INDEX' ? const Color(0xFF3730A3) : const Color(0xFF047857),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          const Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: Color(0xFF64748B)),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  IconButton(
+                    icon: const Icon(Icons.add_circle_outline_rounded, size: 18, color: Color(0xFF475569)),
+                    tooltip: 'Search / Switch Stock',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: _openIndianStockSearchDialog,
+                  ),
+
+                  Container(width: 1, height: 22, color: const Color(0xFFE0E3EB), margin: const EdgeInsets.symmetric(horizontal: 6)),
+
+                  // Timeframe Buttons (1m 5m 15m 1h D)
+                  for (final tf in const ['1m', '5m', '15m', '1h', '1D'])
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                      child: InkWell(
+                        onTap: () {
+                          if (_timeframe == tf) return;
+                          setState(() => _timeframe = tf);
+                          _loadCandlesForSelected();
                         },
+                        borderRadius: BorderRadius.circular(5),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: _timeframe == tf ? const Color(0xFFEEF2FF) : Colors.transparent,
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                          child: Text(
+                            tf == '1D' ? 'D' : tf,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                              color: _timeframe == tf ? const Color(0xFF2962FF) : const Color(0xFF131722),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+
+                  Container(width: 1, height: 22, color: const Color(0xFFE0E3EB), margin: const EdgeInsets.symmetric(horizontal: 6)),
+
+                  // Candle Style Button (Modal blocks iframe bleed cleanly)
+                  InkWell(
+                    onTap: _openChartStyleDialog,
+                    borderRadius: BorderRadius.circular(6),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.candlestick_chart_outlined, size: 17, color: Color(0xFF131722)),
+                          const SizedBox(width: 4),
+                          Text(_chartType, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF131722))),
+                          const Icon(Icons.arrow_drop_down_rounded, size: 16, color: Color(0xFF64748B)),
+                        ],
                       ),
                     ),
                   ),
 
-                  const SizedBox(width: 6),
+                  Container(width: 1, height: 22, color: const Color(0xFFE0E3EB), margin: const EdgeInsets.symmetric(horizontal: 4)),
 
-                  // Search Any Indian Stock Button
-                  SizedBox(
-                    height: 34,
-                    child: OutlinedButton.icon(
-                      onPressed: _openIndianStockSearchDialog,
-                      icon: const Icon(Icons.search_rounded, size: 15),
-                      label: const Text('Stocks', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFF0F172A),
-                        side: const BorderSide(color: Color(0xFFCBD5E1)),
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
+                  // TradingView-Style Indicators Button ("fx Indicators")
+                  InkWell(
+                    onTap: _openIndicatorsDialog,
+                    borderRadius: BorderRadius.circular(6),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: activeIndicatorCount > 0 ? const Color(0xFFEEF2FF) : Colors.transparent,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.functions_rounded, size: 16, color: activeIndicatorCount > 0 ? const Color(0xFF2962FF) : const Color(0xFF131722)),
+                          const SizedBox(width: 4),
+                          Text(
+                            activeIndicatorCount > 0 ? 'Indicators ($activeIndicatorCount)' : 'Indicators',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: activeIndicatorCount > 0 ? const Color(0xFF2962FF) : const Color(0xFF131722),
+                            ),
+                          ),
+                          const Icon(Icons.arrow_drop_down_rounded, size: 16, color: Color(0xFF64748B)),
+                        ],
                       ),
                     ),
                   ),
 
-                  const SizedBox(width: 10),
+                  Container(width: 1, height: 22, color: const Color(0xFFE0E3EB), margin: const EdgeInsets.symmetric(horizontal: 6)),
 
-                  // Live LTP & Change Pill
+                  // Live LTP & Day Change
                   Text(
                     '₹${_currentLtp.toStringAsFixed(2)}',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: changeColor, letterSpacing: -0.3),
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: changeColor),
                   ),
-                  const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(color: changeColor.withOpacity(0.12), borderRadius: BorderRadius.circular(5)),
-                    child: Text(
-                      '${isPos ? '+' : ''}${_dayChangePct.toStringAsFixed(2)}%',
-                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: changeColor),
-                    ),
+                  const SizedBox(width: 5),
+                  Text(
+                    '${isPos ? '+' : ''}${_dayChangePct.toStringAsFixed(2)}%',
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: changeColor),
                   ),
 
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 12),
 
-                  // Timeframe Segmented Control
-                  SegmentedButton<String>(
-                    segments: const [
-                      ButtonSegment(value: '1m', label: Text('1m', style: TextStyle(fontSize: 11))),
-                      ButtonSegment(value: '5m', label: Text('5m', style: TextStyle(fontSize: 11))),
-                      ButtonSegment(value: '15m', label: Text('15m', style: TextStyle(fontSize: 11))),
-                      ButtonSegment(value: '1h', label: Text('1h', style: TextStyle(fontSize: 11))),
-                      ButtonSegment(value: '1D', label: Text('1D', style: TextStyle(fontSize: 11))),
-                    ],
-                    selected: {_timeframe},
-                    onSelectionChanged: (set) {
-                      setState(() => _timeframe = set.first);
-                      _loadCandlesForSelected();
-                    },
-                    style: const ButtonStyle(
-                      visualDensity: VisualDensity.compact,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                  ),
-
-                  const SizedBox(width: 8),
-
-                  // Chart Style Dropdown (Candles, Hollow, Bars, Line, Area)
-                  Container(
-                    height: 32,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF1F5F9),
-                      borderRadius: BorderRadius.circular(7),
-                      border: Border.all(color: const Color(0xFFCBD5E1)),
-                    ),
-                    child: DropdownButtonHideUnderline(
-                      child: DropdownButton<String>(
-                        value: _chartType,
-                        isDense: true,
-                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
-                        items: const [
-                          DropdownMenuItem(value: 'Candles', child: Text('Candles')),
-                          DropdownMenuItem(value: 'Hollow', child: Text('Hollow Candles')),
-                          DropdownMenuItem(value: 'Bars', child: Text('OHLC Bars')),
-                          DropdownMenuItem(value: 'Line', child: Text('Line')),
-                          DropdownMenuItem(value: 'Area', child: Text('Area')),
-                        ],
-                        onChanged: (val) {
-                          if (val != null) setState(() => _chartType = val);
-                        },
-                      ),
-                    ),
-                  ),
-
-                  const SizedBox(width: 8),
-
-                  // Indicators
-                  FilterChip(
-                    label: const Text('EMA9/20', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700)),
-                    selected: _showEma,
-                    onSelected: (val) => setState(() => _showEma = val),
-                    selectedColor: const Color(0xFFFEF3C7),
-                    checkmarkColor: const Color(0xFFD97706),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  const SizedBox(width: 4),
-                  FilterChip(
-                    label: const Text('EMA50', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700)),
-                    selected: _showEma50,
-                    onSelected: (val) => setState(() => _showEma50 = val),
-                    selectedColor: const Color(0xFFF3E8FF),
-                    checkmarkColor: const Color(0xFF7E22CE),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  const SizedBox(width: 4),
-                  FilterChip(
-                    label: const Text('VWAP', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700)),
-                    selected: _showVwap,
-                    onSelected: (val) => setState(() => _showVwap = val),
-                    selectedColor: const Color(0xFFFCE7F3),
-                    checkmarkColor: const Color(0xFFBE185D),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  const SizedBox(width: 4),
-                  FilterChip(
-                    label: const Text('BB', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700)),
-                    selected: _showBb,
-                    onSelected: (val) => setState(() => _showBb = val),
-                    selectedColor: const Color(0xFFE0F2FE),
-                    checkmarkColor: const Color(0xFF0284C7),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  const SizedBox(width: 4),
-                  FilterChip(
-                    label: const Text('Vol', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700)),
-                    selected: _showVolume,
-                    onSelected: (val) => setState(() => _showVolume = val),
-                    selectedColor: const Color(0xFFEFF6FF),
-                    checkmarkColor: const Color(0xFF2563EB),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  const SizedBox(width: 4),
-                  FilterChip(
-                    label: const Text('RSI(14)', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700)),
-                    selected: _showRsi,
-                    onSelected: (val) => setState(() => _showRsi = val),
-                    selectedColor: const Color(0xFFEDE9FE),
-                    checkmarkColor: const Color(0xFF6D28D9),
-                    visualDensity: VisualDensity.compact,
-                  ),
-
-                  const SizedBox(width: 8),
-
-                  // Fast BUY / SELL Buttons
+                  // Quick Trade BUY / SELL
                   SizedBox(
-                    height: 32,
+                    height: 28,
                     child: ElevatedButton(
                       onPressed: () => _executeQuickTrade('BUY'),
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF059669),
+                        backgroundColor: const Color(0xFF2962FF),
                         foregroundColor: Colors.white,
+                        elevation: 0,
                         padding: const EdgeInsets.symmetric(horizontal: 11),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
                       ),
                       child: const Text('BUY', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11)),
                     ),
                   ),
                   const SizedBox(width: 5),
                   SizedBox(
-                    height: 32,
+                    height: 28,
                     child: ElevatedButton(
                       onPressed: () => _executeQuickTrade('SELL'),
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFDC2626),
+                        backgroundColor: const Color(0xFFF23645),
                         foregroundColor: Colors.white,
+                        elevation: 0,
                         padding: const EdgeInsets.symmetric(horizontal: 11),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
                       ),
                       child: const Text('SELL', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11)),
                     ),
                   ),
 
-                  const SizedBox(width: 8),
-
-                  SegmentedButton<int>(
-                    segments: const [
-                      ButtonSegment(value: 0, label: Text('Pro Live', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800))),
-                      ButtonSegment(value: 1, label: Text('Canvas', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700))),
-                    ],
-                    selected: {_chartEngineMode},
-                    onSelectionChanged: (set) => setState(() => _chartEngineMode = set.first),
-                    style: const ButtonStyle(
-                      visualDensity: VisualDensity.compact,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                  ),
+                  const SizedBox(width: 6),
 
                   if (_chartEngineMode == 0)
                     IconButton(
-                      icon: Icon(_tvDarkTheme ? Icons.light_mode_rounded : Icons.dark_mode_rounded, size: 18, color: const Color(0xFF475569)),
+                      icon: Icon(_tvDarkTheme ? Icons.light_mode_rounded : Icons.dark_mode_rounded, size: 17, color: const Color(0xFF475569)),
                       tooltip: _tvDarkTheme ? 'Light Chart Theme' : 'Dark Chart Theme',
                       visualDensity: VisualDensity.compact,
                       onPressed: () => setState(() => _tvDarkTheme = !_tvDarkTheme),
                     ),
                   IconButton(
-                    icon: const Icon(Icons.fullscreen_rounded, size: 20, color: Color(0xFF2563EB)),
-                    tooltip: 'Expand Over Full Window',
+                    icon: const Icon(Icons.fullscreen_rounded, size: 19, color: Color(0xFF475569)),
+                    tooltip: 'Full Screen Chart',
                     visualDensity: VisualDensity.compact,
                     onPressed: _openFullScreenChartDialog,
                   ),
                   IconButton(
-                    icon: const Icon(Icons.refresh_rounded, size: 18, color: Color(0xFF475569)),
+                    icon: const Icon(Icons.refresh_rounded, size: 17, color: Color(0xFF475569)),
                     tooltip: 'Refresh Candlesticks',
                     visualDensity: VisualDensity.compact,
                     onPressed: _isLoading ? null : _loadCandlesForSelected,
@@ -2240,40 +2323,6 @@ class _ChartsViewState extends State<ChartsView> {
               ),
             ),
           ),
-
-          // ── Compact Single-Line OHLC Status Strip ───────────────────────
-          if (activeCandle != null)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              decoration: BoxDecoration(
-                color: _tvDarkTheme ? const Color(0xFF0F172A) : Colors.white,
-                border: Border(bottom: BorderSide(color: _tvDarkTheme ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0))),
-              ),
-              child: Row(
-                children: [
-                  Text(
-                    '${_selectedInstrument.exchange}:${_selectedInstrument.name} • $_timeframe',
-                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: _tvDarkTheme ? Colors.white : const Color(0xFF0F172A)),
-                  ),
-                  const SizedBox(width: 10),
-                  _miniOhlcStat('O', activeCandle.open),
-                  const SizedBox(width: 5),
-                  _miniOhlcStat('H', activeCandle.high),
-                  const SizedBox(width: 5),
-                  _miniOhlcStat('L', activeCandle.low),
-                  const SizedBox(width: 5),
-                  _miniOhlcStat('C', activeCandle.close, isClose: true, isBullish: activeCandle.isBullish),
-                  const SizedBox(width: 5),
-                  _miniOhlcStat('V', activeCandle.volume.toDouble(), isVolume: true),
-                  const Spacer(),
-                  if (_lastFetchTime != null)
-                    Text(
-                      'Updated ${DateFormat('HH:mm:ss').format(_lastFetchTime!)} IST',
-                      style: TextStyle(fontSize: 10.5, color: _tvDarkTheme ? const Color(0xFF94A3B8) : Colors.grey.shade600),
-                    ),
-                ],
-              ),
-            ),
 
           // ── Full-Page Expanded Interactive Chart Canvas ────────────────
           Expanded(
@@ -2324,39 +2373,6 @@ class _ChartsViewState extends State<ChartsView> {
                       ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _miniOhlcStat(String label, double val, {bool isClose = false, bool isBullish = true, bool isVolume = false}) {
-    String formatted;
-    if (isVolume) {
-      if (val >= 100000) {
-        formatted = '${(val / 100000).toStringAsFixed(1)}L';
-      } else {
-        formatted = '${(val / 1000).toStringAsFixed(0)}K';
-      }
-    } else {
-      formatted = '₹${val.toStringAsFixed(1)}';
-    }
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-      decoration: BoxDecoration(
-        color: isClose
-            ? (isBullish ? const Color(0xFFDCFCE7) : const Color(0xFFFEE2E2))
-            : const Color(0xFFF1F5F9),
-        borderRadius: BorderRadius.circular(5),
-      ),
-      child: Text(
-        '$label: $formatted',
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: isClose ? FontWeight.w800 : FontWeight.w600,
-          color: isClose
-              ? (isBullish ? const Color(0xFF166534) : const Color(0xFF991B1B))
-              : const Color(0xFF334155),
-        ),
       ),
     );
   }
