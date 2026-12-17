@@ -52,6 +52,65 @@ class ChartCandle {
   }
 }
 
+/// Custom or purchased external indicator / Pine-compatible script definition
+class _ImportedIndicatorScript {
+  final String id;
+  final String name;
+  final String sourceSection; // 'my_scripts' | 'purchased'
+  final String typeTag; // 'Indicators' | 'Strategies' | 'Patterns'
+  final String author;
+  final String rawCode;
+  final String plotKind; // 'ema' | 'sma' | 'vwap' | 'supertrend' | 'bb' | 'rsi' | 'strategy_ema'
+  final int period;
+  final double multiplier;
+  final String colorHex;
+  bool enabled;
+
+  _ImportedIndicatorScript({
+    required this.id,
+    required this.name,
+    required this.sourceSection,
+    required this.typeTag,
+    required this.author,
+    required this.rawCode,
+    required this.plotKind,
+    this.period = 21,
+    this.multiplier = 2.0,
+    this.colorHex = '#0ea5e9',
+    this.enabled = true,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'sourceSection': sourceSection,
+        'typeTag': typeTag,
+        'author': author,
+        'rawCode': rawCode,
+        'plotKind': plotKind,
+        'period': period,
+        'multiplier': multiplier,
+        'colorHex': colorHex,
+        'enabled': enabled,
+      };
+
+  factory _ImportedIndicatorScript.fromJson(Map<String, dynamic> m) {
+    return _ImportedIndicatorScript(
+      id: (m['id'] ?? '').toString(),
+      name: (m['name'] ?? 'Custom Script').toString(),
+      sourceSection: (m['sourceSection'] ?? 'purchased').toString(),
+      typeTag: (m['typeTag'] ?? 'Indicators').toString(),
+      author: (m['author'] ?? 'Imported').toString(),
+      rawCode: (m['rawCode'] ?? '').toString(),
+      plotKind: (m['plotKind'] ?? 'ema').toString(),
+      period: (m['period'] as num?)?.toInt() ?? 21,
+      multiplier: (m['multiplier'] as num?)?.toDouble() ?? 2.0,
+      colorHex: (m['colorHex'] ?? '#0ea5e9').toString(),
+      enabled: m['enabled'] == true,
+    );
+  }
+}
+
 class ChartsView extends StatefulWidget {
   const ChartsView({super.key});
 
@@ -107,10 +166,23 @@ class _ChartsViewState extends State<ChartsView> {
   String _chartType = 'Candles'; // Candles, Hollow, Bars, Line, Area
   bool _showEma = false;
   bool _showEma50 = false;
+  bool _showSma = false;
+  bool _showSma200 = false;
   bool _showVwap = false;
   bool _showBb = false;
+  bool _showSupertrend = false;
+  bool _showDonchian = false;
+  bool _showPivots = false;
+  bool _showPatterns = false;
+  bool _showOiLevels = false;
+  bool _showFundamentals = false;
+  bool _strategySupertrend = false;
+  bool _strategyEmaCross = false;
   bool _showVolume = true;
   bool _showRsi = false;
+  bool _showMacd = false;
+  final List<_ImportedIndicatorScript> _importedScripts = [];
+  int _openDialogDepth = 0;
   int _chartEngineMode = 0; // 0 = Pro Live (Panchayagnam Chart + Drawing Tools), 1 = Built-in Canvas
   bool _tvDarkTheme = false;
   int _tvViewNonce = 0;
@@ -179,6 +251,7 @@ class _ChartsViewState extends State<ChartsView> {
     super.initState();
     _selectedInstrument = _chartInstruments.first;
     _currentLtp = _basePrices[_selectedInstrument.name] ?? 24150.50;
+    _loadImportedScripts();
     _iframeMsgSub = html.window.onMessage.listen(_handleIframeMessage);
     _loadCandlesForSelected();
     LiveMarketDataService().addListener(_syncLiveQuote);
@@ -189,6 +262,7 @@ class _ChartsViewState extends State<ChartsView> {
 
   @override
   void dispose() {
+    _openDialogDepth = 0;
     _setDialogPointerBlock(false);
     _iframeMsgSub?.cancel();
     LiveMarketDataService().removeListener(_syncLiveQuote);
@@ -201,11 +275,112 @@ class _ChartsViewState extends State<ChartsView> {
       final body = html.document.body;
       if (body == null) return;
       if (block) {
+        _openDialogDepth++;
         body.classes.add('py-dialog-open');
       } else {
-        body.classes.remove('py-dialog-open');
+        _openDialogDepth = math.max(0, _openDialogDepth - 1);
+        if (_openDialogDepth == 0) {
+          body.classes.remove('py-dialog-open');
+        }
       }
     } catch (_) {}
+  }
+
+  void _loadImportedScripts() {
+    try {
+      final raw = html.window.localStorage['py_custom_indicators_v1'];
+      if (raw != null && raw.trim().isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          _importedScripts
+            ..clear()
+            ..addAll(decoded.whereType<Map>().map((e) => _ImportedIndicatorScript.fromJson(Map<String, dynamic>.from(e))));
+        }
+      }
+    } catch (_) {}
+  }
+
+  void _saveImportedScripts() {
+    try {
+      html.window.localStorage['py_custom_indicators_v1'] = jsonEncode(_importedScripts.map((e) => e.toJson()).toList());
+    } catch (_) {}
+  }
+
+  /// Parses external / purchased Pine Script or JSON/text rules into a live chart script
+  _ImportedIndicatorScript _parseExternalScript({
+    required String customName,
+    required String rawCode,
+    required String sourceSection,
+    required String fallbackKind,
+    required int fallbackPeriod,
+    required String colorHex,
+  }) {
+    final lower = rawCode.toLowerCase();
+    var detectedName = customName.trim();
+    if (detectedName.isEmpty) {
+      final titleMatch = RegExp(r'''(?:indicator|strategy|study)\s*\(\s*["']([^"']+)["']''', caseSensitive: false).firstMatch(rawCode);
+      if (titleMatch != null && (titleMatch.group(1) ?? '').trim().isNotEmpty) {
+        detectedName = titleMatch.group(1)!.trim();
+      } else {
+        detectedName = sourceSection == 'purchased' ? 'Purchased External Script' : 'My Custom Script';
+      }
+    }
+
+    String plotKind = fallbackKind;
+    String typeTag = lower.contains('strategy(') ? 'Strategies' : 'Indicators';
+    int period = fallbackPeriod;
+    double mult = 2.0;
+
+    if (lower.contains('supertrend')) {
+      plotKind = 'supertrend';
+      final m = RegExp(r'supertrend\s*\(\s*([0-9]+(?:\.[0-9]+)?)\s*,\s*([0-9]+)', caseSensitive: false).firstMatch(rawCode);
+      if (m != null) {
+        mult = double.tryParse(m.group(1) ?? '3') ?? 3.0;
+        period = int.tryParse(m.group(2) ?? '10') ?? 10;
+      } else {
+        period = 10;
+        mult = 3.0;
+      }
+    } else if (lower.contains('ta.sma') || lower.contains('sma(')) {
+      plotKind = 'sma';
+      final m = RegExp(r'sma\s*\([^,]+,\s*([0-9]+)', caseSensitive: false).firstMatch(rawCode);
+      if (m != null) period = int.tryParse(m.group(1) ?? '$fallbackPeriod') ?? fallbackPeriod;
+    } else if (lower.contains('ta.ema') || lower.contains('ema(')) {
+      plotKind = lower.contains('strategy(') ? 'strategy_ema' : 'ema';
+      final m = RegExp(r'ema\s*\([^,]+,\s*([0-9]+)', caseSensitive: false).firstMatch(rawCode);
+      if (m != null) period = int.tryParse(m.group(1) ?? '$fallbackPeriod') ?? fallbackPeriod;
+    } else if (lower.contains('vwap')) {
+      plotKind = 'vwap';
+    } else if (lower.contains('ta.bb') || lower.contains('bollinger')) {
+      plotKind = 'bb';
+      final m = RegExp(r'bb\s*\([^,]+,\s*([0-9]+)\s*,\s*([0-9]+(?:\.[0-9]+)?)', caseSensitive: false).firstMatch(rawCode);
+      if (m != null) {
+        period = int.tryParse(m.group(1) ?? '20') ?? 20;
+        mult = double.tryParse(m.group(2) ?? '2') ?? 2.0;
+      }
+    }
+
+    final lenInputMatch = RegExp(r'input(?:\.int)?\s*\(\s*(?:defval\s*=\s*)?([0-9]+)', caseSensitive: false).firstMatch(rawCode);
+    if (lenInputMatch != null && !lower.contains('supertrend')) {
+      final parsedLen = int.tryParse(lenInputMatch.group(1) ?? '');
+      if (parsedLen != null && parsedLen >= 2 && parsedLen <= 400) {
+        period = parsedLen;
+      }
+    }
+
+    return _ImportedIndicatorScript(
+      id: 'ext_${DateTime.now().millisecondsSinceEpoch}_${_importedScripts.length}',
+      name: detectedName,
+      sourceSection: sourceSection,
+      typeTag: typeTag,
+      author: sourceSection == 'purchased' ? 'Purchased / Imported' : 'My Script',
+      rawCode: rawCode.trim(),
+      plotKind: plotKind,
+      period: period.clamp(2, 400),
+      multiplier: mult.clamp(0.5, 10.0),
+      colorHex: colorHex,
+      enabled: true,
+    );
   }
 
   void _handleIframeMessage(html.MessageEvent event) {
@@ -632,18 +807,46 @@ class _ChartsViewState extends State<ChartsView> {
     final rsiData = <Map<String, dynamic>>[];
     final bbUpperData = <Map<String, dynamic>>[];
     final bbLowerData = <Map<String, dynamic>>[];
+    final sma20Data = <Map<String, dynamic>>[];
+    final sma50Data = <Map<String, dynamic>>[];
+    final sma200Data = <Map<String, dynamic>>[];
+    final donchianUpData = <Map<String, dynamic>>[];
+    final donchianLoData = <Map<String, dynamic>>[];
+    final supertrendUpData = <Map<String, dynamic>>[];
+    final supertrendDownData = <Map<String, dynamic>>[];
+    final macdLineData = <Map<String, dynamic>>[];
+    final macdSignalData = <Map<String, dynamic>>[];
+    final macdHistData = <Map<String, dynamic>>[];
+    final markers = <Map<String, dynamic>>[];
 
     double ema9 = 0.0;
     double ema = 0.0;
     double ema50 = 0.0;
+    double ema12 = 0.0;
+    double ema26 = 0.0;
+    double macdSig = 0.0;
     const k9 = 2.0 / 10.0;
     const k = 2.0 / 21.0;
     const k50 = 2.0 / 51.0;
+    const k12 = 2.0 / 13.0;
+    const k26 = 2.0 / 27.0;
+    const kSig = 2.0 / 10.0;
     double cumPv = 0.0;
     double cumVol = 0.0;
     int lastSessionDay = -1;
     double avgGain = 0.0;
     double avgLoss = 0.0;
+    double atr = 0.0;
+    double prevUpperBand = 0.0;
+    double prevLowerBand = 0.0;
+    double prevSt = 0.0;
+    bool stBullish = true;
+    int prevEmaCross = 0;
+
+    final closes = <double>[];
+    final highs = <double>[];
+    final lows = <double>[];
+    final opens = <double>[];
 
     for (int i = 0; i < sortedTimes.length; i++) {
       final t = sortedTimes[i];
@@ -653,6 +856,10 @@ class _ChartsViewState extends State<ChartsView> {
       final l = (m['low'] as num).toDouble();
       final cl = (m['close'] as num).toDouble();
       final v = (m['volume'] as num).toDouble();
+      closes.add(cl);
+      highs.add(h);
+      lows.add(l);
+      opens.add(o);
 
       candleData.add({'time': t, 'open': o, 'high': h, 'low': l, 'close': cl});
       lineData.add({'time': t, 'value': cl});
@@ -661,12 +868,41 @@ class _ChartsViewState extends State<ChartsView> {
         'value': v,
         'color': cl >= o ? 'rgba(38, 166, 154, 0.45)' : 'rgba(239, 83, 80, 0.45)',
       });
+      final prevEma9 = ema9;
+      final prevEma20 = ema;
       ema9 = i == 0 ? cl : (cl * k9) + (ema9 * (1 - k9));
       ema = i == 0 ? cl : (cl * k) + (ema * (1 - k));
       ema50 = i == 0 ? cl : (cl * k50) + (ema50 * (1 - k50));
       ema9Data.add({'time': t, 'value': double.parse(ema9.toStringAsFixed(2))});
       emaData.add({'time': t, 'value': double.parse(ema.toStringAsFixed(2))});
       ema50Data.add({'time': t, 'value': double.parse(ema50.toStringAsFixed(2))});
+
+      // EMA 9/20 Crossover Strategy markers
+      if (_strategyEmaCross && i > 5) {
+        final bullishCross = prevEma9 <= prevEma20 && ema9 > ema;
+        final bearishCross = prevEma9 >= prevEma20 && ema9 < ema;
+        if (bullishCross && prevEmaCross != 1) {
+          prevEmaCross = 1;
+          markers.add({'time': t, 'position': 'belowBar', 'color': '#089981', 'shape': 'arrowUp', 'text': 'EMA BUY'});
+        } else if (bearishCross && prevEmaCross != -1) {
+          prevEmaCross = -1;
+          markers.add({'time': t, 'position': 'aboveBar', 'color': '#f23645', 'shape': 'arrowDown', 'text': 'EMA SELL'});
+        }
+      }
+
+      // MACD (12, 26, 9)
+      ema12 = i == 0 ? cl : (cl * k12) + (ema12 * (1 - k12));
+      ema26 = i == 0 ? cl : (cl * k26) + (ema26 * (1 - k26));
+      final macdVal = ema12 - ema26;
+      macdSig = i == 0 ? macdVal : (macdVal * kSig) + (macdSig * (1 - kSig));
+      final histVal = macdVal - macdSig;
+      macdLineData.add({'time': t, 'value': double.parse(macdVal.toStringAsFixed(2))});
+      macdSignalData.add({'time': t, 'value': double.parse(macdSig.toStringAsFixed(2))});
+      macdHistData.add({
+        'time': t,
+        'value': double.parse(histVal.toStringAsFixed(2)),
+        'color': histVal >= 0 ? 'rgba(8, 153, 129, 0.72)' : 'rgba(242, 54, 69, 0.72)',
+      });
 
       // Reset VWAP on each new IST trading day (or rolling for 1D)
       final dayKey = t ~/ 86400;
@@ -683,7 +919,7 @@ class _ChartsViewState extends State<ChartsView> {
 
       // RSI(14)
       if (i > 0) {
-        final prevCl = (dedup[sortedTimes[i - 1]]!['close'] as num).toDouble();
+        final prevCl = closes[i - 1];
         final diff = cl - prevCl;
         final gain = diff > 0 ? diff : 0.0;
         final loss = diff < 0 ? -diff : 0.0;
@@ -700,22 +936,190 @@ class _ChartsViewState extends State<ChartsView> {
         }
       }
 
+      // SMA(20), SMA(50), SMA(200) & Bollinger Bands(20,2)
+      double smaOf(int period) {
+        final start = i >= period - 1 ? i - (period - 1) : 0;
+        double s = 0.0;
+        for (int w = start; w <= i; w++) {
+          s += closes[w];
+        }
+        return s / (i - start + 1);
+      }
+
+      final sma20 = smaOf(20);
+      final sma50 = smaOf(50);
+      final sma200 = smaOf(200);
+      sma20Data.add({'time': t, 'value': double.parse(sma20.toStringAsFixed(2))});
+      sma50Data.add({'time': t, 'value': double.parse(sma50.toStringAsFixed(2))});
+      sma200Data.add({'time': t, 'value': double.parse(sma200.toStringAsFixed(2))});
+
       final startWin = i >= 19 ? i - 19 : 0;
-      double sumWin = 0.0;
+      double sqDiff = 0.0;
       final winCount = i - startWin + 1;
       for (int w = startWin; w <= i; w++) {
-        sumWin += (dedup[sortedTimes[w]]!['close'] as num).toDouble();
-      }
-      final mean = sumWin / winCount;
-      double sqDiff = 0.0;
-      for (int w = startWin; w <= i; w++) {
-        final d = (dedup[sortedTimes[w]]!['close'] as num).toDouble() - mean;
+        final d = closes[w] - sma20;
         sqDiff += d * d;
       }
       final stdDev = math.sqrt(sqDiff / winCount);
-      bbUpperData.add({'time': t, 'value': double.parse((mean + 2 * stdDev).toStringAsFixed(2))});
-      bbLowerData.add({'time': t, 'value': double.parse((mean - 2 * stdDev).toStringAsFixed(2))});
+      bbUpperData.add({'time': t, 'value': double.parse((sma20 + 2 * stdDev).toStringAsFixed(2))});
+      bbLowerData.add({'time': t, 'value': double.parse((sma20 - 2 * stdDev).toStringAsFixed(2))});
+
+      // Donchian Channel(20)
+      double hi20 = h;
+      double lo20 = l;
+      for (int w = startWin; w <= i; w++) {
+        if (highs[w] > hi20) hi20 = highs[w];
+        if (lows[w] < lo20) lo20 = lows[w];
+      }
+      donchianUpData.add({'time': t, 'value': double.parse(hi20.toStringAsFixed(2))});
+      donchianLoData.add({'time': t, 'value': double.parse(lo20.toStringAsFixed(2))});
+
+      // Supertrend(10, 3)
+      final tr = i == 0
+          ? (h - l)
+          : math.max(h - l, math.max((h - closes[i - 1]).abs(), (l - closes[i - 1]).abs()));
+      atr = i == 0 ? tr : ((atr * 9.0) + tr) / 10.0;
+      final hl2 = (h + l) / 2.0;
+      double upperBand = hl2 + (3.0 * atr);
+      double lowerBand = hl2 - (3.0 * atr);
+      if (i > 0) {
+        if (upperBand < prevUpperBand || closes[i - 1] > prevUpperBand) {
+          upperBand = upperBand;
+        } else {
+          upperBand = prevUpperBand;
+        }
+        if (lowerBand > prevLowerBand || closes[i - 1] < prevLowerBand) {
+          lowerBand = lowerBand;
+        } else {
+          lowerBand = prevLowerBand;
+        }
+        final wasBullish = stBullish;
+        if (prevSt == prevUpperBand) {
+          stBullish = cl > upperBand;
+        } else {
+          stBullish = cl >= lowerBand;
+        }
+        if (_strategySupertrend && wasBullish != stBullish && i > 10) {
+          markers.add({
+            'time': t,
+            'position': stBullish ? 'belowBar' : 'aboveBar',
+            'color': stBullish ? '#089981' : '#f23645',
+            'shape': stBullish ? 'arrowUp' : 'arrowDown',
+            'text': stBullish ? 'ST BUY' : 'ST SELL',
+          });
+        }
+      }
+      final stVal = stBullish ? lowerBand : upperBand;
+      prevUpperBand = upperBand;
+      prevLowerBand = lowerBand;
+      prevSt = stVal;
+      if (stBullish) {
+        supertrendUpData.add({'time': t, 'value': double.parse(stVal.toStringAsFixed(2))});
+      } else {
+        supertrendDownData.add({'time': t, 'value': double.parse(stVal.toStringAsFixed(2))});
+      }
+
+      // Candlestick Patterns detection (Hammer, Shooting Star, Engulfing)
+      if (_showPatterns && i > 2) {
+        final body = (cl - o).abs();
+        final range = math.max(0.01, h - l);
+        final lowerWick = math.min(o, cl) - l;
+        final upperWick = h - math.max(o, cl);
+        final prevO = opens[i - 1];
+        final prevC = closes[i - 1];
+        if (prevC < prevO && cl > o && cl >= prevO && o <= prevC && body > (prevO - prevC)) {
+          markers.add({'time': t, 'position': 'belowBar', 'color': '#2563eb', 'shape': 'circle', 'text': 'Bull Engulf'});
+        } else if (prevC > prevO && cl < o && o >= prevC && cl <= prevO && body > (prevC - prevO)) {
+          markers.add({'time': t, 'position': 'aboveBar', 'color': '#dc2626', 'shape': 'circle', 'text': 'Bear Engulf'});
+        } else if (lowerWick > body * 2.2 && upperWick < body * 0.45 && range > 0) {
+          markers.add({'time': t, 'position': 'belowBar', 'color': '#059669', 'shape': 'arrowUp', 'text': 'Hammer'});
+        } else if (upperWick > body * 2.2 && lowerWick < body * 0.45 && range > 0) {
+          markers.add({'time': t, 'position': 'aboveBar', 'color': '#ea580c', 'shape': 'arrowDown', 'text': 'Shooting Star'});
+        }
+      }
     }
+
+    // Pivot Levels (Classic CPR from prior session or recent range)
+    final pivotLevels = <Map<String, dynamic>>[];
+    if (_showPivots && sortedTimes.isNotEmpty) {
+      final sliceStart = math.max(0, sortedTimes.length - 40);
+      double pHigh = highs[sliceStart];
+      double pLow = lows[sliceStart];
+      final pClose = closes.last;
+      for (int i = sliceStart; i < sortedTimes.length - 1; i++) {
+        if (highs[i] > pHigh) pHigh = highs[i];
+        if (lows[i] < pLow) pLow = lows[i];
+      }
+      final pp = (pHigh + pLow + pClose) / 3.0;
+      final r1 = (2 * pp) - pLow;
+      final s1 = (2 * pp) - pHigh;
+      pivotLevels.addAll([
+        {'price': double.parse(r1.toStringAsFixed(2)), 'title': 'R1', 'color': '#ef4444'},
+        {'price': double.parse(pp.toStringAsFixed(2)), 'title': 'CPR Pivot', 'color': '#f59e0b'},
+        {'price': double.parse(s1.toStringAsFixed(2)), 'title': 'S1', 'color': '#10b981'},
+      ]);
+    }
+
+    // Option Chain / Round-Number OI Call & Put Walls
+    final oiLevels = <Map<String, dynamic>>[];
+    if (_showOiLevels && closes.isNotEmpty) {
+      final px = closes.last;
+      final step = px > 15000 ? 100.0 : (px > 3000 ? 50.0 : 20.0);
+      final callWall = ((px / step).ceil() * step) + step;
+      final putWall = ((px / step).floor() * step) - step;
+      oiLevels.addAll([
+        {'price': callWall, 'title': 'Max Call OI', 'color': '#dc2626'},
+        {'price': putWall, 'title': 'Max Put OI', 'color': '#059669'},
+      ]);
+    }
+
+    // Compute custom / imported outside scripts
+    final customOverlays = <Map<String, dynamic>>[];
+    for (final script in _importedScripts.where((s) => s.enabled)) {
+      final pts = <Map<String, dynamic>>[];
+      if (script.plotKind == 'vwap') {
+        pts.addAll(vwapData);
+      } else if (script.plotKind == 'sma') {
+        for (int i = 0; i < sortedTimes.length; i++) {
+          final start = i >= script.period - 1 ? i - (script.period - 1) : 0;
+          double sum = 0.0;
+          for (int w = start; w <= i; w++) {
+            sum += closes[w];
+          }
+          pts.add({'time': sortedTimes[i], 'value': double.parse((sum / (i - start + 1)).toStringAsFixed(2))});
+        }
+      } else {
+        // Default: EMA(script.period) — and if strategy_ema, emit markers too
+        final kCust = 2.0 / (script.period + 1.0);
+        double ev = 0.0;
+        int prevSide = 0;
+        for (int i = 0; i < sortedTimes.length; i++) {
+          ev = i == 0 ? closes[i] : (closes[i] * kCust) + (ev * (1 - kCust));
+          pts.add({'time': sortedTimes[i], 'value': double.parse(ev.toStringAsFixed(2))});
+          if (script.plotKind == 'strategy_ema' && i > script.period) {
+            final side = closes[i] > ev ? 1 : -1;
+            if (prevSide != 0 && side != prevSide) {
+              markers.add({
+                'time': sortedTimes[i],
+                'position': side == 1 ? 'belowBar' : 'aboveBar',
+                'color': script.colorHex,
+                'shape': side == 1 ? 'arrowUp' : 'arrowDown',
+                'text': '${script.name} ${side == 1 ? 'BUY' : 'SELL'}',
+              });
+            }
+            prevSide = side;
+          }
+        }
+      }
+      customOverlays.add({
+        'id': script.id,
+        'name': script.name,
+        'color': script.colorHex,
+        'points': pts,
+      });
+    }
+
+    markers.sort((a, b) => (a['time'] as int).compareTo(b['time'] as int));
 
     return {
       'candles': candleData,
@@ -724,10 +1128,24 @@ class _ChartsViewState extends State<ChartsView> {
       'ema9': ema9Data,
       'emas': emaData,
       'ema50': ema50Data,
+      'sma20': sma20Data,
+      'sma50': sma50Data,
+      'sma200': sma200Data,
       'vwap': vwapData,
       'rsi': rsiData,
       'bbUp': bbUpperData,
       'bbLo': bbLowerData,
+      'donUp': donchianUpData,
+      'donLo': donchianLoData,
+      'stUp': supertrendUpData,
+      'stDown': supertrendDownData,
+      'macdLine': macdLineData,
+      'macdSignal': macdSignalData,
+      'macdHist': macdHistData,
+      'markers': markers,
+      'pivots': pivotLevels,
+      'oiLevels': oiLevels,
+      'customOverlays': customOverlays,
     };
   }
 
@@ -739,10 +1157,34 @@ class _ChartsViewState extends State<ChartsView> {
     final ema9Data = series['ema9']!;
     final emaData = series['emas']!;
     final ema50Data = series['ema50']!;
+    final sma20Data = series['sma20']!;
+    final sma50Data = series['sma50']!;
+    final sma200Data = series['sma200']!;
     final vwapData = series['vwap']!;
     final rsiData = series['rsi']!;
     final bbUpperData = series['bbUp']!;
     final bbLowerData = series['bbLo']!;
+    final donUpData = series['donUp']!;
+    final donLoData = series['donLo']!;
+    final stUpData = series['stUp']!;
+    final stDownData = series['stDown']!;
+    final macdLineData = series['macdLine']!;
+    final macdSignalData = series['macdSignal']!;
+    final macdHistData = series['macdHist']!;
+    final markersData = series['markers']!;
+    final pivotsData = series['pivots']!;
+    final oiLevelsData = series['oiLevels']!;
+    final customOverlaysData = series['customOverlays']!;
+    final activeCustomNames = _importedScripts
+        .where((s) => s.enabled)
+        .map((s) => '<span style="color:${s.colorHex};font-weight:700;">${const HtmlEscape().convert(s.name)}</span>')
+        .join(' ');
+    double periodHigh = 0.0;
+    double periodLow = 0.0;
+    if (_candles.isNotEmpty) {
+      periodHigh = _candles.map((c) => c.high).reduce(math.max);
+      periodLow = _candles.map((c) => c.low).reduce(math.min);
+    }
 
     final dark = _tvDarkTheme;
     final bgHex = dark ? '#131722' : '#ffffff';
@@ -792,6 +1234,12 @@ class _ChartsViewState extends State<ChartsView> {
   }
   #py-brand-badge svg { width:18px; height:18px; flex-shrink:0; }
   #py-brand-badge span { font-size:14px; font-weight:900; color:$textHex; letter-spacing:-0.2px; }
+  #py-fundamentals-card {
+    position:absolute; top:10px; right:82px; z-index:21; pointer-events:none;
+    display:${_showFundamentals ? 'flex' : 'none'}; gap:12px; align-items:center;
+    background:$legendBg; border:1px solid $borderHex; border-radius:6px; padding:5px 10px; font-size:10.5px; color:$textHex;
+  }
+  #py-fundamentals-card b { font-weight:800; color:#059669; }
   #tv-legend {
     position:absolute; top:8px; left:10px; right:82px; z-index:20;
     color:$textHex; font-size:12px; font-weight:600;
@@ -821,12 +1269,16 @@ class _ChartsViewState extends State<ChartsView> {
   .tag-ema50 { color:#a855f7; }
   .tag-vwap { color:#ec4899; }
   .tag-bb { color:#60a5fa; }
-  #tv-rsi-wrap {
-    height:118px; min-height:118px; border-top:1px solid $borderHex; position:relative; background:$bgHex;
-    display:${_showRsi ? 'block' : 'none'};
+  .tag-st { color:#10b981; }
+  .tag-sma { color:#f97316; }
+  .tag-don { color:#06b6d4; }
+  #tv-rsi-wrap, #tv-macd-wrap {
+    height:112px; min-height:112px; border-top:1px solid $borderHex; position:relative; background:$bgHex;
   }
-  #tv-rsi-chart { width:100%; height:100%; }
-  #tv-rsi-label {
+  #tv-rsi-wrap { display:${_showRsi ? 'block' : 'none'}; }
+  #tv-macd-wrap { display:${_showMacd ? 'block' : 'none'}; }
+  #tv-rsi-chart, #tv-macd-chart { width:100%; height:100%; }
+  #tv-rsi-label, #tv-macd-label {
     position:absolute; top:4px; left:10px; z-index:20; font-size:10.5px; font-weight:800; color:$subHex; pointer-events:none;
     background:$legendBg; padding:2px 6px; border-radius:4px;
   }
@@ -882,8 +1334,18 @@ class _ChartsViewState extends State<ChartsView> {
           <span id="leg-ohlc">Live Spot Feed</span>
           ${_showEma ? '<span class="tag-ema9" id="leg-ema9">EMA(9)</span><span class="tag-ema" id="leg-ema">EMA(20)</span>' : ''}
           ${_showEma50 ? '<span class="tag-ema50" id="leg-ema50">EMA(50)</span>' : ''}
+          ${_showSma ? '<span class="tag-sma">SMA(20/50)</span>' : ''}
+          ${_showSma200 ? '<span class="tag-sma">SMA(200)</span>' : ''}
           ${_showVwap ? '<span class="tag-vwap" id="leg-vwap">VWAP</span>' : ''}
           ${_showBb ? '<span class="tag-bb">BB(20,2)</span>' : ''}
+          ${_showSupertrend ? '<span class="tag-st">Supertrend(10,3)</span>' : ''}
+          ${_showDonchian ? '<span class="tag-don">Donchian(20)</span>' : ''}
+          ${_showPivots ? '<span class="tag-ema">CPR Pivots</span>' : ''}
+          ${_showOiLevels ? '<span class="tag-bb">OI S/R</span>' : ''}
+          ${_showPatterns ? '<span class="tag-green">Patterns</span>' : ''}
+          ${_strategySupertrend ? '<span class="tag-st">Strat:Supertrend</span>' : ''}
+          ${_strategyEmaCross ? '<span class="tag-ema9">Strat:EMA Cross</span>' : ''}
+          $activeCustomNames
         </div>
         <div class="tv-order-strip">
           <button class="tv-trade-box tv-trade-sell" onclick="placeQuickOrder('SELL')" title="Click to Sell ${_selectedInstrument.name}">
@@ -897,6 +1359,12 @@ class _ChartsViewState extends State<ChartsView> {
           </button>
           <span id="leg-vol" style="color:$subHex;margin-left:8px;font-size:11px;font-weight:700;"></span>
         </div>
+      </div>
+      <div id="py-fundamentals-card">
+        <span><b>${_selectedInstrument.name}</b> (${_selectedInstrument.instrumentType})</span>
+        <span>Range L/H: <b>₹${periodLow.toStringAsFixed(1)}–₹${periodHigh.toStringAsFixed(1)}</b></span>
+        <span>Lot: <b>${_selectedInstrument.lotSize}</b></span>
+        <span>Chg: <b>${_dayChange >= 0 ? '+' : ''}${_dayChangePct.toStringAsFixed(2)}%</b></span>
       </div>
       <div id="py-brand-badge">
         <svg viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -912,6 +1380,10 @@ class _ChartsViewState extends State<ChartsView> {
     <div id="tv-rsi-wrap">
       <div id="tv-rsi-label">RSI (14): <span id="leg-rsi">--</span></div>
       <div id="tv-rsi-chart"></div>
+    </div>
+    <div id="tv-macd-wrap">
+      <div id="tv-macd-label">MACD (12, 26, 9): <span id="leg-macd">--</span></div>
+      <div id="tv-macd-chart"></div>
     </div>
     <div id="tv-bottom-bar">
       <div class="tv-b-group">
@@ -991,10 +1463,24 @@ class _ChartsViewState extends State<ChartsView> {
     var ema9s = ${jsonEncode(ema9Data)};
     var emas = ${jsonEncode(emaData)};
     var ema50s = ${jsonEncode(ema50Data)};
+    var sma20s = ${jsonEncode(sma20Data)};
+    var sma50s = ${jsonEncode(sma50Data)};
+    var sma200s = ${jsonEncode(sma200Data)};
     var vwaps = ${jsonEncode(vwapData)};
     var rsis = ${jsonEncode(rsiData)};
     var bbUp = ${jsonEncode(bbUpperData)};
     var bbLo = ${jsonEncode(bbLowerData)};
+    var donUp = ${jsonEncode(donUpData)};
+    var donLo = ${jsonEncode(donLoData)};
+    var stUp = ${jsonEncode(stUpData)};
+    var stDown = ${jsonEncode(stDownData)};
+    var macdLine = ${jsonEncode(macdLineData)};
+    var macdSig = ${jsonEncode(macdSignalData)};
+    var macdHist = ${jsonEncode(macdHistData)};
+    var chartMarkers = ${jsonEncode(markersData)};
+    var chartPivots = ${jsonEncode(pivotsData)};
+    var chartOiLevels = ${jsonEncode(oiLevelsData)};
+    var customOverlays = ${jsonEncode(customOverlaysData)};
 
     var mainSeries;
     var isOhlcType = (chartType === 'Candles' || chartType === 'Hollow' || chartType === 'Bars');
@@ -1038,6 +1524,21 @@ class _ChartsViewState extends State<ChartsView> {
       mainSeries.setData(candles);
     }
 
+    if (chartMarkers && chartMarkers.length > 0 && typeof mainSeries.setMarkers === 'function') {
+      mainSeries.setMarkers(chartMarkers);
+    }
+    var priceGuides = (chartPivots || []).concat(chartOiLevels || []);
+    for (var pg = 0; pg < priceGuides.length; pg++) {
+      mainSeries.createPriceLine({
+        price: priceGuides[pg].price,
+        color: priceGuides[pg].color,
+        lineWidth: 1,
+        lineStyle: 2,
+        axisLabelVisible: true,
+        title: priceGuides[pg].title,
+      });
+    }
+
     var volSeries = null;
     if (${_showVolume ? 'true' : 'false'}) {
       volSeries = chart.addHistogramSeries({
@@ -1063,6 +1564,21 @@ class _ChartsViewState extends State<ChartsView> {
       ema50Series.setData(ema50s);
     }
 
+    var sma20Series = null;
+    var sma50Series = null;
+    if (${_showSma ? 'true' : 'false'}) {
+      sma20Series = chart.addLineSeries({ color: '#f97316', lineWidth: 1.5, title: 'SMA 20', lastValueVisible: false, priceLineVisible: false });
+      sma20Series.setData(sma20s);
+      sma50Series = chart.addLineSeries({ color: '#fb923c', lineWidth: 1.5, lineStyle: 2, title: 'SMA 50', lastValueVisible: false, priceLineVisible: false });
+      sma50Series.setData(sma50s);
+    }
+
+    var sma200Series = null;
+    if (${_showSma200 ? 'true' : 'false'}) {
+      sma200Series = chart.addLineSeries({ color: '#7c3aed', lineWidth: 2.0, title: 'SMA 200', lastValueVisible: false, priceLineVisible: false });
+      sma200Series.setData(sma200s);
+    }
+
     var vwapSeries = null;
     if (${_showVwap ? 'true' : 'false'}) {
       vwapSeries = chart.addLineSeries({ color: '#ec4899', lineWidth: 1.5, lineStyle: 2, title: 'VWAP', lastValueVisible: false, priceLineVisible: false });
@@ -1078,9 +1594,57 @@ class _ChartsViewState extends State<ChartsView> {
       bbLowerSeries.setData(bbLo);
     }
 
-    // ── Synchronized RSI(14) Sub-Pane ──
+    var stUpSeries = null;
+    var stDownSeries = null;
+    if (${_showSupertrend ? 'true' : 'false'}) {
+      stUpSeries = chart.addLineSeries({ color: '#089981', lineWidth: 2.0, title: 'Supertrend+', lastValueVisible: false, priceLineVisible: false });
+      stDownSeries = chart.addLineSeries({ color: '#f23645', lineWidth: 2.0, title: 'Supertrend-', lastValueVisible: false, priceLineVisible: false });
+      stUpSeries.setData(stUp);
+      stDownSeries.setData(stDown);
+    }
+
+    var donUpSeries = null;
+    var donLoSeries = null;
+    if (${_showDonchian ? 'true' : 'false'}) {
+      donUpSeries = chart.addLineSeries({ color: '#06b6d4', lineWidth: 1.3, lineStyle: 2, title: 'Donchian Hi', lastValueVisible: false, priceLineVisible: false });
+      donLoSeries = chart.addLineSeries({ color: '#06b6d4', lineWidth: 1.3, lineStyle: 2, title: 'Donchian Lo', lastValueVisible: false, priceLineVisible: false });
+      donUpSeries.setData(donUp);
+      donLoSeries.setData(donLo);
+    }
+
+    var customSeriesMap = {};
+    if (Array.isArray(customOverlays)) {
+      for (var ci = 0; ci < customOverlays.length; ci++) {
+        var co = customOverlays[ci];
+        var cs = chart.addLineSeries({
+          color: co.color || '#0ea5e9',
+          lineWidth: 1.8,
+          title: co.name || 'Custom',
+          lastValueVisible: false,
+          priceLineVisible: false,
+        });
+        cs.setData(co.points || []);
+        customSeriesMap[co.id] = cs;
+      }
+    }
+
+    // ── Synchronized RSI(14) & MACD Sub-Panes ──
     var rsiChart = null;
     var rsiSeries = null;
+    var macdChart = null;
+    var macdLineSeries = null;
+    var macdSigSeries = null;
+    var macdHistSeries = null;
+    var syncingRange = false;
+    function syncAllSubCharts(r) {
+      if (syncingRange || !r) return;
+      syncingRange = true;
+      if (rsiChart) rsiChart.timeScale().setVisibleLogicalRange(r);
+      if (macdChart) macdChart.timeScale().setVisibleLogicalRange(r);
+      syncingRange = false;
+    }
+    chart.timeScale().subscribeVisibleLogicalRangeChange(syncAllSubCharts);
+
     if (${_showRsi ? 'true' : 'false'}) {
       var rsiContainer = document.getElementById('tv-rsi-chart');
       rsiChart = LightweightCharts.createChart(rsiContainer, {
@@ -1096,19 +1660,43 @@ class _ChartsViewState extends State<ChartsView> {
       rsiSeries.setData(rsis);
       rsiSeries.createPriceLine({ price: 70, color: 'rgba(239,83,80,0.6)', lineWidth: 1, lineStyle: 2, axisLabelVisible: true });
       rsiSeries.createPriceLine({ price: 30, color: 'rgba(38,166,154,0.6)', lineWidth: 1, lineStyle: 2, axisLabelVisible: true });
-      var syncingRange = false;
-      chart.timeScale().subscribeVisibleLogicalRangeChange(function(r) {
-        if (syncingRange || !r) return;
-        syncingRange = true;
-        rsiChart.timeScale().setVisibleLogicalRange(r);
-        syncingRange = false;
-      });
       rsiChart.timeScale().subscribeVisibleLogicalRangeChange(function(r) {
         if (syncingRange || !r) return;
         syncingRange = true;
         chart.timeScale().setVisibleLogicalRange(r);
+        if (macdChart) macdChart.timeScale().setVisibleLogicalRange(r);
         syncingRange = false;
       });
+    }
+
+    if (${_showMacd ? 'true' : 'false'}) {
+      var macdContainer = document.getElementById('tv-macd-chart');
+      macdChart = LightweightCharts.createChart(macdContainer, {
+        layout: { background: { type: 'solid', color: '$bgHex' }, textColor: '$subHex', attributionLogo: false },
+        grid: { vertLines: { color: '$gridHex' }, horzLines: { color: '$gridHex' } },
+        crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+        rightPriceScale: { borderColor: '$borderHex', autoScale: true },
+        timeScale: { borderColor: '$borderHex', visible: false, rightOffset: 8, barSpacing: 9 },
+        handleScroll: { mouseWheel: true, pressedMouseMove: true },
+        handleScale: { mouseWheel: true, pinch: true },
+      });
+      macdHistSeries = macdChart.addHistogramSeries({ priceScaleId: 'right' });
+      macdHistSeries.setData(macdHist);
+      macdLineSeries = macdChart.addLineSeries({ color: '#2962FF', lineWidth: 1.6, title: 'MACD' });
+      macdLineSeries.setData(macdLine);
+      macdSigSeries = macdChart.addLineSeries({ color: '#f97316', lineWidth: 1.4, title: 'Signal' });
+      macdSigSeries.setData(macdSig);
+      macdChart.timeScale().subscribeVisibleLogicalRangeChange(function(r) {
+        if (syncingRange || !r) return;
+        syncingRange = true;
+        chart.timeScale().setVisibleLogicalRange(r);
+        if (rsiChart) rsiChart.timeScale().setVisibleLogicalRange(r);
+        syncingRange = false;
+      });
+      var legMacd = document.getElementById('leg-macd');
+      if (legMacd && macdLine.length > 0 && macdSig.length > 0) {
+        legMacd.textContent = 'MACD ' + macdLine[macdLine.length - 1].value.toFixed(2) + ' / Sig ' + macdSig[macdSig.length - 1].value.toFixed(2);
+      }
     }
 
     function fmtVol(v) {
@@ -1247,6 +1835,10 @@ class _ChartsViewState extends State<ChartsView> {
       if (rsiChart) {
         var rc = document.getElementById('tv-rsi-chart');
         rsiChart.applyOptions({ width: rc.clientWidth, height: rc.clientHeight });
+      }
+      if (macdChart) {
+        var mc = document.getElementById('tv-macd-chart');
+        macdChart.applyOptions({ width: mc.clientWidth, height: mc.clientHeight });
       }
       redraw();
     }
@@ -1486,20 +2078,46 @@ class _ChartsViewState extends State<ChartsView> {
           ema9s = msg.ema9 || ema9s;
           emas = msg.emas || emas;
           ema50s = msg.ema50 || ema50s;
+          sma20s = msg.sma20 || sma20s;
+          sma50s = msg.sma50 || sma50s;
+          sma200s = msg.sma200 || sma200s;
           vwaps = msg.vwap || vwaps;
           rsis = msg.rsi || rsis;
           bbUp = msg.bbUp || bbUp;
           bbLo = msg.bbLo || bbLo;
+          donUp = msg.donUp || donUp;
+          donLo = msg.donLo || donLo;
+          stUp = msg.stUp || stUp;
+          stDown = msg.stDown || stDown;
+          macdLine = msg.macdLine || macdLine;
+          macdSig = msg.macdSignal || macdSig;
+          macdHist = msg.macdHist || macdHist;
           mainSeries.setData(isOhlcType ? candles : lines);
+          if (msg.markers && typeof mainSeries.setMarkers === 'function') mainSeries.setMarkers(msg.markers);
           if (volSeries) volSeries.setData(vols);
           if (ema9Series) ema9Series.setData(ema9s);
           if (emaSeries) emaSeries.setData(emas);
           if (ema50Series) ema50Series.setData(ema50s);
+          if (sma20Series) sma20Series.setData(sma20s);
+          if (sma50Series) sma50Series.setData(sma50s);
+          if (sma200Series) sma200Series.setData(sma200s);
           if (vwapSeries) vwapSeries.setData(vwaps);
           if (rsiSeries) rsiSeries.setData(rsis);
+          if (stUpSeries) stUpSeries.setData(stUp);
+          if (stDownSeries) stDownSeries.setData(stDown);
+          if (donUpSeries && donLoSeries) { donUpSeries.setData(donUp); donLoSeries.setData(donLo); }
+          if (macdHistSeries) macdHistSeries.setData(macdHist);
+          if (macdLineSeries) macdLineSeries.setData(macdLine);
+          if (macdSigSeries) macdSigSeries.setData(macdSig);
           if (bbUpperSeries && bbLowerSeries) {
             bbUpperSeries.setData(bbUp);
             bbLowerSeries.setData(bbLo);
+          }
+          if (Array.isArray(msg.customOverlays)) {
+            for (var k = 0; k < msg.customOverlays.length; k++) {
+              var co = msg.customOverlays[k];
+              if (customSeriesMap[co.id]) customSeriesMap[co.id].setData(co.points || []);
+            }
           }
           if (prevRange && added > 0) {
             chart.timeScale().setVisibleLogicalRange({
@@ -1539,7 +2157,9 @@ class _ChartsViewState extends State<ChartsView> {
   }
 
   Widget _buildTradingViewWidget({String suffix = 'main'}) {
-    final viewId = 'py-tv-live-$suffix-${_selectedInstrument.tradingSymbol}-$_timeframe-$_chartType-$_showEma-$_showEma50-$_showVwap-$_showBb-$_showVolume-$_showRsi-$_tvDarkTheme-$_tvViewNonce';
+    final activeCustSig = _importedScripts.where((s) => s.enabled).map((s) => '${s.id}_${s.period}').join(',');
+    final indSig = '$_showEma-$_showEma50-$_showSma-$_showSma200-$_showVwap-$_showBb-$_showSupertrend-$_showDonchian-$_showPivots-$_showPatterns-$_showOiLevels-$_showFundamentals-$_strategySupertrend-$_strategyEmaCross-$_showVolume-$_showRsi-$_showMacd-$activeCustSig';
+    final viewId = 'py-tv-live-$suffix-${_selectedInstrument.tradingSymbol}-$_timeframe-$_chartType-$indSig-$_tvDarkTheme-$_tvViewNonce';
     final htmlDoc = _buildTradingViewHtml();
     // ignore: undefined_prefixed_name
     ui_web.platformViewRegistry.registerViewFactory(viewId, (int viewIdNum) {
@@ -1993,7 +2613,18 @@ class _ChartsViewState extends State<ChartsView> {
     ).whenComplete(() => _setDialogPointerBlock(false));
   }
 
-  void _openIndicatorsDialog() {
+  void _openImportOutsideScriptDialog({
+    required String defaultSection,
+    required VoidCallback onImported,
+  }) {
+    final nameCtrl = TextEditingController();
+    final codeCtrl = TextEditingController();
+    String selectedSection = defaultSection; // 'purchased' | 'my_scripts'
+    String fallbackKind = 'ema'; // 'ema' | 'sma' | 'vwap' | 'supertrend' | 'strategy_ema'
+    int periodVal = 21;
+    String colorHex = '#0ea5e9';
+    String? fileStatus;
+
     _setDialogPointerBlock(true);
     showDialog<void>(
       context: context,
@@ -2001,101 +2632,817 @@ class _ChartsViewState extends State<ChartsView> {
       builder: (ctx) => StatefulBuilder(
         builder: (context, setDlg) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          title: const Row(
+          title: Row(
             children: [
-              Icon(Icons.functions_rounded, color: Color(0xFF2962FF), size: 20),
-              SizedBox(width: 8),
-              Text('Indicators & Display', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
+              const Icon(Icons.file_download_outlined, color: Color(0xFF2962FF), size: 22),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Import External / Purchased Indicator Script',
+                  style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.close_rounded, size: 18),
+                onPressed: () => Navigator.pop(ctx),
+              ),
             ],
           ),
           content: SizedBox(
-            width: 340,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                CheckboxListTile(
-                  dense: true,
-                  title: const Text('EMA (9 & 20)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                  subtitle: const Text('Fast & Medium Moving Averages', style: TextStyle(fontSize: 11)),
-                  value: _showEma,
-                  onChanged: (v) {
-                    setState(() => _showEma = v ?? false);
-                    setDlg(() {});
-                  },
-                ),
-                CheckboxListTile(
-                  dense: true,
-                  title: const Text('EMA (50)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                  subtitle: const Text('Medium-Term Trend Line', style: TextStyle(fontSize: 11)),
-                  value: _showEma50,
-                  onChanged: (v) {
-                    setState(() => _showEma50 = v ?? false);
-                    setDlg(() {});
-                  },
-                ),
-                CheckboxListTile(
-                  dense: true,
-                  title: const Text('VWAP', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                  subtitle: const Text('Volume Weighted Average Price', style: TextStyle(fontSize: 11)),
-                  value: _showVwap,
-                  onChanged: (v) {
-                    setState(() => _showVwap = v ?? false);
-                    setDlg(() {});
-                  },
-                ),
-                CheckboxListTile(
-                  dense: true,
-                  title: const Text('Bollinger Bands (20, 2)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                  value: _showBb,
-                  onChanged: (v) {
-                    setState(() => _showBb = v ?? false);
-                    setDlg(() {});
-                  },
-                ),
-                CheckboxListTile(
-                  dense: true,
-                  title: const Text('Volume Overlay', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                  value: _showVolume,
-                  onChanged: (v) {
-                    setState(() => _showVolume = v ?? true);
-                    setDlg(() {});
-                  },
-                ),
-                CheckboxListTile(
-                  dense: true,
-                  title: const Text('RSI (14) Oscillator Pane', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                  value: _showRsi,
-                  onChanged: (v) {
-                    setState(() => _showRsi = v ?? false);
-                    setDlg(() {});
-                  },
-                ),
-                const Divider(),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text('Renderer Mode', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-                    SegmentedButton<int>(
-                      segments: const [
-                        ButtonSegment(value: 0, label: Text('Pro Live', style: TextStyle(fontSize: 11))),
-                        ButtonSegment(value: 1, label: Text('Canvas', style: TextStyle(fontSize: 11))),
-                      ],
-                      selected: {_chartEngineMode},
-                      onSelectionChanged: (set) {
-                        setState(() => _chartEngineMode = set.first);
-                        setDlg(() {});
-                      },
-                      style: const ButtonStyle(visualDensity: VisualDensity.compact),
-                    ),
+            width: 520,
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: nameCtrl,
+                          decoration: InputDecoration(
+                            labelText: 'Script / Indicator Name (optional if in code)',
+                            hintText: 'e.g. Institutional EMA 21 Pro / Purchased Algo',
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(9)),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          final upload = html.FileUploadInputElement()..accept = '.pine,.txt,.json,.js';
+                          upload.onChange.listen((_) {
+                            final files = upload.files;
+                            if (files == null || files.isEmpty) return;
+                            final f = files.first;
+                            final reader = html.FileReader();
+                            reader.onLoadEnd.listen((_) {
+                              final txt = (reader.result ?? '').toString();
+                              setDlg(() {
+                                codeCtrl.text = txt;
+                                if (nameCtrl.text.trim().isEmpty) {
+                                  nameCtrl.text = f.name.replaceAll(RegExp(r'\.(pine|txt|json|js)$', caseSensitive: false), '');
+                                }
+                                fileStatus = 'Loaded ${f.name} (${txt.length} chars)';
+                              });
+                            });
+                            reader.readAsText(f);
+                          });
+                          upload.click();
+                        },
+                        icon: const Icon(Icons.upload_file_rounded, size: 16),
+                        label: const Text('Upload File', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                      ),
+                    ],
+                  ),
+                  if (fileStatus != null) ...[
+                    const SizedBox(height: 6),
+                    Text(fileStatus!, style: const TextStyle(fontSize: 11, color: Color(0xFF059669), fontWeight: FontWeight.w700)),
                   ],
-                ),
-              ],
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: selectedSection,
+                          decoration: InputDecoration(
+                            labelText: 'Save Under',
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(9)),
+                            isDense: true,
+                          ),
+                          items: const [
+                            DropdownMenuItem(value: 'purchased', child: Text('Purchased / Outside Script')),
+                            DropdownMenuItem(value: 'my_scripts', child: Text('My Scripts')),
+                          ],
+                          onChanged: (v) => setDlg(() => selectedSection = v ?? 'purchased'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: fallbackKind,
+                          decoration: InputDecoration(
+                            labelText: 'Plot Engine (auto-detected if Pine)',
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(9)),
+                            isDense: true,
+                          ),
+                          items: const [
+                            DropdownMenuItem(value: 'ema', child: Text('EMA Overlay')),
+                            DropdownMenuItem(value: 'sma', child: Text('SMA Overlay')),
+                            DropdownMenuItem(value: 'supertrend', child: Text('Supertrend Overlay')),
+                            DropdownMenuItem(value: 'vwap', child: Text('VWAP Session')),
+                            DropdownMenuItem(value: 'strategy_ema', child: Text('EMA Crossover Strategy')),
+                          ],
+                          onChanged: (v) => setDlg(() => fallbackKind = v ?? 'ema'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      SizedBox(
+                        width: 140,
+                        child: TextFormField(
+                          initialValue: '$periodVal',
+                          keyboardType: TextInputType.number,
+                          decoration: InputDecoration(
+                            labelText: 'Length / Period',
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(9)),
+                            isDense: true,
+                          ),
+                          onChanged: (v) {
+                            final n = int.tryParse(v.trim());
+                            if (n != null && n >= 2 && n <= 400) periodVal = n;
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      const Text('Line Color:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                      const SizedBox(width: 8),
+                      for (final cHex in const ['#0ea5e9', '#ec4899', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444'])
+                        GestureDetector(
+                          onTap: () => setDlg(() => colorHex = cHex),
+                          child: Container(
+                            width: 22,
+                            height: 22,
+                            margin: const EdgeInsets.only(right: 6),
+                            decoration: BoxDecoration(
+                              color: Color(int.parse(cHex.replaceFirst('#', '0xFF'))),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: colorHex == cHex ? const Color(0xFF0F172A) : Colors.transparent,
+                                width: 2.2,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: codeCtrl,
+                    maxLines: 6,
+                    style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                    decoration: InputDecoration(
+                      labelText: 'Paste External / Purchased Pine Script or Custom Code',
+                      hintText: '//@version=5\nindicator("Smart Institutional EMA", overlay=true)\nlen = input.int(21)\nplot(ta.ema(close, len))',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(9)),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Done')),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton.icon(
+              onPressed: () {
+                final script = _parseExternalScript(
+                  customName: nameCtrl.text,
+                  rawCode: codeCtrl.text.isEmpty ? 'indicator("${nameCtrl.text.isEmpty ? 'Custom Script' : nameCtrl.text}")' : codeCtrl.text,
+                  sourceSection: selectedSection,
+                  fallbackKind: fallbackKind,
+                  fallbackPeriod: periodVal,
+                  colorHex: colorHex,
+                );
+                setState(() {
+                  _importedScripts.insert(0, script);
+                  _saveImportedScripts();
+                });
+                onImported();
+                Navigator.pop(ctx);
+              },
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2962FF), foregroundColor: Colors.white),
+              icon: const Icon(Icons.add_chart_rounded, size: 16),
+              label: const Text('Import & Apply to Chart', style: TextStyle(fontWeight: FontWeight.w700)),
+            ),
           ],
         ),
+      ),
+    ).whenComplete(() => _setDialogPointerBlock(false));
+  }
+
+  void _openIndicatorsDialog() {
+    _setDialogPointerBlock(true);
+    String activeSection = 'Technicals'; // 'My scripts' | 'Purchased' | 'Technicals' | 'Fundamentals' | "Editors' picks" | 'Top' | 'Trending' | 'Marketplace'
+    String activePill = 'All'; // 'All' | 'Indicators' | 'Strategies' | 'Profiles' | 'Patterns' | 'Options'
+    final searchCtrl = TextEditingController();
+
+    showDialog<void>(
+      context: context,
+      barrierColor: Colors.black38,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDlg) {
+          final q = searchCtrl.text.trim().toLowerCase();
+
+          // Unified TradingView-style Built-In + Community + Personal Script catalog
+          final builtInItems = <({
+            String id,
+            String name,
+            String subtitle,
+            String section,
+            String pill,
+            String badge,
+            bool active,
+            VoidCallback toggle,
+          })>[
+            (
+              id: 'ema9_20',
+              name: 'EMA Cross (9 & 20 Moving Average Exponential)',
+              subtitle: 'Fast momentum & trend alignment',
+              section: 'Technicals',
+              pill: 'Indicators',
+              badge: 'BUILT-IN',
+              active: _showEma,
+              toggle: () => setState(() => _showEma = !_showEma),
+            ),
+            (
+              id: 'ema50',
+              name: 'Moving Average Exponential (EMA 50)',
+              subtitle: 'Medium-term institutional trend line',
+              section: 'Technicals',
+              pill: 'Indicators',
+              badge: 'BUILT-IN',
+              active: _showEma50,
+              toggle: () => setState(() => _showEma50 = !_showEma50),
+            ),
+            (
+              id: 'sma20_50',
+              name: 'Simple Moving Average Ribbon (SMA 20 / 50)',
+              subtitle: 'Classic price trend smoothing',
+              section: 'Technicals',
+              pill: 'Indicators',
+              badge: 'BUILT-IN',
+              active: _showSma,
+              toggle: () => setState(() => _showSma = !_showSma),
+            ),
+            (
+              id: 'sma200',
+              name: '200-Period Institutional SMA (SMA 200)',
+              subtitle: 'Long-term bull / bear regime filter',
+              section: 'Technicals',
+              pill: 'Indicators',
+              badge: 'BUILT-IN',
+              active: _showSma200,
+              toggle: () => setState(() => _showSma200 = !_showSma200),
+            ),
+            (
+              id: 'vwap',
+              name: 'VWAP (Volume Weighted Average Price)',
+              subtitle: 'Intraday fair-value benchmark reset at 09:15 IST',
+              section: 'Technicals',
+              pill: 'Indicators',
+              badge: 'TOP',
+              active: _showVwap,
+              toggle: () => setState(() => _showVwap = !_showVwap),
+            ),
+            (
+              id: 'supertrend',
+              name: 'Supertrend (ATR 10, Multiplier 3)',
+              subtitle: 'Trailing stop & trend direction flips',
+              section: 'Technicals',
+              pill: 'Indicators',
+              badge: "EDITORS' PICK",
+              active: _showSupertrend,
+              toggle: () => setState(() => _showSupertrend = !_showSupertrend),
+            ),
+            (
+              id: 'bb',
+              name: 'Bollinger Bands (20, 2)',
+              subtitle: 'Volatility envelope & breakout squeeze',
+              section: 'Technicals',
+              pill: 'Indicators',
+              badge: 'BUILT-IN',
+              active: _showBb,
+              toggle: () => setState(() => _showBb = !_showBb),
+            ),
+            (
+              id: 'donchian',
+              name: 'Donchian Channels (20 High / Low)',
+              subtitle: '20-bar Turtle breakout high/low bands',
+              section: 'Technicals',
+              pill: 'Indicators',
+              badge: 'TRENDING',
+              active: _showDonchian,
+              toggle: () => setState(() => _showDonchian = !_showDonchian),
+            ),
+            (
+              id: 'volume',
+              name: 'Volume Histogram Overlay',
+              subtitle: 'Bullish / bearish volume bars on lower pane',
+              section: 'Technicals',
+              pill: 'Profiles',
+              badge: 'BUILT-IN',
+              active: _showVolume,
+              toggle: () => setState(() => _showVolume = !_showVolume),
+            ),
+            (
+              id: 'rsi',
+              name: 'Relative Strength Index — RSI (14) Pane',
+              subtitle: 'Overbought (70) / Oversold (30) oscillator sub-chart',
+              section: 'Technicals',
+              pill: 'Indicators',
+              badge: 'TOP',
+              active: _showRsi,
+              toggle: () => setState(() => _showRsi = !_showRsi),
+            ),
+            (
+              id: 'macd',
+              name: 'MACD (12, 26, 9) Oscillator Pane',
+              subtitle: 'MACD line, signal crossover & histogram sub-chart',
+              section: 'Technicals',
+              pill: 'Indicators',
+              badge: 'BUILT-IN',
+              active: _showMacd,
+              toggle: () => setState(() => _showMacd = !_showMacd),
+            ),
+            (
+              id: 'cpr',
+              name: 'CPR & Classic Pivot Points (R1 / Pivot / S1)',
+              subtitle: 'Institutional intraday support & resistance levels',
+              section: 'Technicals',
+              pill: 'Profiles',
+              badge: "EDITORS' PICK",
+              active: _showPivots,
+              toggle: () => setState(() => _showPivots = !_showPivots),
+            ),
+            (
+              id: 'patterns',
+              name: 'Auto Candlestick Patterns (Engulfing, Hammer, Shooting Star)',
+              subtitle: 'Automatically plots reversal candlestick badges on bars',
+              section: "Editors' picks",
+              pill: 'Patterns',
+              badge: 'PATTERNS',
+              active: _showPatterns,
+              toggle: () => setState(() => _showPatterns = !_showPatterns),
+            ),
+            (
+              id: 'oi_levels',
+              name: 'Option Chain Max Call / Put OI Strike Walls',
+              subtitle: 'Key round-strike Call resistance & Put support zones',
+              section: 'Marketplace',
+              pill: 'Options',
+              badge: 'OPTIONS',
+              active: _showOiLevels,
+              toggle: () => setState(() => _showOiLevels = !_showOiLevels),
+            ),
+            (
+              id: 'strat_supertrend',
+              name: 'Supertrend Momentum Breakout Strategy',
+              subtitle: 'Plots ST BUY / ST SELL entry markers on trend flips',
+              section: 'Trending',
+              pill: 'Strategies',
+              badge: 'STRATEGY',
+              active: _strategySupertrend,
+              toggle: () => setState(() {
+                _strategySupertrend = !_strategySupertrend;
+                if (_strategySupertrend) _showSupertrend = true;
+              }),
+            ),
+            (
+              id: 'strat_ema',
+              name: 'EMA 9/20 Crossover Strategy Backtest Signals',
+              subtitle: 'Plots EMA BUY / EMA SELL arrows directly on candles',
+              section: 'Top',
+              pill: 'Strategies',
+              badge: 'STRATEGY',
+              active: _strategyEmaCross,
+              toggle: () => setState(() {
+                _strategyEmaCross = !_strategyEmaCross;
+                if (_strategyEmaCross) _showEma = true;
+              }),
+            ),
+            (
+              id: 'fundamentals_card',
+              name: 'Live NSE Instrument Metrics & Range Card',
+              subtitle: 'Floating Range L/H, Lot Size, Instrument Type & % Change overlay',
+              section: 'Fundamentals',
+              pill: 'Profiles',
+              badge: 'FUNDAMENTALS',
+              active: _showFundamentals,
+              toggle: () => setState(() => _showFundamentals = !_showFundamentals),
+            ),
+          ];
+
+          final visibleBuiltIn = builtInItems.where((it) {
+            if (q.isNotEmpty) {
+              final hay = '${it.name} ${it.subtitle} ${it.section} ${it.pill}'.toLowerCase();
+              if (!hay.contains(q)) return false;
+              if (activePill != 'All' && it.pill != activePill) return false;
+              return true;
+            }
+            if (activeSection == 'My scripts' || activeSection == 'Purchased') return false;
+            final secMatch = switch (activeSection) {
+              'Technicals' => it.section == 'Technicals' || it.pill == 'Indicators',
+              'Fundamentals' => it.section == 'Fundamentals' || it.pill == 'Profiles',
+              "Editors' picks" => it.badge == "EDITORS' PICK" || it.section == "Editors' picks" || it.id == 'supertrend' || it.id == 'vwap',
+              'Top' => it.badge == 'TOP' || it.section == 'Top' || it.id == 'ema9_20' || it.id == 'rsi',
+              'Trending' => it.badge == 'TRENDING' || it.section == 'Trending' || it.id == 'macd' || it.id == 'oi_levels',
+              'Marketplace' => it.section == 'Marketplace' || it.pill == 'Strategies' || it.pill == 'Patterns' || it.pill == 'Options',
+              _ => true,
+            };
+            if (!secMatch) return false;
+            if (activePill != 'All' && it.pill != activePill) return false;
+            return true;
+          }).toList();
+
+          final visiblePersonal = _importedScripts.where((s) {
+            if (q.isNotEmpty) {
+              final hay = '${s.name} ${s.plotKind} ${s.author}'.toLowerCase();
+              if (!hay.contains(q)) return false;
+            } else {
+              if (activeSection == 'My scripts' && s.sourceSection != 'my_scripts') return false;
+              if (activeSection == 'Purchased' && s.sourceSection != 'purchased') return false;
+              if (activeSection != 'My scripts' && activeSection != 'Purchased') return false;
+            }
+            if (activePill != 'All' && s.typeTag != activePill) return false;
+            return true;
+          }).toList();
+
+          Widget sidebarGroup(String header, List<({String id, String label, IconData icon})> items) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 8, 4),
+                  child: Text(header, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.6, color: Color(0xFF64748B))),
+                ),
+                for (final item in items)
+                  InkWell(
+                    onTap: () => setDlg(() => activeSection = item.id),
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: activeSection == item.id ? const Color(0xFFF1F5F9) : Colors.transparent,
+                        borderRadius: BorderRadius.circular(7),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(item.icon, size: 16, color: activeSection == item.id ? const Color(0xFF0F172A) : const Color(0xFF475569)),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              item.label,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: activeSection == item.id ? FontWeight.w800 : FontWeight.w600,
+                                color: activeSection == item.id ? const Color(0xFF0F172A) : const Color(0xFF334155),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          }
+
+          return Dialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            backgroundColor: Colors.white,
+            child: SizedBox(
+              width: 780,
+              height: 550,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Header
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 12, 10),
+                    child: Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Indicators, metrics, and strategies',
+                            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF131722)),
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: () {
+                            _openImportOutsideScriptDialog(
+                              defaultSection: activeSection == 'My scripts' ? 'my_scripts' : 'purchased',
+                              onImported: () => setDlg(() => activeSection = activeSection == 'My scripts' ? 'My scripts' : 'Purchased'),
+                            );
+                          },
+                          icon: const Icon(Icons.file_upload_outlined, size: 16),
+                          label: const Text('Import Outside Script', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                        ),
+                        const SizedBox(width: 4),
+                        IconButton(
+                          icon: const Icon(Icons.close_rounded, color: Color(0xFF475569)),
+                          onPressed: () => Navigator.pop(ctx),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  // Search Bar
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                    child: TextField(
+                      controller: searchCtrl,
+                      onChanged: (_) => setDlg(() {}),
+                      decoration: InputDecoration(
+                        hintText: 'Search indicators, strategies, patterns, purchased scripts...',
+                        prefixIcon: const Icon(Icons.search_rounded, size: 19, color: Color(0xFF64748B)),
+                        suffixIcon: q.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.clear_rounded, size: 16),
+                                onPressed: () {
+                                  searchCtrl.clear();
+                                  setDlg(() {});
+                                },
+                              )
+                            : null,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Color(0xFFE0E3EB))),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  // Main Split Pane
+                  Expanded(
+                    child: Row(
+                      children: [
+                        // Left Navigation Rail
+                        Container(
+                          width: 190,
+                          decoration: const BoxDecoration(
+                            border: Border(right: BorderSide(color: Color(0xFFE0E3EB))),
+                          ),
+                          child: ListView(
+                            children: [
+                              sidebarGroup('PERSONAL', const [
+                                (id: 'My scripts', label: 'My scripts', icon: Icons.person_outline_rounded),
+                                (id: 'Purchased', label: 'Purchased', icon: Icons.account_balance_wallet_outlined),
+                              ]),
+                              sidebarGroup('BUILT-IN', const [
+                                (id: 'Technicals', label: 'Technicals', icon: Icons.trending_up_rounded),
+                                (id: 'Fundamentals', label: 'Fundamentals', icon: Icons.bar_chart_rounded),
+                              ]),
+                              sidebarGroup('COMMUNITY', const [
+                                (id: "Editors' picks", label: "Editors' picks", icon: Icons.bookmark_border_rounded),
+                                (id: 'Top', label: 'Top', icon: Icons.show_chart_rounded),
+                                (id: 'Trending', label: 'Trending', icon: Icons.local_fire_department_outlined),
+                                (id: 'Marketplace', label: 'Marketplace', icon: Icons.shopping_bag_outlined),
+                              ]),
+                            ],
+                          ),
+                        ),
+                        // Right Content Pane
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              // Filter Pills
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+                                child: Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    for (final pill in const ['All', 'Indicators', 'Strategies', 'Profiles', 'Patterns', 'Options'])
+                                      ChoiceChip(
+                                        label: Text(
+                                          pill,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: activePill == pill ? Colors.white : const Color(0xFF131722),
+                                          ),
+                                        ),
+                                        selected: activePill == pill,
+                                        selectedColor: const Color(0xFF131722),
+                                        backgroundColor: const Color(0xFFF1F5F9),
+                                        showCheckmark: false,
+                                        visualDensity: VisualDensity.compact,
+                                        onSelected: (_) => setDlg(() => activePill = pill),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    const Text('SCRIPT NAME', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF64748B))),
+                                    if (activeSection == 'My scripts' || activeSection == 'Purchased')
+                                      TextButton.icon(
+                                        onPressed: () {
+                                          _openImportOutsideScriptDialog(
+                                            defaultSection: activeSection == 'My scripts' ? 'my_scripts' : 'purchased',
+                                            onImported: () => setDlg(() {}),
+                                          );
+                                        },
+                                        icon: const Icon(Icons.add_rounded, size: 15),
+                                        label: Text(
+                                          activeSection == 'Purchased' ? 'Import / Paste Purchased Script' : 'Add Custom Script',
+                                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              Expanded(
+                                child: ListView(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                  children: [
+                                    for (final ps in visiblePersonal)
+                                      ListTile(
+                                        dense: true,
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                        tileColor: ps.enabled ? const Color(0xFFEEF2FF) : null,
+                                        leading: Icon(
+                                          ps.enabled ? Icons.check_circle_rounded : Icons.code_rounded,
+                                          color: ps.enabled ? const Color(0xFF2962FF) : const Color(0xFF64748B),
+                                          size: 19,
+                                        ),
+                                        title: Text(ps.name, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF131722))),
+                                        subtitle: Text('${ps.author} • ${ps.plotKind.toUpperCase()}(${ps.period})', style: const TextStyle(fontSize: 11)),
+                                        trailing: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                              decoration: BoxDecoration(color: const Color(0xFFE0E7FF), borderRadius: BorderRadius.circular(4)),
+                                              child: Text(ps.typeTag.toUpperCase(), style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: Color(0xFF2962FF))),
+                                            ),
+                                            IconButton(
+                                              icon: const Icon(Icons.delete_outline_rounded, size: 17, color: Color(0xFFEF4444)),
+                                              tooltip: 'Remove Imported Script',
+                                              onPressed: () {
+                                                setState(() {
+                                                  _importedScripts.removeWhere((x) => x.id == ps.id);
+                                                  _saveImportedScripts();
+                                                });
+                                                setDlg(() {});
+                                              },
+                                            ),
+                                          ],
+                                        ),
+                                        onTap: () {
+                                          setState(() {
+                                            ps.enabled = !ps.enabled;
+                                            _saveImportedScripts();
+                                          });
+                                          setDlg(() {});
+                                        },
+                                      ),
+                                    if ((activeSection == 'My scripts' || activeSection == 'Purchased') && visiblePersonal.isEmpty && q.isEmpty)
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 20),
+                                        child: Column(
+                                          children: [
+                                            Icon(
+                                              activeSection == 'Purchased' ? Icons.account_balance_wallet_outlined : Icons.code_rounded,
+                                              size: 38,
+                                              color: const Color(0xFF94A3B8),
+                                            ),
+                                            const SizedBox(height: 10),
+                                            Text(
+                                              activeSection == 'Purchased'
+                                                  ? 'No outside / purchased indicators imported yet'
+                                                  : 'No custom personal scripts saved yet',
+                                              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: Color(0xFF334155)),
+                                            ),
+                                            const SizedBox(height: 6),
+                                            const Text(
+                                              'Import any outside Pine Script (.pine / .txt / .json) or paste custom indicator logic to plot it live on Panchayagnam charts.',
+                                              textAlign: TextAlign.center,
+                                              style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                                            ),
+                                            const SizedBox(height: 12),
+                                            ElevatedButton.icon(
+                                              onPressed: () {
+                                                _openImportOutsideScriptDialog(
+                                                  defaultSection: activeSection == 'My scripts' ? 'my_scripts' : 'purchased',
+                                                  onImported: () => setDlg(() {}),
+                                                );
+                                              },
+                                              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2962FF), foregroundColor: Colors.white),
+                                              icon: const Icon(Icons.file_download_outlined, size: 16),
+                                              label: const Text('Import Outside / Purchased Script', style: TextStyle(fontWeight: FontWeight.w700)),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    for (final item in visibleBuiltIn)
+                                      ListTile(
+                                        dense: true,
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                        tileColor: item.active ? const Color(0xFFEEF2FF) : null,
+                                        leading: Icon(
+                                          item.active ? Icons.check_circle_rounded : Icons.functions_rounded,
+                                          color: item.active ? const Color(0xFF2962FF) : const Color(0xFF64748B),
+                                          size: 19,
+                                        ),
+                                        title: Text(
+                                          item.name,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: item.active ? FontWeight.w800 : FontWeight.w600,
+                                            color: item.active ? const Color(0xFF1D4ED8) : const Color(0xFF131722),
+                                          ),
+                                        ),
+                                        subtitle: Text(item.subtitle, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                                        trailing: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: item.active ? const Color(0xFF2962FF) : const Color(0xFFF1F5F9),
+                                            borderRadius: BorderRadius.circular(4),
+                                          ),
+                                          child: Text(
+                                            item.active ? 'ACTIVE' : item.badge,
+                                            style: TextStyle(
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: item.active ? Colors.white : const Color(0xFF475569),
+                                            ),
+                                          ),
+                                        ),
+                                        onTap: () {
+                                          item.toggle();
+                                          setDlg(() {});
+                                        },
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  // Footer with renderer toggle & Clear/Done
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    child: Row(
+                      children: [
+                        const Text('Engine:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF475569))),
+                        const SizedBox(width: 8),
+                        SegmentedButton<int>(
+                          segments: const [
+                            ButtonSegment(value: 0, label: Text('Pro Live', style: TextStyle(fontSize: 11))),
+                            ButtonSegment(value: 1, label: Text('Canvas', style: TextStyle(fontSize: 11))),
+                          ],
+                          selected: {_chartEngineMode},
+                          onSelectionChanged: (set) {
+                            setState(() => _chartEngineMode = set.first);
+                            setDlg(() {});
+                          },
+                          style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                        ),
+                        const Spacer(),
+                        TextButton(
+                          onPressed: () {
+                            setState(() {
+                              _showEma = false;
+                              _showEma50 = false;
+                              _showSma = false;
+                              _showSma200 = false;
+                              _showVwap = false;
+                              _showBb = false;
+                              _showSupertrend = false;
+                              _showDonchian = false;
+                              _showPivots = false;
+                              _showPatterns = false;
+                              _showOiLevels = false;
+                              _showFundamentals = false;
+                              _strategySupertrend = false;
+                              _strategyEmaCross = false;
+                              _showRsi = false;
+                              _showMacd = false;
+                              for (final s in _importedScripts) {
+                                s.enabled = false;
+                              }
+                              _saveImportedScripts();
+                            });
+                            setDlg(() {});
+                          },
+                          child: const Text('Clear All', style: TextStyle(color: Color(0xFFEF4444), fontWeight: FontWeight.w700)),
+                        ),
+                        const SizedBox(width: 8),
+                        ElevatedButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF131722), foregroundColor: Colors.white),
+                          child: const Text('Done', style: TextStyle(fontWeight: FontWeight.w700)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     ).whenComplete(() => _setDialogPointerBlock(false));
   }
@@ -2104,7 +3451,23 @@ class _ChartsViewState extends State<ChartsView> {
   Widget build(BuildContext context) {
     final isPos = _dayChange >= 0;
     final changeColor = isPos ? const Color(0xFF089981) : const Color(0xFFF23645);
-    final activeIndicatorCount = (_showEma ? 1 : 0) + (_showEma50 ? 1 : 0) + (_showVwap ? 1 : 0) + (_showBb ? 1 : 0) + (_showRsi ? 1 : 0);
+    final activeIndicatorCount = (_showEma ? 1 : 0) +
+        (_showEma50 ? 1 : 0) +
+        (_showSma ? 1 : 0) +
+        (_showSma200 ? 1 : 0) +
+        (_showVwap ? 1 : 0) +
+        (_showBb ? 1 : 0) +
+        (_showSupertrend ? 1 : 0) +
+        (_showDonchian ? 1 : 0) +
+        (_showPivots ? 1 : 0) +
+        (_showPatterns ? 1 : 0) +
+        (_showOiLevels ? 1 : 0) +
+        (_showFundamentals ? 1 : 0) +
+        (_strategySupertrend ? 1 : 0) +
+        (_strategyEmaCross ? 1 : 0) +
+        (_showRsi ? 1 : 0) +
+        (_showMacd ? 1 : 0) +
+        _importedScripts.where((s) => s.enabled).length;
 
     return Scaffold(
       backgroundColor: Colors.white,
