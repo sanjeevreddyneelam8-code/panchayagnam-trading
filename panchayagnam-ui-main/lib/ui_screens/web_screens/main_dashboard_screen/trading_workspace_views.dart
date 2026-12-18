@@ -783,7 +783,8 @@ class _PositionsViewState extends State<PositionsView> {
           final pnl = leg['pnl'] as double;
           final prod = leg['productType'] as String;
           final isOvernight = prod.contains('DELIVERY') || prod.contains('CNC') || prod.contains('CARRYFORWARD') || prod.contains('NRML');
-          final groupKey = '$sym|$prod';
+          final canonSym = _canonicalPositionSymbol(sym);
+          final groupKey = '$canonSym|$prod';
 
           if (!aggregated.containsKey(groupKey)) {
             aggregated[groupKey] = {
@@ -893,6 +894,20 @@ class _PositionsViewState extends State<PositionsView> {
     return sum;
   }
 
+  String _canonicalPositionSymbol(String raw) {
+    final c = raw.trim().toUpperCase().replaceAll(RegExp(r'\s+'), '');
+    final mAngel = RegExp(r'^([A-Z&-]+?)(\d{1,2}[A-Z]{3}\d{2,4})(\d+(?:\.\d+)?)(CE|PE)$').firstMatch(c);
+    if (mAngel != null) {
+      return 'OPT:${mAngel.group(1)}:${mAngel.group(2)}:${double.parse(mAngel.group(3)!).round()}:${mAngel.group(4)}';
+    }
+    final mNoren = RegExp(r'^([A-Z&-]+?)(\d{1,2}[A-Z]{3}\d{2,4})([CP])(\d+(?:\.\d+)?)$').firstMatch(c);
+    if (mNoren != null) {
+      final cp = mNoren.group(3) == 'C' ? 'CE' : 'PE';
+      return 'OPT:${mNoren.group(1)}:${mNoren.group(2)}:${double.parse(mNoren.group(4)!).round()}:$cp';
+    }
+    return c.replaceFirst(RegExp(r'-(EQ|BE)$'), '');
+  }
+
   Future<void> _squareOffPosition(int idx) async {
     if (idx < 0 || idx >= _positions.length) return;
     final pos = _positions[idx];
@@ -917,9 +932,9 @@ class _PositionsViewState extends State<PositionsView> {
     );
 
     final headersBase = Map<String, String>.from(AuthHeaderHelper.getHeaders());
-    final upperSym = sym.toUpperCase();
+    final upperSym = sym.toUpperCase().replaceAll(' ', '');
     final isOption = RegExp(r'(?:^|\s|\d)(CE|PE)$').hasMatch(upperSym) ||
-        RegExp(r'^([A-Z&-]+?)(\d{1,2}[A-Z]{3}\d{2,4})?(C|P)(\d+)$').hasMatch(upperSym);
+        RegExp(r'^([A-Z&-]+?)(\d{1,2}[A-Z]{3}\d{2,4})?([CP])(\d+(?:\.\d+)?)$').hasMatch(upperSym);
 
     final outcomes = await Future.wait(legs.map((leg) async {
       final int netQty = (leg['netQty'] as num).toInt();
@@ -930,7 +945,9 @@ class _PositionsViewState extends State<PositionsView> {
           : '${ApiUrls.baseUrl}/pyBrokerApi/order/sell';
       final legLtp = (leg['ltp'] as num?)?.toDouble() ?? (pos['ltp'] as num?)?.toDouble() ?? 0.0;
       final orderType = isOption ? 'LIMIT' : 'MARKET';
-      final double rawPrice = orderType == 'MARKET' ? 0.0 : legLtp;
+      final double rawPrice = orderType == 'MARKET'
+          ? 0.0
+          : (legLtp > 0 ? (side == 'SELL' ? (legLtp * 0.985).clamp(0.05, double.infinity) : legLtp * 1.015) : 0.0);
       final double price = (orderType == 'LIMIT' && rawPrice > 0)
           ? ((rawPrice * 20.0).round() / 20.0)
           : rawPrice;

@@ -31,6 +31,7 @@ class PineExecutionResult {
   final double netReturnPct;
   final String lastSignal; // 'BUY' | 'SELL' | 'HOLD'
   final String summary;
+  final List<String> warnings;
 
   const PineExecutionResult({
     required this.title,
@@ -47,6 +48,7 @@ class PineExecutionResult {
     required this.netReturnPct,
     required this.lastSignal,
     required this.summary,
+    this.warnings = const [],
   });
 }
 
@@ -107,14 +109,25 @@ class PineScriptInterpreter {
         );
       }),
       'bar_index': List<double>.generate(n, (i) => i.toDouble()),
+      'ta.tr': List<double>.generate(n, (i) {
+        if (i == 0) return highs[0] - lows[0];
+        return math.max(
+          highs[i] - lows[i],
+          math.max((highs[i] - closes[i - 1]).abs(), (lows[i] - closes[i - 1]).abs()),
+        );
+      }),
       'ta.vwap': _calcVwap(times, highs, lows, closes, vols),
       'vwap': _calcVwap(times, highs, lows, closes, vols),
+      'ta.obv': _calcObv(closes, vols),
+      'obv': _calcObv(closes, vols),
     };
+    final warnings = <String>{};
 
     final rawLines = code.replaceAll('\r\n', '\n').split('\n');
     final statements = <_PineStmt>[];
 
     String? currentIfCond;
+    String? lastIfCond;
     for (int idx = 0; idx < rawLines.length; idx++) {
       var raw = rawLines[idx];
       final commentIdx = _findLineComment(raw);
@@ -138,13 +151,28 @@ class PineScriptInterpreter {
       }
       final trimmed = buf.toString();
 
-      if (trimmed.startsWith('if ')) {
-        final cond = trimmed.substring(3).replaceFirst(RegExp(r':\s*$'), '').trim();
+      if (trimmed.startsWith('if ') || trimmed.startsWith('if(')) {
+        final cond = trimmed.replaceFirst(RegExp(r'^if\s*'), '').replaceFirst(RegExp(r':\s*$'), '').trim();
         currentIfCond = cond;
+        lastIfCond = cond;
+        continue;
+      }
+      if (trimmed.startsWith('else if ') || trimmed.startsWith('else if(')) {
+        final cond = trimmed.replaceFirst(RegExp(r'^else\s+if\s*'), '').replaceFirst(RegExp(r':\s*$'), '').trim();
+        final prev = lastIfCond;
+        currentIfCond = prev != null ? '!($prev) and ($cond)' : cond;
+        lastIfCond = prev != null ? '($prev) or ($cond)' : cond;
+        continue;
+      }
+      if (trimmed == 'else' || trimmed.startsWith('else:')) {
+        if (lastIfCond != null) {
+          currentIfCond = '!($lastIfCond)';
+        }
         continue;
       }
       if (indent == 0) {
         currentIfCond = null;
+        lastIfCond = null;
       }
       statements.add(_PineStmt(text: trimmed, guardCond: indent > 0 ? currentIfCond : null));
     }
@@ -152,6 +180,7 @@ class PineScriptInterpreter {
     String title = fallbackName;
     bool? explicitOverlay;
     bool isStrategy = false;
+    bool hasPineDirectives = false;
 
     final allPlots = <PinePlotSeries>[];
     final markers = <Map<String, dynamic>>[];
@@ -164,6 +193,7 @@ class PineScriptInterpreter {
 
       // Header metadata
       if (line.startsWith('indicator(') || line.startsWith('strategy(') || line.startsWith('study(')) {
+        hasPineDirectives = true;
         if (line.startsWith('strategy(')) isStrategy = true;
         final tm = RegExp(r'''(?:indicator|strategy|study)\s*\(\s*["']([^"']+)["']''').firstMatch(line);
         if (tm != null && (tm.group(1) ?? '').trim().isNotEmpty) {
@@ -177,50 +207,118 @@ class PineScriptInterpreter {
         continue;
       }
 
-      // Tuple assignment: [a, b, c] = ta.macd(...) / ta.supertrend(...) / ta.bb(...)
-      final tupleMatch = RegExp(r'^\[([^\]]+)\]\s*=\s*(.+)$').firstMatch(line);
-      if (tupleMatch != null) {
-        final names = tupleMatch.group(1)!.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
-        final rhs = tupleMatch.group(2)!.trim();
-        final outs = _evalTupleFunction(rhs, env, times, highs, lows, closes);
-        for (int k = 0; k < names.length && k < outs.length; k++) {
-          env[names[k]] = outs[k];
+      // Skip harmless Pine styling/annotation calls that don't generate lines/markers
+      if (line.startsWith('fill(') ||
+          line.startsWith('bgcolor(') ||
+          line.startsWith('barcolor(') ||
+          line.startsWith('plotbar(') ||
+          line.startsWith('plotcandle(')) {
+        hasPineDirectives = true;
+        if (line.startsWith('plotcandle(') || line.startsWith('plotbar(')) {
+          final args = _splitCallArgs(_extractParensBody(line));
+          if (args.length >= 4) {
+            final hS = _evalSeriesExpr(_stripNamedArg(args[1]), env, times, highs, lows, closes, n, warnings: warnings);
+            final lS = _evalSeriesExpr(_stripNamedArg(args[2]), env, times, highs, lows, closes, n, warnings: warnings);
+            final pts = <Map<String, dynamic>>[];
+            for (int i = 0; i < n; i++) {
+              final mid = (hS[i] + lS[i]) / 2.0;
+              if (mid.isFinite) pts.add({'time': times[i], 'value': double.parse(mid.toStringAsFixed(2))});
+            }
+            if (pts.isNotEmpty) {
+              allPlots.add(PinePlotSeries(
+                id: 'pine_candle_${plotSeq}_${title.hashCode}',
+                title: _extractStringNamedOrPos(args, 'title', 4) ?? 'Synthetic Range',
+                colorHex: defaultColorHex,
+                lineWidth: 1.5,
+                points: pts,
+              ));
+              plotSeq++;
+            }
+          }
         }
         continue;
       }
 
-      // Single assignment: x = expr  OR  var float x = expr  OR  x := expr
-      final assignMatch = RegExp(r'^(?:var\s+)?(?:int|float|bool|series|simple)?\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*(?::=|=)\s*(.+)$').firstMatch(line);
+      // Tuple assignment: [a, b, c] = ta.macd(...) / ta.supertrend(...) / ta.bb(...) / ta.dmi(...) / ta.kc(...)
+      final tupleMatch = RegExp(r'^\[([^\]]+)\]\s*=\s*(.+)$').firstMatch(line);
+      if (tupleMatch != null) {
+        final names = tupleMatch.group(1)!.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+        final rhs = tupleMatch.group(2)!.trim();
+        final outs = _evalTupleFunction(rhs, env, times, highs, lows, closes, warnings: warnings);
+        for (int k = 0; k < names.length && k < outs.length; k++) {
+          if (names[k] != '_') {
+            env[names[k]] = outs[k];
+          }
+        }
+        continue;
+      }
+
+      // Single assignment / mutation: x = expr  OR  var float x = expr  OR  x := expr  (plus guarded if/else assignment)
+      final assignMatch = RegExp(
+        r'^(?:varip\s+|var\s+)?(?:(?:series|simple|const|input)\s+)?(?:int|float|bool|color|string|series)?\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*(:=|=)\s*(.+)$',
+      ).firstMatch(line);
       if (assignMatch != null &&
           !line.startsWith('plot') &&
           !line.startsWith('hline') &&
           !line.startsWith('strategy.') &&
           !line.startsWith('alertcondition')) {
         final varName = assignMatch.group(1)!.trim();
-        final rhs = assignMatch.group(2)!.trim();
-        env[varName] = _evalSeriesExpr(rhs, env, times, highs, lows, closes, n);
+        final op = assignMatch.group(2)!.trim();
+        final rhs = assignMatch.group(3)!.trim();
+        final selfRef = RegExp('\\b${RegExp.escape(varName)}\\b').hasMatch(rhs);
+        final hasGuard = stmt.guardCond != null && stmt.guardCond!.trim().isNotEmpty;
+
+        if (selfRef || (op == ':=' && hasGuard)) {
+          final existing = env[varName] != null ? List<double>.from(env[varName]!) : List<double>.filled(n, double.nan);
+          env[varName] = existing;
+          final guardSeries = hasGuard
+              ? _evalSeriesExpr(stmt.guardCond!, env, times, highs, lows, closes, n, warnings: warnings)
+              : null;
+          for (int i = 0; i < n; i++) {
+            if (guardSeries != null && !(guardSeries[i] > 0.5)) continue;
+            final val = _evalBarAt(rhs, env, times, highs, lows, closes, i, n, warnings: warnings);
+            existing[i] = val;
+          }
+        } else {
+          final evaluated = _evalSeriesExpr(rhs, env, times, highs, lows, closes, n, warnings: warnings);
+          if (hasGuard && env.containsKey(varName)) {
+            final guardSeries = _evalSeriesExpr(stmt.guardCond!, env, times, highs, lows, closes, n, warnings: warnings);
+            final prev = env[varName]!;
+            env[varName] = List<double>.generate(n, (i) => guardSeries[i] > 0.5 ? evaluated[i] : prev[i]);
+          } else {
+            env[varName] = evaluated;
+          }
+        }
         continue;
       }
 
       // hline(val, ...)
       if (line.startsWith('hline(')) {
+        hasPineDirectives = true;
         final args = _splitCallArgs(_extractParensBody(line));
         if (args.isNotEmpty) {
-          final v = _evalSeriesExpr(args.first, env, times, highs, lows, closes, n);
-          if (v.isNotEmpty && !v.last.isNaN) hLines.add(v.last);
+          final v = _evalSeriesExpr(_stripNamedArg(args.first), env, times, highs, lows, closes, n, warnings: warnings);
+          if (v.isNotEmpty && v.last.isFinite) hLines.add(v.last);
         }
         continue;
       }
 
       // plot(series, title=..., color=..., linewidth=...)
       if (line.startsWith('plot(')) {
+        hasPineDirectives = true;
         final args = _splitCallArgs(_extractParensBody(line));
         if (args.isNotEmpty) {
           final expr = _stripNamedArg(args[0]);
-          final series = _evalSeriesExpr(expr, env, times, highs, lows, closes, n);
+          final series = _evalSeriesExpr(expr, env, times, highs, lows, closes, n, warnings: warnings);
           final plotTitle = _extractStringNamedOrPos(args, 'title', 1) ?? 'Plot ${plotSeq + 1}';
           final colStr = _extractNamedArg(args, 'color') ?? (args.length > 2 && args[2].contains('color') ? args[2] : '');
-          final colorHex = _parsePineColor(colStr, palette[plotSeq % palette.length]);
+          final fallbackCol = palette[plotSeq % palette.length];
+          final staticColorHex = _parsePineColor(colStr, fallbackCol);
+          final dynamicColCond = _extractTernaryColorSpec(colStr);
+          List<double>? colCondSeries;
+          if (dynamicColCond != null) {
+            colCondSeries = _evalSeriesExpr(dynamicColCond.condExpr, env, times, highs, lows, closes, n, warnings: warnings);
+          }
           final lwStr = _extractNamedArg(args, 'linewidth') ?? '';
           final lw = double.tryParse(lwStr) ?? 1.8;
 
@@ -228,14 +326,22 @@ class PineScriptInterpreter {
           for (int i = 0; i < n; i++) {
             final v = series[i];
             if (!v.isNaN && v.isFinite) {
-              pts.add({'time': times[i], 'value': double.parse(v.toStringAsFixed(2))});
+              String? ptCol;
+              if (colCondSeries != null && dynamicColCond != null) {
+                ptCol = colCondSeries[i] > 0.5 ? dynamicColCond.trueHex : dynamicColCond.falseHex;
+              }
+              pts.add({
+                'time': times[i],
+                'value': double.parse(v.toStringAsFixed(2)),
+                if (ptCol != null) 'color': ptCol,
+              });
             }
           }
           if (pts.isNotEmpty) {
             allPlots.add(PinePlotSeries(
               id: 'pine_plot_${plotSeq}_${title.hashCode}',
               title: plotTitle,
-              colorHex: colorHex,
+              colorHex: staticColorHex,
               lineWidth: lw.clamp(1.0, 4.0),
               points: pts,
             ));
@@ -245,20 +351,43 @@ class PineScriptInterpreter {
         continue;
       }
 
-      // plotshape(cond, title=..., location=..., color=..., text=...)
-      if (line.startsWith('plotshape(')) {
+      // plotshape / plotchar / plotarrow
+      if (line.startsWith('plotshape(') || line.startsWith('plotchar(') || line.startsWith('plotarrow(')) {
+        hasPineDirectives = true;
         final args = _splitCallArgs(_extractParensBody(line));
         if (args.isNotEmpty) {
-          final condSeries = _evalSeriesExpr(_stripNamedArg(args[0]), env, times, highs, lows, closes, n);
+          final condExpr = _stripNamedArg(args[0]);
+          final condSeries = _evalSeriesExpr(condExpr, env, times, highs, lows, closes, n, warnings: warnings);
           final shapeTitle = _extractStringNamedOrPos(args, 'title', 1) ??
               _extractNamedString(args, 'text') ??
               'Signal';
           final locStr = (_extractNamedArg(args, 'location') ?? '').toLowerCase();
+          final styleStr = (_extractNamedArg(args, 'style') ?? '').toLowerCase();
           final colStr = _extractNamedArg(args, 'color') ?? '';
-          final isBelow = locStr.contains('below') || shapeTitle.toLowerCase().contains('buy') || shapeTitle.toLowerCase().contains('long');
+          final isPlotArrow = line.startsWith('plotarrow(');
+          final condLower = condExpr.toLowerCase();
+          final titleLower = shapeTitle.toLowerCase();
+          final isBelow = locStr.contains('below') ||
+              styleStr.contains('up') ||
+              titleLower.contains('buy') ||
+              titleLower.contains('long') ||
+              titleLower.contains('bull') ||
+              (!locStr.contains('above') && !styleStr.contains('down') && !titleLower.contains('sell') && !titleLower.contains('short') && (condLower.contains('crossover') || condLower.contains('bull')));
           final colorHex = _parsePineColor(colStr, isBelow ? '#089981' : '#f23645');
           for (int i = 1; i < n; i++) {
-            if (condSeries[i] > 0.5 && condSeries[i].isFinite) {
+            final v = condSeries[i];
+            if (isPlotArrow) {
+              if (!v.isNaN && v.isFinite && v.abs() > 0.0001) {
+                final bullArrow = v > 0;
+                markers.add({
+                  'time': times[i],
+                  'position': bullArrow ? 'belowBar' : 'aboveBar',
+                  'color': bullArrow ? '#089981' : '#f23645',
+                  'shape': bullArrow ? 'arrowUp' : 'arrowDown',
+                  'text': shapeTitle,
+                });
+              }
+            } else if (v > 0.5 && v.isFinite) {
               markers.add({
                 'time': times[i],
                 'position': isBelow ? 'belowBar' : 'aboveBar',
@@ -274,6 +403,7 @@ class PineScriptInterpreter {
 
       // strategy.entry("Long", strategy.long, when=...) / inside if block
       if (line.startsWith('strategy.entry(') || line.startsWith('strategy.order(')) {
+        hasPineDirectives = true;
         isStrategy = true;
         final args = _splitCallArgs(_extractParensBody(line));
         if (args.length >= 2) {
@@ -282,7 +412,7 @@ class PineScriptInterpreter {
           final isLong = dirArg.contains('long') || idStr.toLowerCase().contains('buy') || idStr.toLowerCase().contains('long');
           final condExpr = stmt.guardCond ?? _extractNamedArg(args, 'when');
           if (condExpr != null && condExpr.trim().isNotEmpty) {
-            final condSeries = _evalSeriesExpr(condExpr, env, times, highs, lows, closes, n);
+            final condSeries = _evalSeriesExpr(condExpr, env, times, highs, lows, closes, n, warnings: warnings);
             int lastDir = 0;
             for (int i = 1; i < n; i++) {
               if (condSeries[i] > 0.5 && lastDir != (isLong ? 1 : -1)) {
@@ -306,9 +436,10 @@ class PineScriptInterpreter {
 
       // alertcondition(cond, title=..., message=...)
       if (line.startsWith('alertcondition(')) {
+        hasPineDirectives = true;
         final args = _splitCallArgs(_extractParensBody(line));
         if (args.isNotEmpty) {
-          final condSeries = _evalSeriesExpr(_stripNamedArg(args[0]), env, times, highs, lows, closes, n);
+          final condSeries = _evalSeriesExpr(_stripNamedArg(args[0]), env, times, highs, lows, closes, n, warnings: warnings);
           final label = _extractStringNamedOrPos(args, 'title', 1) ?? 'Alert';
           final isBuy = label.toLowerCase().contains('buy') || label.toLowerCase().contains('bull') || label.toLowerCase().contains('long');
           for (int i = 1; i < n; i++) {
@@ -327,8 +458,8 @@ class PineScriptInterpreter {
       }
     }
 
-    // Fallback: if the user imported a minimal/non-Pine formula or plotless script, use explicit fallback config
-    if (allPlots.isEmpty && markers.isEmpty) {
+    // Fallback ONLY when the user did NOT provide any explicit Pine indicator/plot/strategy directives
+    if (!hasPineDirectives && allPlots.isEmpty && markers.isEmpty) {
       final pts = <Map<String, dynamic>>[];
       if (fallbackPlotKind == 'vwap') {
         final v = env['vwap']!;
@@ -424,11 +555,14 @@ class PineScriptInterpreter {
 
     final winRatePct = totalTrades > 0 ? (wins / totalTrades) * 100.0 : 0.0;
     final netReturnPct = equity - 100.0;
+    final warnList = warnings.toList();
     final summaryParts = <String>[
       if (overlayPlots.isNotEmpty) '${overlayPlots.length} overlay plot(s)',
       if (subPanePlots.isNotEmpty) '${subPanePlots.length} oscillator plot(s)',
       if (markers.isNotEmpty) '${markers.length} signal(s)',
       if (totalTrades > 0) 'Win ${winRatePct.toStringAsFixed(1)}% (${netReturnPct >= 0 ? '+' : ''}${netReturnPct.toStringAsFixed(2)}%)',
+      if (overlayPlots.isEmpty && subPanePlots.isEmpty && markers.isEmpty && warnList.isNotEmpty)
+        'Unsupported: ${warnList.take(3).join(', ')}',
     ];
 
     return PineExecutionResult(
@@ -446,6 +580,7 @@ class PineScriptInterpreter {
       netReturnPct: netReturnPct,
       lastSignal: lastSignal,
       summary: summaryParts.isEmpty ? 'Computed on $n candles' : summaryParts.join(' • '),
+      warnings: warnList,
     );
   }
 
@@ -458,8 +593,9 @@ class PineScriptInterpreter {
     List<double> highs,
     List<double> lows,
     List<double> closes,
-    int n,
-  ) {
+    int n, {
+    Set<String>? warnings,
+  }) {
     final expr = rawExpr.trim();
     if (expr.isEmpty) return List<double>.filled(n, double.nan);
     if (env.containsKey(expr)) return env[expr]!;
@@ -470,7 +606,7 @@ class PineScriptInterpreter {
 
     // Strip outer balanced parentheses
     if (expr.startsWith('(') && expr.endsWith(')') && _hasMatchingOuterParens(expr)) {
-      return _evalSeriesExpr(expr.substring(1, expr.length - 1), env, times, highs, lows, closes, n);
+      return _evalSeriesExpr(expr.substring(1, expr.length - 1), env, times, highs, lows, closes, n, warnings: warnings);
     }
 
     // Input calls: input.int(21, ...) / input.float(2.0, ...) / input(close, ...)
@@ -480,7 +616,7 @@ class PineScriptInterpreter {
       final defVal = _extractNamedArg(args, 'defval') ?? (args.isNotEmpty ? _stripNamedArg(args[0]) : '21');
       if (defVal == 'true') return List<double>.filled(n, 1.0);
       if (defVal == 'false') return List<double>.filled(n, 0.0);
-      return _evalSeriesExpr(defVal, env, times, highs, lows, closes, n);
+      return _evalSeriesExpr(defVal, env, times, highs, lows, closes, n, warnings: warnings);
     }
 
     // Ternary: cond ? a : b
@@ -488,9 +624,9 @@ class PineScriptInterpreter {
     if (qIdx > 0) {
       final colIdx = _findTopLevelCharAfter(expr, ':', qIdx + 1);
       if (colIdx > qIdx) {
-        final cond = _evalSeriesExpr(expr.substring(0, qIdx), env, times, highs, lows, closes, n);
-        final tVal = _evalSeriesExpr(expr.substring(qIdx + 1, colIdx), env, times, highs, lows, closes, n);
-        final fVal = _evalSeriesExpr(expr.substring(colIdx + 1), env, times, highs, lows, closes, n);
+        final cond = _evalSeriesExpr(expr.substring(0, qIdx), env, times, highs, lows, closes, n, warnings: warnings);
+        final tVal = _evalSeriesExpr(expr.substring(qIdx + 1, colIdx), env, times, highs, lows, closes, n, warnings: warnings);
+        final fVal = _evalSeriesExpr(expr.substring(colIdx + 1), env, times, highs, lows, closes, n, warnings: warnings);
         return List<double>.generate(n, (i) => cond[i] > 0.5 ? tVal[i] : fVal[i]);
       }
     }
@@ -498,24 +634,24 @@ class PineScriptInterpreter {
     // Logical OR (' or ' / '||')
     final orIdx = _findTopLevelKeywordOp(expr, const ['||', ' or ']);
     if (orIdx != null) {
-      final a = _evalSeriesExpr(expr.substring(0, orIdx.start), env, times, highs, lows, closes, n);
-      final b = _evalSeriesExpr(expr.substring(orIdx.end), env, times, highs, lows, closes, n);
+      final a = _evalSeriesExpr(expr.substring(0, orIdx.start), env, times, highs, lows, closes, n, warnings: warnings);
+      final b = _evalSeriesExpr(expr.substring(orIdx.end), env, times, highs, lows, closes, n, warnings: warnings);
       return List<double>.generate(n, (i) => (a[i] > 0.5 || b[i] > 0.5) ? 1.0 : 0.0);
     }
 
     // Logical AND (' and ' / '&&')
     final andIdx = _findTopLevelKeywordOp(expr, const ['&&', ' and ']);
     if (andIdx != null) {
-      final a = _evalSeriesExpr(expr.substring(0, andIdx.start), env, times, highs, lows, closes, n);
-      final b = _evalSeriesExpr(expr.substring(andIdx.end), env, times, highs, lows, closes, n);
+      final a = _evalSeriesExpr(expr.substring(0, andIdx.start), env, times, highs, lows, closes, n, warnings: warnings);
+      final b = _evalSeriesExpr(expr.substring(andIdx.end), env, times, highs, lows, closes, n, warnings: warnings);
       return List<double>.generate(n, (i) => (a[i] > 0.5 && b[i] > 0.5) ? 1.0 : 0.0);
     }
 
     // Comparisons
     final cmpIdx = _findTopLevelKeywordOp(expr, const ['>=', '<=', '==', '!=', '>', '<']);
     if (cmpIdx != null) {
-      final a = _evalSeriesExpr(expr.substring(0, cmpIdx.start), env, times, highs, lows, closes, n);
-      final b = _evalSeriesExpr(expr.substring(cmpIdx.end), env, times, highs, lows, closes, n);
+      final a = _evalSeriesExpr(expr.substring(0, cmpIdx.start), env, times, highs, lows, closes, n, warnings: warnings);
+      final b = _evalSeriesExpr(expr.substring(cmpIdx.end), env, times, highs, lows, closes, n, warnings: warnings);
       return List<double>.generate(n, (i) {
         if (a[i].isNaN || b[i].isNaN) return 0.0;
         final res = switch (cmpIdx.op) {
@@ -537,12 +673,12 @@ class PineScriptInterpreter {
       final leftPart = expr.substring(0, addIdx.start).trim();
       final rightPart = expr.substring(addIdx.end).trim();
       if (leftPart.isEmpty && addIdx.op == '-') {
-        final r = _evalSeriesExpr(rightPart, env, times, highs, lows, closes, n);
+        final r = _evalSeriesExpr(rightPart, env, times, highs, lows, closes, n, warnings: warnings);
         return List<double>.generate(n, (i) => -r[i]);
       }
       if (leftPart.isNotEmpty) {
-        final a = _evalSeriesExpr(leftPart, env, times, highs, lows, closes, n);
-        final b = _evalSeriesExpr(rightPart, env, times, highs, lows, closes, n);
+        final a = _evalSeriesExpr(leftPart, env, times, highs, lows, closes, n, warnings: warnings);
+        final b = _evalSeriesExpr(rightPart, env, times, highs, lows, closes, n, warnings: warnings);
         return List<double>.generate(n, (i) => addIdx.op == '+' ? a[i] + b[i] : a[i] - b[i]);
       }
     }
@@ -550,8 +686,8 @@ class PineScriptInterpreter {
     // Multiplication / Division / Modulo
     final mulIdx = _findLastTopLevelBinaryChar(expr, const ['*', '/', '%']);
     if (mulIdx != null) {
-      final a = _evalSeriesExpr(expr.substring(0, mulIdx.start), env, times, highs, lows, closes, n);
-      final b = _evalSeriesExpr(expr.substring(mulIdx.end), env, times, highs, lows, closes, n);
+      final a = _evalSeriesExpr(expr.substring(0, mulIdx.start), env, times, highs, lows, closes, n, warnings: warnings);
+      final b = _evalSeriesExpr(expr.substring(mulIdx.end), env, times, highs, lows, closes, n, warnings: warnings);
       return List<double>.generate(n, (i) {
         if (mulIdx.op == '*') return a[i] * b[i];
         if (mulIdx.op == '/') return b[i] == 0 ? double.nan : a[i] / b[i];
@@ -562,14 +698,14 @@ class PineScriptInterpreter {
     // Unary NOT
     if (expr.startsWith('not ') || expr.startsWith('!')) {
       final sub = expr.startsWith('not ') ? expr.substring(4) : expr.substring(1);
-      final s = _evalSeriesExpr(sub, env, times, highs, lows, closes, n);
+      final s = _evalSeriesExpr(sub, env, times, highs, lows, closes, n, warnings: warnings);
       return List<double>.generate(n, (i) => s[i] > 0.5 ? 0.0 : 1.0);
     }
 
     // History lookback: series[k]
     final bracketMatch = RegExp(r'^(.+)\[([0-9]+)\]$').firstMatch(expr);
     if (bracketMatch != null) {
-      final base = _evalSeriesExpr(bracketMatch.group(1)!, env, times, highs, lows, closes, n);
+      final base = _evalSeriesExpr(bracketMatch.group(1)!, env, times, highs, lows, closes, n, warnings: warnings);
       final offset = int.tryParse(bracketMatch.group(2)!) ?? 1;
       return List<double>.generate(n, (i) => i - offset >= 0 ? base[i - offset] : double.nan);
     }
@@ -579,13 +715,148 @@ class PineScriptInterpreter {
     if (fnMatch != null) {
       final fn = fnMatch.group(1)!.toLowerCase();
       final args = _splitCallArgs(fnMatch.group(2)!);
-      return _evalCall(fn, args, env, times, highs, lows, closes, n);
+      return _evalCall(fn, args, env, times, highs, lows, closes, n, warnings: warnings);
     }
 
     if (expr == 'true') return List<double>.filled(n, 1.0);
     if (expr == 'false') return List<double>.filled(n, 0.0);
     if (expr == 'na') return List<double>.filled(n, double.nan);
+    warnings?.add(expr);
     return List<double>.filled(n, double.nan);
+  }
+
+  /// Evaluates a single bar [barIdx] when assigning self-referential `var` / `:=` state.
+  static double _evalBarAt(
+    String rawExpr,
+    Map<String, List<double>> env,
+    List<int> times,
+    List<double> highs,
+    List<double> lows,
+    List<double> closes,
+    int barIdx,
+    int n, {
+    Set<String>? warnings,
+  }) {
+    final expr = rawExpr.trim();
+    if (expr.isEmpty) return double.nan;
+    if (env.containsKey(expr)) return env[expr]![barIdx];
+    final numLit = double.tryParse(expr);
+    if (numLit != null) return numLit;
+    if (expr == 'true') return 1.0;
+    if (expr == 'false') return 0.0;
+    if (expr == 'na') return double.nan;
+
+    if (expr.startsWith('(') && expr.endsWith(')') && _hasMatchingOuterParens(expr)) {
+      return _evalBarAt(expr.substring(1, expr.length - 1), env, times, highs, lows, closes, barIdx, n, warnings: warnings);
+    }
+
+    final qIdx = _findTopLevelChar(expr, '?');
+    if (qIdx > 0) {
+      final colIdx = _findTopLevelCharAfter(expr, ':', qIdx + 1);
+      if (colIdx > qIdx) {
+        final cond = _evalBarAt(expr.substring(0, qIdx), env, times, highs, lows, closes, barIdx, n, warnings: warnings);
+        if (cond > 0.5) {
+          return _evalBarAt(expr.substring(qIdx + 1, colIdx), env, times, highs, lows, closes, barIdx, n, warnings: warnings);
+        }
+        return _evalBarAt(expr.substring(colIdx + 1), env, times, highs, lows, closes, barIdx, n, warnings: warnings);
+      }
+    }
+
+    final orIdx = _findTopLevelKeywordOp(expr, const ['||', ' or ']);
+    if (orIdx != null) {
+      final a = _evalBarAt(expr.substring(0, orIdx.start), env, times, highs, lows, closes, barIdx, n, warnings: warnings);
+      final b = _evalBarAt(expr.substring(orIdx.end), env, times, highs, lows, closes, barIdx, n, warnings: warnings);
+      return (a > 0.5 || b > 0.5) ? 1.0 : 0.0;
+    }
+
+    final andIdx = _findTopLevelKeywordOp(expr, const ['&&', ' and ']);
+    if (andIdx != null) {
+      final a = _evalBarAt(expr.substring(0, andIdx.start), env, times, highs, lows, closes, barIdx, n, warnings: warnings);
+      final b = _evalBarAt(expr.substring(andIdx.end), env, times, highs, lows, closes, barIdx, n, warnings: warnings);
+      return (a > 0.5 && b > 0.5) ? 1.0 : 0.0;
+    }
+
+    final cmpIdx = _findTopLevelKeywordOp(expr, const ['>=', '<=', '==', '!=', '>', '<']);
+    if (cmpIdx != null) {
+      final a = _evalBarAt(expr.substring(0, cmpIdx.start), env, times, highs, lows, closes, barIdx, n, warnings: warnings);
+      final b = _evalBarAt(expr.substring(cmpIdx.end), env, times, highs, lows, closes, barIdx, n, warnings: warnings);
+      if (a.isNaN || b.isNaN) return 0.0;
+      return switch (cmpIdx.op) {
+        '>=' => a >= b ? 1.0 : 0.0,
+        '<=' => a <= b ? 1.0 : 0.0,
+        '==' => (a - b).abs() < 1e-9 ? 1.0 : 0.0,
+        '!=' => (a - b).abs() >= 1e-9 ? 1.0 : 0.0,
+        '>' => a > b ? 1.0 : 0.0,
+        '<' => a < b ? 1.0 : 0.0,
+        _ => 0.0,
+      };
+    }
+
+    final addIdx = _findLastTopLevelBinaryChar(expr, const ['+', '-']);
+    if (addIdx != null) {
+      final leftPart = expr.substring(0, addIdx.start).trim();
+      final rightPart = expr.substring(addIdx.end).trim();
+      if (leftPart.isEmpty && addIdx.op == '-') {
+        return -_evalBarAt(rightPart, env, times, highs, lows, closes, barIdx, n, warnings: warnings);
+      }
+      if (leftPart.isNotEmpty) {
+        final a = _evalBarAt(leftPart, env, times, highs, lows, closes, barIdx, n, warnings: warnings);
+        final b = _evalBarAt(rightPart, env, times, highs, lows, closes, barIdx, n, warnings: warnings);
+        return addIdx.op == '+' ? a + b : a - b;
+      }
+    }
+
+    final mulIdx = _findLastTopLevelBinaryChar(expr, const ['*', '/', '%']);
+    if (mulIdx != null) {
+      final a = _evalBarAt(expr.substring(0, mulIdx.start), env, times, highs, lows, closes, barIdx, n, warnings: warnings);
+      final b = _evalBarAt(expr.substring(mulIdx.end), env, times, highs, lows, closes, barIdx, n, warnings: warnings);
+      if (mulIdx.op == '*') return a * b;
+      if (mulIdx.op == '/') return b == 0 ? double.nan : a / b;
+      return b == 0 ? double.nan : a % b;
+    }
+
+    if (expr.startsWith('not ') || expr.startsWith('!')) {
+      final sub = expr.startsWith('not ') ? expr.substring(4) : expr.substring(1);
+      return _evalBarAt(sub, env, times, highs, lows, closes, barIdx, n, warnings: warnings) > 0.5 ? 0.0 : 1.0;
+    }
+
+    final bracketMatch = RegExp(r'^(.+)\[([0-9]+)\]$').firstMatch(expr);
+    if (bracketMatch != null) {
+      final offset = int.tryParse(bracketMatch.group(2)!) ?? 1;
+      if (barIdx - offset < 0) return double.nan;
+      return _evalBarAt(bracketMatch.group(1)!, env, times, highs, lows, closes, barIdx - offset, n, warnings: warnings);
+    }
+
+    final fnMatch = RegExp(r'^([a-zA-Z_][a-zA-Z0-9_\.]*)\s*\((.*)\)$').firstMatch(expr);
+    if (fnMatch != null) {
+      final fn = fnMatch.group(1)!.toLowerCase();
+      final args = _splitCallArgs(fnMatch.group(2)!);
+      if (fn == 'nz' && args.isNotEmpty) {
+        final v = _evalBarAt(_stripNamedArg(args[0]), env, times, highs, lows, closes, barIdx, n, warnings: warnings);
+        final fb = args.length > 1 ? _evalBarAt(_stripNamedArg(args[1]), env, times, highs, lows, closes, barIdx, n, warnings: warnings) : 0.0;
+        return (v.isNaN || !v.isFinite) ? fb : v;
+      }
+      if (fn == 'na' && args.isNotEmpty) {
+        final v = _evalBarAt(_stripNamedArg(args[0]), env, times, highs, lows, closes, barIdx, n, warnings: warnings);
+        return (v.isNaN || !v.isFinite) ? 1.0 : 0.0;
+      }
+      if ((fn == 'math.max' || fn == 'max') && args.length >= 2) {
+        final a = _evalBarAt(_stripNamedArg(args[0]), env, times, highs, lows, closes, barIdx, n, warnings: warnings);
+        final b = _evalBarAt(_stripNamedArg(args[1]), env, times, highs, lows, closes, barIdx, n, warnings: warnings);
+        return a.isNaN ? b : (b.isNaN ? a : math.max(a, b));
+      }
+      if ((fn == 'math.min' || fn == 'min') && args.length >= 2) {
+        final a = _evalBarAt(_stripNamedArg(args[0]), env, times, highs, lows, closes, barIdx, n, warnings: warnings);
+        final b = _evalBarAt(_stripNamedArg(args[1]), env, times, highs, lows, closes, barIdx, n, warnings: warnings);
+        return a.isNaN ? b : (b.isNaN ? a : math.min(a, b));
+      }
+      if ((fn == 'math.abs' || fn == 'abs') && args.isNotEmpty) {
+        return _evalBarAt(_stripNamedArg(args[0]), env, times, highs, lows, closes, barIdx, n, warnings: warnings).abs();
+      }
+    }
+
+    final fullSeries = _evalSeriesExpr(expr, env, times, highs, lows, closes, n, warnings: warnings);
+    return fullSeries[barIdx];
   }
 
   static List<double> _evalCall(
@@ -596,19 +867,20 @@ class PineScriptInterpreter {
     List<double> highs,
     List<double> lows,
     List<double> closes,
-    int n,
-  ) {
+    int n, {
+    Set<String>? warnings,
+  }) {
     List<double> sArg(int idx, List<double> fallback) =>
-        idx < args.length ? _evalSeriesExpr(_stripNamedArg(args[idx]), env, times, highs, lows, closes, n) : fallback;
+        idx < args.length ? _evalSeriesExpr(_stripNamedArg(args[idx]), env, times, highs, lows, closes, n, warnings: warnings) : fallback;
     int intArg(int idx, int defVal) {
       if (idx >= args.length) return defVal;
-      final v = _evalSeriesExpr(_stripNamedArg(args[idx]), env, times, highs, lows, closes, n);
+      final v = _evalSeriesExpr(_stripNamedArg(args[idx]), env, times, highs, lows, closes, n, warnings: warnings);
       if (v.isEmpty || v.last.isNaN) return defVal;
       return v.last.round().clamp(1, 500);
     }
     double dblArg(int idx, double defVal) {
       if (idx >= args.length) return defVal;
-      final v = _evalSeriesExpr(_stripNamedArg(args[idx]), env, times, highs, lows, closes, n);
+      final v = _evalSeriesExpr(_stripNamedArg(args[idx]), env, times, highs, lows, closes, n, warnings: warnings);
       if (v.isEmpty || v.last.isNaN) return defVal;
       return v.last;
     }
@@ -623,18 +895,88 @@ class PineScriptInterpreter {
       case 'ta.wma':
       case 'wma':
         return _calcWma(sArg(0, closes), intArg(1, 20));
+      case 'ta.hma':
+      case 'hma':
+        return _calcHma(sArg(0, closes), intArg(1, 20));
+      case 'ta.vwma':
+      case 'vwma':
+        return _calcVwma(sArg(0, closes), env['volume']!, intArg(1, 20));
       case 'ta.rma':
       case 'rma':
         return _calcRma(sArg(0, closes), intArg(1, 14));
       case 'ta.vwap':
       case 'vwap':
         return _calcVwap(times, highs, lows, sArg(0, closes), env['volume']!);
+      case 'ta.obv':
+      case 'obv':
+        return env['ta.obv']!;
+      case 'ta.tr':
+        return env['ta.tr']!;
       case 'ta.rsi':
       case 'rsi':
         return _calcRsiSeries(sArg(0, closes), intArg(1, 14));
+      case 'ta.cci':
+      case 'cci':
+        return _calcCci(sArg(0, env['hlc3']!), intArg(1, 20));
+      case 'ta.mfi':
+      case 'mfi':
+        return _calcMfi(sArg(0, env['hlc3']!), env['volume']!, intArg(1, 14));
       case 'ta.atr':
       case 'atr':
         return _calcRma(env['tr']!, intArg(0, 14));
+      case 'ta.sar':
+      case 'sar':
+        return _calcSar(highs, lows, dblArg(0, 0.02), dblArg(1, 0.02), dblArg(2, 0.2));
+      case 'ta.linreg':
+      case 'linreg':
+        return _calcLinreg(sArg(0, closes), intArg(1, 20), args.length >= 3 ? intArg(2, 0) : 0);
+      case 'ta.cum':
+      case 'cum':
+        return _calcCum(sArg(0, closes));
+      case 'ta.sum':
+      case 'math.sum':
+      case 'sum':
+        return _calcRollingSum(sArg(0, closes), intArg(1, 14));
+      case 'ta.rising':
+      case 'rising':
+        return _calcRising(sArg(0, closes), intArg(1, 3));
+      case 'ta.falling':
+      case 'falling':
+        return _calcFalling(sArg(0, closes), intArg(1, 3));
+      case 'ta.pivothigh':
+      case 'pivothigh':
+        final srcPh = args.length >= 3 ? sArg(0, highs) : highs;
+        final lbPh = args.length >= 3 ? intArg(1, 5) : intArg(0, 5);
+        final rbPh = args.length >= 3 ? intArg(2, lbPh) : intArg(1, lbPh);
+        return _calcPivotHigh(srcPh, lbPh, rbPh);
+      case 'ta.pivotlow':
+      case 'pivotlow':
+        final srcPl = args.length >= 3 ? sArg(0, lows) : lows;
+        final lbPl = args.length >= 3 ? intArg(1, 5) : intArg(0, 5);
+        final rbPl = args.length >= 3 ? intArg(2, lbPl) : intArg(1, lbPl);
+        return _calcPivotLow(srcPl, lbPl, rbPl);
+      case 'ta.barssince':
+      case 'barssince':
+        return _calcBarsSince(sArg(0, closes));
+      case 'ta.valuewhen':
+      case 'valuewhen':
+        return _calcValueWhen(sArg(0, closes), sArg(1, closes), args.length >= 3 ? intArg(2, 0) : 0);
+      case 'ta.roc':
+      case 'roc':
+        final srcRoc = sArg(0, closes);
+        final lenRoc = intArg(1, 12);
+        return List<double>.generate(n, (i) => (i - lenRoc >= 0 && srcRoc[i - lenRoc] != 0) ? ((srcRoc[i] - srcRoc[i - lenRoc]) / srcRoc[i - lenRoc]) * 100.0 : double.nan);
+      case 'ta.mom':
+      case 'mom':
+        final srcMom = sArg(0, closes);
+        final lenMom = intArg(1, 10);
+        return List<double>.generate(n, (i) => i - lenMom >= 0 ? srcMom[i] - srcMom[i - lenMom] : double.nan);
+      case 'ta.willr':
+      case 'willr':
+        final wLen = intArg(0, 14);
+        final wH = _calcHighest(highs, wLen);
+        final wL = _calcLowest(lows, wLen);
+        return List<double>.generate(n, (i) => (wH[i] - wL[i]) == 0 ? -50.0 : ((closes[i] - wH[i]) / (wH[i] - wL[i])) * 100.0);
       case 'ta.stdev':
       case 'stdev':
         return _calcStdev(sArg(0, closes), intArg(1, 20));
@@ -678,6 +1020,12 @@ class PineScriptInterpreter {
       case 'ta.supertrend':
       case 'supertrend':
         return _calcSupertrend(highs, lows, closes, dblArg(0, 3.0), intArg(1, 10))[0];
+      case 'ta.dmi':
+      case 'dmi':
+        return _calcDmi(highs, lows, closes, intArg(0, 14), intArg(1, 14))[2];
+      case 'ta.kc':
+      case 'kc':
+        return _calcKc(highs, lows, closes, sArg(0, closes), intArg(1, 20), dblArg(2, 1.5))[0];
       case 'math.abs':
       case 'abs':
         final v = sArg(0, closes);
@@ -686,6 +1034,35 @@ class PineScriptInterpreter {
       case 'sqrt':
         final v = sArg(0, closes);
         return List<double>.generate(n, (i) => v[i] >= 0 ? math.sqrt(v[i]) : double.nan);
+      case 'math.round':
+      case 'round':
+        final v = sArg(0, closes);
+        return List<double>.generate(n, (i) => v[i].isFinite ? v[i].roundToDouble() : double.nan);
+      case 'math.floor':
+      case 'floor':
+        final v = sArg(0, closes);
+        return List<double>.generate(n, (i) => v[i].isFinite ? v[i].floorToDouble() : double.nan);
+      case 'math.ceil':
+      case 'ceil':
+        final v = sArg(0, closes);
+        return List<double>.generate(n, (i) => v[i].isFinite ? v[i].ceilToDouble() : double.nan);
+      case 'math.pow':
+      case 'pow':
+        final a = sArg(0, closes);
+        final b = sArg(1, List<double>.filled(n, 2.0));
+        return List<double>.generate(n, (i) => math.pow(a[i], b[i]).toDouble());
+      case 'math.log':
+      case 'log':
+        final v = sArg(0, closes);
+        return List<double>.generate(n, (i) => v[i] > 0 ? math.log(v[i]) : double.nan);
+      case 'math.exp':
+      case 'exp':
+        final v = sArg(0, closes);
+        return List<double>.generate(n, (i) => v[i].isFinite ? math.exp(v[i]) : double.nan);
+      case 'math.sign':
+      case 'sign':
+        final v = sArg(0, closes);
+        return List<double>.generate(n, (i) => v[i].isNaN ? 0.0 : (v[i] > 0 ? 1.0 : (v[i] < 0 ? -1.0 : 0.0)));
       case 'math.max':
       case 'max':
         final a = sArg(0, closes);
@@ -707,6 +1084,15 @@ class PineScriptInterpreter {
           }
           return s / parts.length;
         });
+      case 'fixnan':
+        final a = sArg(0, closes);
+        final fixed = List<double>.filled(n, double.nan);
+        double lastVal = double.nan;
+        for (int i = 0; i < n; i++) {
+          if (a[i].isFinite) lastVal = a[i];
+          fixed[i] = lastVal;
+        }
+        return fixed;
       case 'nz':
         final a = sArg(0, closes);
         final rep = args.length > 1 ? sArg(1, List<double>.filled(n, 0.0)) : List<double>.filled(n, 0.0);
@@ -715,6 +1101,7 @@ class PineScriptInterpreter {
         final a = sArg(0, closes);
         return List<double>.generate(n, (i) => (a[i].isNaN || !a[i].isFinite) ? 1.0 : 0.0);
       default:
+        warnings?.add('$fn(...)');
         return List<double>.filled(n, double.nan);
     }
   }
@@ -725,8 +1112,9 @@ class PineScriptInterpreter {
     List<int> times,
     List<double> highs,
     List<double> lows,
-    List<double> closes,
-  ) {
+    List<double> closes, {
+    Set<String>? warnings,
+  }) {
     final n = closes.length;
     final fnMatch = RegExp(r'^([a-zA-Z_][a-zA-Z0-9_\.]*)\s*\((.*)\)$').firstMatch(rhs);
     if (fnMatch == null) return const [];
@@ -734,15 +1122,15 @@ class PineScriptInterpreter {
     final args = _splitCallArgs(fnMatch.group(2)!);
 
     List<double> sArg(int idx, List<double> fb) =>
-        idx < args.length ? _evalSeriesExpr(_stripNamedArg(args[idx]), env, times, highs, lows, closes, n) : fb;
+        idx < args.length ? _evalSeriesExpr(_stripNamedArg(args[idx]), env, times, highs, lows, closes, n, warnings: warnings) : fb;
     int intArg(int idx, int defVal) {
       if (idx >= args.length) return defVal;
-      final v = _evalSeriesExpr(_stripNamedArg(args[idx]), env, times, highs, lows, closes, n);
+      final v = _evalSeriesExpr(_stripNamedArg(args[idx]), env, times, highs, lows, closes, n, warnings: warnings);
       return (v.isEmpty || v.last.isNaN) ? defVal : v.last.round().clamp(1, 500);
     }
     double dblArg(int idx, double defVal) {
       if (idx >= args.length) return defVal;
-      final v = _evalSeriesExpr(_stripNamedArg(args[idx]), env, times, highs, lows, closes, n);
+      final v = _evalSeriesExpr(_stripNamedArg(args[idx]), env, times, highs, lows, closes, n, warnings: warnings);
       return (v.isEmpty || v.last.isNaN) ? defVal : v.last;
     }
 
@@ -771,6 +1159,13 @@ class PineScriptInterpreter {
       final lo = List<double>.generate(n, (i) => mid[i] - mult * sd[i]);
       return [mid, up, lo];
     }
+    if (fn == 'ta.dmi' || fn == 'dmi') {
+      return _calcDmi(highs, lows, closes, intArg(0, 14), intArg(1, 14));
+    }
+    if (fn == 'ta.kc' || fn == 'kc') {
+      return _calcKc(highs, lows, closes, sArg(0, closes), intArg(1, 20), dblArg(2, 1.5));
+    }
+    warnings?.add('$fn(...)');
     return const [];
   }
 
@@ -1245,6 +1640,336 @@ class PineScriptInterpreter {
     if (s.contains('white')) return '#64748b';
     return fallback;
   }
+
+  static _TernaryColorSpec? _extractTernaryColorSpec(String raw) {
+    if (raw.isEmpty) return null;
+    final qIdx = _findTopLevelChar(raw, '?');
+    if (qIdx <= 0) return null;
+    final colIdx = _findTopLevelCharAfter(raw, ':', qIdx + 1);
+    if (colIdx <= qIdx) return null;
+    final condExpr = raw.substring(0, qIdx).trim();
+    final trueCol = _parsePineColor(raw.substring(qIdx + 1, colIdx), '#089981');
+    final falseCol = _parsePineColor(raw.substring(colIdx + 1), '#f23645');
+    return _TernaryColorSpec(condExpr: condExpr, trueHex: trueCol, falseHex: falseCol);
+  }
+
+  static List<double> _calcHma(List<double> src, int len) {
+    final half = math.max(1, len ~/ 2);
+    final sqrtLen = math.max(1, math.sqrt(len).round());
+    final wHalf = _calcWma(src, half);
+    final wFull = _calcWma(src, len);
+    final diff = List<double>.generate(src.length, (i) => 2.0 * wHalf[i] - wFull[i]);
+    return _calcWma(diff, sqrtLen);
+  }
+
+  static List<double> _calcVwma(List<double> src, List<double> vols, int len) {
+    final n = src.length;
+    final out = List<double>.filled(n, double.nan);
+    for (int i = 0; i < n; i++) {
+      final start = math.max(0, i - len + 1);
+      double pv = 0.0, tv = 0.0;
+      for (int j = start; j <= i; j++) {
+        final v = vols[j] > 0 ? vols[j] : 1.0;
+        if (src[j].isFinite) {
+          pv += src[j] * v;
+          tv += v;
+        }
+      }
+      out[i] = tv > 0 ? pv / tv : double.nan;
+    }
+    return out;
+  }
+
+  static List<double> _calcObv(List<double> closes, List<double> vols) {
+    final n = closes.length;
+    final out = List<double>.filled(n, 0.0);
+    for (int i = 1; i < n; i++) {
+      if (closes[i] > closes[i - 1]) {
+        out[i] = out[i - 1] + vols[i];
+      } else if (closes[i] < closes[i - 1]) {
+        out[i] = out[i - 1] - vols[i];
+      } else {
+        out[i] = out[i - 1];
+      }
+    }
+    return out;
+  }
+
+  static List<double> _calcCci(List<double> src, int len) {
+    final n = src.length;
+    final ma = _calcSma(src, len);
+    final out = List<double>.filled(n, double.nan);
+    for (int i = 0; i < n; i++) {
+      final m = ma[i];
+      if (!m.isFinite) continue;
+      final start = math.max(0, i - len + 1);
+      double devSum = 0.0;
+      int cnt = 0;
+      for (int j = start; j <= i; j++) {
+        if (src[j].isFinite) {
+          devSum += (src[j] - m).abs();
+          cnt++;
+        }
+      }
+      final md = cnt > 0 ? devSum / cnt : 0.0;
+      out[i] = md > 0 ? (src[i] - m) / (0.015 * md) : 0.0;
+    }
+    return out;
+  }
+
+  static List<double> _calcMfi(List<double> tp, List<double> vols, int len) {
+    final n = tp.length;
+    final out = List<double>.filled(n, 50.0);
+    for (int i = 1; i < n; i++) {
+      final start = math.max(1, i - len + 1);
+      double pos = 0.0, neg = 0.0;
+      for (int j = start; j <= i; j++) {
+        final v = vols[j] > 0 ? vols[j] : 1.0;
+        final mf = tp[j] * v;
+        if (tp[j] >= tp[j - 1]) {
+          pos += mf;
+        } else {
+          neg += mf;
+        }
+      }
+      if (neg == 0) {
+        out[i] = 100.0;
+      } else {
+        out[i] = 100.0 - (100.0 / (1.0 + (pos / neg)));
+      }
+    }
+    return out;
+  }
+
+  static List<double> _calcSar(List<double> highs, List<double> lows, double startAf, double incAf, double maxAf) {
+    final n = highs.length;
+    if (n < 2) return List<double>.from(lows);
+    final sar = List<double>.filled(n, double.nan);
+    bool uptrend = true;
+    double af = startAf;
+    double ep = highs[0];
+    double curr = lows[0];
+    sar[0] = curr;
+    for (int i = 1; i < n; i++) {
+      curr = curr + af * (ep - curr);
+      if (uptrend) {
+        if (i >= 2) curr = math.min(curr, math.min(lows[i - 1], lows[i - 2]));
+        if (lows[i] < curr) {
+          uptrend = false;
+          curr = ep;
+          ep = lows[i];
+          af = startAf;
+        } else if (highs[i] > ep) {
+          ep = highs[i];
+          af = math.min(maxAf, af + incAf);
+        }
+      } else {
+        if (i >= 2) curr = math.max(curr, math.max(highs[i - 1], highs[i - 2]));
+        if (highs[i] > curr) {
+          uptrend = true;
+          curr = ep;
+          ep = highs[i];
+          af = startAf;
+        } else if (lows[i] < ep) {
+          ep = lows[i];
+          af = math.min(maxAf, af + incAf);
+        }
+      }
+      sar[i] = curr;
+    }
+    return sar;
+  }
+
+  static List<double> _calcLinreg(List<double> src, int len, int offset) {
+    final n = src.length;
+    final out = List<double>.filled(n, double.nan);
+    for (int i = 0; i < n; i++) {
+      if (i + 1 < len) continue;
+      double sumX = 0, sumY = 0, sumXY = 0, sumX2 = 0;
+      for (int x = 0; x < len; x++) {
+        final y = src[i - len + 1 + x];
+        if (!y.isFinite) continue;
+        sumX += x;
+        sumY += y;
+        sumXY += x * y;
+        sumX2 += x * x;
+      }
+      final denom = len * sumX2 - sumX * sumX;
+      if (denom == 0) {
+        out[i] = src[i];
+        continue;
+      }
+      final slope = (len * sumXY - sumX * sumY) / denom;
+      final intercept = (sumY - slope * sumX) / len;
+      out[i] = intercept + slope * (len - 1 - offset);
+    }
+    return out;
+  }
+
+  static List<double> _calcCum(List<double> src) {
+    final out = List<double>.filled(src.length, 0.0);
+    double total = 0.0;
+    for (int i = 0; i < src.length; i++) {
+      if (src[i].isFinite) total += src[i];
+      out[i] = total;
+    }
+    return out;
+  }
+
+  static List<double> _calcRollingSum(List<double> src, int len) {
+    final n = src.length;
+    final out = List<double>.filled(n, double.nan);
+    for (int i = 0; i < n; i++) {
+      final start = math.max(0, i - len + 1);
+      double sum = 0.0;
+      for (int j = start; j <= i; j++) {
+        if (src[j].isFinite) sum += src[j];
+      }
+      out[i] = sum;
+    }
+    return out;
+  }
+
+  static List<double> _calcRising(List<double> src, int len) {
+    final n = src.length;
+    return List<double>.generate(n, (i) {
+      if (i < len) return 0.0;
+      for (int j = i - len + 1; j <= i; j++) {
+        if (!(src[j] > src[j - 1])) return 0.0;
+      }
+      return 1.0;
+    });
+  }
+
+  static List<double> _calcFalling(List<double> src, int len) {
+    final n = src.length;
+    return List<double>.generate(n, (i) {
+      if (i < len) return 0.0;
+      for (int j = i - len + 1; j <= i; j++) {
+        if (!(src[j] < src[j - 1])) return 0.0;
+      }
+      return 1.0;
+    });
+  }
+
+  static List<double> _calcPivotHigh(List<double> src, int left, int right) {
+    final n = src.length;
+    final out = List<double>.filled(n, double.nan);
+    for (int i = left + right; i < n; i++) {
+      final mid = i - right;
+      final candidate = src[mid];
+      if (!candidate.isFinite) continue;
+      bool isPivot = true;
+      for (int j = mid - left; j <= i; j++) {
+        if (j != mid && src[j] >= candidate) {
+          isPivot = false;
+          break;
+        }
+      }
+      if (isPivot) out[i] = candidate;
+    }
+    return out;
+  }
+
+  static List<double> _calcPivotLow(List<double> src, int left, int right) {
+    final n = src.length;
+    final out = List<double>.filled(n, double.nan);
+    for (int i = left + right; i < n; i++) {
+      final mid = i - right;
+      final candidate = src[mid];
+      if (!candidate.isFinite) continue;
+      bool isPivot = true;
+      for (int j = mid - left; j <= i; j++) {
+        if (j != mid && src[j] <= candidate) {
+          isPivot = false;
+          break;
+        }
+      }
+      if (isPivot) out[i] = candidate;
+    }
+    return out;
+  }
+
+  static List<double> _calcBarsSince(List<double> cond) {
+    final n = cond.length;
+    final out = List<double>.filled(n, double.nan);
+    int lastTrue = -1;
+    for (int i = 0; i < n; i++) {
+      if (cond[i] > 0.5) lastTrue = i;
+      if (lastTrue >= 0) out[i] = (i - lastTrue).toDouble();
+    }
+    return out;
+  }
+
+  static List<double> _calcValueWhen(List<double> cond, List<double> src, int occurrence) {
+    final n = src.length;
+    final out = List<double>.filled(n, double.nan);
+    final history = <double>[];
+    for (int i = 0; i < n; i++) {
+      if (cond[i] > 0.5 && src[i].isFinite) {
+        history.add(src[i]);
+      }
+      final idx = history.length - 1 - occurrence;
+      if (idx >= 0 && idx < history.length) {
+        out[i] = history[idx];
+      }
+    }
+    return out;
+  }
+
+  static List<List<double>> _calcDmi(List<double> highs, List<double> lows, List<double> closes, int diLen, int adxLen) {
+    final n = closes.length;
+    final tr = List<double>.filled(n, 0.0);
+    final plusDm = List<double>.filled(n, 0.0);
+    final minusDm = List<double>.filled(n, 0.0);
+    for (int i = 1; i < n; i++) {
+      tr[i] = math.max(highs[i] - lows[i], math.max((highs[i] - closes[i - 1]).abs(), (lows[i] - closes[i - 1]).abs()));
+      final up = highs[i] - highs[i - 1];
+      final dn = lows[i - 1] - lows[i];
+      plusDm[i] = (up > dn && up > 0) ? up : 0.0;
+      minusDm[i] = (dn > up && dn > 0) ? dn : 0.0;
+    }
+    final sTr = _calcRma(tr, diLen);
+    final sP = _calcRma(plusDm, diLen);
+    final sM = _calcRma(minusDm, diLen);
+    final diP = List<double>.filled(n, 0.0);
+    final diM = List<double>.filled(n, 0.0);
+    final dx = List<double>.filled(n, 0.0);
+    for (int i = 0; i < n; i++) {
+      diP[i] = sTr[i] > 0 ? (100.0 * sP[i] / sTr[i]) : 0.0;
+      diM[i] = sTr[i] > 0 ? (100.0 * sM[i] / sTr[i]) : 0.0;
+      final sum = diP[i] + diM[i];
+      dx[i] = sum > 0 ? (100.0 * (diP[i] - diM[i]).abs() / sum) : 0.0;
+    }
+    final adx = _calcRma(dx, adxLen);
+    return [diP, diM, adx];
+  }
+
+  static List<List<double>> _calcKc(
+    List<double> highs,
+    List<double> lows,
+    List<double> closes,
+    List<double> src,
+    int len,
+    double mult,
+  ) {
+    final n = closes.length;
+    final tr = List<double>.generate(n, (i) => i == 0
+        ? highs[0] - lows[0]
+        : math.max(highs[i] - lows[i], math.max((highs[i] - closes[i - 1]).abs(), (lows[i] - closes[i - 1]).abs())));
+    final ma = _calcEma(src, len);
+    final atr = _calcEma(tr, len);
+    final up = List<double>.generate(n, (i) => ma[i] + atr[i] * mult);
+    final lo = List<double>.generate(n, (i) => ma[i] - atr[i] * mult);
+    return [ma, up, lo];
+  }
+}
+
+class _TernaryColorSpec {
+  final String condExpr;
+  final String trueHex;
+  final String falseHex;
+  const _TernaryColorSpec({required this.condExpr, required this.trueHex, required this.falseHex});
 }
 
 class _PineStmt {

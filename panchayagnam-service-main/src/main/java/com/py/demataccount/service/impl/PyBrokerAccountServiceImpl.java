@@ -328,7 +328,8 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 .trim();
         request.setTradingSymbol(rawSym);
         String ex = request.getExchange() != null ? request.getExchange().trim().toUpperCase() : "NSE";
-        boolean isOption = rawSym.matches(".*(?:^|\\s|\\d)(CE|PE)$");
+        boolean isNorenOption = rawSym.matches("^([A-Z&-]+?)\\s*(\\d{1,2}[A-Z]{3}\\d{2,4})\\s*([CP])(\\d+(?:\\.\\d+)?)$");
+        boolean isOption = rawSym.matches(".*(?:^|\\s|\\d)(CE|PE)$") || isNorenOption;
         boolean isFuture = rawSym.endsWith("FUT") || rawSym.matches(".*\\bFUT\\b.*");
         boolean isDerivative = isOption || isFuture || "NFO".equals(ex) || "BFO".equals(ex) || "MCX".equals(ex);
 
@@ -374,14 +375,28 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                     return;
                 }
                 if (isOption) {
-                    java.util.regex.Matcher m = java.util.regex.Pattern
-                            .compile("^([A-Z&-]+?)\\s*(?:(\\d{1,2}[A-Z]{3}\\d{2,4})\\s*)?(\\d+(?:\\.\\d+)?)\\s*(CE|PE)$")
-                            .matcher(rawSym);
-                    if (m.find()) {
-                        String underlying = m.group(1).trim();
-                        String prefExp = m.group(2);
-                        int strikeInt = (int) Math.round(Double.parseDouble(m.group(3)));
-                        String optType = m.group(4);
+                    String underlying = null, prefExp = null, optType = null;
+                    int strikeInt = 0;
+                    java.util.regex.Matcher mNoren = java.util.regex.Pattern
+                            .compile("^([A-Z&-]+?)\\s*(\\d{1,2}[A-Z]{3}\\d{2,4})\\s*([CP])(\\d+(?:\\.\\d+)?)$")
+                            .matcher(compact);
+                    if (mNoren.find()) {
+                        underlying = mNoren.group(1).trim();
+                        prefExp = mNoren.group(2);
+                        optType = "C".equals(mNoren.group(3)) ? "CE" : "PE";
+                        strikeInt = (int) Math.round(Double.parseDouble(mNoren.group(4)));
+                    } else {
+                        java.util.regex.Matcher m = java.util.regex.Pattern
+                                .compile("^([A-Z&-]+?)\\s*(?:(\\d{1,2}[A-Z]{3}\\d{2,4})\\s*)?(\\d+(?:\\.\\d+)?)\\s*(CE|PE)$")
+                                .matcher(rawSym);
+                        if (m.find()) {
+                            underlying = m.group(1).trim();
+                            prefExp = m.group(2);
+                            strikeInt = (int) Math.round(Double.parseDouble(m.group(3)));
+                            optType = m.group(4);
+                        }
+                    }
+                    if (underlying != null && optType != null && strikeInt > 0) {
                         var optEntry = scripMasterService.findNearestOption(underlying, prefExp, strikeInt, optType);
                         if (optEntry != null && optEntry.token != null && !optEntry.token.isBlank()) {
                             request.setTradingSymbol(optEntry.symbol);
@@ -1251,13 +1266,15 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 String orderTypeToUse = request.getOrderType() != null ? request.getOrderType().trim().toUpperCase() : "LIMIT";
                 Double priceToUse = "MARKET".equalsIgnoreCase(orderTypeToUse) ? 0.0 : request.getPrice();
 
-                // Options across NFO / BFO / MCX require LIMIT orders on AngelOne (and MCX rejects stale/unrounded prices outside circuit)
+                // Options across NFO / BFO / MCX require LIMIT orders on AngelOne (apply marketable 1% slip when MARKET converted so exits fill immediately)
                 if (isOptSym) {
                     if ("MARKET".equalsIgnoreCase(orderTypeToUse) || priceToUse == null || priceToUse <= 0.0) {
                         orderTypeToUse = "LIMIT";
                         double liveOptLtp = fetchAngelOneLiveLtp(secret.getApiKey(), accessToken, exchange, tokenToUse);
                         if (liveOptLtp > 0.0) {
-                            priceToUse = liveOptLtp;
+                            priceToUse = "SELL".equalsIgnoreCase(transactionType)
+                                    ? Math.max(0.05, liveOptLtp * 0.99)
+                                    : (liveOptLtp * 1.01);
                         }
                     } else if ("MCX".equalsIgnoreCase(exchange)) {
                         double liveOptLtp = fetchAngelOneLiveLtp(secret.getApiKey(), accessToken, exchange, tokenToUse);
@@ -1564,10 +1581,18 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                                         accessToken, norenExch, tok).get();
                                 if (qRes != null) {
                                     double lp = qRes.optDouble("lp", 0.0);
-                                    if (lp > 0.0) orderPrice = lp;
+                                    if (lp > 0.0) {
+                                        orderPrice = "SELL".equalsIgnoreCase(transactionType)
+                                                ? Math.max(0.05, lp * 0.99)
+                                                : (lp * 1.01);
+                                    }
                                 }
                             } catch (Exception ignored) {}
                         }
+                    } else if ("MARKET".equalsIgnoreCase(request.getOrderType())) {
+                        orderPrice = "SELL".equalsIgnoreCase(transactionType)
+                                ? Math.max(0.05, orderPrice * 0.99)
+                                : (orderPrice * 1.01);
                     }
                     if (orderPrice > 0.0) {
                         orderPrice = snapTickPrice(orderPrice);
@@ -1667,6 +1692,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                     individualOrderAuditRepository.save(audit);
                     throw new RuntimeException("Order failed — " + emsg);
                 }
+                com.py.service.impl.MasterMobileCopyTradingService.markWebsiteHandledOrder(order.orderId);
             }
 
             // ── UPSTOX ────────────────────────────────────────────────────────

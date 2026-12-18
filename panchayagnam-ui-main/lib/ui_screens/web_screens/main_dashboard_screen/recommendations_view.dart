@@ -135,6 +135,7 @@ class _RecommendationsViewState extends State<RecommendationsView> {
   String _filterMode = 'ALL'; // ALL, STRONG_BUY, BUY, SELL, HIGH
   String _searchQuery = '';
   DateTime? _lastUpdatedAt;
+  String? _lockedAtIst;
   int _scannedUniverseCount = 0;
   Map<String, dynamic>? _regime;
   final List<_AiStockRecommendation> _items = [];
@@ -142,12 +143,54 @@ class _RecommendationsViewState extends State<RecommendationsView> {
   _AiStockRecommendation? _bankNiftyPlan;
   Timer? _autoRefreshTimer;
 
+  static final Map<String, Map<String, dynamic>> _dailyFallbackCache = {};
+
+  static String _todayIstKey() {
+    final ist = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+    final mm = ist.month.toString().padLeft(2, '0');
+    final dd = ist.day.toString().padLeft(2, '0');
+    return '${ist.year}-$mm-$dd';
+  }
+
+  _AiStockRecommendation _withLiveQuote(_AiStockRecommendation rec, LiveMarketDataService svc) {
+    final q = svc.getQuote(rec.symbol);
+    if (q == null || q.ltp <= 0) return rec;
+    final prev = q.prevClose > 0 ? q.prevClose : rec.ltp;
+    final pct = prev > 0 ? ((q.ltp - prev) / prev) * 100.0 : q.changePct;
+    return _AiStockRecommendation(
+      symbol: rec.symbol,
+      displayName: rec.displayName,
+      category: rec.category,
+      productType: rec.productType,
+      signal: rec.signal,
+      confidence: rec.confidence,
+      setupType: rec.setupType,
+      ltp: _round2(q.ltp),
+      changePct: _round2(pct),
+      expectedGainPct: rec.expectedGainPct,
+      entryLow: rec.entryLow,
+      entryHigh: rec.entryHigh,
+      stopLoss: rec.stopLoss,
+      target1: rec.target1,
+      target2: rec.target2,
+      riskReward: rec.riskReward,
+      rsi: rec.rsi,
+      ema9: rec.ema9,
+      ema21: rec.ema21,
+      atr: rec.atr,
+      volumeSurge: rec.volumeSurge,
+      macdSignal: rec.macdSignal,
+      reason: rec.reason,
+      horizon: rec.horizon,
+    );
+  }
+
   @override
   void initState() {
     super.initState();
     LiveMarketDataService().addListener(_onQuotesUpdated);
     LiveMarketDataService().start();
-    _runAiDailyScan(forceRefresh: true);
+    _runAiDailyScan(forceRefresh: false);
     _autoRefreshTimer = Timer.periodic(const Duration(seconds: 25), (_) {
       if (mounted) _runAiDailyScan(silent: true);
     });
@@ -176,7 +219,7 @@ class _RecommendationsViewState extends State<RecommendationsView> {
     final svc = LiveMarketDataService();
     await svc.fetchNow(force: forceRefresh);
 
-    // 1. Primary: Dynamic server-side screener across ~95 live NSE stocks + 15m/1D candles
+    // 1. Primary: Server-side Once-Per-Day Morning Screener (locked to yesterday's close & EOD levels; live CMP overlaid)
     try {
       final url = Uri.parse(
           '${ApiUrls.baseUrl}/api/v1/market/recommendations?limit=18&category=$_selectedCategory&refresh=$forceRefresh');
@@ -203,10 +246,12 @@ class _RecommendationsViewState extends State<RecommendationsView> {
             final regimeMap = decoded['regime'] is Map
                 ? Map<String, dynamic>.from(decoded['regime'] as Map)
                 : null;
+            final lockedIstStr = decoded['lockedAtIst']?.toString();
 
             if (!mounted) return;
             setState(() {
               _regime = regimeMap;
+              _lockedAtIst = lockedIstStr;
               _scannedUniverseCount = (decoded['scannedUniverseCount'] as num?)?.toInt() ??
                   svc.allQuotes.length;
               _niftyPlan = niftyMap != null ? _AiStockRecommendation.fromJson(niftyMap) : null;
@@ -223,7 +268,34 @@ class _RecommendationsViewState extends State<RecommendationsView> {
       }
     } catch (_) {}
 
-    // 2. Dynamic Fallback: Rank ALL live quotes in memory by momentum & day range (tailored to selected category)
+    // 2. Fallback: Lock daily fallback picks by today's IST date & only overlay live CMP afterwards
+    final cacheKey = '${_todayIstKey()}_$_selectedCategory';
+    final cachedFallback = !forceRefresh ? _dailyFallbackCache[cacheKey] : null;
+    if (cachedFallback != null) {
+      final lockedItems = (cachedFallback['items'] as List<_AiStockRecommendation>)
+          .map((e) => _withLiveQuote(e, svc))
+          .toList();
+      final lockedNifty = cachedFallback['nifty'] is _AiStockRecommendation
+          ? _withLiveQuote(cachedFallback['nifty'] as _AiStockRecommendation, svc)
+          : null;
+      final lockedBank = cachedFallback['bankNifty'] is _AiStockRecommendation
+          ? _withLiveQuote(cachedFallback['bankNifty'] as _AiStockRecommendation, svc)
+          : null;
+      if (!mounted) return;
+      setState(() {
+        _scannedUniverseCount = svc.allQuotes.length;
+        _lockedAtIst ??= '${_todayIstKey()} Morning Plan (Locked)';
+        _niftyPlan = lockedNifty;
+        _bankNiftyPlan = lockedBank;
+        _items
+          ..clear()
+          ..addAll(lockedItems);
+        _lastUpdatedAt = DateTime.now();
+        _isScanning = false;
+      });
+      return;
+    }
+
     final dynamicQuotes = svc.allQuotes.values
         .where((q) => !_indexSymbols.contains(q.symbol.toUpperCase()) && q.ltp > 0)
         .toList()
@@ -238,15 +310,24 @@ class _RecommendationsViewState extends State<RecommendationsView> {
     );
     final valid = analyzed.whereType<_AiStockRecommendation>().toList()
       ..sort((a, b) => b.confidence.compareTo(a.confidence));
+    final top18 = valid.take(18).toList();
+    if (top18.isNotEmpty) {
+      _dailyFallbackCache[cacheKey] = {
+        'items': top18,
+        'nifty': nifty,
+        'bankNifty': bankNifty,
+      };
+    }
 
     if (!mounted) return;
     setState(() {
       _scannedUniverseCount = svc.allQuotes.length;
+      _lockedAtIst = '${_todayIstKey()} Morning Plan (Locked)';
       _niftyPlan = nifty;
       _bankNiftyPlan = bankNifty;
       _items
         ..clear()
-        ..addAll(valid.take(18));
+        ..addAll(top18);
       _lastUpdatedAt = DateTime.now();
       _isScanning = false;
     });
@@ -261,52 +342,81 @@ class _RecommendationsViewState extends State<RecommendationsView> {
   }) async {
     final q = svc.getQuote(symbol);
     double ltp = q?.ltp ?? 0.0;
-    final prevClose = q != null && q.prevClose > 0 ? q.prevClose : ltp;
+    final double rawPrevClose = q != null && q.prevClose > 0 ? q.prevClose : 0.0;
+    final prevClose = rawPrevClose > 0 ? rawPrevClose : ltp;
     double changePct = (q != null && prevClose > 0) ? ((ltp - prevClose) / prevClose) * 100.0 : (q?.changePct ?? 0.0);
 
-    final useDailyPrimary = category == 'SWING' || category == 'POSITIONAL';
-    List<Map<String, dynamic>> candles = [];
+    List<Map<String, dynamic>> dailyCandles = [];
     try {
-      candles = await svc.fetchCandles(symbol: symbol, timeframe: useDailyPrimary ? '1D' : '15m');
-      if (candles.length < 15) {
-        candles = await svc.fetchCandles(symbol: symbol, timeframe: useDailyPrimary ? '15m' : '1D');
-      }
+      dailyCandles = await svc.fetchCandles(symbol: symbol, timeframe: '1D');
     } catch (_) {}
 
-    double ema9 = ltp;
-    double ema21 = prevClose > 0 ? prevClose : ltp;
-    double rsi = 50.0;
-    double atr = ltp * (category == 'POSITIONAL' ? 0.032 : (category == 'SWING' ? 0.022 : 0.015));
-    double vwap = ltp;
+    // Trim today's forming bar so BUY/SELL/SL/Target anchor strictly to yesterday's completed market
+    final todayKey = _todayIstKey();
+    final completedDaily = dailyCandles.where((c) {
+      final rawT = c['time'] ?? c['timestamp'] ?? c['date'];
+      if (rawT == null) return true;
+      DateTime? dt;
+      if (rawT is num) {
+        final v = rawT.toInt();
+        dt = (v > 10000000000 ? DateTime.fromMillisecondsSinceEpoch(v, isUtc: true) : DateTime.fromMillisecondsSinceEpoch(v * 1000, isUtc: true))
+            .add(const Duration(hours: 5, minutes: 30));
+      } else {
+        final s = rawT.toString().trim();
+        final parsedNum = int.tryParse(s);
+        if (parsedNum != null) {
+          dt = (parsedNum > 10000000000 ? DateTime.fromMillisecondsSinceEpoch(parsedNum, isUtc: true) : DateTime.fromMillisecondsSinceEpoch(parsedNum * 1000, isUtc: true))
+              .add(const Duration(hours: 5, minutes: 30));
+        } else {
+          dt = DateTime.tryParse(s)?.toUtc().add(const Duration(hours: 5, minutes: 30));
+        }
+      }
+      if (dt == null) return true;
+      final k = '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+      return k.compareTo(todayKey) < 0;
+    }).toList();
+    final eodBars = completedDaily.length >= 10 ? completedDaily : dailyCandles;
 
-    if (candles.length >= 15) {
-      final closes = candles.map((c) => (c['close'] as num).toDouble()).toList();
-      final highs = candles.map((c) => (c['high'] as num).toDouble()).toList();
-      final lows = candles.map((c) => (c['low'] as num).toDouble()).toList();
-      final vols = candles.map((c) => (c['volume'] as num).toDouble()).toList();
-      if (ltp <= 0) ltp = closes.last;
-      ema9 = _calcEma(closes, useDailyPrimary ? 20 : 9);
-      ema21 = _calcEma(closes, useDailyPrimary ? 50 : 21);
-      rsi = _calcRsi(closes, 14);
-      atr = _calcAtr(highs, lows, closes, 14);
-      vwap = _calcVwap(closes, highs, lows, vols);
+    double anchorPrice = rawPrevClose > 0 ? rawPrevClose : prevClose;
+    double ema9 = anchorPrice;
+    double ema21 = anchorPrice;
+    double rsi = 50.0;
+    double dailyAtr = anchorPrice * 0.018;
+    double yestPivot = anchorPrice;
+    double yestPct = 0.0;
+
+    if (eodBars.length >= 10) {
+      final closes = eodBars.map((c) => (c['close'] as num).toDouble()).toList();
+      final highs = eodBars.map((c) => (c['high'] as num).toDouble()).toList();
+      final lows = eodBars.map((c) => (c['low'] as num).toDouble()).toList();
+      if (rawPrevClose <= 0 && closes.isNotEmpty) anchorPrice = closes.last;
+      if (ltp <= 0) ltp = anchorPrice;
+      ema9 = _calcEma(closes, 9);
+      ema21 = _calcEma(closes, math.min(21, closes.length));
+      rsi = _calcRsi(closes, math.min(14, closes.length - 1));
+      dailyAtr = _calcAtr(highs, lows, closes, math.min(14, closes.length - 1));
+      yestPivot = (highs.last + lows.last + anchorPrice) / 3.0;
+      if (closes.length >= 2 && closes[closes.length - 2] > 0) {
+        yestPct = ((anchorPrice - closes[closes.length - 2]) / closes[closes.length - 2]) * 100.0;
+      }
     } else if (q != null && q.ltp > 0) {
-      final dayRange = (q.high > 0 && q.low > 0 && q.high > q.low) ? (q.high - q.low) : (ltp * 0.015);
-      atr = math.max(dayRange, ltp * 0.008);
-      vwap = (q.high > 0 && q.low > 0) ? ((q.high + q.low + ltp) / 3.0) : ltp;
-      rsi = (50.0 + changePct * 8.0).clamp(18.0, 84.0);
+      if (anchorPrice <= 0) anchorPrice = q.ltp;
+      dailyAtr = anchorPrice * 0.018;
+      yestPivot = anchorPrice;
+      rsi = 52.0;
     } else {
       return null;
     }
 
-    if (ltp <= 0) return null;
-    if (atr <= 0) atr = ltp * 0.015;
+    if (ltp <= 0 || anchorPrice <= 0) return null;
+    if (dailyAtr <= 0) dailyAtr = anchorPrice * 0.018;
+    final intraAtr = (dailyAtr * 0.72).clamp(anchorPrice * 0.009, anchorPrice * 0.035);
     final resolvedCat = category == 'ALL'
-        ? (changePct.abs() >= 1.6 ? 'INTRADAY' : (changePct.abs() >= 0.7 ? 'SWING' : 'POSITIONAL'))
+        ? (yestPct.abs() >= 1.5 ? 'INTRADAY' : (yestPct.abs() >= 0.6 ? 'SWING' : 'POSITIONAL'))
         : category;
     final effAtr = resolvedCat == 'POSITIONAL'
-        ? math.max(atr * 1.9, ltp * 0.032)
-        : (resolvedCat == 'SWING' ? math.max(atr * 1.25, ltp * 0.020) : atr);
+        ? math.max(dailyAtr * 1.9, anchorPrice * 0.032)
+        : (resolvedCat == 'SWING' ? math.max(dailyAtr * 1.25, anchorPrice * 0.020) : intraAtr);
     final resolvedHorizon = resolvedCat == 'POSITIONAL'
         ? 'Positional (2-8 Weeks)'
         : (resolvedCat == 'SWING' ? 'Swing (3-10 Days)' : 'Intraday (Today)');
@@ -315,27 +425,27 @@ class _RecommendationsViewState extends State<RecommendationsView> {
     final List<String> reasons = [];
     if (ema9 > ema21) {
       bullPts += 28;
-      reasons.add(useDailyPrimary ? 'Daily EMA20 > EMA50' : 'EMA9 > EMA21');
+      reasons.add('Daily EMA9 > EMA21');
     } else {
       bearPts += 28;
-      reasons.add(useDailyPrimary ? 'Daily EMA20 < EMA50' : 'EMA9 < EMA21');
+      reasons.add('Daily EMA9 < EMA21');
     }
-    if (ltp >= vwap) {
+    if (anchorPrice >= yestPivot) {
       bullPts += 22;
-      reasons.add('Above VWAP ₹${vwap.toStringAsFixed(1)}');
+      reasons.add('Prev Close > Yest Pivot ₹${yestPivot.toStringAsFixed(1)}');
     } else {
       bearPts += 22;
-      reasons.add('Below VWAP ₹${vwap.toStringAsFixed(1)}');
+      reasons.add('Prev Close < Yest Pivot ₹${yestPivot.toStringAsFixed(1)}');
     }
-    if (rsi >= 53 && rsi <= 72) {
+    if (rsi >= 53 && rsi <= 73) {
       bullPts += 25;
-      reasons.add('RSI ${rsi.toStringAsFixed(0)}');
-    } else if (rsi <= 47 && rsi >= 28) {
+      reasons.add('Daily RSI ${rsi.toStringAsFixed(0)}');
+    } else if (rsi <= 47 && rsi >= 27) {
       bearPts += 25;
-      reasons.add('RSI ${rsi.toStringAsFixed(0)}');
+      reasons.add('Daily RSI ${rsi.toStringAsFixed(0)}');
     }
-    if (changePct >= 0.5) bullPts += 15;
-    if (changePct <= -0.5) bearPts += 15;
+    if (yestPct >= 0.4) bullPts += 15;
+    if (yestPct <= -0.4) bearPts += 15;
 
     final isBull = bullPts >= bearPts;
     final String signal = (bullPts >= 66)
@@ -349,11 +459,11 @@ class _RecommendationsViewState extends State<RecommendationsView> {
                     : 'HOLD';
     final int confidence = (55 + (bullPts - bearPts).abs()).clamp(55, 94);
     final isSellSig = signal.contains('SELL');
-    final entryLow = _round2(isSellSig ? ltp - (effAtr * 0.1) : math.max(ltp - (effAtr * 0.25), ltp * 0.985));
-    final entryHigh = _round2(isSellSig ? ltp + (effAtr * 0.25) : ltp + (effAtr * 0.1));
-    final sl = _round2(isSellSig ? ltp + (effAtr * 1.15) : ltp - (effAtr * 1.15));
-    final t1 = _round2(isSellSig ? ltp - (effAtr * 2.05) : ltp + (effAtr * 2.05));
-    final t2 = _round2(isSellSig ? ltp - (effAtr * 3.15) : ltp + (effAtr * 3.15));
+    final entryLow = _round2(isSellSig ? anchorPrice - (effAtr * 0.12) : math.max(anchorPrice - (effAtr * 0.25), anchorPrice * 0.985));
+    final entryHigh = _round2(isSellSig ? anchorPrice + (effAtr * 0.25) : anchorPrice + (effAtr * 0.12));
+    final sl = _round2(isSellSig ? anchorPrice + (effAtr * 1.10) : anchorPrice - (effAtr * 1.10));
+    final t1 = _round2(isSellSig ? anchorPrice - (effAtr * 2.10) : anchorPrice + (effAtr * 2.10));
+    final t2 = _round2(isSellSig ? anchorPrice - (effAtr * 3.25) : anchorPrice + (effAtr * 3.25));
 
     return _AiStockRecommendation(
       symbol: symbol,
@@ -362,16 +472,16 @@ class _RecommendationsViewState extends State<RecommendationsView> {
       productType: resolvedCat == 'INTRADAY' ? 'MIS' : 'CNC',
       signal: signal,
       confidence: confidence,
-      setupType: signal.contains('STRONG') ? 'Momentum Leader' : 'Live Scan',
+      setupType: 'Morning EOD Plan',
       ltp: _round2(ltp),
       changePct: _round2(changePct),
-      expectedGainPct: _round2((t1 - ltp).abs() / ltp * 100.0),
+      expectedGainPct: _round2((t1 - anchorPrice).abs() / anchorPrice * 100.0),
       entryLow: math.min(entryLow, entryHigh),
       entryHigh: math.max(entryLow, entryHigh),
       stopLoss: sl,
       target1: t1,
       target2: t2,
-      riskReward: 1.8,
+      riskReward: 1.9,
       rsi: rsi,
       ema9: ema9,
       ema21: ema21,
@@ -505,7 +615,7 @@ class _RecommendationsViewState extends State<RecommendationsView> {
                                         borderRadius: BorderRadius.circular(5),
                                       ),
                                       child: const Text(
-                                        'LIVE ROTATING SCREENER · 15M + 1D',
+                                        'MORNING PLAN · LOCKED DAILY (YEST. EOD)',
                                         style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF059669)),
                                       ),
                                     ),
@@ -513,7 +623,7 @@ class _RecommendationsViewState extends State<RecommendationsView> {
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  'Scans all ${_scannedUniverseCount > 0 ? _scannedUniverseCount : 95}+ live NSE stocks dynamically to pick only the highest-conviction breakouts & reversals right now.',
+                                  'Locked once every morning based on yesterday’s completed market across ${_scannedUniverseCount > 0 ? _scannedUniverseCount : 95}+ NSE stocks (live CMP updates in real time).',
                                   style: TextStyle(fontSize: 12, color: textSub),
                                 ),
                               ],
@@ -529,11 +639,11 @@ class _RecommendationsViewState extends State<RecommendationsView> {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     ElevatedButton.icon(
-                      onPressed: _isScanning ? null : () => _runAiDailyScan(forceRefresh: true),
+                      onPressed: _isScanning ? null : () => _runAiDailyScan(forceRefresh: false),
                       icon: _isScanning
                           ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                          : const Icon(Icons.auto_awesome_rounded, size: 16),
-                      label: Text(_isScanning ? 'Scanning Market...' : 'Rescan Live Market'),
+                          : const Icon(Icons.sync_rounded, size: 16),
+                      label: Text(_isScanning ? 'Loading Plan...' : 'Refresh Live CMP'),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF059669),
                         foregroundColor: Colors.white,
@@ -544,7 +654,7 @@ class _RecommendationsViewState extends State<RecommendationsView> {
                     if (_lastUpdatedAt != null) ...[
                       const SizedBox(height: 4),
                       Text(
-                        'Updated ${DateFormat('hh:mm:ss a').format(_lastUpdatedAt!)} · $buyCount Buy / $sellCount Sell Best Picks',
+                        '${_lockedAtIst != null && _lockedAtIst!.isNotEmpty ? 'Plan Locked $_lockedAtIst · ' : ''}CMP ${DateFormat('hh:mm:ss a').format(_lastUpdatedAt!)} · $buyCount Buy / $sellCount Sell',
                         style: TextStyle(fontSize: 10.5, color: textSub, fontWeight: FontWeight.w600),
                       ),
                     ],

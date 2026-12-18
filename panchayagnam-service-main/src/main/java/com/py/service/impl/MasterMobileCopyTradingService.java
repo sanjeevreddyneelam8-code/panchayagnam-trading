@@ -65,6 +65,15 @@ public class MasterMobileCopyTradingService {
     private final Set<String> processedOrderIds = ConcurrentHashMap.newKeySet();
     private final Set<Long> initializedMasterIds = ConcurrentHashMap.newKeySet();
 
+    // Parent-to-Child Position-Sync Auto-Exit tracking (closes orphaned child positions whenever Master closes)
+    private record MasterPosSnapshot(String canonicalKey, String rawSymbol, String exchange, int netQty, String productType) {}
+    private record PendingMasterExit(Long masterAccId, Long pyUserId, MasterPosSnapshot closedPos, long detectedAtMs) {}
+
+    private final Map<Long, Map<String, MasterPosSnapshot>> prevMasterOpenPositions = new ConcurrentHashMap<>();
+    private final Set<Long> initializedPositionMasters = ConcurrentHashMap.newKeySet();
+    private final Map<String, PendingMasterExit> pendingMasterExits = new ConcurrentHashMap<>();
+    private final Map<String, Long> childAutoExitCooldownMs = new ConcurrentHashMap<>();
+
     private volatile boolean crossUserCleanupCompleted = false;
 
     public static void markWebsiteHandledOrder(String orderId) {
@@ -234,12 +243,16 @@ public class MasterMobileCopyTradingService {
                         }
                     }
                     initializedMasterIds.add(master.getId());
+                    checkMasterPositionsForChildAutoExit(master);
                     log.info("MasterMobileCopyTradingService initialized for {} master {} ({}). Seeded {} historical orders.",
                             master.getBrokerType(), master.getClientId(), master.getId(), data != null ? data.length() : 0);
                     continue;
                 }
 
-                if (data == null || data.length() == 0) continue;
+                if (data == null || data.length() == 0) {
+                    checkMasterPositionsForChildAutoExit(master);
+                    continue;
+                }
 
                 // Check for new orders placed externally on Master's mobile app/web
                 for (int i = 0; i < data.length(); i++) {
@@ -407,10 +420,242 @@ public class MasterMobileCopyTradingService {
                         }
                     }
                 }
+
+                // Always run Parent-to-Child Position-Sync check so any closed Master position guarantees child exit
+                checkMasterPositionsForChildAutoExit(master);
             }
         } catch (Exception e) {
             log.warn("MasterMobileCopyTradingService cycle warning: {}", e.getMessage());
         }
+    }
+
+    /**
+     * Authoritative Parent -> Child exit safety net.
+     * Tracks Master's open positions via normalized position book; whenever Master closes a position
+     * (netqty transitions from non-zero to 0 or reverses direction), checks all active Child accounts
+     * after a short 3s grace period and automatically squares off any remaining open Child position
+     * in the same canonical symbol (handling AngelOne <-> ProfitMart symbol format differences cleanly).
+     */
+    private void checkMasterPositionsForChildAutoExit(PyBrokerAccountEntity master) {
+        if (master == null || master.getId() == null || master.getPyUser() == null || master.getPyUser().getId() == null) {
+            return;
+        }
+        if (pyBrokerAccountService == null) {
+            return;
+        }
+        Long masterId = master.getId();
+        Long pyUserId = master.getPyUser().getId();
+        try {
+            JSONObject posResp = pyBrokerAccountService.getPositions(masterId);
+            if (posResp == null || !posResp.optBoolean("status", true)) {
+                return;
+            }
+            JSONArray posArr = posResp.optJSONArray("data");
+            Map<String, MasterPosSnapshot> currOpen = new LinkedHashMap<>();
+            if (posArr != null) {
+                for (int i = 0; i < posArr.length(); i++) {
+                    JSONObject p = posArr.optJSONObject(i);
+                    if (p == null) continue;
+                    String sym = p.optString("tradingsymbol", p.optString("tsym", "")).trim();
+                    if (sym.isBlank()) continue;
+                    int netQty = parseIntSafe(p.opt("netqty"), 0);
+                    if (netQty == 0) {
+                        int bq = parseIntSafe(p.opt("buyqty"), parseIntSafe(p.opt("daybuyqty"), 0));
+                        int sq = parseIntSafe(p.opt("sellqty"), parseIntSafe(p.opt("daysellqty"), 0));
+                        netQty = bq - sq;
+                    }
+                    if (netQty == 0) continue;
+                    String exch = p.optString("exchange", p.optString("exch", "NSE")).trim().toUpperCase();
+                    String prod = p.optString("producttype", p.optString("prd", "INTRADAY")).trim().toUpperCase();
+                    String canon = canonicalSymbolKey(sym, exch);
+                    MasterPosSnapshot prev = currOpen.get(canon);
+                    int mergedQty = prev != null ? (prev.netQty() + netQty) : netQty;
+                    if (mergedQty != 0) {
+                        currOpen.put(canon, new MasterPosSnapshot(canon, sym, exch, mergedQty, prod));
+                    } else {
+                        currOpen.remove(canon);
+                    }
+                }
+            }
+
+            if (!initializedPositionMasters.contains(masterId)) {
+                prevMasterOpenPositions.put(masterId, currOpen);
+                initializedPositionMasters.add(masterId);
+                return;
+            }
+
+            long now = System.currentTimeMillis();
+            Map<String, MasterPosSnapshot> prevOpen = prevMasterOpenPositions.getOrDefault(masterId, Map.of());
+
+            // 1. Detect newly closed or direction-flipped positions on Master
+            for (Map.Entry<String, MasterPosSnapshot> entry : prevOpen.entrySet()) {
+                String canon = entry.getKey();
+                MasterPosSnapshot prevSnap = entry.getValue();
+                MasterPosSnapshot nowSnap = currOpen.get(canon);
+                boolean closedOrFlipped = nowSnap == null
+                        || (prevSnap.netQty() > 0 && nowSnap.netQty() <= 0)
+                        || (prevSnap.netQty() < 0 && nowSnap.netQty() >= 0);
+                if (closedOrFlipped) {
+                    String pendingKey = masterId + ":" + canon;
+                    pendingMasterExits.putIfAbsent(pendingKey,
+                            new PendingMasterExit(masterId, pyUserId, prevSnap, now));
+                }
+            }
+
+            // If Master re-opened in the same direction, cancel pending exit
+            for (String activeCanon : currOpen.keySet()) {
+                String pendingKey = masterId + ":" + activeCanon;
+                PendingMasterExit pend = pendingMasterExits.get(pendingKey);
+                MasterPosSnapshot activeSnap = currOpen.get(activeCanon);
+                if (pend != null && activeSnap != null
+                        && ((pend.closedPos().netQty() > 0 && activeSnap.netQty() > 0)
+                        || (pend.closedPos().netQty() < 0 && activeSnap.netQty() < 0))) {
+                    pendingMasterExits.remove(pendingKey);
+                }
+            }
+
+            prevMasterOpenPositions.put(masterId, currOpen);
+
+            // 2. Process confirmed Master exits (>= 2800ms after flatten so parallel website exits settle first)
+            List<String> keysToCheck = new ArrayList<>();
+            for (Map.Entry<String, PendingMasterExit> pe : pendingMasterExits.entrySet()) {
+                if (masterId.equals(pe.getValue().masterAccId()) && (now - pe.getValue().detectedAtMs()) >= 2800L) {
+                    keysToCheck.add(pe.getKey());
+                }
+            }
+            for (String pendingKey : keysToCheck) {
+                PendingMasterExit exitEvent = pendingMasterExits.remove(pendingKey);
+                if (exitEvent != null) {
+                    exitOpenChildPositionsForSymbol(master, exitEvent.pyUserId(), exitEvent.closedPos());
+                }
+            }
+        } catch (Exception ex) {
+            log.debug("Master position sync check skipped for master {}: {}", masterId, ex.getMessage());
+        }
+    }
+
+    private void exitOpenChildPositionsForSymbol(
+            PyBrokerAccountEntity master,
+            Long pyUserId,
+            MasterPosSnapshot closedMasterPos) {
+        try {
+            if (subscriptionLifecycleService != null) {
+                subscriptionLifecycleService.assertTradingAllowedForUser(pyUserId, master);
+            }
+        } catch (Exception blocked) {
+            return;
+        }
+        String masterCid = master.getClientId() != null ? master.getClientId().trim().toUpperCase() : "";
+        String targetCanon = closedMasterPos.canonicalKey();
+
+        List<PyCopyTradingChildAccountEntity> configured = childAccountRepository != null
+                ? childAccountRepository.findByPyUserIdOrderByCreatedAtAsc(pyUserId)
+                : List.of();
+        Map<String, PyCopyTradingChildAccountEntity> cfgByCid = new HashMap<>();
+        for (PyCopyTradingChildAccountEntity c : configured) {
+            if (c.getClientId() != null && !c.getClientId().isBlank()) {
+                cfgByCid.put(c.getClientId().trim().toUpperCase(), c);
+            }
+        }
+
+        List<PyBrokerAccountEntity> userBrokers = pyBrokerAccountRepository.findByPyUserIdOrderByIsOwnDesc(pyUserId);
+        long now = System.currentTimeMillis();
+
+        for (PyBrokerAccountEntity childAcc : userBrokers) {
+            if (childAcc.getClientId() == null || childAcc.getClientId().isBlank()) continue;
+            String childCid = childAcc.getClientId().trim().toUpperCase();
+            if (childCid.equals(masterCid)) continue;
+            if (childAcc.getActive() != null && !Boolean.TRUE.equals(childAcc.getActive())) continue;
+            if ("DISCONNECTED".equalsIgnoreCase(childAcc.getLastLoginStatus())) continue;
+
+            PyCopyTradingChildAccountEntity cfg = cfgByCid.get(childCid);
+            if (cfg != null && !Boolean.TRUE.equals(cfg.getActive())) continue;
+            boolean isInverse = cfg != null && "INVERSE".equalsIgnoreCase(cfg.getCopyMode());
+
+            try {
+                JSONObject childPosResp = pyBrokerAccountService.getPositions(childAcc.getId());
+                JSONArray arr = childPosResp != null ? childPosResp.optJSONArray("data") : null;
+                if (arr == null || arr.length() == 0) continue;
+
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject p = arr.optJSONObject(i);
+                    if (p == null) continue;
+                    String childSym = p.optString("tradingsymbol", p.optString("tsym", "")).trim();
+                    if (childSym.isBlank()) continue;
+                    String childExch = p.optString("exchange", p.optString("exch", "NSE")).trim().toUpperCase();
+                    if (!targetCanon.equals(canonicalSymbolKey(childSym, childExch))) continue;
+
+                    int childNetQty = parseIntSafe(p.opt("netqty"), 0);
+                    if (childNetQty == 0) continue;
+
+                    // Verify same trade orientation as Master's closed leg (or opposite for INVERSE copy mode)
+                    boolean expectsLongChild = isInverse ? (closedMasterPos.netQty() < 0) : (closedMasterPos.netQty() > 0);
+                    if (expectsLongChild && childNetQty < 0) continue;
+                    if (!expectsLongChild && childNetQty > 0) continue;
+
+                    String coolKey = childAcc.getId() + ":" + targetCanon;
+                    Long prevCool = childAutoExitCooldownMs.get(coolKey);
+                    if (prevCool != null && (now - prevCool) < 25_000L) continue;
+                    childAutoExitCooldownMs.put(coolKey, now);
+
+                    String exitSide = childNetQty > 0 ? "SELL" : "BUY";
+                    String childTok = p.optString("symboltoken", p.optString("token", "")).trim();
+                    String childProd = p.optString("producttype", p.optString("prd", "INTRADAY")).trim().toUpperCase();
+                    String normProd = switch (childProd) {
+                        case "I" -> "INTRADAY";
+                        case "C" -> "DELIVERY";
+                        case "M" -> "CARRYFORWARD";
+                        default -> childProd;
+                    };
+                    double childLtp = parseDoubleSafe(p.opt("ltp") != null ? p.opt("ltp") : p.opt("lp"));
+
+                    IndividualOrderRequest exitReq = new IndividualOrderRequest();
+                    exitReq.setAccId(childAcc.getId());
+                    exitReq.setClientId(childAcc.getClientId());
+                    exitReq.setTradingSymbol(childSym.toUpperCase());
+                    exitReq.setSymbolToken(childTok);
+                    exitReq.setExchange(childExch);
+                    exitReq.setQuantity(Math.abs(childNetQty));
+                    exitReq.setOrderType("MARKET");
+                    exitReq.setPrice(childLtp);
+                    exitReq.setProductType(normProd);
+                    exitReq.setVariety("NORMAL");
+                    exitReq.setAmo("N");
+                    exitReq.setIdempotencyKey("AUTO-EXIT-" + childCid + "-" + targetCanon.hashCode() + "-" + (now / 5000));
+
+                    log.info("🔄 [Parent-Child Position Exit Sync] Master {} closed {} -> auto-exiting Child {} ({} {} Qty {})",
+                            masterCid, closedMasterPos.rawSymbol(), childCid, exitSide, childSym, Math.abs(childNetQty));
+                    pyBrokerAccountService.placeIndividualOrder(exitReq, exitSide);
+                }
+            } catch (Exception ex) {
+                log.warn("[Parent-Child Position Exit Sync] Failed checking/exiting child {}: {}", childCid, ex.getMessage());
+            }
+        }
+    }
+
+    private static String canonicalSymbolKey(String rawSym, String exchange) {
+        if (rawSym == null) return "";
+        String compact = rawSym.trim().toUpperCase().replaceAll("\\s+", "");
+        java.util.regex.Matcher mAngel = java.util.regex.Pattern
+                .compile("^([A-Z&-]+?)(\\d{1,2}[A-Z]{3}\\d{2,4})(\\d+(?:\\.\\d+)?)(CE|PE)$")
+                .matcher(compact);
+        if (mAngel.find()) {
+            return "OPT:" + mAngel.group(1) + ":" + mAngel.group(2) + ":"
+                    + Math.round(Double.parseDouble(mAngel.group(3))) + ":" + mAngel.group(4);
+        }
+        java.util.regex.Matcher mNoren = java.util.regex.Pattern
+                .compile("^([A-Z&-]+?)(\\d{1,2}[A-Z]{3}\\d{2,4})([CP])(\\d+(?:\\.\\d+)?)$")
+                .matcher(compact);
+        if (mNoren.find()) {
+            String cp = "C".equals(mNoren.group(3)) ? "CE" : "PE";
+            return "OPT:" + mNoren.group(1) + ":" + mNoren.group(2) + ":"
+                    + Math.round(Double.parseDouble(mNoren.group(4))) + ":" + cp;
+        }
+        String eq = compact.replaceFirst("-(EQ|BE)$", "");
+        if ("RELIANCE".equals(eq) || !eq.isEmpty()) {
+            return "EQ:" + eq;
+        }
+        return (exchange != null ? exchange : "") + ":" + compact;
     }
 
     private int parseIntSafe(Object val, int fallback) {

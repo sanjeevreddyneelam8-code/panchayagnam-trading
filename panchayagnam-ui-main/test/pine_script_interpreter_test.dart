@@ -83,4 +83,56 @@ plotshape(dir < 0 and dir[1] > 0, title="ST BUY", location=location.belowbar)
     expect(stRes.overlayPlots.length, 1);
     expect(stRes.overlayPlots.first.points.length, 90);
   });
+
+  test('PineScriptInterpreter executes HMA, CCI, DMI, dynamic ternary colors & var/else state without silent fallback', () {
+    const hullCode = '''
+//@version=5
+indicator("Hull + Ternary Color", overlay=true)
+h = ta.hma(close, 9)
+plot(h, title="HMA 9", color=close >= h ? color.green : color.red)
+''';
+    final hullRes = PineScriptInterpreter.execute(code: hullCode, candles: sampleCandles(80));
+    expect(hullRes.overlayPlots.length, 1);
+    expect(hullRes.overlayPlots.first.title, 'HMA 9');
+    expect(hullRes.overlayPlots.first.points.any((p) => p['color'] == '#089981'), isTrue);
+    expect(hullRes.overlayPlots.first.points.any((p) => p['color'] == '#f23645'), isTrue);
+
+    const dmiCciCode = '''
+//@version=5
+indicator("ADX + CCI Oscillator", overlay=false)
+[dip, dim, adx] = ta.dmi(14, 14)
+c = ta.cci(hlc3, 20)
+plot(adx, title="ADX", color=color.blue)
+plot(c, title="CCI", color=color.orange)
+''';
+    final oscRes = PineScriptInterpreter.execute(code: dmiCciCode, candles: sampleCandles(90));
+    expect(oscRes.subPanePlots.length, 2);
+    expect(oscRes.subPanePlots[0].title, 'ADX');
+    expect(oscRes.subPanePlots[1].title, 'CCI');
+
+    const varStateCode = '''
+//@version=5
+indicator("Stateful Trail", overlay=true)
+var int dir = 1
+if close > ta.sma(close, 5)
+    dir := 1
+else
+    dir := -1
+plotshape(dir == 1 and dir[1] == -1, title="BUY", location=location.belowbar)
+plotshape(dir == -1 and dir[1] == 1, title="SELL", location=location.abovebar)
+''';
+    final stateRes = PineScriptInterpreter.execute(code: varStateCode, candles: sampleCandles(80));
+    expect(stateRes.markers.isNotEmpty, isTrue);
+
+    const unsupportedCode = '''
+//@version=5
+indicator("Unknown Custom Helper", overlay=true)
+val = ta.nonexistent_custom_fn(close, 10)
+plot(val, title="Bad")
+''';
+    final badRes = PineScriptInterpreter.execute(code: unsupportedCode, candles: sampleCandles(50));
+    expect(badRes.overlayPlots, isEmpty);
+    expect(badRes.subPanePlots, isEmpty);
+    expect(badRes.warnings.isNotEmpty, isTrue);
+  });
 }

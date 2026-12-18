@@ -28,6 +28,8 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.util.*;
@@ -71,11 +73,11 @@ public class LiveMarketDataController {
     @Autowired(required = false)
     private com.py.service.MarketRecommendationService recommendationService;
 
+    private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
     private final java.util.concurrent.ConcurrentHashMap<String, Map<String, Object>> cachedRecommendationsByCategory =
             new java.util.concurrent.ConcurrentHashMap<>();
-    private final java.util.concurrent.ConcurrentHashMap<String, Long> lastRecommendationsEpochByCategory =
+    private final java.util.concurrent.ConcurrentHashMap<String, String> cachedRecommendationsDateByCategory =
             new java.util.concurrent.ConcurrentHashMap<>();
-    private static final long RECOMMENDATIONS_TTL_MS = 20_000L;
 
     private static final Set<String> NSE_INDICES = Set.of(
             "NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "INDIAVIX",
@@ -734,13 +736,15 @@ public class LiveMarketDataController {
     @GetMapping("/recommendations")
     public ResponseEntity<Map<String, Object>> getMarketRecommendations(
             @RequestParam(defaultValue = "false") boolean refresh,
+            @RequestParam(defaultValue = "false") boolean forceRebuild,
             @RequestParam(defaultValue = "16") int limit,
             @RequestParam(defaultValue = "ALL") String category) {
         long now = System.currentTimeMillis();
         int safeLimit = Math.max(4, Math.min(limit, 36));
         String normCat = com.py.service.MarketRecommendationService.normalizeCategory(category);
+        String todayIst = LocalDate.now(IST).toString();
 
-        // Ensure fresh live quotes across all tracked NSE stocks & sectors
+        // Ensure fresh live quotes so CMP updates continuously while morning BUY/SELL/SL/Target stay locked
         if (now - lastCacheEpochMs > CACHE_TTL_MS || cachedDefaultQuotes.isEmpty() || refresh) {
             Map<String, Map<String, Object>> freshQuotes = fetchAllLiveQuotes(DEFAULT_SYMBOLS);
             if (!freshQuotes.isEmpty()) {
@@ -750,9 +754,15 @@ public class LiveMarketDataController {
         }
         Map<String, Map<String, Object>> liveQuotes = cachedDefaultQuotes;
 
+        // Once-per-IST-day morning lock: never rotate stocks or change Buy/Sell/SL/Target levels mid-day
         Map<String, Object> cachedCat = cachedRecommendationsByCategory.get(normCat);
-        long cachedEpoch = lastRecommendationsEpochByCategory.getOrDefault(normCat, 0L);
-        if (!refresh && cachedCat != null && (now - cachedEpoch) < RECOMMENDATIONS_TTL_MS) {
+        String cachedDate = cachedRecommendationsDateByCategory.get(normCat);
+        boolean hasValidDailyCache = cachedCat != null
+                && todayIst.equals(cachedDate)
+                && cachedCat.get("items") instanceof List<?> cachedItems
+                && !cachedItems.isEmpty();
+
+        if (!forceRebuild && hasValidDailyCache) {
             return ResponseEntity.ok(overlayLivePricesOnRecommendations(cachedCat, liveQuotes));
         }
 
@@ -785,10 +795,14 @@ public class LiveMarketDataController {
 
         List<Map<String, Object>> bestPicks = engine.rankAndSelectBest(scored, safeLimit);
 
+        String lockedLabel = ZonedDateTime.now(IST).format(DateTimeFormatter.ofPattern("dd MMM yyyy, hh:mm a")) + " IST";
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("status", "SUCCESS");
         payload.put("category", normCat);
         payload.put("source", lastSource);
+        payload.put("lockedDateIst", todayIst);
+        payload.put("lockedAtIst", lockedLabel);
+        payload.put("dailyLocked", true);
         payload.put("updatedAt", System.currentTimeMillis());
         payload.put("scannedUniverseCount", liveQuotes.size());
         payload.put("candidatesAnalyzed", dynamicCandidates.size());
@@ -797,8 +811,10 @@ public class LiveMarketDataController {
         payload.put("bankNiftyPlan", bankPlan);
         payload.put("items", bestPicks);
 
-        cachedRecommendationsByCategory.put(normCat, payload);
-        lastRecommendationsEpochByCategory.put(normCat, System.currentTimeMillis());
+        if (!bestPicks.isEmpty()) {
+            cachedRecommendationsByCategory.put(normCat, payload);
+            cachedRecommendationsDateByCategory.put(normCat, todayIst);
+        }
         return ResponseEntity.ok(payload);
     }
 
@@ -821,27 +837,37 @@ public class LiveMarketDataController {
         if (liveQuotes == null || liveQuotes.isEmpty()) return cached;
         Map<String, Object> copy = new LinkedHashMap<>(cached);
         copy.put("updatedAt", System.currentTimeMillis());
+        if (cached.get("niftyPlan") instanceof Map<?, ?> nMap) {
+            copy.put("niftyPlan", overlaySingleRecQuote(nMap, liveQuotes));
+        }
+        if (cached.get("bankNiftyPlan") instanceof Map<?, ?> bMap) {
+            copy.put("bankNiftyPlan", overlaySingleRecQuote(bMap, liveQuotes));
+        }
         Object rawItems = cached.get("items");
         if (rawItems instanceof List<?> list) {
             List<Map<String, Object>> updated = new ArrayList<>(list.size());
             for (Object obj : list) {
                 if (obj instanceof Map<?, ?> m) {
-                    @SuppressWarnings("unchecked")
-                    Map<String, Object> item = new LinkedHashMap<>((Map<String, Object>) m);
-                    String sym = String.valueOf(item.getOrDefault("symbol", ""));
-                    Map<String, Object> q = liveQuotes.get(sym);
-                    if (q != null && q.get("ltp") instanceof Number n && n.doubleValue() > 0) {
-                        item.put("ltp", round2(n.doubleValue()));
-                        if (q.get("changePct") instanceof Number cp) {
-                            item.put("changePct", round2(cp.doubleValue()));
-                        }
-                    }
-                    updated.add(item);
+                    updated.add(overlaySingleRecQuote(m, liveQuotes));
                 }
             }
             copy.put("items", updated);
         }
         return copy;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> overlaySingleRecQuote(Map<?, ?> raw, Map<String, Map<String, Object>> liveQuotes) {
+        Map<String, Object> item = new LinkedHashMap<>((Map<String, Object>) raw);
+        String sym = String.valueOf(item.getOrDefault("symbol", ""));
+        Map<String, Object> q = liveQuotes.get(sym);
+        if (q != null && q.get("ltp") instanceof Number n && n.doubleValue() > 0) {
+            item.put("ltp", round2(n.doubleValue()));
+            if (q.get("changePct") instanceof Number cp) {
+                item.put("changePct", round2(cp.doubleValue()));
+            }
+        }
+        return item;
     }
 
     private <T> T joinQuietly(CompletableFuture<T> fut, T fallback) {

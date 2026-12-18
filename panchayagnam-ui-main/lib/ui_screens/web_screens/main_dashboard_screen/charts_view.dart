@@ -345,6 +345,7 @@ class _ChartsViewState extends State<ChartsView> {
           enabled: true,
         ));
       }
+      _tvViewNonce++;
       _saveImportedScripts();
     });
   }
@@ -1195,6 +1196,77 @@ class _ChartsViewState extends State<ChartsView> {
     }
 
     for (final script in _activeMarketplaceScripts.where((s) => s.enabled)) {
+      if (script.plotKind == 'rsi') {
+        final rsiRes = PineScriptInterpreter.execute(
+          code: 'indicator("${script.name}", overlay=false)\nplot(ta.rsi(close, ${script.period}), title="RSI(${script.period})", color=${script.colorHex})',
+          candles: candleData,
+          fallbackName: script.name,
+          defaultColorHex: script.colorHex,
+        );
+        for (final sp in rsiRes.subPanePlots) {
+          customSubPanePlots.add({
+            'id': '${script.id}_${sp.id}',
+            'name': sp.title,
+            'color': sp.colorHex,
+            'lineWidth': sp.lineWidth,
+            'points': sp.points,
+          });
+        }
+        continue;
+      } else if (script.plotKind == 'macd') {
+        final macdRes = PineScriptInterpreter.execute(
+          code: 'indicator("${script.name}", overlay=false)\n[ml, sl, hist] = ta.macd(close, 12, 26, 9)\nplot(ml, title="MACD", color=${script.colorHex})\nplot(sl, title="Signal", color=#f59e0b)',
+          candles: candleData,
+          fallbackName: script.name,
+          defaultColorHex: script.colorHex,
+        );
+        for (final sp in macdRes.subPanePlots) {
+          customSubPanePlots.add({
+            'id': '${script.id}_${sp.id}',
+            'name': sp.title,
+            'color': sp.colorHex,
+            'lineWidth': sp.lineWidth,
+            'points': sp.points,
+          });
+        }
+        continue;
+      } else if (script.plotKind == 'bb') {
+        final bbRes = PineScriptInterpreter.execute(
+          code: 'indicator("${script.name}", overlay=true)\n[bm, bu, bl] = ta.bb(close, ${script.period}, ${script.multiplier})\nplot(bu, title="${script.name} Upper", color=${script.colorHex})\nplot(bl, title="${script.name} Lower", color=${script.colorHex})',
+          candles: candleData,
+          fallbackName: script.name,
+          defaultColorHex: script.colorHex,
+        );
+        for (final op in bbRes.overlayPlots) {
+          customOverlays.add({
+            'id': '${script.id}_${op.id}',
+            'name': op.title,
+            'color': op.colorHex,
+            'lineWidth': op.lineWidth,
+            'points': op.points,
+          });
+        }
+        continue;
+      } else if (script.plotKind == 'supertrend') {
+        final stRes = PineScriptInterpreter.execute(
+          code: 'indicator("${script.name}", overlay=true)\n[stLine, stDir] = ta.supertrend(${script.multiplier}, ${script.period})\nplot(stLine, title="${script.name}", color=stDir < 0 ? color.green : color.red)\nplotshape(stDir < 0 and stDir[1] > 0, title="BUY", location=location.belowbar, color=color.green)\nplotshape(stDir > 0 and stDir[1] < 0, title="SELL", location=location.abovebar, color=color.red)',
+          candles: candleData,
+          fallbackName: script.name,
+          defaultColorHex: script.colorHex,
+        );
+        for (final op in stRes.overlayPlots) {
+          customOverlays.add({
+            'id': '${script.id}_${op.id}',
+            'name': op.title,
+            'color': op.colorHex,
+            'lineWidth': op.lineWidth,
+            'points': op.points,
+          });
+        }
+        markers.addAll(stRes.markers);
+        continue;
+      }
+
       final pts = <Map<String, dynamic>>[];
       if (script.plotKind == 'vwap') {
         pts.addAll(vwapData);
@@ -2804,13 +2876,14 @@ class _ChartsViewState extends State<ChartsView> {
   void _openImportOutsideScriptDialog({
     required String defaultSection,
     required VoidCallback onImported,
+    _ImportedIndicatorScript? existingScript,
   }) {
-    final nameCtrl = TextEditingController();
-    final codeCtrl = TextEditingController();
-    String selectedSection = defaultSection; // 'purchased' | 'my_scripts'
-    String fallbackKind = 'ema'; // 'ema' | 'sma' | 'vwap' | 'supertrend' | 'strategy_ema'
-    int periodVal = 21;
-    String colorHex = '#0ea5e9';
+    final nameCtrl = TextEditingController(text: existingScript?.name ?? '');
+    final codeCtrl = TextEditingController(text: existingScript?.rawCode ?? '');
+    String selectedSection = existingScript?.sourceSection ?? defaultSection; // 'purchased' | 'my_scripts'
+    String fallbackKind = existingScript?.plotKind ?? 'ema'; // 'ema' | 'sma' | 'vwap' | 'supertrend' | 'strategy_ema'
+    int periodVal = existingScript?.period ?? 21;
+    String colorHex = existingScript?.colorHex ?? '#0ea5e9';
     String? fileStatus;
     PineExecutionResult? testPreview;
 
@@ -3133,21 +3206,48 @@ class _ChartsViewState extends State<ChartsView> {
                   colorHex: colorHex,
                 );
                 setState(() {
-                  _importedScripts.insert(0, script);
+                  if (existingScript != null) {
+                    final idx = _importedScripts.indexWhere((x) => x.id == existingScript.id);
+                    if (idx >= 0) {
+                      _importedScripts[idx] = _ImportedIndicatorScript(
+                        id: existingScript.id,
+                        name: script.name,
+                        sourceSection: script.sourceSection,
+                        typeTag: script.typeTag,
+                        author: script.author,
+                        rawCode: script.rawCode,
+                        plotKind: script.plotKind,
+                        period: script.period,
+                        multiplier: script.multiplier,
+                        colorHex: script.colorHex,
+                        enabled: true,
+                      );
+                    } else {
+                      _importedScripts.insert(0, script);
+                    }
+                  } else {
+                    _importedScripts.insert(0, script);
+                  }
+                  _tvViewNonce++;
                   _saveImportedScripts();
                 });
                 onImported();
                 Navigator.pop(ctx);
+                final hasOutput = execPreview.overlayPlots.isNotEmpty ||
+                    execPreview.subPanePlots.isNotEmpty ||
+                    execPreview.markers.isNotEmpty;
                 ScaffoldMessenger.of(this.context).showSnackBar(
                   SnackBar(
-                    content: Text('Executed "${script.name}" live on ${_selectedInstrument.name}: ${execPreview.summary}'),
-                    backgroundColor: const Color(0xFF059669),
+                    content: Text(hasOutput
+                        ? 'Executed "${script.name}" live on ${_selectedInstrument.name}: ${execPreview.summary}'
+                        : 'Saved "${script.name}", but no plots generated: ${execPreview.summary}'),
+                    backgroundColor: hasOutput ? const Color(0xFF059669) : const Color(0xFFD97706),
                   ),
                 );
               },
               style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2962FF), foregroundColor: Colors.white),
               icon: const Icon(Icons.add_chart_rounded, size: 16),
-              label: const Text('Import & Apply to Chart', style: TextStyle(fontWeight: FontWeight.w700)),
+              label: Text(existingScript != null ? 'Update & Apply Script' : 'Import & Apply to Chart', style: const TextStyle(fontWeight: FontWeight.w700)),
             ),
           ],
         ),
@@ -3665,7 +3765,7 @@ class _ChartsViewState extends State<ChartsView> {
                                                 size: 19,
                                               ),
                                               title: Text(ps.name, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF131722))),
-                                              subtitle: Text('${ps.author} • ${ps.plotKind.toUpperCase()}(${ps.period})', style: const TextStyle(fontSize: 11)),
+                                              subtitle: Text('${ps.author} • Live Pine Script (${ps.rawCode.split('\n').length} lines)', style: const TextStyle(fontSize: 11)),
                                               trailing: Row(
                                                 mainAxisSize: MainAxisSize.min,
                                                 children: [
@@ -3675,11 +3775,23 @@ class _ChartsViewState extends State<ChartsView> {
                                                     child: Text(ps.typeTag.toUpperCase(), style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: Color(0xFF2962FF))),
                                                   ),
                                                   IconButton(
+                                                    icon: const Icon(Icons.edit_outlined, size: 17, color: Color(0xFF2563EB)),
+                                                    tooltip: 'Edit Script',
+                                                    onPressed: () {
+                                                      _openImportOutsideScriptDialog(
+                                                        defaultSection: ps.sourceSection,
+                                                        existingScript: ps,
+                                                        onImported: () => setDlg(() {}),
+                                                      );
+                                                    },
+                                                  ),
+                                                  IconButton(
                                                     icon: const Icon(Icons.delete_outline_rounded, size: 17, color: Color(0xFFEF4444)),
                                                     tooltip: 'Remove Imported Script',
                                                     onPressed: () {
                                                       setState(() {
                                                         _importedScripts.removeWhere((x) => x.id == ps.id);
+                                                        _tvViewNonce++;
                                                         _saveImportedScripts();
                                                       });
                                                       setDlg(() {});
@@ -3690,6 +3802,7 @@ class _ChartsViewState extends State<ChartsView> {
                                               onTap: () {
                                                 setState(() {
                                                   ps.enabled = !ps.enabled;
+                                                  _tvViewNonce++;
                                                   _saveImportedScripts();
                                                 });
                                                 setDlg(() {});

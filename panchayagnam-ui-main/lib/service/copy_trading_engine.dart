@@ -1207,7 +1207,8 @@ class CopyTradingEngine extends ChangeNotifier {
           : 'NSE';
 
       final bool isOptionSym = RegExp(r'(?:^|\s|\d)(CE|PE)$').hasMatch(resolvedSymbol) ||
-          RegExp(r'\d+(CE|PE)$').hasMatch(resolvedSymbol);
+          RegExp(r'\d+(CE|PE)$').hasMatch(resolvedSymbol) ||
+          RegExp(r'^([A-Z&-]+?)(\d{1,2}[A-Z]{3}\d{2,4})([CP])(\d+(?:\.\d+)?)$').hasMatch(resolvedSymbol);
       final bool isFutureSym = resolvedSymbol.endsWith('FUT') ||
           RegExp(r'\bFUT\b').hasMatch(resolvedSymbol);
       final bool isMcxUnderlying = resolvedSymbol.startsWith('CRUDE') ||
@@ -1375,15 +1376,18 @@ class CopyTradingEngine extends ChangeNotifier {
             final ltp = double.tryParse((item['ltp'] ?? item['lp'] ?? '0').toString()) ?? 0.0;
             if (tsym.isEmpty) continue;
             final exitSide = netQty > 0 ? 'SELL' : 'BUY';
-            final upperTsym = tsym.toUpperCase();
+            final upperTsym = tsym.toUpperCase().replaceAll(' ', '');
             final isOpt = RegExp(r'(?:^|\s|\d)(CE|PE)$').hasMatch(upperTsym) ||
-                RegExp(r'^([A-Z&-]+?)(\d{1,2}[A-Z]{3}\d{2,4})?(C|P)(\\d+)$').hasMatch(upperTsym);
+                RegExp(r'^([A-Z&-]+?)(\d{1,2}[A-Z]{3}\d{2,4})?([CP])(\d+(?:\.\d+)?)$').hasMatch(upperTsym);
+            final double bufferedOptPrice = isOpt && ltp > 0
+                ? (((exitSide == 'SELL' ? math.max(0.05, ltp * 0.985) : ltp * 1.015) * 20.0).round() / 20.0)
+                : 0.0;
             final res = await _dispatchLiveOrder(
               account: acc,
               symbol: tsym,
               side: exitSide,
               qty: netQty.abs(),
-              price: isOpt ? ltp : 0.0,
+              price: isOpt ? bufferedOptPrice : 0.0,
               orderType: isOpt ? 'LIMIT' : 'MARKET',
               productType: prod,
               exchangeOverride: ex,
