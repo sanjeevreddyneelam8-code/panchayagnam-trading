@@ -179,6 +179,7 @@ class _LeftHeroPanel extends StatefulWidget {
 class _LeftHeroPanelState extends State<_LeftHeroPanel>
     with SingleTickerProviderStateMixin {
   late AnimationController _waveCtrl;
+  String _selectedBias = 'BULL'; // 'BULL' | 'BEAR'
 
   @override
   void initState() {
@@ -271,33 +272,35 @@ class _LeftHeroPanelState extends State<_LeftHeroPanel>
                 ],
               ),
 
-              // Center Hero Typography & Feature Badges
+              // Center Hero Typography, Interactive Bull & Bear Panel & Feature Badges
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'Every broker account.\nOne live screen.',
+                    'Multi-broker multi-client.\nAuto trading one live screen.',
                     style: TextStyle(
                       color: Colors.white,
-                      fontSize: 42,
+                      fontSize: 40,
                       fontWeight: FontWeight.w800,
                       height: 1.15,
                       letterSpacing: -0.8,
                     ),
                   ),
-                  const SizedBox(height: 22),
+                  const SizedBox(height: 18),
                   const Text(
-                    'Enhance Your Market Oversight with Our Multi-Account\nPortfolio Monitoring Platform',
+                    'Execute seamlessly across all connected Demats on one real-time screen.',
                     style: TextStyle(
-                      color: Color(0xFF94A3B8),
-                      fontSize: 16,
+                      color: Color(0xFFD1FAE5),
+                      fontSize: 15,
                       fontWeight: FontWeight.w400,
-                      height: 1.5,
+                      height: 1.45,
                       letterSpacing: 0.1,
                     ),
                   ),
-                  const SizedBox(height: 32),
-                  // Pills: • Multi-account monitoring    • Copy trading
+                  const SizedBox(height: 24),
+                  _buildInteractiveBullBearCard(),
+                  const SizedBox(height: 24),
+                  // Pills: • Multi-account monitoring    • Parent-Children Trading
                   Row(
                     children: [
                       _buildPill('• Multi-account monitoring'),
@@ -343,6 +346,125 @@ class _LeftHeroPanelState extends State<_LeftHeroPanel>
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildInteractiveBullBearCard() {
+    final isBull = _selectedBias == 'BULL';
+    return AnimatedBuilder(
+      animation: _waveCtrl,
+      builder: (context, _) {
+        final pulse = 0.5 + 0.5 * math.sin(_waveCtrl.value * 2 * math.pi);
+        return Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: const Color(0xFF022C22).withOpacity(0.62),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: (isBull ? const Color(0xFF34D399) : const Color(0xFFF87171)).withOpacity(0.45 + 0.2 * pulse),
+              width: 1.4,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: (isBull ? const Color(0xFF10B981) : const Color(0xFFEF4444)).withOpacity(0.18),
+                blurRadius: 18,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => setState(() => _selectedBias = 'BULL'),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: isBull ? const Color(0xFF059669).withOpacity(0.32) : Colors.transparent,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: isBull ? const Color(0xFF34D399) : Colors.white.withOpacity(0.14),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 44,
+                          height: 44,
+                          child: CustomPaint(painter: _BullIconPainter(active: isBull)),
+                        ),
+                        const SizedBox(width: 12),
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'BULL MODE · BUY / CALL',
+                                style: TextStyle(color: Color(0xFF6EE7B7), fontSize: 12, fontWeight: FontWeight.w800),
+                              ),
+                              SizedBox(height: 2),
+                              Text(
+                                'Breakout Auto-Replicate across all Demats',
+                                style: TextStyle(color: Color(0xFFD1FAE5), fontSize: 11),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => setState(() => _selectedBias = 'BEAR'),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: !isBull ? const Color(0xFFDC2626).withOpacity(0.28) : Colors.transparent,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: !isBull ? const Color(0xFFF87171) : Colors.white.withOpacity(0.14),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 44,
+                          height: 44,
+                          child: CustomPaint(painter: _BearIconPainter(active: !isBull)),
+                        ),
+                        const SizedBox(width: 12),
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'BEAR MODE · SELL / PUT',
+                                style: TextStyle(color: Color(0xFFFCA5A5), fontSize: 12, fontWeight: FontWeight.w800),
+                              ),
+                              SizedBox(height: 2),
+                              Text(
+                                'Hedge & Short Auto-Exit on all Child Accounts',
+                                style: TextStyle(color: Color(0xFFFEE2E2), fontSize: 11),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -443,6 +565,94 @@ class _FinancialWavePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_FinancialWavePainter oldDelegate) => true;
+}
+
+class _BullIconPainter extends CustomPainter {
+  final bool active;
+  const _BullIconPainter({required this.active});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final stroke = Paint()
+      ..color = active ? const Color(0xFF34D399) : const Color(0xFF6EE7B7).withOpacity(0.75)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.3
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final fill = Paint()
+      ..color = (active ? const Color(0xFF10B981) : const Color(0xFF059669)).withOpacity(0.28)
+      ..style = PaintingStyle.fill;
+
+    // Stylized geometric charging bull head + curved horns + upward trend arrow
+    final head = Path()
+      ..moveTo(w * 0.22, h * 0.22)
+      ..quadraticBezierTo(w * 0.30, h * 0.40, w * 0.40, h * 0.42)
+      ..lineTo(w * 0.60, h * 0.42)
+      ..quadraticBezierTo(w * 0.70, h * 0.40, w * 0.78, h * 0.22)
+      ..quadraticBezierTo(w * 0.76, h * 0.48, w * 0.65, h * 0.64)
+      ..lineTo(w * 0.56, h * 0.80)
+      ..lineTo(w * 0.44, h * 0.80)
+      ..lineTo(w * 0.35, h * 0.64)
+      ..quadraticBezierTo(w * 0.24, h * 0.48, w * 0.22, h * 0.22)
+      ..close();
+    canvas.drawPath(head, fill);
+    canvas.drawPath(head, stroke);
+
+    // Bull eyes + bullish breakout spark
+    final eye = Paint()..color = const Color(0xFF34D399);
+    canvas.drawCircle(Offset(w * 0.41, h * 0.54), 2.1, eye);
+    canvas.drawCircle(Offset(w * 0.59, h * 0.54), 2.1, eye);
+    canvas.drawLine(Offset(w * 0.32, h * 0.88), Offset(w * 0.68, h * 0.88), stroke);
+  }
+
+  @override
+  bool shouldRepaint(_BullIconPainter oldDelegate) => oldDelegate.active != active;
+}
+
+class _BearIconPainter extends CustomPainter {
+  final bool active;
+  const _BearIconPainter({required this.active});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final stroke = Paint()
+      ..color = active ? const Color(0xFFF87171) : const Color(0xFFFCA5A5).withOpacity(0.72)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.3
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final fill = Paint()
+      ..color = (active ? const Color(0xFFEF4444) : const Color(0xFFDC2626)).withOpacity(0.24)
+      ..style = PaintingStyle.fill;
+
+    // Stylized geometric bear head + round ears + jaw
+    final head = Path()
+      ..moveTo(w * 0.24, h * 0.36)
+      ..lineTo(w * 0.20, h * 0.24)
+      ..lineTo(w * 0.34, h * 0.28)
+      ..lineTo(w * 0.66, h * 0.28)
+      ..lineTo(w * 0.80, h * 0.24)
+      ..lineTo(w * 0.76, h * 0.36)
+      ..lineTo(w * 0.78, h * 0.58)
+      ..lineTo(w * 0.62, h * 0.78)
+      ..lineTo(w * 0.38, h * 0.78)
+      ..lineTo(w * 0.22, h * 0.58)
+      ..close();
+    canvas.drawPath(head, fill);
+    canvas.drawPath(head, stroke);
+
+    final eye = Paint()..color = const Color(0xFFF87171);
+    canvas.drawCircle(Offset(w * 0.40, h * 0.48), 2.1, eye);
+    canvas.drawCircle(Offset(w * 0.60, h * 0.48), 2.1, eye);
+    canvas.drawLine(Offset(w * 0.43, h * 0.64), Offset(w * 0.57, h * 0.64), stroke);
+  }
+
+  @override
+  bool shouldRepaint(_BearIconPainter oldDelegate) => oldDelegate.active != active;
 }
 
 // ─── Grid Painter ─────────────────────────────────────────────────────────────

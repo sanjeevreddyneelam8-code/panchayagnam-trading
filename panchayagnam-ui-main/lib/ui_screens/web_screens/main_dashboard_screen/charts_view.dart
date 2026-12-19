@@ -67,6 +67,7 @@ class _ImportedIndicatorScript {
   final double multiplier;
   final String colorHex;
   bool enabled;
+  bool hidden;
 
   _ImportedIndicatorScript({
     required this.id,
@@ -80,7 +81,34 @@ class _ImportedIndicatorScript {
     this.multiplier = 2.0,
     this.colorHex = '#0ea5e9',
     this.enabled = true,
+    this.hidden = false,
   });
+
+  _ImportedIndicatorScript copyWith({
+    String? name,
+    String? rawCode,
+    String? plotKind,
+    int? period,
+    double? multiplier,
+    String? colorHex,
+    bool? enabled,
+    bool? hidden,
+  }) {
+    return _ImportedIndicatorScript(
+      id: id,
+      name: name ?? this.name,
+      sourceSection: sourceSection,
+      typeTag: typeTag,
+      author: author,
+      rawCode: rawCode ?? this.rawCode,
+      plotKind: plotKind ?? this.plotKind,
+      period: period ?? this.period,
+      multiplier: multiplier ?? this.multiplier,
+      colorHex: colorHex ?? this.colorHex,
+      enabled: enabled ?? this.enabled,
+      hidden: hidden ?? this.hidden,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -94,6 +122,7 @@ class _ImportedIndicatorScript {
         'multiplier': multiplier,
         'colorHex': colorHex,
         'enabled': enabled,
+        'hidden': hidden,
       };
 
   factory _ImportedIndicatorScript.fromJson(Map<String, dynamic> m) {
@@ -109,6 +138,7 @@ class _ImportedIndicatorScript {
       multiplier: (m['multiplier'] as num?)?.toDouble() ?? 2.0,
       colorHex: (m['colorHex'] ?? '#0ea5e9').toString(),
       enabled: m['enabled'] == true,
+      hidden: m['hidden'] == true,
     );
   }
 }
@@ -183,6 +213,17 @@ class _ChartsViewState extends State<ChartsView> {
   bool _showVolume = true;
   bool _showRsi = false;
   bool _showMacd = false;
+  final Set<String> _hiddenBuiltIns = {};
+  int _emaFastLen = 9;
+  int _emaSlowLen = 20;
+  int _ema50Len = 50;
+  int _smaFastLen = 20;
+  int _smaSlowLen = 50;
+  int _bbLen = 20;
+  double _bbMult = 2.0;
+  int _stLen = 10;
+  double _stMult = 3.0;
+  int _donLen = 20;
   final List<_ImportedIndicatorScript> _importedScripts = [];
   final List<_ImportedIndicatorScript> _activeMarketplaceScripts = [];
   int _openDialogDepth = 0;
@@ -449,9 +490,373 @@ class _ChartsViewState extends State<ChartsView> {
             setState(() => _timeframe = tf);
             _loadCandlesForSelected();
           }
+        } else if (msgType == 'indAction') {
+          final action = (payload['action'] ?? '').toString();
+          final category = (payload['category'] ?? '').toString();
+          final id = (payload['id'] ?? '').toString();
+          _handleIndicatorLegendAction(action, category, id);
         }
       }
     } catch (_) {}
+  }
+
+  void _handleIndicatorLegendAction(String action, String category, String id) {
+    if (!mounted) return;
+    if (category == 'builtin') {
+      if (action == 'toggleHide') {
+        setState(() {
+          if (_hiddenBuiltIns.contains(id)) {
+            _hiddenBuiltIns.remove(id);
+          } else {
+            _hiddenBuiltIns.add(id);
+          }
+          _tvViewNonce++;
+        });
+        return;
+      }
+      if (action == 'delete') {
+        setState(() {
+          _hiddenBuiltIns.remove(id);
+          switch (id) {
+            case 'ema':
+              _showEma = false;
+              break;
+            case 'ema50':
+              _showEma50 = false;
+              break;
+            case 'sma':
+              _showSma = false;
+              break;
+            case 'sma200':
+              _showSma200 = false;
+              break;
+            case 'vwap':
+              _showVwap = false;
+              break;
+            case 'bb':
+              _showBb = false;
+              break;
+            case 'supertrend':
+              _showSupertrend = false;
+              break;
+            case 'donchian':
+              _showDonchian = false;
+              break;
+            case 'pivots':
+              _showPivots = false;
+              break;
+            case 'oi':
+              _showOiLevels = false;
+              break;
+            case 'patterns':
+              _showPatterns = false;
+              break;
+            case 'strat_st':
+              _strategySupertrend = false;
+              break;
+            case 'strat_ema':
+              _strategyEmaCross = false;
+              break;
+            case 'rsi':
+              _showRsi = false;
+              break;
+            case 'macd':
+              _showMacd = false;
+              break;
+          }
+          _tvViewNonce++;
+        });
+        return;
+      }
+      if (action == 'settings') {
+        _openBuiltInSettingsModal(id);
+      }
+      return;
+    }
+
+    final list = category == 'marketplace' ? _activeMarketplaceScripts : _importedScripts;
+    final idx = list.indexWhere((s) => s.id == id);
+    if (idx < 0) return;
+    final target = list[idx];
+
+    if (action == 'toggleHide') {
+      setState(() {
+        target.hidden = !target.hidden;
+        _tvViewNonce++;
+        _saveImportedScripts();
+      });
+    } else if (action == 'delete') {
+      setState(() {
+        list.removeAt(idx);
+        _tvViewNonce++;
+        _saveImportedScripts();
+      });
+    } else if (action == 'code') {
+      _openImportOutsideScriptDialog(
+        defaultSection: target.sourceSection == 'marketplace' ? 'purchased' : target.sourceSection,
+        existingScript: category == 'imported' ? target : null,
+        onImported: () {},
+      );
+    } else if (action == 'settings') {
+      _openScriptSettingsModal(list, idx);
+    }
+  }
+
+  void _openBuiltInSettingsModal(String id) {
+    final lenCtrl = TextEditingController(
+      text: switch (id) {
+        'ema' => '$_emaSlowLen',
+        'ema50' => '$_ema50Len',
+        'sma' => '$_smaFastLen',
+        'bb' => '$_bbLen',
+        'supertrend' || 'strat_st' => '$_stLen',
+        'donchian' => '$_donLen',
+        _ => '14',
+      },
+    );
+    final secCtrl = TextEditingController(
+      text: switch (id) {
+        'ema' => '$_emaFastLen',
+        'sma' => '$_smaSlowLen',
+        'bb' => '$_bbMult',
+        'supertrend' || 'strat_st' => '$_stMult',
+        _ => '1.0',
+      },
+    );
+    final hasSecondParam = id == 'ema' || id == 'sma' || id == 'bb' || id == 'supertrend' || id == 'strat_st';
+    final title = switch (id) {
+      'ema' => 'EMA Fast / Slow Settings',
+      'ema50' => 'EMA Trend Settings',
+      'sma' => 'SMA Ribbon Settings',
+      'bb' => 'Bollinger Bands Settings',
+      'supertrend' || 'strat_st' => 'SuperTrend Settings',
+      'donchian' => 'Donchian Channel Settings',
+      _ => 'Indicator Settings',
+    };
+    _setDialogPointerBlock(true);
+    showDialog<void>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _tvDarkTheme ? const Color(0xFF1E222D) : Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        title: Text(
+          title,
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: _tvDarkTheme ? Colors.white : const Color(0xFF131722)),
+        ),
+        content: SizedBox(
+          width: 340,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Inputs', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: _tvDarkTheme ? Colors.white70 : const Color(0xFF475569))),
+              const Divider(),
+              const SizedBox(height: 8),
+              if (hasSecondParam) ...[
+                TextField(
+                  controller: secCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  style: TextStyle(color: _tvDarkTheme ? Colors.white : const Color(0xFF131722)),
+                  decoration: InputDecoration(
+                    labelText: (id == 'bb' || id == 'supertrend' || id == 'strat_st') ? 'Multiplier' : 'Fast / Primary Length',
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              TextField(
+                controller: lenCtrl,
+                keyboardType: TextInputType.number,
+                style: TextStyle(color: _tvDarkTheme ? Colors.white : const Color(0xFF131722)),
+                decoration: InputDecoration(
+                  labelText: (id == 'ema' || id == 'sma') ? 'Slow Period' : 'Period / Length',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                  isDense: true,
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              setState(() {
+                _emaFastLen = 9;
+                _emaSlowLen = 20;
+                _ema50Len = 50;
+                _smaFastLen = 20;
+                _smaSlowLen = 50;
+                _bbLen = 20;
+                _bbMult = 2.0;
+                _stLen = 10;
+                _stMult = 3.0;
+                _donLen = 20;
+                _tvViewNonce++;
+              });
+              Navigator.pop(ctx);
+            },
+            child: const Text('Defaults'),
+          ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () {
+              final p = (int.tryParse(lenCtrl.text.trim()) ?? 20).clamp(2, 300);
+              final sInt = (int.tryParse(secCtrl.text.trim()) ?? 9).clamp(2, 300);
+              final sDbl = (double.tryParse(secCtrl.text.trim()) ?? 2.0).clamp(0.2, 12.0);
+              setState(() {
+                switch (id) {
+                  case 'ema':
+                    _emaFastLen = sInt;
+                    _emaSlowLen = p;
+                    break;
+                  case 'ema50':
+                    _ema50Len = p;
+                    break;
+                  case 'sma':
+                    _smaFastLen = sInt;
+                    _smaSlowLen = p;
+                    break;
+                  case 'bb':
+                    _bbLen = p;
+                    _bbMult = sDbl;
+                    break;
+                  case 'supertrend':
+                  case 'strat_st':
+                    _stLen = p;
+                    _stMult = sDbl;
+                    break;
+                  case 'donchian':
+                    _donLen = p;
+                    break;
+                }
+                _tvViewNonce++;
+              });
+              Navigator.pop(ctx);
+            },
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2962FF), foregroundColor: Colors.white),
+            child: const Text('Ok'),
+          ),
+        ],
+      ),
+    ).whenComplete(() => _setDialogPointerBlock(false));
+  }
+
+  void _openScriptSettingsModal(List<_ImportedIndicatorScript> list, int idx) {
+    final script = list[idx];
+    final periodCtrl = TextEditingController(text: '${script.period}');
+    final multCtrl = TextEditingController(text: '${script.multiplier}');
+    String selectedColor = script.colorHex;
+    bool isVisible = !script.hidden;
+    _setDialogPointerBlock(true);
+    showDialog<void>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (ctx) => StatefulBuilder(
+        builder: (c, setDlg) => AlertDialog(
+          backgroundColor: _tvDarkTheme ? const Color(0xFF1E222D) : Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          title: Text(
+            script.name,
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: _tvDarkTheme ? Colors.white : const Color(0xFF131722)),
+          ),
+          content: SizedBox(
+            width: 360,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Inputs & Style', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: _tvDarkTheme ? Colors.white70 : const Color(0xFF475569))),
+                const Divider(),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: periodCtrl,
+                        keyboardType: TextInputType.number,
+                        style: TextStyle(color: _tvDarkTheme ? Colors.white : const Color(0xFF131722)),
+                        decoration: InputDecoration(
+                          labelText: 'Period / Length',
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextField(
+                        controller: multCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        style: TextStyle(color: _tvDarkTheme ? Colors.white : const Color(0xFF131722)),
+                        decoration: InputDecoration(
+                          labelText: 'Multiplier',
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text('Plot Color', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _tvDarkTheme ? Colors.white70 : const Color(0xFF475569))),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  children: const ['#0ea5e9', '#ec4899', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#2962ff']
+                      .map((hex) => InkWell(
+                            onTap: () => setDlg(() => selectedColor = hex),
+                            child: Container(
+                              width: 24,
+                              height: 24,
+                              decoration: BoxDecoration(
+                                color: Color(int.parse(hex.replaceFirst('#', '0xFF'))),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: selectedColor == hex ? (_tvDarkTheme ? Colors.white : Colors.black) : Colors.transparent,
+                                  width: 2.2,
+                                ),
+                              ),
+                            ),
+                          ))
+                      .toList(),
+                ),
+                const SizedBox(height: 10),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('Visible on Chart', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _tvDarkTheme ? Colors.white : const Color(0xFF131722))),
+                  value: isVisible,
+                  onChanged: (v) => setDlg(() => isVisible = v),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () {
+                final newP = (int.tryParse(periodCtrl.text.trim()) ?? script.period).clamp(2, 400);
+                final newM = (double.tryParse(multCtrl.text.trim()) ?? script.multiplier).clamp(0.2, 12.0);
+                setState(() {
+                  list[idx] = script.copyWith(
+                    period: newP,
+                    multiplier: newM,
+                    colorHex: selectedColor,
+                    hidden: !isVisible,
+                  );
+                  _tvViewNonce++;
+                  _saveImportedScripts();
+                });
+                Navigator.pop(ctx);
+              },
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2962FF), foregroundColor: Colors.white),
+              child: const Text('Ok'),
+            ),
+          ],
+        ),
+      ),
+    ).whenComplete(() => _setDialogPointerBlock(false));
   }
 
   Future<void> _loadOlderCandlesBefore(int beforeIstSec) async {
@@ -911,9 +1316,9 @@ class _ChartsViewState extends State<ChartsView> {
     double ema12 = 0.0;
     double ema26 = 0.0;
     double macdSig = 0.0;
-    const k9 = 2.0 / 10.0;
-    const k = 2.0 / 21.0;
-    const k50 = 2.0 / 51.0;
+    final k9 = 2.0 / (_emaFastLen + 1.0);
+    final k = 2.0 / (_emaSlowLen + 1.0);
+    final k50 = 2.0 / (_ema50Len + 1.0);
     const k12 = 2.0 / 13.0;
     const k26 = 2.0 / 27.0;
     const kSig = 2.0 / 10.0;
@@ -963,16 +1368,16 @@ class _ChartsViewState extends State<ChartsView> {
       emaData.add({'time': t, 'value': double.parse(ema.toStringAsFixed(2))});
       ema50Data.add({'time': t, 'value': double.parse(ema50.toStringAsFixed(2))});
 
-      // EMA 9/20 Crossover Strategy markers
-      if (_strategyEmaCross && i > 5) {
+      // EMA Fast/Slow Crossover Strategy markers
+      if (_strategyEmaCross && !_hiddenBuiltIns.contains('strat_ema') && i > 5) {
         final bullishCross = prevEma9 <= prevEma20 && ema9 > ema;
         final bearishCross = prevEma9 >= prevEma20 && ema9 < ema;
         if (bullishCross && prevEmaCross != 1) {
           prevEmaCross = 1;
-          markers.add({'time': t, 'position': 'belowBar', 'color': '#089981', 'shape': 'arrowUp', 'text': 'EMA BUY'});
+          markers.add({'time': t, 'position': 'belowBar', 'color': '#089981', 'shape': 'arrowUp', 'text': 'BUY'});
         } else if (bearishCross && prevEmaCross != -1) {
           prevEmaCross = -1;
-          markers.add({'time': t, 'position': 'aboveBar', 'color': '#f23645', 'shape': 'arrowDown', 'text': 'EMA SELL'});
+          markers.add({'time': t, 'position': 'aboveBar', 'color': '#f23645', 'shape': 'arrowDown', 'text': 'SELL'});
         }
       }
 
@@ -1032,42 +1437,44 @@ class _ChartsViewState extends State<ChartsView> {
         return s / (i - start + 1);
       }
 
-      final sma20 = smaOf(20);
-      final sma50 = smaOf(50);
+      final sma20 = smaOf(_smaFastLen);
+      final sma50 = smaOf(_smaSlowLen);
       final sma200 = smaOf(200);
       sma20Data.add({'time': t, 'value': double.parse(sma20.toStringAsFixed(2))});
       sma50Data.add({'time': t, 'value': double.parse(sma50.toStringAsFixed(2))});
       sma200Data.add({'time': t, 'value': double.parse(sma200.toStringAsFixed(2))});
 
-      final startWin = i >= 19 ? i - 19 : 0;
+      final bbMid = smaOf(_bbLen);
+      final startWin = i >= _bbLen - 1 ? i - (_bbLen - 1) : 0;
       double sqDiff = 0.0;
       final winCount = i - startWin + 1;
       for (int w = startWin; w <= i; w++) {
-        final d = closes[w] - sma20;
+        final d = closes[w] - bbMid;
         sqDiff += d * d;
       }
       final stdDev = math.sqrt(sqDiff / winCount);
-      bbUpperData.add({'time': t, 'value': double.parse((sma20 + 2 * stdDev).toStringAsFixed(2))});
-      bbLowerData.add({'time': t, 'value': double.parse((sma20 - 2 * stdDev).toStringAsFixed(2))});
+      bbUpperData.add({'time': t, 'value': double.parse((bbMid + _bbMult * stdDev).toStringAsFixed(2))});
+      bbLowerData.add({'time': t, 'value': double.parse((bbMid - _bbMult * stdDev).toStringAsFixed(2))});
 
-      // Donchian Channel(20)
+      // Donchian Channel
+      final donStart = i >= _donLen - 1 ? i - (_donLen - 1) : 0;
       double hi20 = h;
       double lo20 = l;
-      for (int w = startWin; w <= i; w++) {
+      for (int w = donStart; w <= i; w++) {
         if (highs[w] > hi20) hi20 = highs[w];
         if (lows[w] < lo20) lo20 = lows[w];
       }
       donchianUpData.add({'time': t, 'value': double.parse(hi20.toStringAsFixed(2))});
       donchianLoData.add({'time': t, 'value': double.parse(lo20.toStringAsFixed(2))});
 
-      // Supertrend(10, 3)
+      // Supertrend
       final tr = i == 0
           ? (h - l)
           : math.max(h - l, math.max((h - closes[i - 1]).abs(), (l - closes[i - 1]).abs()));
-      atr = i == 0 ? tr : ((atr * 9.0) + tr) / 10.0;
+      atr = i == 0 ? tr : ((atr * (_stLen - 1)) + tr) / _stLen;
       final hl2 = (h + l) / 2.0;
-      double upperBand = hl2 + (3.0 * atr);
-      double lowerBand = hl2 - (3.0 * atr);
+      double upperBand = hl2 + (_stMult * atr);
+      double lowerBand = hl2 - (_stMult * atr);
       if (i > 0) {
         if (upperBand < prevUpperBand || closes[i - 1] > prevUpperBand) {
           upperBand = upperBand;
@@ -1085,13 +1492,13 @@ class _ChartsViewState extends State<ChartsView> {
         } else {
           stBullish = cl >= lowerBand;
         }
-        if (_strategySupertrend && wasBullish != stBullish && i > 10) {
+        if (_strategySupertrend && !_hiddenBuiltIns.contains('strat_st') && wasBullish != stBullish && i > _stLen) {
           markers.add({
             'time': t,
             'position': stBullish ? 'belowBar' : 'aboveBar',
             'color': stBullish ? '#089981' : '#f23645',
             'shape': stBullish ? 'arrowUp' : 'arrowDown',
-            'text': stBullish ? 'ST BUY' : 'ST SELL',
+            'text': stBullish ? 'BUY' : 'SELL',
           });
         }
       }
@@ -1106,7 +1513,7 @@ class _ChartsViewState extends State<ChartsView> {
       }
 
       // Candlestick Patterns detection (Hammer, Shooting Star, Engulfing)
-      if (_showPatterns && i > 2) {
+      if (_showPatterns && !_hiddenBuiltIns.contains('patterns') && i > 2) {
         final body = (cl - o).abs();
         final range = math.max(0.01, h - l);
         final lowerWick = math.min(o, cl) - l;
@@ -1127,7 +1534,7 @@ class _ChartsViewState extends State<ChartsView> {
 
     // Pivot Levels (Classic CPR from prior session or recent range)
     final pivotLevels = <Map<String, dynamic>>[];
-    if (_showPivots && sortedTimes.isNotEmpty) {
+    if (_showPivots && !_hiddenBuiltIns.contains('pivots') && sortedTimes.isNotEmpty) {
       final sliceStart = math.max(0, sortedTimes.length - 40);
       double pHigh = highs[sliceStart];
       double pLow = lows[sliceStart];
@@ -1148,7 +1555,7 @@ class _ChartsViewState extends State<ChartsView> {
 
     // Option Chain / Round-Number OI Call & Put Walls
     final oiLevels = <Map<String, dynamic>>[];
-    if (_showOiLevels && closes.isNotEmpty) {
+    if (_showOiLevels && !_hiddenBuiltIns.contains('oi') && closes.isNotEmpty) {
       final px = closes.last;
       final step = px > 15000 ? 100.0 : (px > 3000 ? 50.0 : 20.0);
       final callWall = ((px / step).ceil() * step) + step;
@@ -1164,7 +1571,7 @@ class _ChartsViewState extends State<ChartsView> {
     final customSubPanePlots = <Map<String, dynamic>>[];
     final customHLines = <double>[];
 
-    for (final script in _importedScripts.where((s) => s.enabled)) {
+    for (final script in _importedScripts.where((s) => s.enabled && !s.hidden)) {
       final execRes = PineScriptInterpreter.execute(
         code: script.rawCode,
         candles: candleData,
@@ -1195,7 +1602,7 @@ class _ChartsViewState extends State<ChartsView> {
       markers.addAll(execRes.markers);
     }
 
-    for (final script in _activeMarketplaceScripts.where((s) => s.enabled)) {
+    for (final script in _activeMarketplaceScripts.where((s) => s.enabled && !s.hidden)) {
       if (script.plotKind == 'rsi') {
         final rsiRes = PineScriptInterpreter.execute(
           code: 'indicator("${script.name}", overlay=false)\nplot(ta.rsi(close, ${script.period}), title="RSI(${script.period})", color=${script.colorHex})',
@@ -1294,7 +1701,7 @@ class _ChartsViewState extends State<ChartsView> {
                 'position': side == 1 ? 'belowBar' : 'aboveBar',
                 'color': script.colorHex,
                 'shape': side == 1 ? 'arrowUp' : 'arrowDown',
-                'text': '${script.name} ${side == 1 ? 'BUY' : 'SELL'}',
+                'text': side == 1 ? 'BUY' : 'SELL',
               });
             }
             prevSide = side;
@@ -1309,7 +1716,26 @@ class _ChartsViewState extends State<ChartsView> {
       });
     }
 
+    // De-clutter candle markers: keep short concise labels, avoid exact-bar stacking, and cap noisy markers
     markers.sort((a, b) => (a['time'] as int).compareTo(b['time'] as int));
+    final cleanMarkers = <Map<String, dynamic>>[];
+    final seenSlots = <String>{};
+    for (final m in markers) {
+      final key = '${m['time']}_${m['position']}';
+      if (seenSlots.contains(key)) continue;
+      seenSlots.add(key);
+      final rawTxt = (m['text'] ?? '').toString().trim();
+      final compactTxt = rawTxt.length > 10
+          ? (rawTxt.toUpperCase().contains('BUY') ? 'BUY' : (rawTxt.toUpperCase().contains('SELL') ? 'SELL' : rawTxt.substring(0, 8)))
+          : rawTxt;
+      cleanMarkers.add({
+        ...m,
+        'text': compactTxt,
+      });
+    }
+    final visibleMarkers = cleanMarkers.length > 42
+        ? cleanMarkers.sublist(cleanMarkers.length - 42)
+        : cleanMarkers;
 
     return {
       'candles': candleData,
@@ -1332,7 +1758,7 @@ class _ChartsViewState extends State<ChartsView> {
       'macdLine': macdLineData,
       'macdSignal': macdSignalData,
       'macdHist': macdHistData,
-      'markers': markers,
+      'markers': visibleMarkers,
       'pivots': pivotLevels,
       'oiLevels': oiLevels,
       'customOverlays': customOverlays,
@@ -1370,19 +1796,6 @@ class _ChartsViewState extends State<ChartsView> {
     final customSubPanePlotsData = (series['customSubPanePlots'] as List?) ?? const [];
     final customHLinesData = (series['customHLines'] as List?) ?? const [];
     final hasCustomSubPane = customSubPanePlotsData.isNotEmpty;
-    final activeCustomNames = [
-      ..._importedScripts.where((s) => s.enabled),
-      ..._activeMarketplaceScripts.where((s) => s.enabled),
-    ]
-        .map((s) => '<span style="color:${s.colorHex};font-weight:700;">${const HtmlEscape().convert(s.name)}</span>')
-        .join(' ');
-    double periodHigh = 0.0;
-    double periodLow = 0.0;
-    if (_candles.isNotEmpty) {
-      periodHigh = _candles.map((c) => c.high).reduce(math.max);
-      periodLow = _candles.map((c) => c.low).reduce(math.min);
-    }
-
     final dark = _tvDarkTheme;
     final bgHex = dark ? '#131722' : '#ffffff';
     final panelHex = dark ? '#1e222d' : '#f8fafc';
@@ -1391,6 +1804,14 @@ class _ChartsViewState extends State<ChartsView> {
     final gridHex = dark ? 'rgba(42, 46, 57, 0.55)' : 'rgba(197, 203, 206, 0.4)';
     final borderHex = dark ? '#2a2e39' : '#e0e3eb';
     final legendBg = dark ? 'rgba(19, 23, 34, 0.88)' : 'rgba(255, 255, 255, 0.92)';
+
+    final indRowsHtml = _buildVerticalIndicatorRowsHtml(dark: dark, textHex: textHex, subHex: subHex);
+    double periodHigh = 0.0;
+    double periodLow = 0.0;
+    if (_candles.isNotEmpty) {
+      periodHigh = _candles.map((c) => c.high).reduce(math.max);
+      periodLow = _candles.map((c) => c.low).reduce(math.min);
+    }
 
     return '''
 <!DOCTYPE html>
@@ -1446,6 +1867,28 @@ class _ChartsViewState extends State<ChartsView> {
     display:flex; flex-wrap:wrap; gap:10px; align-items:center;
     background:$legendBg; padding:4px 10px; border-radius:6px;
   }
+  #tv-ind-rows {
+    display:flex; flex-direction:column; gap:3px; align-items:flex-start; pointer-events:auto; max-width:92%;
+  }
+  .tv-ind-row {
+    display:inline-flex; align-items:center; gap:7px; padding:2px 8px; border-radius:5px;
+    background:$legendBg; border:1px solid ${dark ? 'rgba(42,46,57,0.75)' : 'rgba(226,232,240,0.9)'};
+    font-size:11.5px; font-weight:600; color:$textHex; max-width:100%;
+    transition:border-color 0.12s;
+  }
+  .tv-ind-row:hover { border-color:#2962FF; }
+  .tv-ind-row.is-hidden { opacity:0.5; }
+  .tv-ind-row.is-hidden .tv-ind-name { text-decoration:line-through; }
+  .tv-ind-dot { width:7px; height:7px; border-radius:50%; flex-shrink:0; }
+  .tv-ind-name { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:260px; }
+  .tv-ind-val { font-size:11px; font-weight:700; color:$subHex; }
+  .tv-ind-actions { display:inline-flex; align-items:center; gap:2px; margin-left:4px; }
+  .tv-ind-btn {
+    border:none; background:transparent; color:$subHex; cursor:pointer; font-size:12px;
+    width:20px; height:20px; border-radius:4px; display:inline-flex; align-items:center; justify-content:center; padding:0;
+  }
+  .tv-ind-btn:hover { background:${dark ? '#2a2e39' : '#e2e8f0'}; color:$textHex; }
+  .tv-ind-btn.del:hover { color:#ef4444; background:${dark ? 'rgba(239,68,68,0.16)' : 'rgba(239,68,68,0.12)'}; }
   .tv-order-strip {
     display:flex; align-items:center; gap:6px; pointer-events:auto;
   }
@@ -1472,8 +1915,8 @@ class _ChartsViewState extends State<ChartsView> {
   #tv-rsi-wrap, #tv-macd-wrap, #tv-custom-osc-wrap {
     height:112px; min-height:112px; border-top:1px solid $borderHex; position:relative; background:$bgHex;
   }
-  #tv-rsi-wrap { display:${_showRsi ? 'block' : 'none'}; }
-  #tv-macd-wrap { display:${_showMacd ? 'block' : 'none'}; }
+  #tv-rsi-wrap { display:${(_showRsi && !_hiddenBuiltIns.contains('rsi')) ? 'block' : 'none'}; }
+  #tv-macd-wrap { display:${(_showMacd && !_hiddenBuiltIns.contains('macd')) ? 'block' : 'none'}; }
   #tv-custom-osc-wrap { display:${hasCustomSubPane ? 'block' : 'none'}; }
   #tv-rsi-chart, #tv-macd-chart, #tv-custom-osc-chart { width:100%; height:100%; }
   #tv-rsi-label, #tv-macd-label, #tv-custom-osc-label {
@@ -1530,20 +1973,6 @@ class _ChartsViewState extends State<ChartsView> {
             ${_selectedInstrument.name} · $_timeframe · ${_selectedInstrument.exchange}
           </span>
           <span id="leg-ohlc">Live Spot Feed</span>
-          ${_showEma ? '<span class="tag-ema9" id="leg-ema9">EMA(9)</span><span class="tag-ema" id="leg-ema">EMA(20)</span>' : ''}
-          ${_showEma50 ? '<span class="tag-ema50" id="leg-ema50">EMA(50)</span>' : ''}
-          ${_showSma ? '<span class="tag-sma">SMA(20/50)</span>' : ''}
-          ${_showSma200 ? '<span class="tag-sma">SMA(200)</span>' : ''}
-          ${_showVwap ? '<span class="tag-vwap" id="leg-vwap">VWAP</span>' : ''}
-          ${_showBb ? '<span class="tag-bb">BB(20,2)</span>' : ''}
-          ${_showSupertrend ? '<span class="tag-st">Supertrend(10,3)</span>' : ''}
-          ${_showDonchian ? '<span class="tag-don">Donchian(20)</span>' : ''}
-          ${_showPivots ? '<span class="tag-ema">CPR Pivots</span>' : ''}
-          ${_showOiLevels ? '<span class="tag-bb">OI S/R</span>' : ''}
-          ${_showPatterns ? '<span class="tag-green">Patterns</span>' : ''}
-          ${_strategySupertrend ? '<span class="tag-st">Strat:Supertrend</span>' : ''}
-          ${_strategyEmaCross ? '<span class="tag-ema9">Strat:EMA Cross</span>' : ''}
-          $activeCustomNames
         </div>
         <div class="tv-order-strip">
           <button class="tv-trade-box tv-trade-sell" onclick="placeQuickOrder('SELL')" title="Click to Sell ${_selectedInstrument.name}">
@@ -1557,6 +1986,7 @@ class _ChartsViewState extends State<ChartsView> {
           </button>
           <span id="leg-vol" style="color:$subHex;margin-left:8px;font-size:11px;font-weight:700;"></span>
         </div>
+        <div id="tv-ind-rows">$indRowsHtml</div>
       </div>
       <div id="py-fundamentals-card">
         <span><b>${_selectedInstrument.name}</b> (${_selectedInstrument.instrumentType})</span>
@@ -1755,43 +2185,43 @@ class _ChartsViewState extends State<ChartsView> {
 
     var ema9Series = null;
     var emaSeries = null;
-    if (${_showEma ? 'true' : 'false'}) {
-      ema9Series = chart.addLineSeries({ color: '#38bdf8', lineWidth: 1.4, title: 'EMA 9', lastValueVisible: false, priceLineVisible: false });
+    if (${(_showEma && !_hiddenBuiltIns.contains('ema')) ? 'true' : 'false'}) {
+      ema9Series = chart.addLineSeries({ color: '#38bdf8', lineWidth: 1.4, title: 'EMA $_emaFastLen', lastValueVisible: false, priceLineVisible: false });
       ema9Series.setData(ema9s);
-      emaSeries = chart.addLineSeries({ color: '#f59e0b', lineWidth: 1.8, title: 'EMA 20', lastValueVisible: false, priceLineVisible: false });
+      emaSeries = chart.addLineSeries({ color: '#f59e0b', lineWidth: 1.8, title: 'EMA $_emaSlowLen', lastValueVisible: false, priceLineVisible: false });
       emaSeries.setData(emas);
     }
 
     var ema50Series = null;
-    if (${_showEma50 ? 'true' : 'false'}) {
-      ema50Series = chart.addLineSeries({ color: '#a855f7', lineWidth: 1.8, title: 'EMA 50', lastValueVisible: false, priceLineVisible: false });
+    if (${(_showEma50 && !_hiddenBuiltIns.contains('ema50')) ? 'true' : 'false'}) {
+      ema50Series = chart.addLineSeries({ color: '#a855f7', lineWidth: 1.8, title: 'EMA $_ema50Len', lastValueVisible: false, priceLineVisible: false });
       ema50Series.setData(ema50s);
     }
 
     var sma20Series = null;
     var sma50Series = null;
-    if (${_showSma ? 'true' : 'false'}) {
-      sma20Series = chart.addLineSeries({ color: '#f97316', lineWidth: 1.5, title: 'SMA 20', lastValueVisible: false, priceLineVisible: false });
+    if (${(_showSma && !_hiddenBuiltIns.contains('sma')) ? 'true' : 'false'}) {
+      sma20Series = chart.addLineSeries({ color: '#f97316', lineWidth: 1.5, title: 'SMA $_smaFastLen', lastValueVisible: false, priceLineVisible: false });
       sma20Series.setData(sma20s);
-      sma50Series = chart.addLineSeries({ color: '#fb923c', lineWidth: 1.5, lineStyle: 2, title: 'SMA 50', lastValueVisible: false, priceLineVisible: false });
+      sma50Series = chart.addLineSeries({ color: '#fb923c', lineWidth: 1.5, lineStyle: 2, title: 'SMA $_smaSlowLen', lastValueVisible: false, priceLineVisible: false });
       sma50Series.setData(sma50s);
     }
 
     var sma200Series = null;
-    if (${_showSma200 ? 'true' : 'false'}) {
+    if (${(_showSma200 && !_hiddenBuiltIns.contains('sma200')) ? 'true' : 'false'}) {
       sma200Series = chart.addLineSeries({ color: '#7c3aed', lineWidth: 2.0, title: 'SMA 200', lastValueVisible: false, priceLineVisible: false });
       sma200Series.setData(sma200s);
     }
 
     var vwapSeries = null;
-    if (${_showVwap ? 'true' : 'false'}) {
+    if (${(_showVwap && !_hiddenBuiltIns.contains('vwap')) ? 'true' : 'false'}) {
       vwapSeries = chart.addLineSeries({ color: '#ec4899', lineWidth: 1.5, lineStyle: 2, title: 'VWAP', lastValueVisible: false, priceLineVisible: false });
       vwapSeries.setData(vwaps);
     }
 
     var bbUpperSeries = null;
     var bbLowerSeries = null;
-    if (${_showBb ? 'true' : 'false'}) {
+    if (${(_showBb && !_hiddenBuiltIns.contains('bb')) ? 'true' : 'false'}) {
       bbUpperSeries = chart.addLineSeries({ color: 'rgba(96, 165, 250, 0.85)', lineWidth: 1.2, title: 'BB Upper', lastValueVisible: false, priceLineVisible: false });
       bbLowerSeries = chart.addLineSeries({ color: 'rgba(96, 165, 250, 0.85)', lineWidth: 1.2, title: 'BB Lower', lastValueVisible: false, priceLineVisible: false });
       bbUpperSeries.setData(bbUp);
@@ -1800,7 +2230,7 @@ class _ChartsViewState extends State<ChartsView> {
 
     var stUpSeries = null;
     var stDownSeries = null;
-    if (${_showSupertrend ? 'true' : 'false'}) {
+    if (${(_showSupertrend && !_hiddenBuiltIns.contains('supertrend')) ? 'true' : 'false'}) {
       stUpSeries = chart.addLineSeries({ color: '#089981', lineWidth: 2.0, title: 'Supertrend+', lastValueVisible: false, priceLineVisible: false });
       stDownSeries = chart.addLineSeries({ color: '#f23645', lineWidth: 2.0, title: 'Supertrend-', lastValueVisible: false, priceLineVisible: false });
       stUpSeries.setData(stUp);
@@ -1809,7 +2239,7 @@ class _ChartsViewState extends State<ChartsView> {
 
     var donUpSeries = null;
     var donLoSeries = null;
-    if (${_showDonchian ? 'true' : 'false'}) {
+    if (${(_showDonchian && !_hiddenBuiltIns.contains('donchian')) ? 'true' : 'false'}) {
       donUpSeries = chart.addLineSeries({ color: '#06b6d4', lineWidth: 1.3, lineStyle: 2, title: 'Donchian Hi', lastValueVisible: false, priceLineVisible: false });
       donLoSeries = chart.addLineSeries({ color: '#06b6d4', lineWidth: 1.3, lineStyle: 2, title: 'Donchian Lo', lastValueVisible: false, priceLineVisible: false });
       donUpSeries.setData(donUp);
@@ -1892,7 +2322,7 @@ class _ChartsViewState extends State<ChartsView> {
       });
     }
 
-    if (${_showRsi ? 'true' : 'false'}) {
+    if (${(_showRsi && !_hiddenBuiltIns.contains('rsi')) ? 'true' : 'false'}) {
       var rsiContainer = document.getElementById('tv-rsi-chart');
       rsiChart = LightweightCharts.createChart(rsiContainer, {
         layout: { background: { type: 'solid', color: '$bgHex' }, textColor: '$subHex', attributionLogo: false },
@@ -1916,7 +2346,7 @@ class _ChartsViewState extends State<ChartsView> {
       });
     }
 
-    if (${_showMacd ? 'true' : 'false'}) {
+    if (${(_showMacd && !_hiddenBuiltIns.contains('macd')) ? 'true' : 'false'}) {
       var macdContainer = document.getElementById('tv-macd-chart');
       macdChart = LightweightCharts.createChart(macdContainer, {
         layout: { background: { type: 'solid', color: '$bgHex' }, textColor: '$subHex', attributionLogo: false },
@@ -1967,10 +2397,13 @@ class _ChartsViewState extends State<ChartsView> {
         legOhlc.innerHTML = 'Price <span class="tag-green">' + bar.value.toFixed(2) + '</span>';
       }
       if (legVol && volBar && volBar.value !== undefined) legVol.textContent = fmtVol(volBar.value);
-      if (legEma9 && e9Val && e9Val.value !== undefined) legEma9.textContent = 'EMA9: ' + e9Val.value.toFixed(2);
-      if (legEma && emaVal && emaVal.value !== undefined) legEma.textContent = 'EMA20: ' + emaVal.value.toFixed(2);
-      if (legEma50 && e50Val && e50Val.value !== undefined) legEma50.textContent = 'EMA50: ' + e50Val.value.toFixed(2);
-      if (legVwap && vwVal && vwVal.value !== undefined) legVwap.textContent = 'VWAP: ' + vwVal.value.toFixed(2);
+      if (legEma && e9Val && emaVal && e9Val.value !== undefined && emaVal.value !== undefined) {
+        legEma.textContent = e9Val.value.toFixed(2) + ' / ' + emaVal.value.toFixed(2);
+      } else if (legEma && emaVal && emaVal.value !== undefined) {
+        legEma.textContent = emaVal.value.toFixed(2);
+      }
+      if (legEma50 && e50Val && e50Val.value !== undefined) legEma50.textContent = e50Val.value.toFixed(2);
+      if (legVwap && vwVal && vwVal.value !== undefined) legVwap.textContent = vwVal.value.toFixed(2);
       if (legRsi && rsiVal && rsiVal.value !== undefined) legRsi.textContent = rsiVal.value.toFixed(1);
     }
 
@@ -2041,6 +2474,11 @@ class _ChartsViewState extends State<ChartsView> {
     window.placeQuickOrder = function(side) {
       try {
         window.parent.postMessage({ type: 'quickOrder', side: side }, '*');
+      } catch (_) {}
+    };
+    window.indAction = function(action, category, id) {
+      try {
+        window.parent.postMessage({ type: 'indAction', action: action, category: category, id: id }, '*');
       } catch (_) {}
     };
     window.selectRangePreset = function(preset, bars) {
@@ -2413,12 +2851,220 @@ class _ChartsViewState extends State<ChartsView> {
 ''';
   }
 
+  String _buildVerticalIndicatorRowsHtml({required bool dark, required String textHex, required String subHex}) {
+    final buf = StringBuffer();
+    String rowHtml({
+      required String category,
+      required String id,
+      required String dotColor,
+      required String label,
+      String? valueId,
+      bool hidden = false,
+      bool hasSettings = true,
+      bool hasCode = false,
+    }) {
+      final safeLabel = const HtmlEscape().convert(label);
+      final safeId = const HtmlEscape().convert(id);
+      final hidCls = hidden ? ' is-hidden' : '';
+      final eyeTitle = hidden ? 'Show' : 'Hide';
+      final eyeGlyph = hidden ? '🚫' : '👁';
+      final valSpan = valueId != null ? '<span class="tv-ind-val" id="$valueId"></span>' : '';
+      final setBtn = hasSettings
+          ? '<button class="tv-ind-btn" title="Settings" onclick="indAction(\'settings\',\'$category\',\'$safeId\')">⚙</button>'
+          : '';
+      final codeBtn = hasCode
+          ? '<button class="tv-ind-btn" title="Source Code" onclick="indAction(\'code\',\'$category\',\'$safeId\')">{}</button>'
+          : '';
+      return '<div class="tv-ind-row$hidCls">'
+          '<span class="tv-ind-dot" style="background:$dotColor;"></span>'
+          '<span class="tv-ind-name" title="$safeLabel">$safeLabel</span>'
+          '$valSpan'
+          '<span class="tv-ind-actions">'
+          '<button class="tv-ind-btn" title="$eyeTitle" onclick="indAction(\'toggleHide\',\'$category\',\'$safeId\')">$eyeGlyph</button>'
+          '$setBtn'
+          '$codeBtn'
+          '<button class="tv-ind-btn del" title="Remove" onclick="indAction(\'delete\',\'$category\',\'$safeId\')">🗑</button>'
+          '</span>'
+          '</div>';
+    }
+
+    if (_showEma) {
+      buf.write(rowHtml(
+        category: 'builtin',
+        id: 'ema',
+        dotColor: '#f59e0b',
+        label: 'EMA ($_emaFastLen, $_emaSlowLen)',
+        valueId: 'leg-ema',
+        hidden: _hiddenBuiltIns.contains('ema'),
+      ));
+    }
+    if (_showEma50) {
+      buf.write(rowHtml(
+        category: 'builtin',
+        id: 'ema50',
+        dotColor: '#a855f7',
+        label: 'EMA ($_ema50Len)',
+        valueId: 'leg-ema50',
+        hidden: _hiddenBuiltIns.contains('ema50'),
+      ));
+    }
+    if (_showSma) {
+      buf.write(rowHtml(
+        category: 'builtin',
+        id: 'sma',
+        dotColor: '#f97316',
+        label: 'SMA ($_smaFastLen, $_smaSlowLen)',
+        hidden: _hiddenBuiltIns.contains('sma'),
+      ));
+    }
+    if (_showSma200) {
+      buf.write(rowHtml(
+        category: 'builtin',
+        id: 'sma200',
+        dotColor: '#7c3aed',
+        label: 'SMA (200)',
+        hidden: _hiddenBuiltIns.contains('sma200'),
+        hasSettings: false,
+      ));
+    }
+    if (_showVwap) {
+      buf.write(rowHtml(
+        category: 'builtin',
+        id: 'vwap',
+        dotColor: '#ec4899',
+        label: 'VWAP',
+        valueId: 'leg-vwap',
+        hidden: _hiddenBuiltIns.contains('vwap'),
+        hasSettings: false,
+      ));
+    }
+    if (_showBb) {
+      buf.write(rowHtml(
+        category: 'builtin',
+        id: 'bb',
+        dotColor: '#60a5fa',
+        label: 'BB ($_bbLen, ${_bbMult.toStringAsFixed(1)})',
+        hidden: _hiddenBuiltIns.contains('bb'),
+      ));
+    }
+    if (_showSupertrend) {
+      buf.write(rowHtml(
+        category: 'builtin',
+        id: 'supertrend',
+        dotColor: '#089981',
+        label: 'Supertrend ($_stLen, ${_stMult.toStringAsFixed(1)})',
+        hidden: _hiddenBuiltIns.contains('supertrend'),
+      ));
+    }
+    if (_showDonchian) {
+      buf.write(rowHtml(
+        category: 'builtin',
+        id: 'donchian',
+        dotColor: '#06b6d4',
+        label: 'Donchian ($_donLen)',
+        hidden: _hiddenBuiltIns.contains('donchian'),
+      ));
+    }
+    if (_showPivots) {
+      buf.write(rowHtml(
+        category: 'builtin',
+        id: 'pivots',
+        dotColor: '#f59e0b',
+        label: 'CPR Pivots (R1/PP/S1)',
+        hidden: _hiddenBuiltIns.contains('pivots'),
+        hasSettings: false,
+      ));
+    }
+    if (_showOiLevels) {
+      buf.write(rowHtml(
+        category: 'builtin',
+        id: 'oi',
+        dotColor: '#dc2626',
+        label: 'Option OI Call/Put Walls',
+        hidden: _hiddenBuiltIns.contains('oi'),
+        hasSettings: false,
+      ));
+    }
+    if (_showPatterns) {
+      buf.write(rowHtml(
+        category: 'builtin',
+        id: 'patterns',
+        dotColor: '#059669',
+        label: 'Candlestick Patterns',
+        hidden: _hiddenBuiltIns.contains('patterns'),
+        hasSettings: false,
+      ));
+    }
+    if (_strategySupertrend) {
+      buf.write(rowHtml(
+        category: 'builtin',
+        id: 'strat_st',
+        dotColor: '#10b981',
+        label: 'Strat: Supertrend ($_stLen, ${_stMult.toStringAsFixed(1)})',
+        hidden: _hiddenBuiltIns.contains('strat_st'),
+      ));
+    }
+    if (_strategyEmaCross) {
+      buf.write(rowHtml(
+        category: 'builtin',
+        id: 'strat_ema',
+        dotColor: '#38bdf8',
+        label: 'Strat: EMA ($_emaFastLen/$_emaSlowLen) Cross',
+        hidden: _hiddenBuiltIns.contains('strat_ema'),
+        hasSettings: false,
+      ));
+    }
+    if (_showRsi) {
+      buf.write(rowHtml(
+        category: 'builtin',
+        id: 'rsi',
+        dotColor: '#8b5cf6',
+        label: 'RSI (14)',
+        hidden: _hiddenBuiltIns.contains('rsi'),
+        hasSettings: false,
+      ));
+    }
+    if (_showMacd) {
+      buf.write(rowHtml(
+        category: 'builtin',
+        id: 'macd',
+        dotColor: '#2962FF',
+        label: 'MACD (12, 26, 9)',
+        hidden: _hiddenBuiltIns.contains('macd'),
+        hasSettings: false,
+      ));
+    }
+    for (final s in _importedScripts.where((x) => x.enabled)) {
+      buf.write(rowHtml(
+        category: 'imported',
+        id: s.id,
+        dotColor: s.colorHex,
+        label: '${s.name} (${s.period})',
+        hidden: s.hidden,
+        hasSettings: true,
+        hasCode: true,
+      ));
+    }
+    for (final s in _activeMarketplaceScripts.where((x) => x.enabled)) {
+      buf.write(rowHtml(
+        category: 'marketplace',
+        id: s.id,
+        dotColor: s.colorHex,
+        label: '${s.name} (${s.period})',
+        hidden: s.hidden,
+        hasSettings: true,
+        hasCode: true,
+      ));
+    }
+    return buf.toString();
+  }
+
   Widget _buildTradingViewWidget({String suffix = 'main'}) {
     final activeCustSig = [
       ..._importedScripts.where((s) => s.enabled),
       ..._activeMarketplaceScripts.where((s) => s.enabled),
-    ].map((s) => '${s.id}_${s.period}').join(',');
-    final indSig = '$_showEma-$_showEma50-$_showSma-$_showSma200-$_showVwap-$_showBb-$_showSupertrend-$_showDonchian-$_showPivots-$_showPatterns-$_showOiLevels-$_showFundamentals-$_strategySupertrend-$_strategyEmaCross-$_showVolume-$_showRsi-$_showMacd-$activeCustSig';
+    ].map((s) => '${s.id}_${s.period}_${s.multiplier}_${s.colorHex}_${s.hidden}').join(',');
+    final indSig = '$_showEma-$_showEma50-$_showSma-$_showSma200-$_showVwap-$_showBb-$_showSupertrend-$_showDonchian-$_showPivots-$_showPatterns-$_showOiLevels-$_showFundamentals-$_strategySupertrend-$_strategyEmaCross-$_showVolume-$_showRsi-$_showMacd-${_hiddenBuiltIns.join('.')}-$_emaFastLen-$_emaSlowLen-$_ema50Len-$_smaFastLen-$_smaSlowLen-$_bbLen-$_bbMult-$_stLen-$_stMult-$_donLen-$activeCustSig';
     final viewId = 'py-tv-live-$suffix-${_selectedInstrument.tradingSymbol}-$_timeframe-$_chartType-$indSig-$_tvDarkTheme-$_tvViewNonce';
     final htmlDoc = _buildTradingViewHtml();
     // ignore: undefined_prefixed_name

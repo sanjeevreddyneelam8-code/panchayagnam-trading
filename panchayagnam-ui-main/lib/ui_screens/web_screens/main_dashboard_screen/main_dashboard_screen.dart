@@ -546,30 +546,32 @@ class _MainDashboardState extends State<MainDashboard> {
         type: _NavItemType.normal,
       ),
 
-      // 4. Market Trading (Renamed from Trading Markets)
+      // 4. Market Trading (Charts on top, clean names without brackets)
       const _NavItem(
         icon: Icons.candlestick_chart_rounded,
         label: 'Market Trading',
         type: _NavItemType.group,
         children: [
-          _SubNavItem(icon: Icons.account_balance_wallet_outlined, label: '🟢 Cash Market (Stocks / Equity)'),
-          _SubNavItem(icon: Icons.trending_up_rounded, label: '🔵 Futures Market (Index & Stock Futures)'),
-          _SubNavItem(icon: Icons.table_chart_rounded, label: '🟣 Option Chain (Options, Stock Chain, Multi-Strike & Overview)'),
+          _SubNavItem(icon: Icons.candlestick_chart_rounded, label: 'Charts'),
+          _SubNavItem(icon: Icons.account_balance_wallet_outlined, label: 'Cash Market'),
+          _SubNavItem(icon: Icons.trending_up_rounded, label: 'Futures Market'),
+          _SubNavItem(icon: Icons.table_chart_rounded, label: 'Option Chain'),
           _SubNavItem(icon: Icons.remove_red_eye_rounded, label: 'Indices Market'),
           _SubNavItem(icon: Icons.shopping_basket_rounded, label: 'Stocks Basket'),
         ],
       ),
 
-      // 5. Clients Data (Charts, Orders, Positions, Holdings & Portfolio)
+      // 5. Clients Data (Home, Watchlist, Orders, Positions, Portfolio)
       const _NavItem(
         icon: Icons.people_alt_rounded,
         label: 'Clients Data',
         type: _NavItemType.group,
         children: [
-          _SubNavItem(icon: Icons.candlestick_chart_rounded, label: 'Charts'),
+          _SubNavItem(icon: Icons.home_rounded, label: 'Home'),
+          _SubNavItem(icon: Icons.bookmark_added_rounded, label: 'Watchlist'),
           _SubNavItem(icon: Icons.receipt_long_rounded, label: 'Orders'),
           _SubNavItem(icon: Icons.pie_chart_outline_rounded, label: 'Positions'),
-          _SubNavItem(icon: Icons.account_balance_wallet_rounded, label: 'Holdings & Portfolio'),
+          _SubNavItem(icon: Icons.account_balance_wallet_rounded, label: 'Portfolio'),
         ],
       ),
 
@@ -579,11 +581,11 @@ class _MainDashboardState extends State<MainDashboard> {
         label: 'Commodity',
         type: _NavItemType.group,
         children: [
-          _SubNavItem(icon: Icons.apps_rounded, label: 'All Commodities (24 MCX/NSE)'),
+          _SubNavItem(icon: Icons.apps_rounded, label: 'All Commodities'),
           _SubNavItem(icon: Icons.oil_barrel_rounded, label: 'Crude Oil & Natural Gas'),
           _SubNavItem(icon: Icons.monetization_on_rounded, label: 'Gold & Silver Bullion'),
           _SubNavItem(icon: Icons.diamond_rounded, label: 'Nickel, Zinc & Base Metals'),
-          _SubNavItem(icon: Icons.grass_rounded, label: 'Agri & Spices (MCX/NCDEX)'),
+          _SubNavItem(icon: Icons.grass_rounded, label: 'Agri & Spices'),
           _SubNavItem(icon: Icons.link_rounded, label: 'Commodity Option Chain'),
         ],
       ),
@@ -670,99 +672,100 @@ class _MainDashboardState extends State<MainDashboard> {
       case 2: // 3. Parent Children Trading (Direct to Master-Child Copy Trading Matrix)
         return const GroupOrdersTab(initialHierarchyIndex: 0);
 
-      case 3: // 4. Market Trading (Renamed from Trading Markets)
+      case 3: // 4. Market Trading (Charts, Cash Market, Futures Market, Option Chain, Indices Market, Stocks Basket)
         switch (subIdx) {
           case 0:
+            return const ChartsView();
+          case 1:
             return CashMarketView(
               onNavigateToFutures: () => setState(() {
-                _currentSelection = const _NavSelection(3, 1);
-                _bodyKey = UniqueKey();
-              }),
-              onNavigateToOptions: () => setState(() {
                 _currentSelection = const _NavSelection(3, 2);
                 _bodyKey = UniqueKey();
               }),
-              onNavigateToOrders: () => setState(() {
-                _currentSelection = const _NavSelection(4, 1);
-                _bodyKey = UniqueKey();
-              }),
-              onNavigateToPositions: () => setState(() {
-                _currentSelection = const _NavSelection(4, 2);
-                _bodyKey = UniqueKey();
-              }),
-            );
-          case 1:
-            return FuturesMarketView(
-              onNavigateToCash: () => setState(() {
-                _currentSelection = const _NavSelection(3, 0);
-                _bodyKey = UniqueKey();
-              }),
               onNavigateToOptions: () => setState(() {
-                _currentSelection = const _NavSelection(3, 2);
+                _currentSelection = const _NavSelection(3, 3);
                 _bodyKey = UniqueKey();
               }),
               onNavigateToOrders: () => setState(() {
-                _currentSelection = const _NavSelection(4, 1);
+                _currentSelection = const _NavSelection(4, 2);
                 _bodyKey = UniqueKey();
               }),
               onNavigateToPositions: () => setState(() {
-                _currentSelection = const _NavSelection(4, 2);
+                _currentSelection = const _NavSelection(4, 3);
                 _bodyKey = UniqueKey();
               }),
             );
           case 2:
+            return FuturesMarketView(
+              onNavigateToCash: () => setState(() {
+                _currentSelection = const _NavSelection(3, 1);
+                _bodyKey = UniqueKey();
+              }),
+              onNavigateToOptions: () => setState(() {
+                _currentSelection = const _NavSelection(3, 3);
+                _bodyKey = UniqueKey();
+              }),
+              onNavigateToOrders: () => setState(() {
+                _currentSelection = const _NavSelection(4, 2);
+                _bodyKey = UniqueKey();
+              }),
+              onNavigateToPositions: () => setState(() {
+                _currentSelection = const _NavSelection(4, 3);
+                _bodyKey = UniqueKey();
+              }),
+            );
+          case 3:
             return UnifiedOptionChainContainerView(
               initialTab: 0,
               onNavigateToCash: () => setState(() {
-                _currentSelection = const _NavSelection(3, 0);
-                _bodyKey = UniqueKey();
-              }),
-              onNavigateToFutures: () => setState(() {
                 _currentSelection = const _NavSelection(3, 1);
                 _bodyKey = UniqueKey();
               }),
-              onNavigateToOrders: () => setState(() {
-                _currentSelection = const _NavSelection(4, 1);
-                _bodyKey = UniqueKey();
-              }),
-              onNavigateToPositions: () => setState(() {
-                _currentSelection = const _NavSelection(4, 2);
-                _bodyKey = UniqueKey();
-              }),
-              onNavigateToCharts: () => setState(() {
-                _currentSelection = const _NavSelection(4, 0);
-                _bodyKey = UniqueKey();
-              }),
-            );
-          case 3:
-            return const MarketWatchView(); // Indices Market
-          case 4:
-            return const BasketOrdersView(); // Stocks Basket
-          default:
-            return CashMarketView(
               onNavigateToFutures: () => setState(() {
-                _currentSelection = const _NavSelection(3, 1);
-                _bodyKey = UniqueKey();
-              }),
-              onNavigateToOptions: () => setState(() {
                 _currentSelection = const _NavSelection(3, 2);
                 _bodyKey = UniqueKey();
               }),
+              onNavigateToOrders: () => setState(() {
+                _currentSelection = const _NavSelection(4, 2);
+                _bodyKey = UniqueKey();
+              }),
+              onNavigateToPositions: () => setState(() {
+                _currentSelection = const _NavSelection(4, 3);
+                _bodyKey = UniqueKey();
+              }),
+              onNavigateToCharts: () => setState(() {
+                _currentSelection = const _NavSelection(3, 0);
+                _bodyKey = UniqueKey();
+              }),
             );
-        }
-
-      case 4: // 5. Clients Data (Charts, Orders, Positions, Holdings & Portfolio)
-        switch (subIdx) {
-          case 0:
-            return const ChartsView();
-          case 1:
-            return const OrdersView();
-          case 2:
-            return const PositionsView();
-          case 3:
-            return const HoldingsView(); // Holdings & Portfolio
+          case 4:
+            return const MarketWatchView(); // Indices Market
+          case 5:
+            return const BasketOrdersView(); // Stocks Basket
           default:
             return const ChartsView();
+        }
+
+      case 4: // 5. Clients Data (Home, Watchlist, Orders, Positions, Portfolio)
+        switch (subIdx) {
+          case 0:
+            return DashboardTab(
+              userRole: role,
+              onNavigateToBrokers: _navigateToBrokers,
+            );
+          case 1:
+            return const MarketWatchView();
+          case 2:
+            return const OrdersView();
+          case 3:
+            return const PositionsView();
+          case 4:
+            return const HoldingsView(); // Portfolio
+          default:
+            return DashboardTab(
+              userRole: role,
+              onNavigateToBrokers: _navigateToBrokers,
+            );
         }
 
       case 5: // 6. Commodity (All 24 MCX, NCDEX & NSE Commodities)
@@ -2044,13 +2047,13 @@ class _MainDashboardState extends State<MainDashboard> {
       infyPrice: _infyLivePrice,
       onOpenCharts: () {
         setState(() {
-          _currentSelection = const _NavSelection(4, 0); // Charts in Clients Data
+          _currentSelection = const _NavSelection(3, 0); // Charts in Market Trading
           _bodyKey = UniqueKey();
         });
       },
       onOpenOptionChain: () {
         setState(() {
-          _currentSelection = const _NavSelection(3, 2); // Option Chain in Trading Markets
+          _currentSelection = const _NavSelection(3, 3); // Option Chain in Market Trading
           _bodyKey = UniqueKey();
         });
       },
@@ -2062,7 +2065,7 @@ class _MainDashboardState extends State<MainDashboard> {
       },
       onOpenTradeMarket: () {
         setState(() {
-          _currentSelection = const _NavSelection(3, 0); // Cash Market in Trading Markets
+          _currentSelection = const _NavSelection(3, 1); // Cash Market in Market Trading
           _bodyKey = UniqueKey();
         });
       },
@@ -4460,7 +4463,7 @@ class _MainDashboardState extends State<MainDashboard> {
                                 onPressed: () {
                                   Navigator.of(ctx).pop();
                                   setState(() {
-                                    _currentSelection = const _NavSelection(3, 2); // Option Chain in Trading Markets
+                                    _currentSelection = const _NavSelection(3, 3); // Option Chain in Market Trading
                                     _bodyKey = UniqueKey();
                                   });
                                 },
@@ -4478,7 +4481,7 @@ class _MainDashboardState extends State<MainDashboard> {
                                 onPressed: () {
                                   Navigator.of(ctx).pop();
                                   setState(() {
-                                    _currentSelection = const _NavSelection(4, 0); // Charts in Clients Data
+                                    _currentSelection = const _NavSelection(3, 0); // Charts in Market Trading
                                     _bodyKey = UniqueKey();
                                   });
                                 },
@@ -4520,7 +4523,7 @@ class _MainDashboardState extends State<MainDashboard> {
                             onPressed: () {
                               Navigator.of(ctx).pop();
                               setState(() {
-                                _currentSelection = const _NavSelection(3, 2); // Option Chain in Trading Markets
+                                _currentSelection = const _NavSelection(3, 3); // Option Chain in Market Trading
                                 _bodyKey = UniqueKey();
                               });
                             },
@@ -4584,7 +4587,7 @@ class _MainDashboardState extends State<MainDashboard> {
                             onPressed: () {
                               Navigator.of(ctx).pop();
                               setState(() {
-                                _currentSelection = const _NavSelection(4, 0); // Charts in Clients Data
+                                _currentSelection = const _NavSelection(3, 0); // Charts in Market Trading
                                 _bodyKey = UniqueKey();
                               });
                             },
