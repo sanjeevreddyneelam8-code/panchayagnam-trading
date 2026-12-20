@@ -552,16 +552,97 @@ public class LiveMarketDataController {
         }
     }
 
+    private boolean isMcxCommoditySymbol(String sym) {
+        if (sym == null || sym.isBlank()) return false;
+        String s = sym.trim().toUpperCase().replace("MCX:", "");
+        if ("MCX".equals(s)) return false;
+        if (s.length() > 3 && s.endsWith("MCX")) {
+            s = s.substring(0, s.length() - 3);
+        }
+        return DEFAULT_COMMODITIES.contains(s)
+                || s.startsWith("GOLD")
+                || s.startsWith("SILVER")
+                || s.startsWith("CRUDE")
+                || s.startsWith("NATURAL")
+                || s.startsWith("NATGAS");
+    }
+
+    private String normalizeMcxSymbol(String sym) {
+        if (sym == null) return "";
+        String s = sym.trim().toUpperCase()
+                .replace("MCX:", "")
+                .replace("-EQ", "")
+                .replace(" EQ", "")
+                .replace(" ", "");
+        if (s.length() > 3 && s.endsWith("MCX")) {
+            String base = s.substring(0, s.length() - 3);
+            if (isMcxCommoditySymbol(base)) {
+                return base;
+            }
+        }
+        return s;
+    }
+
     @GetMapping("/search")
     public ResponseEntity<Map<String, Object>> searchInstruments(
             @RequestParam String q,
             @RequestParam(required = false, defaultValue = "NSE") String exchange) {
         String query = q != null ? q.trim().toUpperCase() : "";
         String ex = (exchange != null && !exchange.isBlank()) ? exchange.trim().toUpperCase() : "NSE";
+        if (query.startsWith("MCX:")) {
+            query = query.substring(4).trim();
+            ex = "MCX";
+        } else if (query.length() > 3 && query.endsWith("MCX")) {
+            String stripped = query.substring(0, query.length() - 3).trim();
+            if (isMcxCommoditySymbol(stripped)) {
+                query = stripped;
+                ex = "MCX";
+            }
+        }
+        final String matchQuery = query.replace(" ", "");
+        boolean matchesCommodityKeyword = isMcxCommoditySymbol(matchQuery)
+                || DEFAULT_COMMODITIES.stream().anyMatch(c -> c.contains(matchQuery));
+        boolean includeMcx = "MCX".equals(ex) || "ALL".equals(ex) || matchesCommodityKeyword;
+        String angelEx = "MCX".equals(ex) || isMcxCommoditySymbol(matchQuery) ? "MCX" : ex;
+
         List<Map<String, Object>> items = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
 
         if (query.length() >= 2) {
+            // 0. If query matches an MCX commodity (e.g. GOLDM, GOLDMMCX, SILVER, CRUDEOIL), include live MCX entries first
+            if (includeMcx) {
+                if (cachedCommodityQuotes.isEmpty()) {
+                    Map<String, Map<String, Object>> freshComm = fetchMcxCommoditiesLive();
+                    if (freshComm.isEmpty()) {
+                        freshComm = fetchLiveCommoditiesFromYahoo();
+                    }
+                    if (!freshComm.isEmpty()) {
+                        cachedCommodityQuotes = new ConcurrentHashMap<>(freshComm);
+                        lastCommodityCacheMs = System.currentTimeMillis();
+                    }
+                }
+                for (String comm : DEFAULT_COMMODITIES) {
+                    if (items.size() >= 15) break;
+                    if (comm.contains(matchQuery) || matchQuery.contains(comm)) {
+                        if (!seen.add("MCX:" + comm)) continue;
+                        Map<String, Object> qData = cachedCommodityQuotes.get(comm);
+                        String[] tokPair = mcxTokenCache.get(comm);
+                        Map<String, Object> item = new LinkedHashMap<>();
+                        item.put("symbol", comm);
+                        item.put("tradingSymbol", qData != null && qData.get("tradingSymbol") != null
+                                ? String.valueOf(qData.get("tradingSymbol"))
+                                : (tokPair != null ? tokPair[1] : comm));
+                        item.put("token", tokPair != null ? tokPair[0] : "");
+                        item.put("exchange", "MCX");
+                        item.put("ltp", qData != null ? parseDoubleSafe(qData.get("ltp")) : 0.0);
+                        item.put("prevClose", qData != null ? parseDoubleSafe(qData.get("prevClose")) : 0.0);
+                        item.put("change", qData != null ? parseDoubleSafe(qData.get("change")) : 0.0);
+                        item.put("changePct", qData != null ? parseDoubleSafe(qData.get("changePct")) : 0.0);
+                        items.add(item);
+                    }
+                }
+            }
+
             // 1. Live Angel One searchScrip across active broker session
             if (apiRequestHandler != null && routes != null && pyBrokerAccountRepository != null) {
                 try {
@@ -584,8 +665,8 @@ public class LiveMarketDataController {
                     }
                     if (apiKey != null && accessTok != null) {
                         JSONObject params = new JSONObject();
-                        params.put("exchange", ex);
-                        params.put("searchscrip", query);
+                        params.put("exchange", "ALL".equals(angelEx) ? "NSE" : angelEx);
+                        params.put("searchscrip", matchQuery);
                         JSONObject resp = apiRequestHandler.postRequest(
                                 apiKey, routes.get("api.search.script.data"), params, accessTok);
                         JSONArray arr = resp != null ? resp.optJSONArray("data") : null;
@@ -595,7 +676,7 @@ public class LiveMarketDataController {
                                 if (row == null) continue;
                                 String tradSym = row.optString("tradingsymbol", "").trim().toUpperCase();
                                 String symTok = row.optString("symboltoken", "").trim();
-                                String rowEx = row.optString("exchange", ex).trim().toUpperCase();
+                                String rowEx = row.optString("exchange", angelEx).trim().toUpperCase();
                                 if (tradSym.isEmpty() || symTok.isEmpty()) continue;
                                 // For NSE cash search, prefer -EQ equity series first
                                 if ("NSE".equals(rowEx) && !tradSym.endsWith("-EQ") && !tradSym.endsWith("-BE")) continue;
@@ -603,7 +684,9 @@ public class LiveMarketDataController {
                                 if (!seen.add(key)) continue;
 
                                 String cleanSym = tradSym.replaceAll("-EQ$", "").replaceAll("-BE$", "");
-                                Map<String, Object> qData = fetchGrowwSingle(cleanSym);
+                                Map<String, Object> qData = "MCX".equals(rowEx)
+                                        ? cachedCommodityQuotes.get(cleanSym)
+                                        : fetchGrowwSingle(cleanSym);
                                 double ltp = qData != null ? parseDoubleSafe(qData.get("ltp")) : 0.0;
                                 double prevClose = qData != null ? parseDoubleSafe(qData.get("prevClose")) : ltp;
                                 double change = qData != null ? parseDoubleSafe(qData.get("change")) : 0.0;
@@ -628,7 +711,7 @@ public class LiveMarketDataController {
             }
 
             // 2. Fallback: Match DEFAULT_SYMBOLS (100+ NSE Equities/Indices) + Direct Groww lookup
-            if (items.size() < 15 && "NSE".equals(ex)) {
+            if (items.size() < 15 && ("NSE".equals(ex) || "ALL".equals(ex)) && !isMcxCommoditySymbol(matchQuery)) {
                 for (String sym : DEFAULT_SYMBOLS) {
                     if (items.size() >= 20) break;
                     if (sym.contains(query) && seen.add("NSE:" + sym + "-EQ")) {
@@ -1538,39 +1621,65 @@ public class LiveMarketDataController {
             @RequestParam(required = false) Long endMs,
             @RequestParam(defaultValue = "600") int limit) {
         Map<String, Object> body = new LinkedHashMap<>();
-        String clean = symbol != null ? symbol.trim().toUpperCase()
+        String rawClean = symbol != null ? symbol.trim().toUpperCase()
                 .replace("-EQ", "")
                 .replace(" EQ", "")
                 .replace("NIFTY 50", "NIFTY")
                 .replace("NIFTY-50", "NIFTY")
                 .replace("BANK NIFTY", "BANKNIFTY")
                 .replace(" ", "") : "";
-        List<Map<String, Object>> candles = fetchCandlesInternal(clean, exchange, timeframe, endMs, limit);
+        boolean isMcx = "MCX".equalsIgnoreCase(exchange) || isMcxCommoditySymbol(rawClean);
+        String clean = isMcx ? normalizeMcxSymbol(rawClean) : rawClean;
+        String resolvedEx = isMcx ? "MCX" : ("BSE".equalsIgnoreCase(exchange) || "SENSEX".equals(clean) || "BANKEX".equals(clean) ? "BSE" : "NSE");
+        List<Map<String, Object>> candles = fetchCandlesInternal(clean, resolvedEx, timeframe, endMs, limit);
         body.put("status", candles.isEmpty() ? "UNAVAILABLE" : "SUCCESS");
         body.put("symbol", clean);
+        body.put("exchange", resolvedEx);
         body.put("timeframe", timeframe);
         body.put("candles", candles);
         return ResponseEntity.ok(body);
+    }
+
+    private double resolveMcxInrScale(String cleanComm) {
+        double usdInr = 86.5;
+        try {
+            double[] fx = fetchYahooCommodityMeta("INR=X");
+            if (fx != null && fx[0] > 40.0) {
+                usdInr = fx[0];
+            }
+        } catch (Exception ignored) {}
+        return switch (cleanComm) {
+            case "GOLD", "GOLDM" -> (10.0 / 31.1034768) * usdInr;
+            case "GOLDPETAL" -> ((10.0 / 31.1034768) * usdInr) / 10.0;
+            case "GOLDGUINEA" -> ((10.0 / 31.1034768) * usdInr) * 0.8;
+            case "SILVER", "SILVERM", "SILVERMIC" -> (1000.0 / 31.1034768) * usdInr;
+            case "COPPER" -> 2.20462 * usdInr;
+            case "ALUMINIUM" -> usdInr / 1000.0;
+            case "CRUDEOIL", "CRUDEOILM", "NATURALGAS", "NATGASMINI" -> usdInr;
+            default -> usdInr;
+        };
     }
 
     private List<Map<String, Object>> fetchCandlesInternal(
             String symbol, String exchange, String timeframe, Long endMs, int limit) {
         List<Map<String, Object>> candles = new ArrayList<>();
         try {
-            String clean = symbol.trim().toUpperCase()
+            String rawClean = symbol.trim().toUpperCase()
                     .replace("-EQ", "")
                     .replace(" EQ", "")
                     .replace("NIFTY 50", "NIFTY")
                     .replace("NIFTY-50", "NIFTY")
                     .replace("BANK NIFTY", "BANKNIFTY")
                     .replace(" ", "");
+            boolean isMcx = "MCX".equalsIgnoreCase(exchange) || isMcxCommoditySymbol(rawClean);
+            String clean = isMcx ? normalizeMcxSymbol(rawClean) : rawClean;
             String growwSym = switch (clean) {
                 case "REC" -> "RECLTD";
                 case "TATAMOTORS" -> "TMPV";
                 case "ZOMATO" -> "ETERNAL";
                 default -> clean;
             };
-            String ex = "BSE".equalsIgnoreCase(exchange) || "SENSEX".equals(clean) || "BANKEX".equals(clean) ? "BSE" : "NSE";
+            String ex = isMcx ? "MCX" : ("BSE".equalsIgnoreCase(exchange) || "SENSEX".equals(clean) || "BANKEX".equals(clean) ? "BSE" : "NSE");
             int mins = switch (timeframe.trim()) {
                 case "1m" -> 1;
                 case "15m" -> 15;
@@ -1584,7 +1693,7 @@ public class LiveMarketDataController {
             long startMs = effectiveEndMs - (lookbackDays * 86_400_000L);
 
             long nowMs = System.currentTimeMillis();
-            if (nowMs >= growwBlockedUntilMs) {
+            if (!"MCX".equals(ex) && nowMs >= growwBlockedUntilMs) {
                 String url = "https://groww.in/v1/api/charting_service/v2/chart/delayed/exchange/"
                         + ex + "/segment/CASH/" + URLEncoder.encode(growwSym, StandardCharsets.UTF_8)
                         + "?endTimeInMillis=" + effectiveEndMs
@@ -1646,6 +1755,10 @@ public class LiveMarketDataController {
         List<Map<String, Object>> candles = new ArrayList<>();
         try {
             String yfTicker = toYahooTicker(clean, exchange);
+            boolean scaleToMcxInr = ("MCX".equalsIgnoreCase(exchange) || isMcxCommoditySymbol(clean))
+                    && (yfTicker.equals("GC=F") || yfTicker.equals("SI=F") || yfTicker.equals("CL=F")
+                    || yfTicker.equals("NG=F") || yfTicker.equals("HG=F") || yfTicker.equals("ALI=F"));
+            double priceScale = scaleToMcxInr ? resolveMcxInrScale(normalizeMcxSymbol(clean)) : 1.0;
             String tf = timeframe.trim().toLowerCase();
             String yfInterval = switch (tf) {
                 case "1m" -> "1m";
@@ -1697,11 +1810,11 @@ public class LiveMarketDataController {
                 long tsMs = timestamps.optLong(i, 0L) * 1000L;
                 if (tsMs <= 0 || tsMs > endMs) continue;
                 if (opens.isNull(i) || closes.isNull(i)) continue;
-                double o = opens.optDouble(i, 0.0);
-                double cl = closes.optDouble(i, 0.0);
+                double o = opens.optDouble(i, 0.0) * priceScale;
+                double cl = closes.optDouble(i, 0.0) * priceScale;
                 if (o <= 0 || cl <= 0) continue;
-                double h = (highs != null && !highs.isNull(i)) ? highs.optDouble(i, Math.max(o, cl)) : Math.max(o, cl);
-                double l = (lows != null && !lows.isNull(i)) ? lows.optDouble(i, Math.min(o, cl)) : Math.min(o, cl);
+                double h = (highs != null && !highs.isNull(i)) ? highs.optDouble(i, Math.max(o / priceScale, cl / priceScale)) * priceScale : Math.max(o, cl);
+                double l = (lows != null && !lows.isNull(i)) ? lows.optDouble(i, Math.min(o / priceScale, cl / priceScale)) * priceScale : Math.min(o, cl);
                 long vol = (vols != null && !vols.isNull(i)) ? vols.optLong(i, 0L) : 0L;
                 Map<String, Object> item = new LinkedHashMap<>();
                 item.put("ts", tsMs);
@@ -1722,9 +1835,23 @@ public class LiveMarketDataController {
 
     private String toYahooTicker(String sym, String exchange) {
         String s = sym.toUpperCase().trim()
+                .replace("MCX:", "")
                 .replace("-EQ", "")
                 .replace(" EQ", "")
                 .replaceAll("\\s+", "");
+        if ("MCX".equalsIgnoreCase(exchange) || isMcxCommoditySymbol(s)) {
+            String mc = normalizeMcxSymbol(s);
+            return switch (mc) {
+                case "GOLD", "GOLDM", "GOLDPETAL", "GOLDGUINEA" -> "GC=F";
+                case "SILVER", "SILVERM", "SILVERMIC" -> "SI=F";
+                case "CRUDEOIL", "CRUDEOILM" -> "CL=F";
+                case "NATURALGAS", "NATGASMINI" -> "NG=F";
+                case "COPPER" -> "HG=F";
+                case "ALUMINIUM" -> "ALI=F";
+                case "ZINC", "ZINCMINI" -> "ZNC=F";
+                default -> "GC=F";
+            };
+        }
         return switch (s) {
             case "NIFTY", "NIFTY50", "NIFTY_50" -> "^NSEI";
             case "BANKNIFTY", "NIFTYBANK" -> "^NSEBANK";

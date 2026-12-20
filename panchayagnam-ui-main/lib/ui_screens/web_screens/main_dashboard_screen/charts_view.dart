@@ -191,6 +191,23 @@ class _ChartsViewState extends State<ChartsView> {
     ScripInfo(tradingSymbol: 'HINDUNILVR-EQ', exchange: 'NSE', symbolToken: '1394', instrumentType: 'EQUITY', lotSize: 1, name: 'HINDUNILVR', tickSize: 0.05),
     ScripInfo(tradingSymbol: 'ULTRACEMCO-EQ', exchange: 'NSE', symbolToken: '11532', instrumentType: 'EQUITY', lotSize: 1, name: 'ULTRACEMCO', tickSize: 0.05),
     ScripInfo(tradingSymbol: 'MCX-EQ', exchange: 'NSE', symbolToken: '31181', instrumentType: 'EQUITY', lotSize: 1, name: 'MCX', tickSize: 0.05),
+    // MCX Commodities
+    ScripInfo(tradingSymbol: 'GOLD', exchange: 'MCX', symbolToken: '', instrumentType: 'COMMODITY', lotSize: 1, name: 'GOLD', tickSize: 1.0),
+    ScripInfo(tradingSymbol: 'GOLDM', exchange: 'MCX', symbolToken: '', instrumentType: 'COMMODITY', lotSize: 1, name: 'GOLDM', tickSize: 1.0),
+    ScripInfo(tradingSymbol: 'GOLDPETAL', exchange: 'MCX', symbolToken: '', instrumentType: 'COMMODITY', lotSize: 1, name: 'GOLDPETAL', tickSize: 1.0),
+    ScripInfo(tradingSymbol: 'GOLDGUINEA', exchange: 'MCX', symbolToken: '', instrumentType: 'COMMODITY', lotSize: 1, name: 'GOLDGUINEA', tickSize: 1.0),
+    ScripInfo(tradingSymbol: 'SILVER', exchange: 'MCX', symbolToken: '', instrumentType: 'COMMODITY', lotSize: 1, name: 'SILVER', tickSize: 1.0),
+    ScripInfo(tradingSymbol: 'SILVERM', exchange: 'MCX', symbolToken: '', instrumentType: 'COMMODITY', lotSize: 1, name: 'SILVERM', tickSize: 1.0),
+    ScripInfo(tradingSymbol: 'SILVERMIC', exchange: 'MCX', symbolToken: '', instrumentType: 'COMMODITY', lotSize: 1, name: 'SILVERMIC', tickSize: 1.0),
+    ScripInfo(tradingSymbol: 'CRUDEOIL', exchange: 'MCX', symbolToken: '', instrumentType: 'COMMODITY', lotSize: 1, name: 'CRUDEOIL', tickSize: 1.0),
+    ScripInfo(tradingSymbol: 'CRUDEOILM', exchange: 'MCX', symbolToken: '', instrumentType: 'COMMODITY', lotSize: 1, name: 'CRUDEOILM', tickSize: 1.0),
+    ScripInfo(tradingSymbol: 'NATURALGAS', exchange: 'MCX', symbolToken: '', instrumentType: 'COMMODITY', lotSize: 1, name: 'NATURALGAS', tickSize: 0.1),
+    ScripInfo(tradingSymbol: 'NATGASMINI', exchange: 'MCX', symbolToken: '', instrumentType: 'COMMODITY', lotSize: 1, name: 'NATGASMINI', tickSize: 0.1),
+    ScripInfo(tradingSymbol: 'COPPER', exchange: 'MCX', symbolToken: '', instrumentType: 'COMMODITY', lotSize: 1, name: 'COPPER', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'ZINC', exchange: 'MCX', symbolToken: '', instrumentType: 'COMMODITY', lotSize: 1, name: 'ZINC', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'ALUMINIUM', exchange: 'MCX', symbolToken: '', instrumentType: 'COMMODITY', lotSize: 1, name: 'ALUMINIUM', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'LEAD', exchange: 'MCX', symbolToken: '', instrumentType: 'COMMODITY', lotSize: 1, name: 'LEAD', tickSize: 0.05),
+    ScripInfo(tradingSymbol: 'NICKEL', exchange: 'MCX', symbolToken: '', instrumentType: 'COMMODITY', lotSize: 1, name: 'NICKEL', tickSize: 0.1),
   ];
 
   late ScripInfo _selectedInstrument;
@@ -288,6 +305,22 @@ class _ChartsViewState extends State<ChartsView> {
     'HINDUNILVR': 2410.00,
     'ULTRACEMCO': 11250.00,
     'MCX': 6150.00,
+    'GOLD': 96500.00,
+    'GOLDM': 96500.00,
+    'GOLDPETAL': 9650.00,
+    'GOLDGUINEA': 77200.00,
+    'SILVER': 98500.00,
+    'SILVERM': 98500.00,
+    'SILVERMIC': 98500.00,
+    'CRUDEOIL': 6150.00,
+    'CRUDEOILM': 6150.00,
+    'NATURALGAS': 285.00,
+    'NATGASMINI': 285.00,
+    'COPPER': 845.00,
+    'ZINC': 275.00,
+    'ALUMINIUM': 245.00,
+    'LEAD': 185.00,
+    'NICKEL': 1420.00,
   };
 
   @override
@@ -3371,9 +3404,79 @@ class _ChartsViewState extends State<ChartsView> {
     ).whenComplete(() => _setDialogPointerBlock(false));
   }
 
+  static const Set<String> _mcxCommodities = {
+    'GOLD',
+    'GOLDM',
+    'GOLDPETAL',
+    'GOLDGUINEA',
+    'SILVER',
+    'SILVERM',
+    'SILVERMIC',
+    'CRUDEOIL',
+    'CRUDEOILM',
+    'NATURALGAS',
+    'NATGASMINI',
+    'COPPER',
+    'ZINC',
+    'ZINCMINI',
+    'ALUMINIUM',
+    'LEAD',
+    'NICKEL',
+  };
+
+  static ScripInfo _buildScripFromQuery(String raw) {
+    var upper = raw.trim().toUpperCase().replaceAll(' ', '');
+    String? explicitEx;
+    if (upper.startsWith('MCX:')) {
+      explicitEx = 'MCX';
+      upper = upper.substring(4);
+    } else if (upper.startsWith('BSE:')) {
+      explicitEx = 'BSE';
+      upper = upper.substring(4);
+    } else if (upper.startsWith('NSE:')) {
+      explicitEx = 'NSE';
+      upper = upper.substring(4);
+    }
+    upper = upper.replaceAll('-EQ', '');
+    if (upper.length > 3 && upper.endsWith('MCX')) {
+      final candidate = upper.substring(0, upper.length - 3);
+      if (_mcxCommodities.contains(candidate) ||
+          candidate.startsWith('GOLD') ||
+          candidate.startsWith('SILVER') ||
+          candidate.startsWith('CRUDE') ||
+          candidate.startsWith('NATURAL') ||
+          candidate.startsWith('NATGAS')) {
+        upper = candidate;
+        explicitEx ??= 'MCX';
+      }
+    }
+    final isMcx = explicitEx == 'MCX' || _mcxCommodities.contains(upper);
+    final isBse = explicitEx == 'BSE' || upper == 'SENSEX' || upper == 'BANKEX';
+    final ex = isMcx ? 'MCX' : (isBse ? 'BSE' : 'NSE');
+    final isIndex = upper == 'NIFTY' ||
+        upper == 'NIFTY50' ||
+        upper == 'BANKNIFTY' ||
+        upper == 'SENSEX' ||
+        upper == 'FINNIFTY' ||
+        upper == 'MIDCPNIFTY' ||
+        upper == 'BANKEX';
+    return ScripInfo(
+      tradingSymbol: (isMcx || isIndex) ? upper : '$upper-EQ',
+      exchange: ex,
+      symbolToken: '',
+      instrumentType: isMcx ? 'COMMODITY' : (isIndex ? 'INDEX' : 'EQUITY'),
+      lotSize: 1,
+      name: upper,
+      tickSize: 0.05,
+    );
+  }
+
   void _selectChartInstrument(ScripInfo scrip, {double? knownLtp}) {
     final upperName = scrip.name.trim().toUpperCase();
-    final existingIdx = _chartInstruments.indexWhere((e) => e.name.toUpperCase() == upperName);
+    final upperEx = scrip.exchange.trim().toUpperCase();
+    final existingIdx = _chartInstruments.indexWhere(
+      (e) => e.name.toUpperCase() == upperName && e.exchange.toUpperCase() == upperEx,
+    );
     late ScripInfo target;
     if (existingIdx >= 0) {
       target = _chartInstruments[existingIdx];
@@ -3400,9 +3503,14 @@ class _ChartsViewState extends State<ChartsView> {
       builder: (ctx) => StatefulBuilder(
         builder: (context, setDlg) {
           final q = searchCtrl.text.trim().toUpperCase();
+          final parsedQuery = _buildScripFromQuery(q);
+          final normalizedQ = q.replaceAll('MCX:', '').replaceAll(' ', '');
           final localMatches = _chartInstruments.where((s) {
             if (q.isEmpty) return true;
-            return s.name.toUpperCase().contains(q) || s.tradingSymbol.toUpperCase().contains(q);
+            return s.name.toUpperCase().contains(q) ||
+                s.tradingSymbol.toUpperCase().contains(q) ||
+                s.name.toUpperCase().contains(parsedQuery.name) ||
+                ('${s.name}${s.exchange}').toUpperCase().contains(normalizedQ);
           }).toList();
 
           return AlertDialog(
@@ -3413,7 +3521,12 @@ class _ChartsViewState extends State<ChartsView> {
               children: [
                 Icon(Icons.search_rounded, color: Color(0xFF059669)),
                 SizedBox(width: 8),
-                Text('Search Any Indian Stock (NSE / BSE)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                Expanded(
+                  child: Text(
+                    'Search Stock / Commodity (NSE / BSE / MCX)',
+                    style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                  ),
+                ),
               ],
             ),
             content: SizedBox(
@@ -3426,7 +3539,7 @@ class _ChartsViewState extends State<ChartsView> {
                     controller: searchCtrl,
                     autofocus: true,
                     decoration: InputDecoration(
-                      hintText: 'Type symbol e.g. SUZLON, IRCTC, TRENT, HAL, ITC, RELIANCE...',
+                      hintText: 'Type e.g. GOLDM, SILVER, CRUDEOIL, NIFTY, RELIANCE...',
                       prefixIcon: const Icon(Icons.candlestick_chart_rounded, size: 18),
                       suffixIcon: searching
                           ? const Padding(padding: EdgeInsets.all(12), child: SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)))
@@ -3435,18 +3548,10 @@ class _ChartsViewState extends State<ChartsView> {
                       isDense: true,
                     ),
                     onSubmitted: (val) {
-                      final sym = val.trim().toUpperCase().replaceAll('-EQ', '').replaceAll(' ', '');
-                      if (sym.length >= 2) {
+                      if (val.trim().length >= 2) {
+                        final target = _buildScripFromQuery(val);
                         Navigator.pop(ctx);
-                        _selectChartInstrument(ScripInfo(
-                          tradingSymbol: '$sym-EQ',
-                          exchange: 'NSE',
-                          symbolToken: '',
-                          instrumentType: 'EQUITY',
-                          lotSize: 1,
-                          name: sym,
-                          tickSize: 0.05,
-                        ));
+                        _selectChartInstrument(target);
                       }
                     },
                     onChanged: (val) {
@@ -3457,7 +3562,7 @@ class _ChartsViewState extends State<ChartsView> {
                         debounce = Timer(const Duration(milliseconds: 260), () async {
                           if (!ctx.mounted) return;
                           setDlg(() => searching = true);
-                          final hits = await LiveMarketDataService().searchInstruments(clean, exchange: 'NSE');
+                          final hits = await LiveMarketDataService().searchInstruments(clean, exchange: 'ALL');
                           if (ctx.mounted) {
                             setDlg(() {
                               remoteMatches = hits;
@@ -3479,20 +3584,14 @@ class _ChartsViewState extends State<ChartsView> {
                       padding: const EdgeInsets.only(bottom: 8),
                       child: OutlinedButton.icon(
                         onPressed: () {
-                          final sym = q.replaceAll('-EQ', '').replaceAll(' ', '');
                           Navigator.pop(ctx);
-                          _selectChartInstrument(ScripInfo(
-                            tradingSymbol: '$sym-EQ',
-                            exchange: 'NSE',
-                            symbolToken: '',
-                            instrumentType: 'EQUITY',
-                            lotSize: 1,
-                            name: sym,
-                            tickSize: 0.05,
-                          ));
+                          _selectChartInstrument(parsedQuery);
                         },
                         icon: const Icon(Icons.show_chart_rounded, size: 16),
-                        label: Text('Open NSE:$q Live Chart', style: const TextStyle(fontWeight: FontWeight.w700)),
+                        label: Text(
+                          'Open ${parsedQuery.exchange}:${parsedQuery.name} Live Chart',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
                       ),
                     ),
                   Expanded(
@@ -3501,20 +3600,28 @@ class _ChartsViewState extends State<ChartsView> {
                         if (remoteMatches.isNotEmpty) ...[
                           const Padding(
                             padding: EdgeInsets.symmetric(vertical: 4),
-                            child: Text('LIVE NSE RESULTS', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF059669))),
+                            child: Text('LIVE EXCHANGE RESULTS', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF059669))),
                           ),
                           ...remoteMatches.map((item) {
                             final sym = (item['symbol'] ?? '').toString().toUpperCase();
-                            final tradSym = (item['tradingSymbol'] ?? '$sym-EQ').toString().toUpperCase();
                             final exch = (item['exchange'] ?? 'NSE').toString().toUpperCase();
+                            final tradSym = (item['tradingSymbol'] ?? (exch == 'MCX' ? sym : '$sym-EQ')).toString().toUpperCase();
                             final tok = (item['token'] ?? '').toString();
                             final ltp = (item['ltp'] as num?)?.toDouble() ?? 0.0;
+                            final isMcx = exch == 'MCX';
                             return ListTile(
                               dense: true,
                               leading: CircleAvatar(
                                 radius: 15,
-                                backgroundColor: const Color(0xFFECFDF5),
-                                child: Text(sym.isNotEmpty ? sym[0] : 'N', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF059669))),
+                                backgroundColor: isMcx ? const Color(0xFFFEF3C7) : const Color(0xFFECFDF5),
+                                child: Text(
+                                  sym.isNotEmpty ? sym[0] : 'N',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    color: isMcx ? const Color(0xFFD97706) : const Color(0xFF059669),
+                                  ),
+                                ),
                               ),
                               title: Text(sym, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
                               subtitle: Text('$exch • $tradSym', style: const TextStyle(fontSize: 11)),
@@ -3526,7 +3633,7 @@ class _ChartsViewState extends State<ChartsView> {
                                     tradingSymbol: tradSym,
                                     exchange: exch,
                                     symbolToken: tok,
-                                    instrumentType: 'EQUITY',
+                                    instrumentType: isMcx ? 'COMMODITY' : 'EQUITY',
                                     lotSize: 1,
                                     name: sym,
                                     tickSize: 0.05,
@@ -3540,17 +3647,30 @@ class _ChartsViewState extends State<ChartsView> {
                         ],
                         const Padding(
                           padding: EdgeInsets.symmetric(vertical: 4),
-                          child: Text('POPULAR INDIAN STOCKS & INDICES', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF64748B))),
+                          child: Text('POPULAR STOCKS, INDICES & MCX COMMODITIES', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF64748B))),
                         ),
                         ...localMatches.map((item) {
                           final qte = LiveMarketDataService().getQuote(item.name) ?? LiveMarketDataService().getQuote(item.tradingSymbol.replaceAll('-EQ', ''));
                           final ltp = (qte != null && qte.ltp > 0) ? qte.ltp : (_basePrices[item.name] ?? 0.0);
+                          final isIdx = item.instrumentType == 'INDEX';
+                          final isMcx = item.exchange == 'MCX' || item.instrumentType == 'COMMODITY';
                           return ListTile(
                             dense: true,
                             leading: CircleAvatar(
                               radius: 15,
-                              backgroundColor: item.instrumentType == 'INDEX' ? const Color(0xFFE0E7FF) : const Color(0xFFECFDF5),
-                              child: Text(item.name[0], style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: item.instrumentType == 'INDEX' ? const Color(0xFF3730A3) : const Color(0xFF059669))),
+                              backgroundColor: isMcx
+                                  ? const Color(0xFFFEF3C7)
+                                  : (isIdx ? const Color(0xFFE0E7FF) : const Color(0xFFECFDF5)),
+                              child: Text(
+                                item.name[0],
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  color: isMcx
+                                      ? const Color(0xFFD97706)
+                                      : (isIdx ? const Color(0xFF3730A3) : const Color(0xFF059669)),
+                                ),
+                              ),
                             ),
                             title: Text(item.name, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
                             subtitle: Text('${item.exchange} ${item.instrumentType}', style: const TextStyle(fontSize: 11)),

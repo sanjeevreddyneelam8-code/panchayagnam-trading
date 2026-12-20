@@ -147,14 +147,48 @@ class LiveMarketDataService extends ChangeNotifier {
     }
   }
 
-  LiveQuote? getQuote(String rawSymbol) {
-    final clean = rawSymbol
+  static const Set<String> _commodityAliases = {
+    'GOLD',
+    'GOLDM',
+    'GOLDPETAL',
+    'GOLDGUINEA',
+    'SILVER',
+    'SILVERM',
+    'SILVERMIC',
+    'CRUDEOIL',
+    'CRUDEOILM',
+    'NATURALGAS',
+    'NATGASMINI',
+    'COPPER',
+    'ZINC',
+    'ZINCMINI',
+    'ALUMINIUM',
+    'LEAD',
+    'NICKEL',
+  };
+
+  String _normalizeSymbolKey(String rawSymbol) {
+    var clean = rawSymbol
         .toUpperCase()
+        .replaceAll('MCX:', '')
+        .replaceAll('NSE:', '')
+        .replaceAll('BSE:', '')
         .replaceAll(' 50', '')
         .replaceAll(' ', '')
         .split('-')
         .first
         .trim();
+    if (clean.length > 3 && clean.endsWith('MCX')) {
+      final base = clean.substring(0, clean.length - 3);
+      if (_commodityAliases.contains(base)) {
+        clean = base;
+      }
+    }
+    return clean;
+  }
+
+  LiveQuote? getQuote(String rawSymbol) {
+    final clean = _normalizeSymbolKey(rawSymbol);
     if (_quotes.containsKey(clean)) return _quotes[clean];
     if (_commodities.containsKey(clean)) return _commodities[clean];
     if (clean == 'NIFTY50' && _quotes.containsKey('NIFTY')) return _quotes['NIFTY'];
@@ -168,7 +202,7 @@ class LiveMarketDataService extends ChangeNotifier {
   }
 
   LiveQuote? getCommodityQuote(String rawSymbol) {
-    final clean = rawSymbol.toUpperCase().trim();
+    final clean = _normalizeSymbolKey(rawSymbol);
     return _commodities[clean];
   }
 

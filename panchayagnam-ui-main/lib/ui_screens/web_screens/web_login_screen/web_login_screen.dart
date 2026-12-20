@@ -179,7 +179,6 @@ class _LeftHeroPanel extends StatefulWidget {
 class _LeftHeroPanelState extends State<_LeftHeroPanel>
     with SingleTickerProviderStateMixin {
   late AnimationController _waveCtrl;
-  String _selectedBias = 'BULL'; // 'BULL' | 'BEAR'
 
   @override
   void initState() {
@@ -348,160 +347,24 @@ class _LeftHeroPanelState extends State<_LeftHeroPanel>
   }
 
   Widget _buildInteractiveBullBearCard() {
-    final isBull = _selectedBias == 'BULL';
-    return AnimatedBuilder(
-      animation: _waveCtrl,
-      builder: (context, _) {
-        final pulse = 0.5 + 0.5 * math.sin(_waveCtrl.value * 2 * math.pi);
-        return Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: (isBull ? const Color(0xFF22D3EE) : const Color(0xFFF87171)).withOpacity(0.55 + 0.25 * pulse),
-              width: 1.6,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: (isBull ? const Color(0xFF06B6D4) : const Color(0xFFEF4444)).withOpacity(0.28),
-                blurRadius: 24,
-                offset: const Offset(0, 8),
-              ),
-            ],
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Glowing Bull vs Bear hero image directly matching Image 2
-              SizedBox(
-                height: 210,
-                width: double.infinity,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Image.asset(
-                      'assets/images/bull_vs_bear.jpg',
-                      fit: BoxFit.cover,
-                      alignment: Alignment.center,
-                    ),
-                    // Interactive left (Bull) & right (Bear) glow overlay on tap
-                    Row(
-                      children: [
-                        Expanded(
-                          child: InkWell(
-                            onTap: () => setState(() => _selectedBias = 'BULL'),
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 220),
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.bottomCenter,
-                                  end: Alignment.topCenter,
-                                  colors: [
-                                    isBull ? const Color(0xFF00C853).withOpacity(0.24) : Colors.transparent,
-                                    Colors.transparent,
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          child: InkWell(
-                            onTap: () => setState(() => _selectedBias = 'BEAR'),
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 220),
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.bottomCenter,
-                                  end: Alignment.topCenter,
-                                  colors: [
-                                    !isBull ? const Color(0xFFFF1744).withOpacity(0.24) : Colors.transparent,
-                                    Colors.transparent,
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              // Interactive Bull / Bear Auto-Trading Switcher Bar
-              Container(
-                color: const Color(0xFF031926).withOpacity(0.92),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(10),
-                        onTap: () => setState(() => _selectedBias = 'BULL'),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: isBull ? const Color(0xFF059669).withOpacity(0.32) : Colors.transparent,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: isBull ? const Color(0xFF00E676) : Colors.white.withOpacity(0.14),
-                            ),
-                          ),
-                          child: const Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(Icons.trending_up_rounded, color: Color(0xFF00E676), size: 17),
-                              SizedBox(width: 6),
-                              Flexible(
-                                child: Text(
-                                  'BULL · BUY CALLS',
-                                  style: TextStyle(color: Color(0xFF6EE7B7), fontSize: 11.5, fontWeight: FontWeight.w800),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(10),
-                        onTap: () => setState(() => _selectedBias = 'BEAR'),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: !isBull ? const Color(0xFFDC2626).withOpacity(0.30) : Colors.transparent,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: !isBull ? const Color(0xFFFF5252) : Colors.white.withOpacity(0.14),
-                            ),
-                          ),
-                          child: const Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(Icons.trending_down_rounded, color: Color(0xFFFF5252), size: 17),
-                              SizedBox(width: 6),
-                              Flexible(
-                                child: Text(
-                                  'BEAR · SELL PUTS',
-                                  style: TextStyle(color: Color(0xFFFCA5A5), fontSize: 11.5, fontWeight: FontWeight.w800),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        );
-      },
+    // Borderless glowing Bull vs Bear hero artwork blended directly into the background
+    return SizedBox(
+      height: 215,
+      width: double.infinity,
+      child: ShaderMask(
+        shaderCallback: (bounds) => const RadialGradient(
+          center: Alignment.center,
+          radius: 0.92,
+          colors: [Colors.white, Colors.white, Colors.transparent],
+          stops: [0.0, 0.72, 1.0],
+        ).createShader(bounds),
+        blendMode: BlendMode.dstIn,
+        child: Image.asset(
+          'assets/images/bull_vs_bear.jpg',
+          fit: BoxFit.cover,
+          alignment: Alignment.center,
+        ),
+      ),
     );
   }
 

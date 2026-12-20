@@ -657,14 +657,17 @@ class _LiveMarketSearchDialogState extends State<LiveMarketSearchDialog> {
       final mapped = <Map<String, dynamic>>[];
       for (final h in hits) {
         final sym = (h['symbol'] ?? '').toString().trim().toUpperCase();
+        final exch = (h['exchange'] ?? 'NSE').toString().trim().toUpperCase();
         if (sym.isEmpty || existingSyms.contains(sym)) continue;
         final ltp = (h['ltp'] as num?)?.toDouble() ?? 0.0;
         final prevClose = (h['prevClose'] as num?)?.toDouble() ?? ltp;
         mapped.add({
           'symbol': sym,
           'token': (h['token'] ?? '').toString(),
-          'exchange': (h['exchange'] ?? 'NSE').toString(),
-          'type': 'Angel One Equity · ${(h['tradingSymbol'] ?? '$sym-EQ')}',
+          'exchange': exch,
+          'type': exch == 'MCX'
+              ? 'MCX Commodity · ${(h['tradingSymbol'] ?? sym)}'
+              : 'Angel One Equity · ${(h['tradingSymbol'] ?? '$sym-EQ')}',
           'price': ltp,
           'prevClose': prevClose > 0 ? prevClose : ltp,
           'oi': '',
