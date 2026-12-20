@@ -1696,12 +1696,14 @@ class _ChartsViewState extends State<ChartsView> {
           if (script.plotKind == 'strategy_ema' && i > script.period) {
             final side = closes[i] > ev ? 1 : -1;
             if (prevSide != 0 && side != prevSide) {
+              final isBuySig = side == 1;
               markers.add({
                 'time': sortedTimes[i],
-                'position': side == 1 ? 'belowBar' : 'aboveBar',
-                'color': script.colorHex,
-                'shape': side == 1 ? 'arrowUp' : 'arrowDown',
-                'text': side == 1 ? 'BUY' : 'SELL',
+                'position': isBuySig ? 'belowBar' : 'aboveBar',
+                'color': isBuySig ? '#00C853' : '#FF1744',
+                'shape': isBuySig ? 'arrowUp' : 'arrowDown',
+                'size': 2,
+                'text': isBuySig ? 'BUY' : 'SELL',
               });
             }
             prevSide = side;
@@ -1716,7 +1718,7 @@ class _ChartsViewState extends State<ChartsView> {
       });
     }
 
-    // De-clutter candle markers: keep short concise labels, avoid exact-bar stacking, and cap noisy markers
+    // De-clutter candle markers, enforce green BUY / red SELL bold highlight, and cap dense labels
     markers.sort((a, b) => (a['time'] as int).compareTo(b['time'] as int));
     final cleanMarkers = <Map<String, dynamic>>[];
     final seenSlots = <String>{};
@@ -1725,12 +1727,20 @@ class _ChartsViewState extends State<ChartsView> {
       if (seenSlots.contains(key)) continue;
       seenSlots.add(key);
       final rawTxt = (m['text'] ?? '').toString().trim();
+      final upperTxt = rawTxt.toUpperCase();
+      final isBuy = (m['position'] == 'belowBar') ||
+          upperTxt.contains('BUY') ||
+          upperTxt.contains('LONG') ||
+          upperTxt.contains('BULL') ||
+          upperTxt.contains('HAMMER');
       final compactTxt = rawTxt.length > 10
-          ? (rawTxt.toUpperCase().contains('BUY') ? 'BUY' : (rawTxt.toUpperCase().contains('SELL') ? 'SELL' : rawTxt.substring(0, 8)))
+          ? (isBuy ? 'BUY' : 'SELL')
           : rawTxt;
       cleanMarkers.add({
         ...m,
-        'text': compactTxt,
+        'color': isBuy ? '#00C853' : '#FF1744',
+        'size': 2,
+        'text': compactTxt.isEmpty ? (isBuy ? 'BUY' : 'SELL') : compactTxt,
       });
     }
     final visibleMarkers = cleanMarkers.length > 42
@@ -2158,8 +2168,38 @@ class _ChartsViewState extends State<ChartsView> {
       mainSeries.setData(candles);
     }
 
-    if (chartMarkers && chartMarkers.length > 0 && typeof mainSeries.setMarkers === 'function') {
-      mainSeries.setMarkers(chartMarkers);
+    var candleLowMap = {};
+    var candleHighMap = {};
+    function indexCandleBounds() {
+      candleLowMap = {};
+      candleHighMap = {};
+      for (var bi = 0; bi < candles.length; bi++) {
+        candleLowMap[candles[bi].time] = candles[bi].low;
+        candleHighMap[candles[bi].time] = candles[bi].high;
+      }
+    }
+    indexCandleBounds();
+
+    function applyBoldMarkers(rawList) {
+      chartMarkers = Array.isArray(rawList) ? rawList : [];
+      if (typeof mainSeries.setMarkers === 'function') {
+        var arrowsOnly = chartMarkers.map(function(m) {
+          var isBuy = (m.position === 'belowBar') || ((m.text || '').toUpperCase().indexOf('BUY') >= 0);
+          return {
+            time: m.time,
+            position: m.position,
+            color: isBuy ? '#00C853' : '#FF1744',
+            shape: m.shape || (isBuy ? 'arrowUp' : 'arrowDown'),
+            size: 2,
+            text: '',
+          };
+        });
+        mainSeries.setMarkers(arrowsOnly);
+      }
+      if (typeof redraw === 'function') setTimeout(redraw, 60);
+    }
+    if (chartMarkers && chartMarkers.length > 0) {
+      applyBoldMarkers(chartMarkers);
     }
     var priceGuides = (chartPivots || []).concat(chartOiLevels || []);
     for (var pg = 0; pg < priceGuides.length; pg++) {
@@ -2647,6 +2687,60 @@ class _ChartsViewState extends State<ChartsView> {
           ctx.stroke();
         }
       }
+
+      // Draw bold, highlighted Green BUY & Red SELL pill badges for all active signals
+      if (Array.isArray(chartMarkers) && chartMarkers.length > 0) {
+        ctx.save();
+        ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        for (var mi = 0; mi < chartMarkers.length; mi++) {
+          var mk = chartMarkers[mi];
+          var mx = chart.timeScale().timeToCoordinate(mk.time);
+          if (mx === null || mx < 12 || mx > canvas.width - 70) continue;
+          var lbl = (mk.text || '').toString().trim();
+          var upperLbl = lbl.toUpperCase();
+          var isBuy = (mk.position === 'belowBar') || upperLbl.indexOf('BUY') >= 0 || upperLbl.indexOf('BULL') >= 0;
+          var refPrice = isBuy ? candleLowMap[mk.time] : candleHighMap[mk.time];
+          if (refPrice === undefined || refPrice === null) continue;
+          var py = mainSeries.priceToCoordinate(refPrice);
+          if (py === null) continue;
+
+          var badgeText = (isBuy ? '▲ ' : '▼ ') + (lbl || (isBuy ? 'BUY' : 'SELL'));
+          var tw = ctx.measureText(badgeText).width;
+          var padX = 8;
+          var bw = tw + padX * 2;
+          var bh = 20;
+          var bx = Math.max(8, Math.min(canvas.width - bw - 68, mx - bw / 2));
+          var by = isBuy ? Math.min(canvas.height - bh - 8, py + 20) : Math.max(8, py - 40);
+
+          ctx.shadowColor = isBuy ? 'rgba(0, 200, 83, 0.55)' : 'rgba(255, 23, 68, 0.55)';
+          ctx.shadowBlur = 8;
+          ctx.fillStyle = isBuy ? '#059669' : '#DC2626';
+          ctx.strokeStyle = isBuy ? '#69F0AE' : '#FF8A80';
+          ctx.lineWidth = 1.5;
+
+          ctx.beginPath();
+          var r = 6;
+          ctx.moveTo(bx + r, by);
+          ctx.lineTo(bx + bw - r, by);
+          ctx.quadraticCurveTo(bx + bw, by, bx + bw, by + r);
+          ctx.lineTo(bx + bw, by + bh - r);
+          ctx.quadraticCurveTo(bx + bw, by + bh, bx + bw - r, by + bh);
+          ctx.lineTo(bx + r, by + bh);
+          ctx.quadraticCurveTo(bx, by + bh, bx, by + bh - r);
+          ctx.lineTo(bx, by + r);
+          ctx.quadraticCurveTo(bx, by, bx + r, by);
+          ctx.closePath();
+          ctx.fill();
+          ctx.shadowBlur = 0;
+          ctx.stroke();
+
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillText(badgeText, bx + bw / 2, by + bh / 2 + 0.5);
+        }
+        ctx.restore();
+      }
     }
 
     window.setDrawTool = function(tool) {
@@ -2782,7 +2876,8 @@ class _ChartsViewState extends State<ChartsView> {
           macdSig = msg.macdSignal || macdSig;
           macdHist = msg.macdHist || macdHist;
           mainSeries.setData(isOhlcType ? candles : lines);
-          if (msg.markers && typeof mainSeries.setMarkers === 'function') mainSeries.setMarkers(msg.markers);
+          indexCandleBounds();
+          if (msg.markers) applyBoldMarkers(msg.markers);
           if (volSeries) volSeries.setData(vols);
           if (ema9Series) ema9Series.setData(ema9s);
           if (emaSeries) emaSeries.setData(emas);
