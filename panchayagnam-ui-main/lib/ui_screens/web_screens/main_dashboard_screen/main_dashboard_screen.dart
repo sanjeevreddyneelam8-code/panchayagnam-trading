@@ -23,7 +23,6 @@ import '../../../service/copy_trading_engine.dart';
 import '../../../service/live_market_data_service.dart';
 import '../../../service/wallet_service.dart';
 import '../../../service/subscription_service.dart';
-import '../../../reusable_widets/payment_gateway_dialog.dart';
 import '../../../reusable_widets/subscription_management_dialog.dart';
 import '../../../reusable_widets/wallet_recharge_dialog.dart';
 import '../../../service/static_ip_service.dart';
@@ -1143,7 +1142,7 @@ class _MainDashboardState extends State<MainDashboard> {
 
           // Compact Global Live Search Box (Angel One + Panchayagnam Live Discovery)
           ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 188, minWidth: 135),
+            constraints: const BoxConstraints(maxWidth: 168, minWidth: 120),
             child: InkWell(
               onTap: () => _showQuickSearchDialog(context),
               borderRadius: BorderRadius.circular(6),
@@ -1211,7 +1210,7 @@ class _MainDashboardState extends State<MainDashboard> {
                           },
                           borderRadius: BorderRadius.circular(6),
                           child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                             decoration: BoxDecoration(
                               color: isActive ? const Color(0xFF059669).withOpacity(0.18) : const Color(0xFF64748B).withOpacity(0.18),
                               borderRadius: BorderRadius.circular(6),
@@ -1306,7 +1305,7 @@ class _MainDashboardState extends State<MainDashboard> {
                         behavior: HitTestBehavior.opaque,
                         onTap: () => _showReferAndEarnDialog(context),
                         child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                           decoration: BoxDecoration(
                             gradient: LinearGradient(
                               colors: isDark
@@ -1449,77 +1448,6 @@ class _MainDashboardState extends State<MainDashboard> {
                             ),
                           );
                         },
-                      );
-                    },
-                  ),
-
-                  const SizedBox(width: 6),
-
-                  // Client Free Trial / 30-Day Subscription Pill (opens Subscription & Renewal Console)
-                  ValueListenableBuilder<SubscriptionStatusInfo?>(
-                    valueListenable: SubscriptionService.instance.statusNotifier,
-                    builder: (context, sub, _) {
-                      final isOwner = WalletService.instance.isOwnerExempt || currentUserRole == 'SUPER_ADMIN';
-                      if (isOwner || sub?.isLegacyUser == true) return const SizedBox.shrink();
-                      final isExp = sub?.expired ?? false;
-                      final isWarn = !isExp && sub?.notificationLevel == 'WARNING';
-                      final isTrial = sub?.isTrial ?? true;
-                      final chipText = sub == null
-                          ? 'Free Trial (5D)'
-                          : (isExp
-                              ? 'Expired • Renew'
-                              : (isWarn
-                                  ? 'Expires Tomorrow'
-                                  : (isTrial
-                                      ? 'Trial Day ${sub.cycleDay}/5'
-                                      : 'Pro Day ${sub.cycleDay}/30')));
-                      final Color chipBg = isExp
-                          ? const Color(0xFF991B1B)
-                          : (isWarn
-                              ? const Color(0xFFB45309)
-                              : (isTrial
-                                  ? const Color(0xFF0369A1).withOpacity(0.85)
-                                  : const Color(0xFF047857).withOpacity(0.85)));
-                      final Color chipBorder = isExp
-                          ? const Color(0xFFFCA5A5)
-                          : (isWarn ? const Color(0xFFFDE047) : const Color(0xFF38BDF8).withOpacity(0.7));
-                      return Tooltip(
-                        message: sub != null
-                            ? '${sub.planName} • Start: ${sub.startDateFormatted} • Expiry: ${sub.endDateFormatted} • Click to manage or renew'
-                            : 'View Free Trial & 30-Day Subscription Plan',
-                        child: InkWell(
-                          onTap: () => SubscriptionManagementDialog.show(context),
-                          borderRadius: BorderRadius.circular(6),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                            decoration: BoxDecoration(
-                              color: chipBg,
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(color: chipBorder),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  isExp
-                                      ? Icons.lock_clock_rounded
-                                      : (isWarn ? Icons.warning_amber_rounded : Icons.verified_rounded),
-                                  size: 13,
-                                  color: Colors.white,
-                                ),
-                                const SizedBox(width: 5),
-                                Text(
-                                  chipText,
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w800,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
                       );
                     },
                   ),
@@ -4918,248 +4846,6 @@ class _MainDashboardState extends State<MainDashboard> {
   }
 }
 
-// ─── Subscription Expiry Card ─────────────────────────────────────────────────
-
-class _SubscriptionExpiryCard extends StatelessWidget {
-  final bool collapsed;
-  const _SubscriptionExpiryCard({required this.collapsed});
-
-  int get _expiresInDays {
-    final raw = html.window.sessionStorage['expiresInDays'] ?? '';
-    return int.tryParse(raw) ?? 0;
-  }
-
-  Color get _statusColor {
-    final days = _expiresInDays;
-    if (days <= 5) return const Color(0xFFEF4444);
-    if (days <= 15) return const Color(0xFFF59E0B);
-    return const Color(0xFF10B981);
-  }
-
-  String get _statusLabel {
-    final days = _expiresInDays;
-    if (days <= 0) return 'Expired';
-    if (days <= 5) return 'Critical';
-    if (days <= 15) return 'Expiring Soon';
-    return 'Active';
-  }
-
-  IconData get _statusIcon {
-    final days = _expiresInDays;
-    if (days <= 0) return Icons.cancel_rounded;
-    if (days <= 5) return Icons.warning_amber_rounded;
-    if (days <= 15) return Icons.hourglass_bottom_rounded;
-    return Icons.verified_rounded;
-  }
-
-  double get _progress {
-    final days = _expiresInDays.clamp(0, 30);
-    return days / 30;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final days = _expiresInDays;
-    final color = _statusColor;
-
-    if (collapsed) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        child: Tooltip(
-          message: days <= 0
-              ? 'Subscription Expired'
-              : 'Expires in $days day${days == 1 ? '' : 's'}',
-          preferBelow: false,
-          decoration: BoxDecoration(
-            color: const Color(0xFF064E3B),
-            borderRadius: BorderRadius.circular(7),
-            border: Border.all(color: _kGradientTop.withOpacity(0.4)),
-          ),
-          textStyle: const TextStyle(
-            color: Color(0xFFECFDF5),
-            fontSize: 11.5,
-            fontWeight: FontWeight.w500,
-          ),
-          child: Container(
-            height: 40,
-            decoration: BoxDecoration(
-              color: color.withOpacity(0.12),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: color.withOpacity(0.35)),
-            ),
-            child: Center(child: Icon(_statusIcon, color: color, size: 17)),
-          ),
-        ),
-      );
-    }
-
-    return AnimatedContainer(
-      duration: _kAnimDuration,
-      curve: _kAnimCurve,
-      margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.08),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withOpacity(0.28), width: 1.2),
-        boxShadow: [
-          BoxShadow(
-            color: color.withOpacity(0.15),
-            blurRadius: 12,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 28,
-                height: 28,
-                decoration: BoxDecoration(
-                  color: color.withOpacity(0.18),
-                  borderRadius: BorderRadius.circular(7),
-                  border: Border.all(color: color.withOpacity(0.35)),
-                ),
-                child: Icon(_statusIcon, color: color, size: 14),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Subscription',
-                      style: TextStyle(
-                        color: ThemeModeService.isDark ? Colors.white : const Color(0xFF0F172A),
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 0.2,
-                      ),
-                    ),
-                    const SizedBox(height: 1),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 1.5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: color.withOpacity(0.18),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        _statusLabel,
-                        style: TextStyle(
-                          color: color,
-                          fontSize: 8.5,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.5,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 10),
-
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                days <= 0 ? '0' : '$days',
-                style: TextStyle(
-                  color: color,
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                  height: 1,
-                  letterSpacing: -0.5,
-                ),
-              ),
-              const SizedBox(width: 4),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 3),
-                child: Text(
-                  days == 1 ? 'day left' : 'days left',
-                  style: TextStyle(
-                    color: Colors.white.withOpacity(0.5),
-                    fontSize: 10,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 8),
-
-          ClipRRect(
-            borderRadius: BorderRadius.circular(4),
-            child: Stack(
-              children: [
-                Container(
-                  height: 5,
-                  width: double.infinity,
-                  color: Colors.white.withOpacity(0.08),
-                ),
-                FractionallySizedBox(
-                  widthFactor: _progress,
-                  child: Container(
-                    height: 5,
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [color.withOpacity(0.7), color],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 8),
-
-          InkWell(
-            onTap: () => PaymentGatewayDialog.show(
-              context,
-              initialPlan: 'Starter Plan (20 Demats)',
-              initialAmount: 1999.0,
-            ),
-            borderRadius: BorderRadius.circular(6),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.08),
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: Colors.white.withOpacity(0.2)),
-              ),
-              child: const Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.payment, size: 12, color: Colors.white),
-                  SizedBox(width: 4),
-                  Text(
-                    'Renew / Pay Online',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 class _LogoutConfirmDialog extends StatefulWidget {
   const _LogoutConfirmDialog();
@@ -5496,11 +5182,6 @@ class _AnimatedSidebar extends StatelessWidget {
               },
             ),
           ),
-
-          if (userRole != 'SUPER_ADMIN') ...[
-            _SidebarDivider(bottom: 4),
-            _SubscriptionExpiryCard(collapsed: collapsed),
-          ],
 
           _SidebarDivider(bottom: 8),
           Padding(
@@ -6354,7 +6035,7 @@ class _AIChatSupportDialogState extends State<_AIChatSupportDialog> {
 
     if (lower.contains('renew') || lower.contains('pay') || lower.contains('plan') || lower.contains('subscri') || lower.contains('pricing') || lower.contains('cost')) {
       return "💳 Subscriptions & Flexible Client Pricing:\n\n"
-          "• Click 'Renew / Pay Online' at the bottom-left of the sidebar.\n"
+          "• Click the 'Credit' chip in the top bar or open Profile -> 'Account' to manage plans & billing.\n"
           "• Plans are tailored to your interest: Starter (20 Accounts), Pro (50 Accounts), or custom Institutional scale.\n"
           "• Supports secure UPI, Credit/Debit Cards, and NetBanking.";
     }
