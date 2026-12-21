@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../bloc/ip_based_bloc/ip_bloc.dart';
+import '../../../models/ip_model.dart';
 import '../../../service/ip_service.dart';
 import 'ip_theme_colors.dart';
 
@@ -24,18 +25,23 @@ class _SaveIpScreenState extends State<SaveIpScreen>
 
   final _bulkPasteCtrl = TextEditingController();
   final _quickPasteCtrl = TextEditingController();
-  final _proxyIpCtrl = TextEditingController(text: '62.93.164.201');
+  final _proxyIpCtrl = TextEditingController();
   final _proxyPortCtrl = TextEditingController();
-  final _proxyUserCtrl = TextEditingController(text: '4egsdNzu_1');
+  final _proxyUserCtrl = TextEditingController();
   final _proxyPassCtrl = TextEditingController();
+  final _assignClientCtrl = TextEditingController();
+  String _assignBroker = 'ANGELONE';
+  String _assignIp = '200.97.177.140';
+  bool _assigningIp = false;
+  bool _cleaningPool = false;
   String _proxyType = 'HTTP';
   bool _savingProxy = false;
   bool _proxyActive = false;
   String? _probedOutboundIp;
   bool? _whitelistCompatible;
   String? _proxyStatusMsg;
-  Map<String, dynamic> _brokerCounters = {};
   List<Map<String, dynamic>> _brokerAllocations = [];
+  List<IpDetail> _reportDetails = [];
 
   late final AnimationController _pageController;
   late final Animation<double> _pageFade;
@@ -66,9 +72,14 @@ class _SaveIpScreenState extends State<SaveIpScreen>
       final resp = await IpRepository().fetchAllIps();
       final proxyMeta = await IpRepository().fetchIpProxies();
       final allocMeta = await IpRepository().fetchBrokerAllocations();
+      IpReportResponse? reportMeta;
+      try {
+        reportMeta = await IpRepository().fetchIpReport();
+      } catch (_) {}
       if (mounted) {
         setState(() {
           _savedPoolIps = List<String>.from(resp.data);
+          _reportDetails = reportMeta?.data.details ?? [];
           if (proxyMeta != null) {
             _proxyActive = proxyMeta['profitmartProxyActive'] == true;
             _probedOutboundIp = proxyMeta['profitmartOutboundIp']?.toString();
@@ -109,9 +120,6 @@ class _SaveIpScreenState extends State<SaveIpScreen>
             }
           }
           if (allocMeta != null) {
-            _brokerCounters = allocMeta['counters'] is Map
-                ? Map<String, dynamic>.from(allocMeta['counters'] as Map)
-                : {};
             _brokerAllocations = (allocMeta['allocations'] as List? ?? [])
                 .whereType<Map>()
                 .map((e) => Map<String, dynamic>.from(e))
@@ -415,8 +423,59 @@ class _SaveIpScreenState extends State<SaveIpScreen>
     _proxyPortCtrl.dispose();
     _proxyUserCtrl.dispose();
     _proxyPassCtrl.dispose();
+    _assignClientCtrl.dispose();
     _pageController.dispose();
     super.dispose();
+  }
+
+  Future<void> _cleanupPoolDuplicates() async {
+    setState(() => _cleaningPool = true);
+    try {
+      final res = await IpRepository().cleanupDuplicateIps();
+      await _loadSavedPool();
+      if (!mounted) return;
+      context.read<IpBloc>().add(FetchIpReportEvent());
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text((res['message'] ?? 'Pool cleaned successfully').toString()),
+          backgroundColor: const Color(0xFF059669),
+        ),
+      );
+    } catch (e) {
+      if (mounted) _showErrorSnackbar(context, e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _cleaningPool = false);
+    }
+  }
+
+  Future<void> _assignManualIpToClient() async {
+    final cid = _assignClientCtrl.text.trim();
+    if (cid.isEmpty) {
+      _showErrorSnackbar(context, 'Enter a Client ID (e.g. rojs1201 or S559395)');
+      return;
+    }
+    setState(() => _assigningIp = true);
+    try {
+      final res = await IpRepository().assignIpToClient(
+        brokerType: _assignBroker,
+        clientId: cid,
+        ipAddress: _assignIp,
+      );
+      _assignClientCtrl.clear();
+      await _loadSavedPool();
+      if (!mounted) return;
+      context.read<IpBloc>().add(FetchIpReportEvent());
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text((res['message'] ?? 'Assigned $_assignIp to $cid ($_assignBroker)').toString()),
+          backgroundColor: const Color(0xFF059669),
+        ),
+      );
+    } catch (e) {
+      if (mounted) _showErrorSnackbar(context, e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _assigningIp = false);
+    }
   }
 
   @override
@@ -447,6 +506,8 @@ class _SaveIpScreenState extends State<SaveIpScreen>
                     _buildHeader(),
                     const SizedBox(height: 18),
                     _buildSavedPoolCard(),
+                    const SizedBox(height: 18),
+                    _buildBrokerAllocationsCard(),
                     const SizedBox(height: 20),
                     _buildIpFieldsCard(state),
                     const SizedBox(height: 20),
@@ -642,7 +703,7 @@ class _SaveIpScreenState extends State<SaveIpScreen>
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Active Multi-Broker Static IP Pool (${_proxyItems.isNotEmpty ? _proxyItems.length : _savedPoolIps.length} IPs · Loop Order 1 → N per Broker)',
+                  'Active Multi-Broker Static IP Pool (${_proxyItems.isNotEmpty ? _proxyItems.length : _savedPoolIps.length} Unique IPs)',
                   style: const TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
@@ -650,6 +711,19 @@ class _SaveIpScreenState extends State<SaveIpScreen>
                   ),
                 ),
               ),
+              OutlinedButton.icon(
+                onPressed: _cleaningPool ? null : _cleanupPoolDuplicates,
+                icon: _cleaningPool
+                    ? const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.cleaning_services_rounded, size: 14),
+                label: Text(_cleaningPool ? 'Cleaning...' : 'Clean Duplicates'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppTheme.primary,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+              const SizedBox(width: 4),
               IconButton(
                 onPressed: _loadSavedPool,
                 icon: const Icon(Icons.refresh_rounded, size: 18),
@@ -659,7 +733,7 @@ class _SaveIpScreenState extends State<SaveIpScreen>
           ),
           const SizedBox(height: 6),
           const Text(
-            'When clients add Demat or Child accounts: AngelOne #1 → IP #1, AngelOne #2 → IP #2, Motilal #1 → IP #1 (checks 1..N per broker).',
+            'Rule: Each IP supports 1 account per broker (1 AngelOne + 1 Motilal + 1 ProfitMart + 1 Zerodha + 1 Upstox). Same broker accounts never share an IP.',
             style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
           ),
           const SizedBox(height: 12),
@@ -740,6 +814,48 @@ class _SaveIpScreenState extends State<SaveIpScreen>
   }
 
   Widget _buildBrokerAllocationsCard() {
+    const trackedBrokers = ['ANGELONE', 'PROFITMART', 'MOTILAL', 'ZERODHA', 'UPSTOX'];
+    final Map<String, Map<String, String>> matrix = {};
+    final List<String> orderedIps = [];
+
+    void ensureIp(String ip) {
+      final clean = ip.split(':').first.trim();
+      if (clean.isEmpty) return;
+      if (!matrix.containsKey(clean)) {
+        matrix[clean] = {};
+        orderedIps.add(clean);
+      }
+    }
+
+    for (final item in _proxyItems) {
+      final exit = (item['verifiedExitIp'] ?? item['whitelistIp'] ?? item['ipAddress'] ?? '').toString().trim();
+      ensureIp(exit);
+    }
+    for (final d in _reportDetails) {
+      ensureIp(d.ipAddress);
+      final clean = d.ipAddress.split(':').first.trim();
+      for (final acc in d.accounts) {
+        final b = (acc.brokerType ?? '').toUpperCase();
+        final cid = acc.clientId ?? '';
+        if (b.isNotEmpty && cid.isNotEmpty) {
+          matrix[clean]![b] = matrix[clean]![b] == null ? cid : '${matrix[clean]![b]}, $cid';
+        }
+      }
+    }
+    for (final a in _brokerAllocations) {
+      final exitIp = (a['verifiedExitIp'] ?? a['proxyIp'] ?? '').toString().trim();
+      ensureIp(exitIp);
+      final clean = exitIp.split(':').first.trim();
+      final b = (a['brokerType'] ?? '').toString().toUpperCase();
+      final cid = (a['clientId'] ?? a['connectionKey'] ?? '').toString();
+      if (clean.isNotEmpty && b.isNotEmpty && cid.isNotEmpty) {
+        matrix[clean]!.putIfAbsent(b, () => cid);
+      }
+    }
+    if (orderedIps.isNotEmpty && !orderedIps.contains(_assignIp)) {
+      _assignIp = orderedIps.first;
+    }
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(18),
@@ -753,77 +869,161 @@ class _SaveIpScreenState extends State<SaveIpScreen>
         children: [
           Row(
             children: [
-              const Icon(Icons.alt_route_rounded, color: AppTheme.primary, size: 20),
+              const Icon(Icons.grid_view_rounded, color: AppTheme.primary, size: 20),
               const SizedBox(width: 8),
               const Expanded(
                 child: Text(
-                  'Broker-Wise FCFS Proxy Allocations (Independent Sequences)',
+                  'Per-IP Multi-Broker Slot Arrangement (1 Account per Broker per IP)',
                   style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
                 ),
               ),
               IconButton(
                 onPressed: _loadSavedPool,
                 icon: const Icon(Icons.refresh_rounded, size: 18),
-                tooltip: 'Refresh Allocations',
+                tooltip: 'Refresh Arrangement',
               ),
             ],
           ),
-          const SizedBox(height: 6),
-          if (_brokerCounters.isNotEmpty)
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: _brokerCounters.entries.map((e) {
-                return Chip(
-                  backgroundColor: AppTheme.primaryLight,
-                  label: Text(
-                    '${e.key}: #${e.value} allocated',
-                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.primary),
-                  ),
-                );
-              }).toList(),
+          const SizedBox(height: 8),
+          if (orderedIps.isEmpty)
+            const Text(
+              'No pool IPs loaded yet.',
+              style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
             )
           else
-            const Text(
-              'No broker-wise proxy allocations persisted yet.',
-              style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-            ),
-          if (_brokerAllocations.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            ..._brokerAllocations.map((a) {
-              final compat = a['whitelistCompatible'] == true;
-              final exitIp = (a['verifiedExitIp'] ?? a['proxyIp'] ?? '').toString();
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: compat ? const Color(0xFFD1FAE5) : const Color(0xFFFEF3C7),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        '${a['brokerType']} #${a['sequenceNumber']}',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: compat ? const Color(0xFF065F46) : const Color(0xFF92400E),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: DataTable(
+                headingRowHeight: 36,
+                dataRowMinHeight: 40,
+                dataRowMaxHeight: 48,
+                columnSpacing: 16,
+                columns: [
+                  const DataColumn(label: Text('Static IP', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700))),
+                  ...trackedBrokers.map((b) => DataColumn(
+                    label: Text(b, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                  )),
+                ],
+                rows: orderedIps.map((ip) {
+                  final isServer = ip == '200.97.177.140';
+                  final slots = matrix[ip] ?? {};
+                  return DataRow(cells: [
+                    DataCell(Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(ip, style: const TextStyle(fontSize: 12, fontFamily: 'monospace', fontWeight: FontWeight.w700)),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: isServer ? const Color(0xFFDBEAFE) : const Color(0xFFECFDF5),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            isServer ? 'SERVER' : 'PROXY',
+                            style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w800,
+                              color: isServer ? const Color(0xFF1D4ED8) : const Color(0xFF047857),
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        '${a['connectionKey']} -> ${a['proxyIp']} (Exit/Whitelist: $exitIp)',
-                        style: const TextStyle(fontSize: 12, fontFamily: 'monospace', color: AppTheme.textPrimary),
-                      ),
-                    ),
-                  ],
+                      ],
+                    )),
+                    ...trackedBrokers.map((b) {
+                      final cid = slots[b];
+                      final used = cid != null && cid.isNotEmpty;
+                      return DataCell(Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: used ? const Color(0xFFD1FAE5) : const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          used ? cid : 'Free',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: used ? FontWeight.w700 : FontWeight.w500,
+                            fontFamily: used ? 'monospace' : null,
+                            color: used ? const Color(0xFF065F46) : const Color(0xFF64748B),
+                          ),
+                        ),
+                      ));
+                    }),
+                  ]);
+                }).toList(),
+              ),
+            ),
+          const Divider(height: 24),
+          const Text(
+            'Quick Assign Specific IP to Client ID',
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              SizedBox(
+                width: 170,
+                child: TextField(
+                  controller: _assignClientCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Client ID (e.g. rojs1201)',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
                 ),
-              );
-            }),
-          ],
+              ),
+              SizedBox(
+                width: 145,
+                child: DropdownButtonFormField<String>(
+                  value: _assignBroker,
+                  isDense: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Broker',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: const ['ANGELONE', 'PROFITMART', 'MOTILAL', 'ZERODHA', 'UPSTOX', 'FYERS', 'DHAN']
+                      .map((b) => DropdownMenuItem(value: b, child: Text(b, style: const TextStyle(fontSize: 12))))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setState(() => _assignBroker = v);
+                  },
+                ),
+              ),
+              SizedBox(
+                width: 185,
+                child: DropdownButtonFormField<String>(
+                  value: (orderedIps.contains(_assignIp) ? _assignIp : (orderedIps.isNotEmpty ? orderedIps.first : null)),
+                  isDense: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Target IP',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: (orderedIps.isNotEmpty ? orderedIps : ['200.97.177.140'])
+                      .map((ip) => DropdownMenuItem(value: ip, child: Text(ip, style: const TextStyle(fontSize: 12, fontFamily: 'monospace'))))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setState(() => _assignIp = v);
+                  },
+                ),
+              ),
+              ElevatedButton.icon(
+                onPressed: _assigningIp ? null : _assignManualIpToClient,
+                icon: _assigningIp
+                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    : const Icon(Icons.link_rounded, size: 16),
+                label: Text(_assigningIp ? 'Assigning...' : 'Assign IP'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppTheme.primary,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );

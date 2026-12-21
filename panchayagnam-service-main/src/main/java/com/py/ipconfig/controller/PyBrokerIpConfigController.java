@@ -236,7 +236,7 @@ public class PyBrokerIpConfigController {
     public ResponseEntity<ApiResponse<java.util.Map<String, Object>>> getProxyConfigs() {
         java.util.List<java.util.Map<String, Object>> items = new java.util.ArrayList<>();
         if (ipConfigRepository != null) {
-            for (var cfg : ipConfigRepository.findAllByOrderByIdAsc()) {
+            for (var cfg : pyBrokerIpConfigService.getUniquePoolConfigs()) {
                 java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
                 m.put("id", cfg.getId());
                 m.put("ipAddress", cfg.getIpAddress());
@@ -404,8 +404,8 @@ public class PyBrokerIpConfigController {
                     ? payload.get("ipAddress").toString() : "AUTO";
             boolean verifyLive = payload != null && Boolean.TRUE.equals(payload.get("verifyLive"));
 
-            var outcome = pyBrokerIpConfigService.allocateOrReuseForConnection(
-                    brokerType, connectionKey, null, requestedIp, verifyLive);
+            var outcome = pyBrokerIpConfigService.assignIpToAccount(
+                    brokerType, connectionKey, requestedIp, verifyLive);
             var a = outcome.allocation();
             java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
             out.put("brokerType", brokerType.name());
@@ -457,6 +457,22 @@ public class PyBrokerIpConfigController {
             @RequestParam String connectionKey) {
         pyBrokerIpConfigService.releaseAllocationForConnection(brokerType, connectionKey);
         return ResponseEntity.ok(ApiResponse.success("Released allocation for " + brokerType + " / " + connectionKey, null));
+    }
+
+    @Operation(summary = "Deduplicate repeated IP pool entries and reconcile broker allocations")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @PostMapping("/ip/cleanup")
+    public ResponseEntity<ApiResponse<java.util.Map<String, Object>>> cleanupDuplicateIps() {
+        java.util.Map<String, Object> dedup = pyBrokerIpConfigService.deduplicateIpPool();
+        int reconciled = pyBrokerIpConfigService.reconcileExclusiveBrokerAllocations();
+        java.util.Map<String, Object> out = new java.util.LinkedHashMap<>(dedup);
+        out.put("reconciledAccounts", reconciled);
+        out.put("report", pyBrokerIpConfigService.getConsolidatedIpReport());
+        return responseBuilder.buildSuccess(
+                out,
+                "Cleaned " + dedup.getOrDefault("removedCount", 0)
+                        + " duplicate IP(s). Active pool now has "
+                        + dedup.getOrDefault("remainingPoolCount", 0) + " unique IP(s).");
     }
 
 }

@@ -97,22 +97,17 @@ public class IpPoolSanitizerRunner implements ApplicationRunner {
         }
         ipConfigRepository.flush();
 
-        // 2. Ensure real multi-broker pool IPs exist, and drop unproxied shadow rows sharing a proxied gateway IP
+        // 2. Ensure server IP 200.97.177.140 exists cleanly, drop unproxied shadow rows for 62.93.164.201
+        //    instead of creating phantom 62.93.164.201 entries, and deduplicate repeated IP pool rows.
         ensurePoolIp(PRIMARY_MULTI_BROKER_IP);
         List<PyBrokerIpConfigEntity> gatewayRows = ipConfigRepository.findAllByIpAddressOrderByIdAsc(PROFITMART_STATIC_IP);
-        boolean hasProxiedGatewayRow = gatewayRows.stream()
-                .anyMatch(c -> c.getProxyPort() != null && c.getProxyPort() > 0);
-        if (hasProxiedGatewayRow) {
-            for (PyBrokerIpConfigEntity gw : gatewayRows) {
-                if (gw.getProxyPort() == null || gw.getProxyPort() <= 0) {
-                    ipConfigRepository.delete(gw);
-                    log.info("[IP-POOL] Removed unproxied shadow gateway row id={} ({})", gw.getId(), PROFITMART_STATIC_IP);
-                }
+        for (PyBrokerIpConfigEntity gw : gatewayRows) {
+            if (gw.getProxyPort() == null || gw.getProxyPort() <= 0) {
+                ipConfigRepository.delete(gw);
+                log.info("[IP-POOL] Removed unproxied shadow gateway row id={} ({})", gw.getId(), PROFITMART_STATIC_IP);
             }
-            ipConfigRepository.flush();
-        } else {
-            ensurePoolIp(PROFITMART_STATIC_IP);
         }
+        ipConfigRepository.flush();
 
         // 2b. Verify configured proxies (e.g. 62.93.164.201:50101 -> exit IP 151.247.89.232) if exit IP isn't verified yet
         if (brokerProxyHttpService != null) {
@@ -127,6 +122,14 @@ public class IpPoolSanitizerRunner implements ApplicationRunner {
                 }
             }
         }
+
+        // 2c. Deduplicate repeated pool rows (e.g. 13 entries collapsed down to exact unique 7 IPs)
+        if (ipConfigService != null) {
+            ipConfigService.deduplicateIpPool();
+        }
+
+        // 2d. Explicitly pin requested accounts (ROJS1201, S559395 -> 200.97.177.140)
+        pinRequestedAccounts();
 
         // Reconcile exclusive per-broker proxy configs & exit IPs across all active accounts before any UI/broker read
         if (ipConfigService != null) {
@@ -294,14 +297,44 @@ public class IpPoolSanitizerRunner implements ApplicationRunner {
         }
     }
 
+    private void pinRequestedAccounts() {
+        List<PyBrokerAccountEntity> accounts = brokerAccountRepository.findAll();
+        for (PyBrokerAccountEntity acc : accounts) {
+            String pinnedIp = PyBrokerIpConfigService.getPinnedStaticIpForClient(acc.getClientId());
+            if (pinnedIp == null) {
+                continue;
+            }
+            try {
+                if (ipConfigService != null && acc.getBrokerType() != null) {
+                    ipConfigService.assignIpToAccount(acc.getBrokerType(), acc.getClientId(), pinnedIp, false);
+                    log.info("[IP-PIN] Pinned {} ({}) -> {}", acc.getClientId(), acc.getBrokerType(), pinnedIp);
+                } else {
+                    acc.setBrokerRegisteredIp(pinnedIp + ":8083");
+                    brokerAccountRepository.save(acc);
+                }
+            } catch (Exception e) {
+                log.warn("[IP-PIN] Fallback pinning {} -> {}: {}", acc.getClientId(), pinnedIp, e.getMessage());
+                acc.setBrokerRegisteredIp(pinnedIp + ":8083");
+                brokerAccountRepository.save(acc);
+            }
+        }
+        if (childAccountRepository != null) {
+            for (PyCopyTradingChildAccountEntity child : childAccountRepository.findAll()) {
+                String pinnedIp = PyBrokerIpConfigService.getPinnedStaticIpForClient(child.getClientId());
+                if (pinnedIp != null && !pinnedIp.equals(child.getStaticIp())) {
+                    child.setStaticIp(pinnedIp);
+                    childAccountRepository.save(child);
+                }
+            }
+        }
+    }
+
     private void ensurePoolIp(String ip) {
         if (ipConfigRepository.findByIpAddress(ip).isEmpty()) {
             PyBrokerIpConfigEntity entity = new PyBrokerIpConfigEntity();
             entity.setIpAddress(ip);
-            entity.setPortNo(8082);
-            if (PRIMARY_MULTI_BROKER_IP.equals(ip)) {
-                entity.setExclusiveIp(Boolean.FALSE);
-            }
+            entity.setPortNo(PRIMARY_MULTI_BROKER_IP.equals(ip) ? 8083 : 8082);
+            entity.setExclusiveIp(Boolean.TRUE);
             ipConfigRepository.save(entity);
             log.info("[IP-POOL] Added real multi-broker Static IP to pool: {}", ip);
         }

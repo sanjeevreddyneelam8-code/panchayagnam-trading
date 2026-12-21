@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../bloc/ip_based_bloc/ip_bloc.dart';
 import '../../../models/ip_model.dart';
+import '../../../service/ip_service.dart';
 import 'ip_theme_colors.dart';
 
 class IpReportScreen extends StatefulWidget {
@@ -14,6 +15,7 @@ class IpReportScreen extends StatefulWidget {
 class _IpReportScreenState extends State<IpReportScreen>
     with SingleTickerProviderStateMixin {
   String _filterType = 'All';
+  bool _cleaning = false;
 
   late final AnimationController _pageController;
   late final Animation<double> _pageFade;
@@ -98,6 +100,39 @@ class _IpReportScreenState extends State<IpReportScreen>
     );
   }
 
+  Future<void> _cleanupDuplicates() async {
+    setState(() => _cleaning = true);
+    try {
+      final res = await IpRepository().cleanupDuplicateIps();
+      if (!mounted) return;
+      context.read<IpBloc>().add(FetchIpReportEvent());
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text((res['message'] ?? 'Pool cleaned successfully').toString()),
+          backgroundColor: AppTheme.success,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString()), backgroundColor: AppTheme.error),
+      );
+    } finally {
+      if (mounted) setState(() => _cleaning = false);
+    }
+  }
+
+  Future<void> _deleteIpFromReport(String ip) async {
+    final ok = await IpRepository().deleteIp(ip);
+    if (!mounted) return;
+    if (ok) {
+      context.read<IpBloc>().add(FetchIpReportEvent());
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Removed $ip from pool')),
+      );
+    }
+  }
+
   Widget _buildHeader() {
     return Row(
       children: [
@@ -115,24 +150,37 @@ class _IpReportScreenState extends State<IpReportScreen>
           ),
         ),
         const SizedBox(width: 14),
-        const Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'IP Report',
-              style: TextStyle(
-                color: AppTheme.textPrimary,
-                fontSize: 22,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.6,
+        const Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'IP Report',
+                style: TextStyle(
+                  color: AppTheme.textPrimary,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.6,
+                ),
               ),
-            ),
-            SizedBox(height: 2),
-            Text(
-              'Consolidated IP address report',
-              style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
-            ),
-          ],
+              SizedBox(height: 2),
+              Text(
+                'Unique IP pool & multi-broker mapping (1 account per broker per IP)',
+                style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+              ),
+            ],
+          ),
+        ),
+        OutlinedButton.icon(
+          onPressed: _cleaning ? null : _cleanupDuplicates,
+          icon: _cleaning
+              ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.cleaning_services_rounded, size: 16),
+          label: Text(_cleaning ? 'Cleaning...' : 'Clean Duplicates'),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: AppTheme.primary,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          ),
         ),
       ],
     );
@@ -448,14 +496,40 @@ class _IpReportScreenState extends State<IpReportScreen>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        detail.ipAddress,
-                        style: const TextStyle(
-                          color: AppTheme.textPrimary,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          fontFamily: 'SF Mono',
-                        ),
+                      Row(
+                        children: [
+                          Text(
+                            detail.ipAddress,
+                            style: const TextStyle(
+                              color: AppTheme.textPrimary,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              fontFamily: 'SF Mono',
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: detail.ipAddress == '200.97.177.140'
+                                  ? const Color(0xFFDBEAFE)
+                                  : const Color(0xFFECFDF5),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              detail.ipAddress == '200.97.177.140'
+                                  ? 'SERVER IP (1/Broker)'
+                                  : 'PROXY IP (1/Broker)',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: detail.ipAddress == '200.97.177.140'
+                                    ? const Color(0xFF1D4ED8)
+                                    : const Color(0xFF047857),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                       Text(
                         detail.portNo != null
@@ -484,6 +558,14 @@ class _IpReportScreenState extends State<IpReportScreen>
                     ),
                   ),
                 ),
+                if (detail.ipAddress != '200.97.177.140') ...[
+                  const SizedBox(width: 6),
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline_rounded, size: 18, color: AppTheme.error),
+                    tooltip: 'Remove ${detail.ipAddress} from pool',
+                    onPressed: () => _deleteIpFromReport(detail.ipAddress),
+                  ),
+                ],
               ],
             ),
           ),

@@ -119,6 +119,44 @@ class IpRepository {
     }
   }
 
+  Future<Map<String, dynamic>> cleanupDuplicateIps() async {
+    final uri = Uri.parse('$_baseUrl/pyconfig/ip/cleanup');
+    final response = await http
+        .post(uri, headers: AuthHeaderHelper.getHeaders())
+        .timeout(const Duration(seconds: 15));
+    final decoded = jsonDecode(response.body);
+    if (response.statusCode == 200 && decoded is Map) {
+      return Map<String, dynamic>.from(decoded);
+    }
+    throw Exception(decoded is Map ? (decoded['message'] ?? 'Cleanup failed') : 'Cleanup failed');
+  }
+
+  Future<Map<String, dynamic>> assignIpToClient({
+    required String brokerType,
+    required String clientId,
+    required String ipAddress,
+  }) async {
+    final uri = Uri.parse('$_baseUrl/pyconfig/ip/allocate');
+    final response = await http
+        .post(
+          uri,
+          headers: AuthHeaderHelper.getHeaders(),
+          body: jsonEncode({
+            'brokerType': brokerType.trim().toUpperCase(),
+            'clientId': clientId.trim(),
+            'connectionKey': clientId.trim(),
+            'ipAddress': ipAddress.trim(),
+            'verifyLive': false,
+          }),
+        )
+        .timeout(const Duration(seconds: 12));
+    final decoded = jsonDecode(response.body);
+    if (response.statusCode == 200 && decoded is Map) {
+      return Map<String, dynamic>.from(decoded);
+    }
+    throw Exception(decoded is Map ? (decoded['message'] ?? 'Assignment failed (${response.statusCode})') : 'Assignment failed (${response.statusCode})');
+  }
+
   // ── Website Proxy Configuration (for Proxy-Seller / 62.93.164.201) ──────────
   Future<Map<String, dynamic>?> fetchIpProxies() async {
     try {

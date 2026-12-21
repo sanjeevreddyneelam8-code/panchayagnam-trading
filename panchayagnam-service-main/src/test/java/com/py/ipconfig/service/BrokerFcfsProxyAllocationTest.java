@@ -623,6 +623,86 @@ public class BrokerFcfsProxyAllocationTest {
     }
 
     @Test
+    @DisplayName("Deduplicate pool collapses 13 repeated rows to exact 7 IPs (200.97.177.140 + 6 proxies) and pins ROJS1201 + S559395")
+    void testDeduplicatePoolToSevenUniqueAndPinServerMultiBrokerAccounts() {
+        // Seed 1 server IP + 6 proxies + duplicate rows + legacy unproxied 62.93.164.201 = 14 -> collapses to 7!
+        PyBrokerIpConfigEntity srv = new PyBrokerIpConfigEntity();
+        srv.setIpAddress("200.97.177.140");
+        srv.setPortNo(8083);
+        srv.setExclusiveIp(false);
+        ipConfigRepository.save(srv);
+
+        String[] sixProxies = {
+                "151.247.89.232", "151.242.178.134", "151.243.146.142",
+                "151.247.89.32", "178.94.182.1", "82.38.232.36"
+        };
+        for (int i = 0; i < sixProxies.length; i++) {
+            // Unproxied duplicate row saved earlier
+            PyBrokerIpConfigEntity dupPlain = new PyBrokerIpConfigEntity();
+            dupPlain.setIpAddress(sixProxies[i]);
+            dupPlain.setPortNo(8082);
+            ipConfigRepository.save(dupPlain);
+            // Active proxied row
+            saveProxy(sixProxies[i], 50101 + i, sixProxies[i], true);
+        }
+        // Plus unproxied legacy 62.93.164.201 row
+        PyBrokerIpConfigEntity legacyGw = new PyBrokerIpConfigEntity();
+        legacyGw.setIpAddress("62.93.164.201");
+        legacyGw.setPortNo(8082);
+        ipConfigRepository.save(legacyGw);
+
+        Map<String, Object> dedup = ipConfigService.deduplicateIpPool();
+        assertEquals(7, ((Number) dedup.get("remainingPoolCount")).intValue());
+        assertEquals(7, ipConfigService.getAllIpAddresses().size());
+        assertEquals(7, ipConfigService.getConsolidatedIpReport().getTotalIpCount());
+
+        PyUser owner = new PyUser();
+        owner.setFullName("Owner User");
+        owner.setEmail("owner@test.com");
+        owner.setPhoneNumber("9888877776");
+        owner.setMpin("1234");
+        owner.setRole(PyUser.Role.USER);
+        owner = pyUserRepository.save(owner);
+
+        PyBrokerAccountEntity s559 = new PyBrokerAccountEntity();
+        s559.setPyUser(owner);
+        s559.setUserName("S559395");
+        s559.setClientId("S559395");
+        s559.setBrokerType(BrokerType.ANGELONE);
+        s559.setActive(true);
+        accountRepository.save(s559);
+
+        PyBrokerAccountEntity rojs = new PyBrokerAccountEntity();
+        rojs.setPyUser(owner);
+        rojs.setUserName("ROJS1201");
+        rojs.setClientId("ROJS1201");
+        rojs.setBrokerType(BrokerType.PROFITMART);
+        rojs.setActive(true);
+        accountRepository.save(rojs);
+
+        ipConfigService.assignIpToAccount(BrokerType.ANGELONE, "S559395", "200.97.177.140", false);
+        ipConfigService.assignIpToAccount(BrokerType.PROFITMART, "ROJS1201", "200.97.177.140", false);
+        ipConfigService.assignIpToAccount(BrokerType.MOTILAL, "MOT101", "200.97.177.140", false);
+        ipConfigService.assignIpToAccount(BrokerType.ZERODHA, "ZER101", "200.97.177.140", false);
+        ipConfigService.assignIpToAccount(BrokerType.UPSTOX, "UPS101", "200.97.177.140", false);
+
+        // Same broker (2nd ANGELONE) is rejected from 200.97.177.140 (unless pinned)
+        var dupAngel = ipConfigService.validateIpForAccount("200.97.177.140", BrokerType.ANGELONE, "ANG999");
+        assertEquals(409, dupAngel.getStatusCode());
+
+        // Report shows exact 7 IPs, with 200.97.177.140 IN USE holding ROJS1201 + S559395 + other brokers
+        var report = ipConfigService.getConsolidatedIpReport();
+        assertEquals(7, report.getTotalIpCount());
+        var serverReport = report.getDetails().stream()
+                .filter(d -> "200.97.177.140".equals(d.getIpAddress()))
+                .findFirst()
+                .orElseThrow();
+        assertTrue(serverReport.getAccounts().size() >= 2);
+        assertEquals("200.97.177.140:8083", accountRepository.findByClientIdIgnoreCase("S559395").orElseThrow().getBrokerRegisteredIp());
+        assertEquals("200.97.177.140:8083", accountRepository.findByClientIdIgnoreCase("ROJS1201").orElseThrow().getBrokerRegisteredIp());
+    }
+
+    @Test
     @DisplayName("12: Live trading stays disabled in configuration and PaperTradingService blocks live orders")
     void testLiveTradingRemainsDisabled() {
         assertFalse(paperTradingService.isLiveTradingEnabled(), "Live trading must stay disabled");

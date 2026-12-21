@@ -69,6 +69,36 @@ public class PyBrokerIpConfigService {
     @Value("${server.outbound-ip:200.97.177.140}")
     private String defaultOutboundIp;
 
+    @Autowired(required = false)
+    private com.py.demataccount.repository.PyCopyTradingChildAccountRepository childAccountRepository;
+
+    /**
+     * Explicit static IP overrides requested by the owner where API keys + TOTP
+     * were already registered on a specific IP (e.g. 200.97.177.140).
+     */
+    private static final Map<String, String> PINNED_CLIENT_IPS = Map.of(
+            "ROJS1201", "200.97.177.140",
+            "S559395", "200.97.177.140"
+    );
+
+    public static String getPinnedStaticIpForClient(String clientId) {
+        if (clientId == null || clientId.isBlank()) {
+            return null;
+        }
+        return PINNED_CLIENT_IPS.get(clientId.trim().toUpperCase());
+    }
+
+    public boolean isDefaultServerIp(String ip) {
+        String clean = extractIpAddress(ip);
+        if (clean == null || clean.isBlank()) {
+            return false;
+        }
+        String server = defaultOutboundIp != null && !defaultOutboundIp.isBlank()
+                ? defaultOutboundIp.trim()
+                : IpPoolSanitizerRunner.PRIMARY_MULTI_BROKER_IP;
+        return clean.equals(server) || clean.equals(IpPoolSanitizerRunner.PRIMARY_MULTI_BROKER_IP);
+    }
+
     public String extractIpAddress(String ipWithPort) {
         if (ipWithPort == null || ipWithPort.isEmpty()) {
             return ipWithPort;
@@ -152,14 +182,15 @@ public class PyBrokerIpConfigService {
         if (cfg.getExclusiveIp() != null) {
             return cfg.getExclusiveIp();
         }
-        // Any configured proxy defaults to exclusive exit IP allocation
-        return cfg.getProxyPort() != null && cfg.getProxyPort() > 0;
+        // Every pool IP (including the server IP 200.97.177.140 and every proxy) is exclusive per broker:
+        // 1 AngelOne + 1 Motilal + 1 ProfitMart + 1 Zerodha + 1 Upstox per IP.
+        return true;
     }
 
     /**
-     * Returns enabled non-fake pool entries in strict FCFS order (ID ascending).
-     * When configured proxies (proxyPort > 0) exist, they come before non-proxy direct IPs
-     * so broker #1 receives Proxy #1, broker #2 receives Proxy #2, etc.
+     * Returns enabled non-fake pool entries in strict FCFS order (ID ascending), deduplicated by effective IP.
+     * Includes BOTH the primary server IP (200.97.177.140) and configured proxies so every IP in the pool
+     * (e.g. 1 server + 6 proxies = 7 IPs) is available across all distinct brokers (1 account per broker per IP).
      */
     public List<PyBrokerIpConfigEntity> getOrderedPoolForAllocation() {
         List<PyBrokerIpConfigEntity> all = pyBrokerIpConfigRepository.findAllByOrderByIdAsc()
@@ -169,15 +200,67 @@ public class PyBrokerIpConfigService {
                 .filter(c -> !Boolean.FALSE.equals(c.getEnabled()))
                 .collect(Collectors.toList());
 
-        List<PyBrokerIpConfigEntity> proxies = all.stream()
-                .filter(c -> c.getProxyPort() != null && c.getProxyPort() > 0)
-                .collect(Collectors.toList());
+        boolean hasConfiguredProxies = all.stream()
+                .anyMatch(c -> c.getProxyPort() != null && c.getProxyPort() > 0);
 
-        if (!proxies.isEmpty()) {
-            // Once proxies are configured, allocate from configured proxies in strict id ASC FCFS order
-            return proxies;
+        Map<String, PyBrokerIpConfigEntity> dedupByEffectiveIp = new LinkedHashMap<>();
+        for (PyBrokerIpConfigEntity candidate : all) {
+            String exit = effectiveExitIp(candidate);
+            if (exit == null || exit.isBlank()) {
+                continue;
+            }
+            boolean isServer = isDefaultServerIp(candidate.getIpAddress()) || isDefaultServerIp(exit);
+            boolean isProxy = candidate.getProxyPort() != null && candidate.getProxyPort() > 0;
+            // Drop legacy unproxied non-server gateway shadow rows (e.g. unproxied 62.93.164.201) when proxies exist
+            if (hasConfiguredProxies && !isServer && !isProxy
+                    && IpPoolSanitizerRunner.PROFITMART_STATIC_IP.equals(extractIpAddress(candidate.getIpAddress()))) {
+                continue;
+            }
+            String groupKey = poolGroupKey(candidate, exit);
+            PyBrokerIpConfigEntity existing = dedupByEffectiveIp.get(groupKey);
+            if (existing == null || scorePoolConfig(candidate) > scorePoolConfig(existing)) {
+                dedupByEffectiveIp.put(groupKey, candidate);
+            }
         }
-        return all;
+        // Order: configured proxies first (matching FCFS proxy priority), then direct server IP(s) after proxies
+        List<PyBrokerIpConfigEntity> ordered = new ArrayList<>();
+        for (PyBrokerIpConfigEntity cfg : dedupByEffectiveIp.values()) {
+            if (cfg.getProxyPort() != null && cfg.getProxyPort() > 0) {
+                ordered.add(cfg);
+            }
+        }
+        for (PyBrokerIpConfigEntity cfg : dedupByEffectiveIp.values()) {
+            if (cfg.getProxyPort() == null || cfg.getProxyPort() <= 0) {
+                ordered.add(cfg);
+            }
+        }
+        return ordered;
+    }
+
+    private String poolGroupKey(PyBrokerIpConfigEntity c, String exit) {
+        String base = (exit == null || exit.isBlank()) ? extractIpAddress(c.getIpAddress()) : exit;
+        boolean unprobedGatewayProxy = (c.getVerifiedExitIp() == null || c.getVerifiedExitIp().isBlank())
+                && c.getProxyPort() != null && c.getProxyPort() > 0
+                && c.getProxyUsername() != null && !c.getProxyUsername().isBlank();
+        if (unprobedGatewayProxy) {
+            return base + "|u:" + c.getProxyUsername().trim();
+        }
+        return base;
+    }
+
+    private int scorePoolConfig(PyBrokerIpConfigEntity c) {
+        if (c == null) return -1;
+        int score = 0;
+        boolean server = isDefaultServerIp(c.getIpAddress());
+        boolean hasProxy = c.getProxyPort() != null && c.getProxyPort() > 0;
+        if (server && !hasProxy) score += 200;
+        if (!server && hasProxy) score += 100;
+        if (Boolean.TRUE.equals(c.getWhitelistCompatible())) score += 50;
+        if (c.getVerifiedExitIp() != null && !c.getVerifiedExitIp().isBlank()) score += 20;
+        if (c.getProxyUsername() != null && !c.getProxyUsername().isBlank()) score += 10;
+        if (c.getProxyPassword() != null && !c.getProxyPassword().isBlank()) score += 5;
+        if (!Boolean.FALSE.equals(c.getEnabled())) score += 2;
+        return score;
     }
 
     private Map<String, String> buildConfigExitIpMap() {
@@ -979,31 +1062,197 @@ public class PyBrokerIpConfigService {
         }
         String resolvedCfgIp = extractIpAddress(ipConfig.getIpAddress());
 
-        boolean isFixedDirectServer = (IpPoolSanitizerRunner.PRIMARY_MULTI_BROKER_IP.equals(resolvedCfgIp)
-                || "127.0.0.1".equals(resolvedCfgIp)
-                || resolvedCfgIp.startsWith("200.97.177."))
-                && (ipConfig.getProxyPort() == null || ipConfig.getProxyPort() <= 0)
-                && Boolean.FALSE.equals(ipConfig.getExclusiveIp());
+        String pinnedTarget = getPinnedStaticIpForClient(excludeConnectionKey);
+        boolean isExplicitPinnedTarget = pinnedTarget != null
+                && (pinnedTarget.equals(ipAddress) || pinnedTarget.equals(resolvedCfgIp));
 
-        if (!isFixedDirectServer && isExclusiveRequired(ipConfig)) {
+        if (!isExplicitPinnedTarget && isExclusiveRequired(ipConfig)) {
             boolean hasProxyPort = ipConfig.getProxyPort() != null && ipConfig.getProxyPort() > 0;
             String candidateExit = effectiveExitIp(ipConfig);
             boolean configInUse = ipConfig.getId() != null && usedConfigIds.contains(ipConfig.getId());
             boolean exitInUse = !candidateExit.isBlank() && usedExitIps.contains(candidateExit);
             boolean directIpInUse = !hasProxyPort && (usedProxyIps.contains(resolvedCfgIp) || usedProxyIps.contains(ipAddress));
             if (configInUse || exitInUse || directIpInUse) {
-                return ApiResponse.error(409, "Proxy/Exit IP "
+                return ApiResponse.error(409, "Static IP "
                         + (!candidateExit.isBlank() ? candidateExit : resolvedCfgIp)
-                        + " is already allocated exclusively to another " + brokerType
-                        + " connection. Same proxy exit IP cannot be allocated twice.");
+                        + " is already used by another " + brokerType
+                        + " account. Each IP allows only 1 account per broker (you can reuse this IP for a different broker like Motilal, ProfitMart, Zerodha, or Upstox).");
             }
         }
         return ApiResponse.success("IP is valid and available for " + brokerType, ipConfig);
     }
 
+    @Transactional
+    public AllocationOutcome assignIpToAccount(
+            BrokerType brokerType,
+            String clientId,
+            String requestedIp,
+            boolean verifyLive) {
+        AllocationOutcome outcome = allocateOrReuseForConnection(
+                brokerType, clientId, null, requestedIp, verifyLive);
+        PyBrokerIpConfigEntity chosen = outcome.ipConfig();
+        String exit = effectiveExitIp(chosen);
+        int port = chosen.getPortNo() != null ? chosen.getPortNo() : 8082;
+        String formattedReg = exit + ":" + port;
+
+        if (pyBrokerAccountRepository != null && clientId != null && !clientId.isBlank()) {
+            pyBrokerAccountRepository.findByClientIdIgnoreCase(clientId.trim()).ifPresent(acc -> {
+                acc.setBrokerRegisteredIp(formattedReg);
+                pyBrokerAccountRepository.save(acc);
+                if (childAccountRepository != null && acc.getPyUser() != null) {
+                    childAccountRepository.findFirstByPyUserIdAndClientIdIgnoreCase(
+                            acc.getPyUser().getId(), acc.getClientId().trim())
+                            .ifPresent(child -> {
+                                child.setStaticIp(exit);
+                                childAccountRepository.save(child);
+                            });
+                }
+            });
+        }
+        return outcome;
+    }
+
+    /**
+     * Removes duplicate rows in py_broker_ip_config that share the same effective IP
+     * (e.g. an IP saved both without proxy credentials and with proxy credentials, or repeated rows),
+     * migrates allocation FK references to the winning row, and removes legacy unproxied gateway rows.
+     */
+    @Transactional
+    public Map<String, Object> deduplicateIpPool() {
+        List<PyBrokerIpConfigEntity> all = pyBrokerIpConfigRepository.findAllByOrderByIdAsc();
+        if (all.isEmpty()) {
+            return Map.of("removedCount", 0, "remainingPoolCount", 0, "uniqueIps", List.of());
+        }
+
+        // Group by effective exit IP (normalized IPv4)
+        Map<String, List<PyBrokerIpConfigEntity>> byEffectiveIp = new LinkedHashMap<>();
+        List<PyBrokerIpConfigEntity> toDelete = new ArrayList<>();
+        for (PyBrokerIpConfigEntity cfg : all) {
+            String raw = cfg.getIpAddress() != null ? extractIpAddress(cfg.getIpAddress().trim()) : "";
+            if (raw.isBlank() || IpPoolSanitizerRunner.isFakeOrLoopback(raw)) {
+                toDelete.add(cfg);
+                continue;
+            }
+            boolean isServer = isDefaultServerIp(raw);
+            boolean hasProxy = cfg.getProxyPort() != null && cfg.getProxyPort() > 0;
+            // Remove unproxied legacy gateway shadow row (62.93.164.201 without proxy port)
+            if (!hasProxy && !isServer && IpPoolSanitizerRunner.PROFITMART_STATIC_IP.equals(raw)) {
+                toDelete.add(cfg);
+                continue;
+            }
+            if (isServer) {
+                boolean dirty = false;
+                if (cfg.getProxyPort() != null) {
+                    cfg.setProxyPort(null);
+                    cfg.setProxyUsername(null);
+                    cfg.setProxyPassword(null);
+                    cfg.setProxyType(null);
+                    dirty = true;
+                }
+                if (cfg.getVerifiedExitIp() != null && !cfg.getVerifiedExitIp().equals(raw)) {
+                    cfg.setVerifiedExitIp(null);
+                    dirty = true;
+                }
+                if (!Boolean.TRUE.equals(cfg.getExclusiveIp())) {
+                    cfg.setExclusiveIp(Boolean.TRUE);
+                    dirty = true;
+                }
+                if (dirty) {
+                    pyBrokerIpConfigRepository.save(cfg);
+                }
+            }
+            String exit = effectiveExitIp(cfg);
+            if (exit == null || exit.isBlank()) {
+                exit = raw;
+            }
+            String key = poolGroupKey(cfg, exit);
+            byEffectiveIp.computeIfAbsent(key, k -> new ArrayList<>()).add(cfg);
+        }
+
+        Map<Long, PyBrokerIpConfigEntity> remappedKeepers = new LinkedHashMap<>();
+        List<String> uniqueIps = new ArrayList<>();
+        for (Map.Entry<String, List<PyBrokerIpConfigEntity>> entry : byEffectiveIp.entrySet()) {
+            List<PyBrokerIpConfigEntity> group = entry.getValue();
+            PyBrokerIpConfigEntity keeper = group.get(0);
+            int bestScore = scorePoolConfig(keeper);
+            for (int i = 1; i < group.size(); i++) {
+                PyBrokerIpConfigEntity cand = group.get(i);
+                int s = scorePoolConfig(cand);
+                if (s > bestScore) {
+                    bestScore = s;
+                    keeper = cand;
+                }
+            }
+            // Merge useful metadata from duplicates onto keeper before deleting duplicates
+            for (PyBrokerIpConfigEntity cand : group) {
+                if (Objects.equals(cand.getId(), keeper.getId())) continue;
+                if ((keeper.getPortNo() == null || keeper.getPortNo() == 8082)
+                        && cand.getPortNo() != null && cand.getPortNo() != 8082) {
+                    keeper.setPortNo(cand.getPortNo());
+                }
+                if ((keeper.getProxyUsername() == null || keeper.getProxyUsername().isBlank())
+                        && cand.getProxyUsername() != null && !cand.getProxyUsername().isBlank()) {
+                    keeper.setProxyUsername(cand.getProxyUsername());
+                }
+                if ((keeper.getProxyPassword() == null || keeper.getProxyPassword().isBlank())
+                        && cand.getProxyPassword() != null && !cand.getProxyPassword().isBlank()) {
+                    keeper.setProxyPassword(cand.getProxyPassword());
+                }
+                if (cand.getId() != null) {
+                    remappedKeepers.put(cand.getId(), keeper);
+                }
+                toDelete.add(cand);
+            }
+            if (!Boolean.TRUE.equals(keeper.getExclusiveIp())) {
+                keeper.setExclusiveIp(Boolean.TRUE);
+            }
+            pyBrokerIpConfigRepository.save(keeper);
+            uniqueIps.add(entry.getKey());
+        }
+
+        if (!remappedKeepers.isEmpty() && allocationRepository != null) {
+            for (PyBrokerIpAllocationEntity alloc : allocationRepository.findAllByOrderByBrokerTypeAscSequenceNumberAsc()) {
+                if (alloc.getProxyConfigId() != null && remappedKeepers.containsKey(alloc.getProxyConfigId())) {
+                    PyBrokerIpConfigEntity keeper = remappedKeepers.get(alloc.getProxyConfigId());
+                    alloc.setProxyConfigId(keeper.getId());
+                    alloc.setProxyIp(extractIpAddress(keeper.getIpAddress()));
+                    alloc.setProxyPort(keeper.getProxyPort());
+                    String exit = effectiveExitIp(keeper);
+                    alloc.setVerifiedExitIp(exit);
+                    alloc.setWhitelistIp(exit);
+                    allocationRepository.save(alloc);
+                }
+            }
+        }
+
+        int removedCount = 0;
+        for (PyBrokerIpConfigEntity dup : toDelete) {
+            pyBrokerIpConfigRepository.delete(dup);
+            removedCount++;
+            if (brokerProxyHttpService != null) {
+                brokerProxyHttpService.evictIp(dup.getIpAddress());
+                if (dup.getVerifiedExitIp() != null) {
+                    brokerProxyHttpService.evictIp(dup.getVerifiedExitIp());
+                }
+            }
+        }
+        if (removedCount > 0) {
+            pyBrokerIpConfigRepository.flush();
+            log.info("[IP-POOL] Deduplicated pool: removed {} duplicate/stale row(s), remaining {} unique IP(s): {}",
+                    removedCount, uniqueIps.size(), uniqueIps);
+        }
+
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("removedCount", removedCount);
+        summary.put("remainingPoolCount", uniqueIps.size());
+        summary.put("uniqueIps", uniqueIps);
+        return summary;
+    }
+
     public List<String> getAllIpAddresses() {
-        return pyBrokerIpConfigRepository.findAllByOrderByIdAsc()
-                .stream()
+        List<PyBrokerIpConfigEntity> uniqueConfigs = deduplicateConfigsForRead(
+                pyBrokerIpConfigRepository.findAllByOrderByIdAsc());
+        return uniqueConfigs.stream()
                 .map(cfg -> {
                     if (cfg.getVerifiedExitIp() != null && !cfg.getVerifiedExitIp().isBlank()
                             && !cfg.getVerifiedExitIp().equals(cfg.getIpAddress())) {
@@ -1018,29 +1267,56 @@ public class PyBrokerIpConfigService {
                 .collect(Collectors.toList());
     }
 
+    public List<PyBrokerIpConfigEntity> getUniquePoolConfigs() {
+        return deduplicateConfigsForRead(pyBrokerIpConfigRepository.findAllByOrderByIdAsc());
+    }
+
+    private List<PyBrokerIpConfigEntity> deduplicateConfigsForRead(List<PyBrokerIpConfigEntity> raw) {
+        Map<String, PyBrokerIpConfigEntity> unique = new LinkedHashMap<>();
+        for (PyBrokerIpConfigEntity cfg : raw) {
+            String ip = cfg.getIpAddress() != null ? extractIpAddress(cfg.getIpAddress().trim()) : "";
+            if (ip.isBlank() || IpPoolSanitizerRunner.isFakeOrLoopback(ip)) continue;
+            String exit = effectiveExitIp(cfg);
+            if (exit == null || exit.isBlank()) exit = ip;
+            String key = poolGroupKey(cfg, exit);
+            PyBrokerIpConfigEntity existing = unique.get(key);
+            if (existing == null || scorePoolConfig(cfg) > scorePoolConfig(existing)) {
+                unique.put(key, cfg);
+            }
+        }
+        return new ArrayList<>(unique.values());
+    }
+
     public ConsolidatedIpReport getConsolidatedIpReport() {
-        var configs = pyBrokerIpConfigRepository.findAllByOrderByIdAsc();
+        List<PyBrokerIpConfigEntity> configs = deduplicateConfigsForRead(
+                pyBrokerIpConfigRepository.findAllByOrderByIdAsc());
         ConsolidatedIpReport report = new ConsolidatedIpReport();
         List<IpReport> reportList = new ArrayList<>();
 
         List<AccountIpProjection> projections = pyBrokerAccountRepository.findAllRegisteredIpProjection();
         Map<String, List<AccountIpProjection>> grouped = projections.stream()
-                .filter(p -> p.getBrokerRegisteredIp() != null)
+                .filter(p -> p.getBrokerRegisteredIp() != null && !isFakeDemoClientId(p.getClientId()))
                 .collect(Collectors.groupingBy(p -> extractIpAddress(p.getBrokerRegisteredIp())));
 
         Map<Long, List<AccountIpProjection>> groupedByConfigId = new HashMap<>();
+        Map<String, List<AccountIpProjection>> groupedByAllocExit = new HashMap<>();
         if (allocationRepository != null) {
             Map<String, AccountIpProjection> byClient = new HashMap<>();
             for (AccountIpProjection p : projections) {
-                if (p.getClientId() != null) {
+                if (p.getClientId() != null && !isFakeDemoClientId(p.getClientId())) {
                     byClient.put(p.getClientId().trim().toUpperCase(), p);
                 }
             }
             for (PyBrokerIpAllocationEntity alloc : allocationRepository.findByActiveTrueOrderByBrokerTypeAscSequenceNumberAsc()) {
-                if (alloc.getProxyConfigId() != null && alloc.getClientId() != null) {
-                    AccountIpProjection p = byClient.get(alloc.getClientId().trim().toUpperCase());
-                    if (p != null) {
+                if (alloc.getClientId() == null || isFakeDemoClientId(alloc.getClientId())) continue;
+                AccountIpProjection p = byClient.get(alloc.getClientId().trim().toUpperCase());
+                if (p != null) {
+                    if (alloc.getProxyConfigId() != null) {
                         groupedByConfigId.computeIfAbsent(alloc.getProxyConfigId(), k -> new ArrayList<>()).add(p);
+                    }
+                    String exit = effectiveExitIp(alloc);
+                    if (!exit.isBlank()) {
+                        groupedByAllocExit.computeIfAbsent(exit, k -> new ArrayList<>()).add(p);
                     }
                 }
             }
@@ -1050,20 +1326,41 @@ public class PyBrokerIpConfigService {
             String exit = cfg.getVerifiedExitIp() != null && !cfg.getVerifiedExitIp().isBlank()
                     ? cfg.getVerifiedExitIp().trim()
                     : null;
-            List<AccountIpProjection> accounts = new ArrayList<>(groupedByConfigId.getOrDefault(cfg.getId(), List.of()));
-            if (accounts.isEmpty() && exit != null) {
-                accounts.addAll(grouped.getOrDefault(exit, List.of()));
+            String effIp = effectiveExitIp(cfg);
+            if (effIp.isBlank()) effIp = cfg.getIpAddress();
+
+            // Union allocations + registered broker accounts cleanly (so multi-broker accounts on 200.97.177.140 all appear)
+            Map<String, AccountIpProjection> mergedAccounts = new LinkedHashMap<>();
+            for (AccountIpProjection p : groupedByConfigId.getOrDefault(cfg.getId(), List.of())) {
+                if (p.getClientId() != null) {
+                    mergedAccounts.putIfAbsent(p.getClientId().trim().toUpperCase() + "|" + p.getBrokerType(), p);
+                }
             }
-            if (accounts.isEmpty() && (cfg.getProxyPort() == null || cfg.getProxyPort() <= 0)) {
-                accounts.addAll(grouped.getOrDefault(cfg.getIpAddress(), List.of()));
+            for (AccountIpProjection p : groupedByAllocExit.getOrDefault(effIp, List.of())) {
+                if (p.getClientId() != null) {
+                    mergedAccounts.putIfAbsent(p.getClientId().trim().toUpperCase() + "|" + p.getBrokerType(), p);
+                }
             }
+            if (exit != null) {
+                for (AccountIpProjection p : grouped.getOrDefault(exit, List.of())) {
+                    if (p.getClientId() != null) {
+                        mergedAccounts.putIfAbsent(p.getClientId().trim().toUpperCase() + "|" + p.getBrokerType(), p);
+                    }
+                }
+            }
+            if (cfg.getProxyPort() == null || cfg.getProxyPort() <= 0 || effIp.equals(cfg.getIpAddress())) {
+                for (AccountIpProjection p : grouped.getOrDefault(cfg.getIpAddress(), List.of())) {
+                    if (p.getClientId() != null) {
+                        mergedAccounts.putIfAbsent(p.getClientId().trim().toUpperCase() + "|" + p.getBrokerType(), p);
+                    }
+                }
+            }
+            List<AccountIpProjection> accounts = new ArrayList<>(mergedAccounts.values());
 
             IpReport ipReport = new IpReport();
             String displayAddress = exit != null
                     ? exit
-                    : (cfg.getProxyPort() != null && cfg.getProxyPort() > 0 && cfg.getProxyUsername() != null && !cfg.getProxyUsername().isBlank()
-                        ? cfg.getIpAddress() + " (" + cfg.getProxyUsername() + ")"
-                        : cfg.getIpAddress());
+                    : cfg.getIpAddress();
             ipReport.setIpAddress(displayAddress);
             ipReport.setPortNo(cfg.getProxyPort() != null && cfg.getProxyPort() > 0 ? cfg.getProxyPort() : cfg.getPortNo());
             List<String> brokerTypes = accounts.stream().map(a -> a.getBrokerType().name())
@@ -1182,7 +1479,10 @@ public class PyBrokerIpConfigService {
         String ip = extractIpAddress(trimmed);
         if (ip == null || ip.isBlank()) return null;
         Integer providedPort = extractPortNumber(trimmed);
-        if (providedPort != null && providedPort != 8082) {
+        if (isDefaultServerIp(ip)) {
+            return new ParsedIpEntry(ip, providedPort != null ? providedPort : 8082, null, null, null, null);
+        }
+        if (providedPort != null && providedPort != 8082 && providedPort != 8083) {
             return new ParsedIpEntry(ip, 8082, providedPort, null, null, "HTTP");
         }
         return new ParsedIpEntry(ip, providedPort != null ? providedPort : 8082, null, null, null, null);
@@ -1199,14 +1499,18 @@ public class PyBrokerIpConfigService {
         for (String raw : ipAddresses) {
             ParsedIpEntry parsed = parseIpEntry(raw);
             if (parsed == null || parsed.ip == null || parsed.ip.isBlank()) continue;
-            String dedupKey = parsed.ip
-                    + "|" + (parsed.proxyPort != null ? parsed.proxyPort : 0)
-                    + "|" + (parsed.proxyUser != null ? parsed.proxyUser.trim() : "");
+            String dedupKey = (parsed.proxyPort != null && parsed.proxyPort > 0 && parsed.proxyUser != null && !parsed.proxyUser.isBlank())
+                    ? (parsed.ip + "|" + parsed.proxyPort + "|" + parsed.proxyUser.trim())
+                    : parsed.ip;
             if (!seen.add(dedupKey)) continue;
 
-            List<PyBrokerIpConfigEntity> sameIpRows = pyBrokerIpConfigRepository.findAllByIpAddressOrderByIdAsc(parsed.ip);
+            List<PyBrokerIpConfigEntity> sameIpRows = new ArrayList<>(
+                    pyBrokerIpConfigRepository.findAllByIpAddressOrderByIdAsc(parsed.ip));
+            if (sameIpRows.isEmpty()) {
+                sameIpRows.addAll(pyBrokerIpConfigRepository.findByVerifiedExitIp(parsed.ip));
+            }
             PyBrokerIpConfigEntity matched = null;
-            if (parsed.proxyPort != null && parsed.proxyPort > 0) {
+            if (parsed.proxyPort != null && parsed.proxyPort > 0 && !isDefaultServerIp(parsed.ip)) {
                 String pUser = parsed.proxyUser != null ? parsed.proxyUser.trim() : "";
                 for (PyBrokerIpConfigEntity row : sameIpRows) {
                     String rowUser = row.getProxyUsername() != null ? row.getProxyUsername().trim() : "";
@@ -1219,7 +1523,7 @@ public class PyBrokerIpConfigService {
                     for (PyBrokerIpConfigEntity row : sameIpRows) {
                         boolean rowHasPort = row.getProxyPort() != null && row.getProxyPort() > 0;
                         boolean rowHasUser = row.getProxyUsername() != null && !row.getProxyUsername().isBlank();
-                        if (!rowHasPort && !rowHasUser && !toSaveOrUpdate.contains(row)) {
+                        if ((!rowHasPort || !rowHasUser) && !toSaveOrUpdate.contains(row)) {
                             matched = row;
                             break;
                         }
@@ -1233,7 +1537,7 @@ public class PyBrokerIpConfigService {
             boolean dirty = false;
             if (matched != null) {
                 target = matched;
-                if (parsed.proxyPort != null) {
+                if (parsed.proxyPort != null && !isDefaultServerIp(parsed.ip)) {
                     target.setProxyPort(parsed.proxyPort);
                     if (parsed.proxyType != null) target.setProxyType(parsed.proxyType);
                     if (parsed.proxyUser != null && !parsed.proxyUser.isBlank()) target.setProxyUsername(parsed.proxyUser);
@@ -1247,13 +1551,17 @@ public class PyBrokerIpConfigService {
                     target.setEnabled(Boolean.TRUE);
                     dirty = true;
                 }
+                if (!Boolean.TRUE.equals(target.getExclusiveIp())) {
+                    target.setExclusiveIp(Boolean.TRUE);
+                    dirty = true;
+                }
             } else {
                 target = new PyBrokerIpConfigEntity();
                 target.setIpAddress(parsed.ip);
                 target.setPortNo(parsed.portNo != null ? parsed.portNo : 8082);
                 target.setEnabled(Boolean.TRUE);
                 target.setExclusiveIp(Boolean.TRUE);
-                if (parsed.proxyPort != null) {
+                if (parsed.proxyPort != null && !isDefaultServerIp(parsed.ip)) {
                     target.setProxyPort(parsed.proxyPort);
                     target.setProxyType(parsed.proxyType != null ? parsed.proxyType : "HTTP");
                     target.setProxyUsername(parsed.proxyUser);
@@ -1313,6 +1621,7 @@ public class PyBrokerIpConfigService {
         }
 
         List<PyBrokerIpConfigEntity> saved = pyBrokerIpConfigRepository.saveAll(toSaveOrUpdate);
+        deduplicateIpPool();
         if (brokerProxyHttpService != null) {
             for (PyBrokerIpConfigEntity s : saved) {
                 brokerProxyHttpService.evictIp(s.getIpAddress());
@@ -1491,6 +1800,30 @@ public class PyBrokerIpConfigService {
             for (PyBrokerAccountEntity acc : accounts) {
                 String normKey = normalizeConnectionKey(broker, acc.getClientId());
                 String curIp = acc.getBrokerRegisteredIp() != null ? extractIpAddress(acc.getBrokerRegisteredIp().trim()) : "";
+                String pinnedIp = getPinnedStaticIpForClient(acc.getClientId());
+                if (pinnedIp != null) {
+                    PyBrokerIpConfigEntity pinnedCfg = pool.stream()
+                            .filter(c -> pinnedIp.equals(effectiveExitIp(c)) || pinnedIp.equals(extractIpAddress(c.getIpAddress())))
+                            .findFirst()
+                            .orElseGet(() -> pyBrokerIpConfigRepository.findByIpAddress(pinnedIp).orElse(null));
+                    if (pinnedCfg != null) {
+                        if (pinnedCfg.getId() != null) usedConfigIds.add(pinnedCfg.getId());
+                        usedExitIps.add(pinnedIp);
+                        persistNewAllocationRecord(broker, normKey, acc.getClientId(), acc.getId(), pinnedCfg);
+                        int port = pinnedCfg.getPortNo() != null ? pinnedCfg.getPortNo() : 8082;
+                        String expectedReg = pinnedIp + ":" + port;
+                        if (!expectedReg.equals(acc.getBrokerRegisteredIp())) {
+                            acc.setBrokerRegisteredIp(expectedReg);
+                            pyBrokerAccountRepository.save(acc);
+                            reconciled++;
+                            log.info("[IP-RECONCILE] Pinned {} ({}) -> {}", acc.getClientId(), broker, expectedReg);
+                        }
+                    } else {
+                        usedExitIps.add(pinnedIp);
+                    }
+                    continue;
+                }
+
                 boolean curUnusable = curIp.isBlank()
                         || IpPoolSanitizerRunner.isFakeOrLoopback(curIp)
                         || proxiedIngressIpsWithDistinctExit.contains(curIp);
