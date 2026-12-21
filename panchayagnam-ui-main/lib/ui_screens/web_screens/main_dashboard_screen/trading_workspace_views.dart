@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:html' as html;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
@@ -1852,7 +1853,6 @@ class _HoldingsViewState extends State<HoldingsView> {
   int _portfolioViewTab = 0; // 0: Client Portfolios (Matrix), 1: Scrip Delivery Holdings
   String _searchQuery = '';
   String _selectedSector = 'All';
-  String _selectedDemat = 'All Demats (8 Combined)';
   String _selectedClientFilter = 'ALL';
 
   final List<Map<String, dynamic>> _allHoldings = [];
@@ -2012,6 +2012,30 @@ class _HoldingsViewState extends State<HoldingsView> {
     if (changed && mounted) setState(() {});
   }
 
+  void _exportPortfolioCsv(List<Map<String, dynamic>> rows) {
+    final buf = StringBuffer('Symbol,Name,Sector,Demat Account,Qty,T1 Qty,Avg Price,LTP,Current Value,P&L\n');
+    for (final h in rows) {
+      final sym = (h['symbol'] ?? '').toString().replaceAll(',', ' ');
+      final name = (h['name'] ?? sym).toString().replaceAll(',', ' ');
+      final sec = (h['sector'] ?? 'Equity').toString().replaceAll(',', ' ');
+      final demat = (h['demat'] ?? '').toString().replaceAll(',', ' ');
+      final qty = _toDoubleVal(h['qty']);
+      final t1 = _toDoubleVal(h['t1Qty']);
+      final avg = _toDoubleVal(h['avg']);
+      final ltp = _toDoubleVal(h['ltp']);
+      final cur = qty * ltp;
+      final pnl = (ltp - avg) * qty;
+      buf.writeln('$sym,$name,$sec,$demat,${qty.round()},${t1.round()},${avg.toStringAsFixed(2)},${ltp.toStringAsFixed(2)},${cur.toStringAsFixed(2)},${pnl.toStringAsFixed(2)}');
+    }
+    final bytes = utf8.encode(buf.toString());
+    final blob = html.Blob([bytes], 'text/csv;charset=utf-8;');
+    final url = html.Url.createObjectUrlFromBlob(blob);
+    html.AnchorElement(href: url)
+      ..setAttribute('download', 'panchayagnam_portfolio_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.csv')
+      ..click();
+    html.Url.revokeObjectUrl(url);
+  }
+
   @override
   Widget build(BuildContext context) {
     final filtered = _allHoldings.where((h) {
@@ -2076,10 +2100,20 @@ class _HoldingsViewState extends State<HoldingsView> {
                 ),
                 OutlinedButton.icon(
                   onPressed: () {
+                    if (filtered.isEmpty) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('No holdings to export yet. Click Sync Brokers to fetch live holdings.'),
+                          duration: Duration(seconds: 2),
+                        ),
+                      );
+                      return;
+                    }
+                    _exportPortfolioCsv(filtered);
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Client portfolio data exported as Excel / CSV successfully.'),
-                        duration: Duration(seconds: 2),
+                      SnackBar(
+                        content: Text('Downloaded CSV with ${filtered.length} portfolio holding(s).'),
+                        duration: const Duration(seconds: 2),
                       ),
                     );
                   },
@@ -2094,18 +2128,23 @@ class _HoldingsViewState extends State<HoldingsView> {
                 ),
                 const SizedBox(width: 8),
                 ElevatedButton.icon(
-                  onPressed: () {
-                    CopyTradingEngine().syncWithStorage();
-                    setState(() {});
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Client portfolios refreshed directly from broker RMS gateways.'),
-                        duration: Duration(seconds: 1),
-                      ),
-                    );
-                  },
-                  icon: const Icon(Icons.refresh_rounded, size: 16, color: Colors.white),
-                  label: const Text('Sync Brokers', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white)),
+                  onPressed: _isLoadingHoldings
+                      ? null
+                      : () async {
+                          CopyTradingEngine().syncWithStorage();
+                          await _fetchRealConsolidatedHoldings();
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Synced live broker holdings (${_allHoldings.length} scrip rows loaded).'),
+                              duration: const Duration(seconds: 2),
+                            ),
+                          );
+                        },
+                  icon: _isLoadingHoldings
+                      ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : const Icon(Icons.refresh_rounded, size: 16, color: Colors.white),
+                  label: Text(_isLoadingHoldings ? 'Syncing...' : 'Sync Brokers', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white)),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF059669),
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),

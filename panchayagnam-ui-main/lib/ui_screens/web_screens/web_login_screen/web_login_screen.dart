@@ -235,111 +235,121 @@ class _LeftHeroPanelState extends State<_LeftHeroPanel>
         ),
 
         // Foreground Content
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 48, vertical: 44),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              // Top Branding Pill / AutoTrader Badge
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF06B6D4).withOpacity(0.18),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: const Color(0xFF22D3EE).withOpacity(0.55)),
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.trending_up, color: Color(0xFF38BDF8), size: 16),
-                        SizedBox(width: 6),
-                        Text(
-                          'PANCHAYAGNAM INVESTMENTS · AUTO TRADING',
-                          style: TextStyle(
-                            color: Color(0xFFA5F3FC),
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.8,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+        LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 48, vertical: 32),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: math.max(0.0, constraints.maxHeight - 64),
               ),
-
-              // Center Hero Typography + Featured Bull vs Bear Artwork + Feature Badges
-              Column(
+              child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
-                    'Multi-broker multi-client.\nAuto trading one live screen.',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 36,
-                      fontWeight: FontWeight.w800,
-                      height: 1.15,
-                      letterSpacing: -0.7,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'Execute seamlessly across all connected Demats on one real-time screen.',
-                    style: TextStyle(
-                      color: Color(0xFFBAE6FD),
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w400,
-                      height: 1.4,
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  _buildInteractiveBullBearCard(),
-                  const SizedBox(height: 18),
-                  Row(
+                  // Top Branding Pill / AutoTrader Badge
+                  Wrap(
                     children: [
-                      _buildPill('• Multi-account monitoring'),
-                      const SizedBox(width: 12),
-                      _buildPill('• Parent-Children Trading'),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF06B6D4).withOpacity(0.18),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: const Color(0xFF22D3EE).withOpacity(0.55)),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.trending_up, color: Color(0xFF38BDF8), size: 16),
+                            SizedBox(width: 6),
+                            Text(
+                              'PANCHAYAGNAM INVESTMENTS · AUTO TRADING',
+                              style: TextStyle(
+                                color: Color(0xFFA5F3FC),
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.8,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+
+                  // Center Hero Typography + Featured Bull vs Bear Artwork + Feature Badges
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Multi-broker multi-client.\nAuto trading one live screen.',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 36,
+                          fontWeight: FontWeight.w800,
+                          height: 1.15,
+                          letterSpacing: -0.7,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Execute seamlessly across all connected Demats on one real-time screen.',
+                        style: TextStyle(
+                          color: Color(0xFFBAE6FD),
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w400,
+                          height: 1.4,
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      _buildInteractiveBullBearCard(),
+                      const SizedBox(height: 18),
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 8,
+                        children: [
+                          _buildPill('• Multi-account monitoring'),
+                          _buildPill('• Parent-Children Trading'),
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+
+                  // Bottom Footer Contact Line
+                  Wrap(
+                    spacing: 20,
+                    runSpacing: 6,
+                    children: [
+                      Text(
+                        'Panchayagnam',
+                        style: TextStyle(
+                          color: Colors.white.withOpacity(0.88),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Text(
+                        '9390076827',
+                        style: TextStyle(
+                          color: const Color(0xFF94A3B8).withOpacity(0.95),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      Text(
+                        'support@panchayagnam.com',
+                        style: TextStyle(
+                          color: const Color(0xFF94A3B8).withOpacity(0.95),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
                     ],
                   ),
                 ],
               ),
-
-              // Bottom Footer Contact Line
-              Row(
-                children: [
-                  Text(
-                    'Panchayagnam',
-                    style: TextStyle(
-                      color: Colors.white.withOpacity(0.88),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(width: 20),
-                  Text(
-                    '9390076827',
-                    style: TextStyle(
-                      color: const Color(0xFF94A3B8).withOpacity(0.95),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  const SizedBox(width: 20),
-                  Text(
-                    'support@panchayagnam.com',
-                    style: TextStyle(
-                      color: const Color(0xFF94A3B8).withOpacity(0.95),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
-              ),
-            ],
+            ),
           ),
         ),
       ],
@@ -640,6 +650,7 @@ class _RightSignInPanelState extends State<_RightSignInPanel> {
                           TextFormField(
                             controller: _loginIdCtrl,
                             keyboardType: TextInputType.phone,
+                            textInputAction: TextInputAction.next,
                             inputFormatters: [
                               FilteringTextInputFormatter.digitsOnly,
                               LengthLimitingTextInputFormatter(10),
@@ -693,6 +704,10 @@ class _RightSignInPanelState extends State<_RightSignInPanel> {
                               controller: _passwordCtrl,
                               obscureText: widget.obscurePassword,
                               keyboardType: TextInputType.number,
+                              textInputAction: TextInputAction.done,
+                              onFieldSubmitted: (_) {
+                                if (!isLoading) _submitLogin();
+                              },
                               inputFormatters: [
                                 FilteringTextInputFormatter.digitsOnly,
                                 LengthLimitingTextInputFormatter(4),

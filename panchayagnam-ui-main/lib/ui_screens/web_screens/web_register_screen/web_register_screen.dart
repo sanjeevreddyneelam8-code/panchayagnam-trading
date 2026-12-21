@@ -170,10 +170,11 @@ class _LeftPanel extends StatelessWidget {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(40, 36, 32, 0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+          padding: const EdgeInsets.fromLTRB(40, 36, 32, 160),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
               Row(
                 children: [
                   ClipRRect(
@@ -252,21 +253,22 @@ class _LeftPanel extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 32),
-              Row(
+              Wrap(
+                spacing: 12,
+                runSpacing: 10,
                 children: [
                   _statChip(
                     Icons.trending_up_rounded,
                     '₹4.8Cr',
                     'DAILY VOLUME',
                   ),
-                  const SizedBox(width: 12),
                   _statChip(Icons.bolt_rounded, '12ms', 'AVG EXECUTION'),
-                  const SizedBox(width: 12),
                   _statChip(Icons.verified_rounded, '99.9%', 'UPTIME'),
                 ],
               ),
             ],
           ),
+        ),
         ),
         const Positioned(
           bottom: 0,

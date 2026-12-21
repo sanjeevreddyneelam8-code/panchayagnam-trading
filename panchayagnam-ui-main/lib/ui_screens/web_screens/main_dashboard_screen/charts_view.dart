@@ -844,7 +844,7 @@ class _ChartsViewState extends State<ChartsView> {
                               width: 24,
                               height: 24,
                               decoration: BoxDecoration(
-                                color: Color(int.parse(hex.replaceFirst('#', '0xFF'))),
+                                color: Color(int.tryParse(hex.replaceFirst('#', '0xFF')) ?? 0xFF0EA5E9),
                                 shape: BoxShape.circle,
                                 border: Border.all(
                                   color: selectedColor == hex ? (_tvDarkTheme ? Colors.white : Colors.black) : Colors.transparent,

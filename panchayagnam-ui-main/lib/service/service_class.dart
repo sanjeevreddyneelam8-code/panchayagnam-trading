@@ -234,7 +234,7 @@ class ServiceClass {
     final allLocal = _getPermanentLocalAccounts();
     final match = allLocal.where((a) => a.id == pyBrokerId).toList();
     if (match.isNotEmpty) return match;
-    return [allLocal.first];
+    return allLocal.isNotEmpty ? [allLocal.first] : <DematAccount>[];
   }
 
   Future<Map<String, dynamic>> register({

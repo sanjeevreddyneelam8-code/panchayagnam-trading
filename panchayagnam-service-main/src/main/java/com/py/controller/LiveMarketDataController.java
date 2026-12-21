@@ -1640,7 +1640,23 @@ public class LiveMarketDataController {
         return ResponseEntity.ok(body);
     }
 
-    private double resolveMcxInrScale(String cleanComm) {
+    private double resolveMcxInrScale(String cleanComm, String yfTicker) {
+        if (cachedCommodityQuotes.isEmpty()) {
+            Map<String, Map<String, Object>> fresh = fetchMcxCommoditiesLive();
+            if (!fresh.isEmpty()) {
+                cachedCommodityQuotes = new ConcurrentHashMap<>(fresh);
+                lastCommodityCacheMs = System.currentTimeMillis();
+            }
+        }
+        Map<String, Object> cached = cachedCommodityQuotes.get(cleanComm);
+        double cachedInr = cached != null ? parseDoubleSafe(cached.get("ltp")) : 0.0;
+        if (cachedInr > 0 && yfTicker != null && !yfTicker.isBlank()) {
+            double[] yfLatest = fetchYahooCommodityMeta(yfTicker);
+            if (yfLatest != null && yfLatest[0] > 0) {
+                return cachedInr / yfLatest[0];
+            }
+        }
+
         double usdInr = 86.5;
         try {
             double[] fx = fetchYahooCommodityMeta("INR=X");
@@ -1758,7 +1774,7 @@ public class LiveMarketDataController {
             boolean scaleToMcxInr = ("MCX".equalsIgnoreCase(exchange) || isMcxCommoditySymbol(clean))
                     && (yfTicker.equals("GC=F") || yfTicker.equals("SI=F") || yfTicker.equals("CL=F")
                     || yfTicker.equals("NG=F") || yfTicker.equals("HG=F") || yfTicker.equals("ALI=F"));
-            double priceScale = scaleToMcxInr ? resolveMcxInrScale(normalizeMcxSymbol(clean)) : 1.0;
+            double priceScale = scaleToMcxInr ? resolveMcxInrScale(normalizeMcxSymbol(clean), yfTicker) : 1.0;
             String tf = timeframe.trim().toLowerCase();
             String yfInterval = switch (tf) {
                 case "1m" -> "1m";

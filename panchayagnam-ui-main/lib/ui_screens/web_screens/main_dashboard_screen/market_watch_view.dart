@@ -209,22 +209,7 @@ class _MarketWatchViewState extends State<MarketWatchView> {
       open: 8810.00, high: 8910.00, low: 8780.00, close: 8802.00,
       volume: 8300000, high52w: 9600.00, low52w: 6100.00, isLiveTick: true,
     ), // NIFTY INFRA
-    '99919000': MarketWatchQuote(
-      ltp: 79402.20, change: 342.10, percentChange: 0.43,
-      open: 79200.00, high: 79620.00, low: 79150.00, close: 79060.10,
-      volume: 8900000, high52w: 85978.25, low52w: 64831.00, isLiveTick: true,
-    ),
-    '99926037': MarketWatchQuote(
-      ltp: 23410.00, change: 88.40, percentChange: 0.38,
-      open: 23350.00, high: 23490.00, low: 23310.00, close: 23321.60,
-      volume: 6200000, high52w: 24880.00, low52w: 19100.00, isLiveTick: true,
-    ),
-    '99926014': MarketWatchQuote(
-      ltp: 13050.80, change: 72.10, percentChange: 0.56,
-      open: 13000.00, high: 13110.00, low: 12980.00, close: 12978.70,
-      volume: 5100000, high52w: 13420.00, low52w: 9200.00, isLiveTick: true,
-    ),
-    '2885': MarketWatchQuote(
+    '2885': const MarketWatchQuote(
       ltp: 2940.50, change: 24.80, percentChange: 0.85,
       open: 2925.00, high: 2958.00, low: 2920.00, close: 2915.70,
       volume: 4820000, high52w: 3217.90, low52w: 2221.05, isLiveTick: true,
@@ -422,7 +407,6 @@ class _MarketWatchViewState extends State<MarketWatchView> {
 
   final TradingRemoteDataSource _tradingService = TradingRemoteDataSourceImpl();
 
-  @override
   static const Map<String, String> _tokenToLiveSymbol = {
     '99926000': 'NIFTY',
     '99926009': 'BANKNIFTY',

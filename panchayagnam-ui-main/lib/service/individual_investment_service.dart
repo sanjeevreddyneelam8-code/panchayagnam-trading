@@ -313,7 +313,7 @@ class TradingRemoteDataSourceImpl implements TradingRemoteDataSource {
     required String tradingSymbol,
     required String symbolToken,
   }) async {
-    int pyUserId = int.parse(html.window.sessionStorage['user_id'] ?? '0');
+    int pyUserId = int.tryParse(html.window.sessionStorage['user_id'] ?? '0') ?? 0;
     final uri = Uri.parse('$_baseUrl/api/smart/market/ltp').replace(
       queryParameters: {
         'exchange': exchange,

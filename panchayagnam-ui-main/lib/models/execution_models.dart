@@ -32,11 +32,11 @@ class LtpData {
   });
 
   factory LtpData.fromJson(Map<String, dynamic> json) => LtpData(
-        ltp: (json['ltp'] as num).toDouble(),
-        open: (json['open'] as num).toDouble(),
-        high: (json['high'] as num).toDouble(),
-        low: (json['low'] as num).toDouble(),
-        close: (json['close'] as num).toDouble(),
+        ltp: (json['ltp'] as num?)?.toDouble() ?? 0.0,
+        open: (json['open'] as num?)?.toDouble() ?? 0.0,
+        high: (json['high'] as num?)?.toDouble() ?? 0.0,
+        low: (json['low'] as num?)?.toDouble() ?? 0.0,
+        close: (json['close'] as num?)?.toDouble() ?? 0.0,
       );
 
   double get changePercent => close != 0 ? ((ltp - close) / close) * 100 : 0;
