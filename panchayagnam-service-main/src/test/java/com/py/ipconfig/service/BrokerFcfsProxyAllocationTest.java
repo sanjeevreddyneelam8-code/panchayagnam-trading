@@ -121,45 +121,44 @@ public class BrokerFcfsProxyAllocationTest {
     }
 
     @Test
-    @DisplayName("1-6 & 8: Independent broker-wise FCFS sequence + DB persistence")
+    @DisplayName("1-6 & 8: Independent broker-wise FCFS sequence + DB persistence (200.97.177.140 first per broker, then proxies)")
     void testBrokerWiseIndependentFcfsAllocation() {
-        // Also seed direct fixed server IP first to verify configured proxies take FCFS priority
         PyBrokerIpConfigEntity serverIp = new PyBrokerIpConfigEntity();
         serverIp.setIpAddress("200.97.177.140");
-        serverIp.setPortNo(8082);
-        serverIp.setExclusiveIp(false);
+        serverIp.setPortNo(8083);
+        serverIp.setExclusiveIp(true);
         ipConfigRepository.save(serverIp);
 
         saveProxy("103.10.1.1", 50101, "103.10.1.1", true);
         saveProxy("103.10.1.2", 50102, "103.10.1.2", true);
         saveProxy("103.10.1.3", 50103, "103.10.1.3", true);
 
-        // First Angel One gets 1st available proxy (#1)
+        // First Angel One gets 200.97.177.140 (#1)
         var ang1 = ipConfigService.allocateOrReuseForConnection(BrokerType.ANGELONE, "ANG001", null, "AUTO", false);
         assertFalse(ang1.reused());
         assertEquals(1L, ang1.allocation().getSequenceNumber());
-        assertEquals("103.10.1.1", ang1.allocation().getProxyIp());
+        assertEquals("200.97.177.140", ang1.allocation().getProxyIp());
         assertEquals(1L, ang1.brokerCounterValue());
 
-        // Second Angel One gets 2nd available proxy (#2)
+        // Second Angel One gets 1st proxy (#2)
         var ang2 = ipConfigService.allocateOrReuseForConnection(BrokerType.ANGELONE, "ANG002", null, "AUTO", false);
         assertFalse(ang2.reused());
         assertEquals(2L, ang2.allocation().getSequenceNumber());
-        assertEquals("103.10.1.2", ang2.allocation().getProxyIp());
+        assertEquals("103.10.1.1", ang2.allocation().getProxyIp());
         assertEquals(2L, ang2.brokerCounterValue());
 
-        // First Motilal gets 1st available proxy (#1 independent counter)
+        // First Motilal gets 200.97.177.140 (#1 independent counter)
         var mot1 = ipConfigService.allocateOrReuseForConnection(BrokerType.MOTILAL, "MOT001", null, "AUTO", false);
         assertFalse(mot1.reused());
         assertEquals(1L, mot1.allocation().getSequenceNumber());
-        assertEquals("103.10.1.1", mot1.allocation().getProxyIp());
+        assertEquals("200.97.177.140", mot1.allocation().getProxyIp());
         assertEquals(1L, mot1.brokerCounterValue());
 
-        // First Profitmart gets 1st available proxy (#1 independent counter)
+        // First Profitmart gets 200.97.177.140 (#1 independent counter)
         var pm1 = ipConfigService.allocateOrReuseForConnection(BrokerType.PROFITMART, "U8610001", null, "AUTO", false);
         assertFalse(pm1.reused());
         assertEquals(1L, pm1.allocation().getSequenceNumber());
-        assertEquals("103.10.1.1", pm1.allocation().getProxyIp());
+        assertEquals("200.97.177.140", pm1.allocation().getProxyIp());
         assertEquals(1L, pm1.brokerCounterValue());
 
         // Verify persisted counters in DB
@@ -280,11 +279,6 @@ public class BrokerFcfsProxyAllocationTest {
     void testPerClientProxyRoutingAndFixedServerDirect() {
         saveProxy("103.10.1.1", 50101, "103.10.1.1", true);
         saveProxy("103.10.1.2", 50102, "103.10.1.2", true);
-        PyBrokerIpConfigEntity fixed = new PyBrokerIpConfigEntity();
-        fixed.setIpAddress("200.97.177.140");
-        fixed.setPortNo(8082);
-        fixed.setExclusiveIp(false);
-        ipConfigRepository.save(fixed);
 
         var ang1 = ipConfigService.allocateOrReuseForConnection(BrokerType.ANGELONE, "ANG1", null, "AUTO", false);
         var ang2 = ipConfigService.allocateOrReuseForConnection(BrokerType.ANGELONE, "ANG2", null, "AUTO", false);
@@ -316,12 +310,6 @@ public class BrokerFcfsProxyAllocationTest {
     @Test
     @DisplayName("ProxySeller NAT IP (62.93.164.201 -> 151.247.89.232) resolves by both IPs, prevents phantom row, and blocks Hostinger fallback")
     void testNatExitIpResolutionShadowPreventionAndStrictGuard() {
-        PyBrokerIpConfigEntity hostinger = new PyBrokerIpConfigEntity();
-        hostinger.setIpAddress("200.97.177.140");
-        hostinger.setPortNo(8082);
-        hostinger.setExclusiveIp(false);
-        ipConfigRepository.save(hostinger);
-
         saveProxy("62.93.164.201", 50101, "151.247.89.232", true);
 
         // 1. Preview exposes proxyIp=62.93.164.201 and whitelistIp=151.247.89.232

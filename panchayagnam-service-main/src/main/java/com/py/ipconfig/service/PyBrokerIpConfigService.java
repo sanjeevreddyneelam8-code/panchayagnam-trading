@@ -222,15 +222,20 @@ public class PyBrokerIpConfigService {
                 dedupByEffectiveIp.put(groupKey, candidate);
             }
         }
-        // Order: configured proxies first (matching FCFS proxy priority), then direct server IP(s) after proxies
+        // Order: direct server IP(s) (200.97.177.140) FIRST (#1 per broker), then configured proxies (#2..#7)
         List<PyBrokerIpConfigEntity> ordered = new ArrayList<>();
+        for (PyBrokerIpConfigEntity cfg : dedupByEffectiveIp.values()) {
+            if (isDefaultServerIp(cfg.getIpAddress()) && (cfg.getProxyPort() == null || cfg.getProxyPort() <= 0)) {
+                ordered.add(cfg);
+            }
+        }
         for (PyBrokerIpConfigEntity cfg : dedupByEffectiveIp.values()) {
             if (cfg.getProxyPort() != null && cfg.getProxyPort() > 0) {
                 ordered.add(cfg);
             }
         }
         for (PyBrokerIpConfigEntity cfg : dedupByEffectiveIp.values()) {
-            if (cfg.getProxyPort() == null || cfg.getProxyPort() <= 0) {
+            if (!isDefaultServerIp(cfg.getIpAddress()) && (cfg.getProxyPort() == null || cfg.getProxyPort() <= 0)) {
                 ordered.add(cfg);
             }
         }
