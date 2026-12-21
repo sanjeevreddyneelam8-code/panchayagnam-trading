@@ -347,22 +347,36 @@ class _LeftHeroPanelState extends State<_LeftHeroPanel>
   }
 
   Widget _buildInteractiveBullBearCard() {
-    // Borderless glowing Bull vs Bear hero artwork blended directly into the background
+    // Full Bull vs Bear hero artwork (3:2 uncropped) with ultra-soft edge feathering and no box/bar
     return SizedBox(
-      height: 215,
       width: double.infinity,
-      child: ShaderMask(
-        shaderCallback: (bounds) => const RadialGradient(
-          center: Alignment.center,
-          radius: 0.92,
-          colors: [Colors.white, Colors.white, Colors.transparent],
-          stops: [0.0, 0.72, 1.0],
-        ).createShader(bounds),
-        blendMode: BlendMode.dstIn,
-        child: Image.asset(
-          'assets/images/bull_vs_bear.jpg',
-          fit: BoxFit.cover,
-          alignment: Alignment.center,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 270),
+        child: AspectRatio(
+          aspectRatio: 678 / 452,
+          child: ShaderMask(
+            shaderCallback: (bounds) => const LinearGradient(
+              begin: Alignment.centerLeft,
+              end: Alignment.centerRight,
+              colors: [Colors.transparent, Colors.white, Colors.white, Colors.transparent],
+              stops: [0.0, 0.05, 0.95, 1.0],
+            ).createShader(bounds),
+            blendMode: BlendMode.dstIn,
+            child: ShaderMask(
+              shaderCallback: (bounds) => const LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Colors.transparent, Colors.white, Colors.white, Colors.transparent],
+                stops: [0.0, 0.06, 0.94, 1.0],
+              ).createShader(bounds),
+              blendMode: BlendMode.dstIn,
+              child: Image.asset(
+                'assets/images/bull_vs_bear.jpg',
+                fit: BoxFit.contain,
+                alignment: Alignment.center,
+              ),
+            ),
+          ),
         ),
       ),
     );
