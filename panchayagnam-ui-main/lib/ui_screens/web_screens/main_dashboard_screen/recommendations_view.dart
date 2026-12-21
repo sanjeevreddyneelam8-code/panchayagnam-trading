@@ -1022,14 +1022,55 @@ class _RecommendationsViewState extends State<RecommendationsView> {
             ],
           ),
           const SizedBox(height: 10),
-          Row(
-            children: [
-              _levelBox(isSell ? 'SELL ZONE' : 'BUY ZONE', '₹${plan.entryLow.toStringAsFixed(0)} - ₹${plan.entryHigh.toStringAsFixed(0)}', const Color(0xFF2563EB), isDark),
-              const SizedBox(width: 8),
-              _levelBox('STOP LOSS', '₹${plan.stopLoss.toStringAsFixed(0)}', const Color(0xFFDC2626), isDark),
-              const SizedBox(width: 8),
-              _levelBox('TARGET 1 / 2', '₹${plan.target1.toStringAsFixed(0)} / ₹${plan.target2.toStringAsFixed(0)}', const Color(0xFF059669), isDark),
-            ],
+          Builder(
+            builder: (_) {
+              final hits = _evaluateLevelHits(plan, liveLtp, isSell);
+              return Row(
+                children: [
+                  _levelBox(
+                    isSell ? 'SELL ZONE' : 'BUY ZONE',
+                    '₹${plan.entryLow.toStringAsFixed(0)} - ₹${plan.entryHigh.toStringAsFixed(0)}',
+                    const Color(0xFF2563EB),
+                    isDark,
+                    activeBgColor: hits.entryHit ? const Color(0xFF16A34A) : null,
+                    activeBorderColor: hits.entryHit ? const Color(0xFF15803D) : null,
+                    activeTextColor: hits.entryHit ? Colors.white : null,
+                    borderWidth: hits.entryHit ? 1.8 : 1.0,
+                    hitBadge: hits.entryHit ? 'ACTIVE' : null,
+                  ),
+                  const SizedBox(width: 8),
+                  _levelBox(
+                    'STOP LOSS',
+                    '₹${plan.stopLoss.toStringAsFixed(0)}',
+                    const Color(0xFFDC2626),
+                    isDark,
+                    activeBgColor: hits.slHit ? const Color(0xFFDC2626) : null,
+                    activeBorderColor: hits.slHit ? const Color(0xFF991B1B) : null,
+                    activeTextColor: hits.slHit ? Colors.white : null,
+                    borderWidth: hits.slHit ? 1.8 : 1.0,
+                    hitBadge: hits.slHit ? 'SL HIT' : null,
+                  ),
+                  const SizedBox(width: 8),
+                  _levelBox(
+                    'TARGET 1 / 2',
+                    '₹${plan.target1.toStringAsFixed(0)} / ₹${plan.target2.toStringAsFixed(0)}',
+                    const Color(0xFF059669),
+                    isDark,
+                    activeBgColor: hits.t2Hit
+                        ? const Color(0xFF065F46)
+                        : (hits.t1Hit ? const Color(0xFF86EFAC) : null),
+                    activeBorderColor: hits.t2Hit
+                        ? const Color(0xFF064E3B)
+                        : (hits.t1Hit ? const Color(0xFF22C55E) : null),
+                    activeTextColor: hits.t2Hit
+                        ? Colors.white
+                        : (hits.t1Hit ? const Color(0xFF052E16) : null),
+                    borderWidth: hits.t2Hit ? 2.2 : (hits.t1Hit ? 1.5 : 1.0),
+                    hitBadge: hits.t2Hit ? 'T2 HIT' : (hits.t1Hit ? 'T1 HIT' : null),
+                  ),
+                ],
+              );
+            },
           ),
           const SizedBox(height: 10),
           Row(
@@ -1179,20 +1220,69 @@ class _RecommendationsViewState extends State<RecommendationsView> {
             style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: textSub),
           ),
           const SizedBox(height: 10),
-          Row(
-            children: [
-              _levelBox(isSell ? 'SELL ENTRY' : 'WHERE TO BUY', '₹${r.entryLow.toStringAsFixed(1)} - ₹${r.entryHigh.toStringAsFixed(1)}', const Color(0xFF2563EB), isDark),
-              const SizedBox(width: 8),
-              _levelBox('WHERE TO STOP (SL)', '₹${r.stopLoss.toStringAsFixed(1)}', const Color(0xFFDC2626), isDark),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              _levelBox('TARGET 1', '₹${r.target1.toStringAsFixed(1)}', const Color(0xFF059669), isDark),
-              const SizedBox(width: 8),
-              _levelBox('TARGET 2', '₹${r.target2.toStringAsFixed(1)}', const Color(0xFF047857), isDark),
-            ],
+          Builder(
+            builder: (_) {
+              final hits = _evaluateLevelHits(r, liveLtp, isSell);
+              return Column(
+                children: [
+                  Row(
+                    children: [
+                      _levelBox(
+                        isSell ? 'SELL ENTRY' : 'WHERE TO BUY',
+                        '₹${r.entryLow.toStringAsFixed(1)} - ₹${r.entryHigh.toStringAsFixed(1)}',
+                        const Color(0xFF2563EB),
+                        isDark,
+                        activeBgColor: hits.entryHit ? const Color(0xFF16A34A) : null,
+                        activeBorderColor: hits.entryHit ? const Color(0xFF15803D) : null,
+                        activeTextColor: hits.entryHit ? Colors.white : null,
+                        borderWidth: hits.entryHit ? 1.8 : 1.0,
+                        hitBadge: hits.entryHit ? 'IN ZONE' : null,
+                      ),
+                      const SizedBox(width: 8),
+                      _levelBox(
+                        'WHERE TO STOP (SL)',
+                        '₹${r.stopLoss.toStringAsFixed(1)}',
+                        const Color(0xFFDC2626),
+                        isDark,
+                        activeBgColor: hits.slHit ? const Color(0xFFDC2626) : null,
+                        activeBorderColor: hits.slHit ? const Color(0xFF991B1B) : null,
+                        activeTextColor: hits.slHit ? Colors.white : null,
+                        borderWidth: hits.slHit ? 1.8 : 1.0,
+                        hitBadge: hits.slHit ? 'SL HIT' : null,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      _levelBox(
+                        'TARGET 1',
+                        '₹${r.target1.toStringAsFixed(1)}',
+                        const Color(0xFF059669),
+                        isDark,
+                        activeBgColor: hits.t1Hit ? const Color(0xFF86EFAC) : null,
+                        activeBorderColor: hits.t1Hit ? const Color(0xFF22C55E) : null,
+                        activeTextColor: hits.t1Hit ? const Color(0xFF052E16) : null,
+                        borderWidth: hits.t1Hit ? 1.6 : 1.0,
+                        hitBadge: hits.t1Hit ? 'T1 HIT' : null,
+                      ),
+                      const SizedBox(width: 8),
+                      _levelBox(
+                        'TARGET 2',
+                        '₹${r.target2.toStringAsFixed(1)}',
+                        const Color(0xFF047857),
+                        isDark,
+                        activeBgColor: hits.t2Hit ? const Color(0xFF065F46) : null,
+                        activeBorderColor: hits.t2Hit ? const Color(0xFF064E3B) : null,
+                        activeTextColor: hits.t2Hit ? Colors.white : null,
+                        borderWidth: hits.t2Hit ? 2.2 : 1.0,
+                        hitBadge: hits.t2Hit ? 'T2 HIT' : null,
+                      ),
+                    ],
+                  ),
+                ],
+              );
+            },
           ),
           const SizedBox(height: 10),
           Text(
@@ -1232,21 +1322,82 @@ class _RecommendationsViewState extends State<RecommendationsView> {
     );
   }
 
-  Widget _levelBox(String label, String val, Color col, bool isDark) {
+  ({bool entryHit, bool slHit, bool t1Hit, bool t2Hit}) _evaluateLevelHits(
+    _AiStockRecommendation r,
+    double liveLtp,
+    bool isSell,
+  ) {
+    if (liveLtp <= 0) {
+      return (entryHit: false, slHit: false, t1Hit: false, t2Hit: false);
+    }
+    final lowEntry = math.min(r.entryLow, r.entryHigh);
+    final highEntry = math.max(r.entryLow, r.entryHigh);
+    final entryHit = highEntry > 0 && liveLtp >= lowEntry && liveLtp <= highEntry;
+    final slHit = r.stopLoss > 0 && (isSell ? liveLtp >= r.stopLoss : liveLtp <= r.stopLoss);
+    final t1Hit = r.target1 > 0 && (isSell ? liveLtp <= r.target1 : liveLtp >= r.target1);
+    final t2Hit = r.target2 > 0 && (isSell ? liveLtp <= r.target2 : liveLtp >= r.target2);
+    return (entryHit: entryHit, slHit: slHit, t1Hit: t1Hit, t2Hit: t2Hit);
+  }
+
+  Widget _levelBox(
+    String label,
+    String val,
+    Color col,
+    bool isDark, {
+    Color? activeBgColor,
+    Color? activeBorderColor,
+    Color? activeTextColor,
+    double borderWidth = 1.0,
+    String? hitBadge,
+  }) {
+    final hasHit = activeBgColor != null;
+    final bgColor = activeBgColor ?? col.withOpacity(isDark ? 0.14 : 0.08);
+    final borderColor = activeBorderColor ?? col.withOpacity(0.30);
+    final labelColor = activeTextColor ?? col;
+    final valColor = activeTextColor ?? (isDark ? Colors.white : const Color(0xFF0F172A));
+
     return Expanded(
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
         decoration: BoxDecoration(
-          color: col.withOpacity(isDark ? 0.14 : 0.08),
+          color: bgColor,
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: col.withOpacity(0.30)),
+          border: Border.all(color: borderColor, width: borderWidth),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(label, style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: col)),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    label,
+                    style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: labelColor),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (hasHit && hitBadge != null) ...[
+                  const SizedBox(width: 4),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: (activeTextColor == Colors.white ? Colors.white : const Color(0xFF052E16)).withOpacity(0.20),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      hitBadge,
+                      style: TextStyle(fontSize: 8.5, fontWeight: FontWeight.w900, color: labelColor),
+                    ),
+                  ),
+                ],
+              ],
+            ),
             const SizedBox(height: 2),
-            Text(val, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: isDark ? Colors.white : const Color(0xFF0F172A)), overflow: TextOverflow.ellipsis),
+            Text(
+              val,
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: valColor),
+              overflow: TextOverflow.ellipsis,
+            ),
           ],
         ),
       ),
