@@ -197,15 +197,109 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
   final List<AlgoStrategyModel> _strategies = [
     AlgoStrategyModel(
+      id: 'AUTO-201',
+      name: 'NIFTYBEES 15m Pullback + Trend Rider (₹1,000 Target · ₹500 Max SL)',
+      instrument: 'NIFTYBEES-EQ',
+      timeframe: '15m',
+      strategyType: 'Disciplined ETF Trend · Intraday MIS',
+      indicatorRule: 'Buy EMA(9) > EMA(21) above EMA(50) & RSI 50-72 · Strict 0.9% SL / 1.8% Target (1:2 R:R)',
+      programCode: '//@version=5\n'
+          'strategy("NIFTYBEES 15m Trend Pullback", overlay=true)\n'
+          'trend = ta.ema(close, 50)\n'
+          'fast = ta.ema(close, 9)\n'
+          'slow = ta.ema(close, 21)\n'
+          'r = ta.rsi(close, 14)\n'
+          'if ta.crossover(fast, slow) and close > trend and r > 50 and r < 72\n'
+          '    strategy.entry("Buy", strategy.long)\n'
+          'if ta.crossunder(fast, slow) or r > 76\n'
+          '    strategy.entry("Sell", strategy.short)',
+      qty: 200,
+      exchange: 'NSE',
+      stopLossPct: 0.9,
+      targetPct: 1.8,
+      status: 'RUNNING',
+      deployedBrokers: ['Dhan (1x)', 'Zerodha (1x)', 'AngelOne (1x)'],
+      todayPnl: 0.0,
+      signalsTriggered: 0,
+      winRate: 64.0,
+      capitalRequired: '₹11,000 MIS (₹55,000 CNC)',
+      createdAt: '2026-12-21',
+    ),
+    AlgoStrategyModel(
+      id: 'AUTO-202',
+      name: 'HDFCBANK 15m Supertrend + EMA20 (₹1,000 Target · ₹500 Max SL)',
+      instrument: 'HDFCBANK-EQ',
+      timeframe: '15m',
+      strategyType: 'Large-Cap Momentum · Intraday MIS',
+      indicatorRule: 'Supertrend(10, 2.5) bullish flip + Close >= EMA(20) + RSI < 70 · 0.75% SL / 1.5% Target',
+      programCode: '//@version=5\n'
+          'strategy("HDFCBANK Supertrend + EMA20", overlay=true)\n'
+          '[st, dir] = ta.supertrend(2.5, 10)\n'
+          'ema20 = ta.ema(close, 20)\n'
+          'r = ta.rsi(close, 14)\n'
+          'if dir < 0 and dir[1] > 0 and close >= ema20 and r < 70\n'
+          '    strategy.entry("Buy", strategy.long)\n'
+          'if dir > 0 and dir[1] < 0 and close <= ema20 and r > 30\n'
+          '    strategy.entry("Sell", strategy.short)',
+      qty: 60,
+      exchange: 'NSE',
+      stopLossPct: 0.75,
+      targetPct: 1.5,
+      status: 'RUNNING',
+      deployedBrokers: ['Dhan (1x)', 'Zerodha (1x)', 'AngelOne (1x)'],
+      todayPnl: 0.0,
+      signalsTriggered: 0,
+      winRate: 62.5,
+      capitalRequired: '₹12,000 MIS',
+      createdAt: '2026-12-21',
+    ),
+    AlgoStrategyModel(
+      id: 'AUTO-203',
+      name: 'RELIANCE 5m Bollinger + RSI Reversal (₹1,000 Target · ₹500 Max SL)',
+      instrument: 'RELIANCE-EQ',
+      timeframe: '5m',
+      strategyType: 'Mean-Reversion Range · Intraday MIS',
+      indicatorRule: 'Buy BB(20,2) Lower Band touch + RSI(14) < 34 · Exit Upper Band / Strict 0.8% SL',
+      programCode: '//@version=5\n'
+          'strategy("RELIANCE BB + RSI Reversal", overlay=true)\n'
+          '[mid, upper, lower] = ta.bb(close, 20, 2.0)\n'
+          'r = ta.rsi(close, 14)\n'
+          'if close <= lower and r < 34\n'
+          '    strategy.entry("Buy", strategy.long)\n'
+          'if close >= upper and r > 66\n'
+          '    strategy.entry("Sell", strategy.short)',
+      qty: 50,
+      exchange: 'NSE',
+      stopLossPct: 0.8,
+      targetPct: 1.6,
+      status: 'PAUSED',
+      deployedBrokers: ['Dhan (1x)', 'Zerodha (1x)', 'AngelOne (1x)'],
+      todayPnl: 0.0,
+      signalsTriggered: 0,
+      winRate: 66.0,
+      capitalRequired: '₹12,500 MIS',
+      createdAt: '2026-12-21',
+    ),
+    AlgoStrategyModel(
       id: 'AUTO-101',
       name: '9:20 AM Bank Nifty Short Straddle',
       instrument: 'BANKNIFTY-OPT',
-      timeframe: '1m / Intraday',
+      timeframe: '5m',
       strategyType: 'Delta Neutral Option Selling',
-      indicatorRule: 'At 09:20 AM: Sell ATM Call & Put, 25% SL each leg, Exit 03:10 PM',
+      indicatorRule: 'EMA(9/21) trend alignment with 25% SL per leg, Exit 03:10 PM',
+      programCode: '//@version=5\n'
+          'strategy("BankNifty Trend Filter", overlay=true)\n'
+          'fast = ta.ema(close, 9)\n'
+          'slow = ta.ema(close, 21)\n'
+          'if ta.crossover(fast, slow)\n'
+          '    strategy.entry("Buy", strategy.long)\n'
+          'if ta.crossunder(fast, slow)\n'
+          '    strategy.entry("Sell", strategy.short)',
+      qty: 1,
+      exchange: 'NSE',
       stopLossPct: 25.0,
       targetPct: 60.0,
-      status: 'RUNNING',
+      status: 'PAUSED',
       deployedBrokers: ['Dhan (1x)', 'Zerodha (1x)', 'Upstox (1x)', 'AngelOne (1x)'],
       todayPnl: 4850.0,
       signalsTriggered: 2,
@@ -218,8 +312,18 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       name: 'Nifty 15m Momentum Breakout',
       instrument: 'NIFTY50-INDEX',
       timeframe: '15m',
-      strategyType: 'Trend Following Futures / ITM',
-      indicatorRule: 'Supertrend(10,3) Bullish + VWAP > 20 EMA + Volume > 1.5x MA',
+      strategyType: 'Trend Following Futures / ETF',
+      indicatorRule: 'Supertrend(10,3) Bullish + EMA(20) confirmation',
+      programCode: '//@version=5\n'
+          'strategy("Nifty 15m Supertrend Breakout", overlay=true)\n'
+          '[st, dir] = ta.supertrend(3.0, 10)\n'
+          'ema20 = ta.ema(close, 20)\n'
+          'if dir < 0 and close > ema20\n'
+          '    strategy.entry("Buy", strategy.long)\n'
+          'if dir > 0 and close < ema20\n'
+          '    strategy.entry("Sell", strategy.short)',
+      qty: 1,
+      exchange: 'NSE',
       stopLossPct: 0.6,
       targetPct: 1.8,
       status: 'RUNNING',
@@ -236,7 +340,18 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       instrument: 'RELIANCE-EQ',
       timeframe: '5m',
       strategyType: 'Intraday Equity Momentum',
-      indicatorRule: 'EMA 9 Crosses Above EMA 21 & RSI(14) > 55',
+      indicatorRule: 'EMA 9 Crosses Above EMA 21 & RSI(14) > 52',
+      programCode: '//@version=5\n'
+          'strategy("Reliance EMA 9/21 + RSI", overlay=true)\n'
+          'fast = ta.ema(close, 9)\n'
+          'slow = ta.ema(close, 21)\n'
+          'r = ta.rsi(close, 14)\n'
+          'if ta.crossover(fast, slow) and r > 52\n'
+          '    strategy.entry("Buy", strategy.long)\n'
+          'if ta.crossunder(fast, slow) and r < 48\n'
+          '    strategy.entry("Sell", strategy.short)',
+      qty: 1,
+      exchange: 'NSE',
       stopLossPct: 0.4,
       targetPct: 1.2,
       status: 'RUNNING',
@@ -251,9 +366,18 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       id: 'AUTO-104',
       name: 'Weekly Nifty Iron Condor',
       instrument: 'NIFTY50-OPT',
-      timeframe: 'Daily / Positional',
+      timeframe: '1D',
       strategyType: 'Theta Decay Range Harvester',
-      indicatorRule: 'Short 20 Delta OTM Strangle + Long 10 Delta Wings Protection',
+      indicatorRule: 'RSI(14) Range-Bound Filter + EMA(20) Protection',
+      programCode: '//@version=5\n'
+          'strategy("Nifty Range Condor Filter", overlay=true)\n'
+          'r = ta.rsi(close, 14)\n'
+          'if r < 42\n'
+          '    strategy.entry("Buy", strategy.long)\n'
+          'if r > 58\n'
+          '    strategy.entry("Sell", strategy.short)',
+      qty: 1,
+      exchange: 'NSE',
       stopLossPct: 35.0,
       targetPct: 50.0,
       status: 'PAUSED',

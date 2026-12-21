@@ -135,4 +135,51 @@ plot(val, title="Bad")
     expect(badRes.subPanePlots, isEmpty);
     expect(badRes.warnings.isNotEmpty, isTrue);
   });
+
+  test('PineScriptInterpreter executes deployed NiftyBees, HdfcBank Supertrend & Reliance BB scripts cleanly', () {
+    const niftyBeesCode = '''
+//@version=5
+strategy("NIFTYBEES 15m Trend Pullback", overlay=true)
+trend = ta.ema(close, 50)
+fast = ta.ema(close, 9)
+slow = ta.ema(close, 21)
+r = ta.rsi(close, 14)
+if ta.crossover(fast, slow) and close > trend and r > 50 and r < 72
+    strategy.entry("Buy", strategy.long)
+if ta.crossunder(fast, slow) or r > 76
+    strategy.entry("Sell", strategy.short)
+''';
+    final r1 = PineScriptInterpreter.execute(code: niftyBeesCode, candles: sampleCandles(120));
+    expect(r1.isStrategy, isTrue);
+    expect(r1.warnings, isEmpty);
+
+    const hdfcCode = '''
+//@version=5
+strategy("HDFCBANK Supertrend + EMA20", overlay=true)
+[st, dir] = ta.supertrend(2.5, 10)
+ema20 = ta.ema(close, 20)
+r = ta.rsi(close, 14)
+if dir < 0 and dir[1] > 0 and close >= ema20 and r < 70
+    strategy.entry("Buy", strategy.long)
+if dir > 0 and dir[1] < 0 and close <= ema20 and r > 30
+    strategy.entry("Sell", strategy.short)
+''';
+    final r2 = PineScriptInterpreter.execute(code: hdfcCode, candles: sampleCandles(120));
+    expect(r2.isStrategy, isTrue);
+    expect(r2.warnings, isEmpty);
+
+    const relCode = '''
+//@version=5
+strategy("RELIANCE BB + RSI Reversal", overlay=true)
+[mid, upper, lower] = ta.bb(close, 20, 2.0)
+r = ta.rsi(close, 14)
+if close <= lower and r < 34
+    strategy.entry("Buy", strategy.long)
+if close >= upper and r > 66
+    strategy.entry("Sell", strategy.short)
+''';
+    final r3 = PineScriptInterpreter.execute(code: relCode, candles: sampleCandles(120));
+    expect(r3.isStrategy, isTrue);
+    expect(r3.warnings, isEmpty);
+  });
 }
