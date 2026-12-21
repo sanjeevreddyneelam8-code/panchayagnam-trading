@@ -75,6 +75,9 @@ class SavedAlgoStrategyRecord {
   final String timeframe;
   final String strategyType;
   final String indicatorRule;
+  final String programCode;
+  final int qty;
+  final String exchange;
   final double stopLossPct;
   final double targetPct;
   final String status;
@@ -89,6 +92,9 @@ class SavedAlgoStrategyRecord {
     required this.timeframe,
     required this.strategyType,
     required this.indicatorRule,
+    this.programCode = '',
+    this.qty = 1,
+    this.exchange = 'NSE',
     required this.stopLossPct,
     required this.targetPct,
     required this.status,
@@ -97,6 +103,30 @@ class SavedAlgoStrategyRecord {
     required this.createdAt,
   });
 
+  SavedAlgoStrategyRecord copyWith({
+    String? status,
+    String? programCode,
+    int? qty,
+    String? exchange,
+  }) =>
+      SavedAlgoStrategyRecord(
+        id: id,
+        name: name,
+        instrument: instrument,
+        timeframe: timeframe,
+        strategyType: strategyType,
+        indicatorRule: indicatorRule,
+        programCode: programCode ?? this.programCode,
+        qty: qty ?? this.qty,
+        exchange: exchange ?? this.exchange,
+        stopLossPct: stopLossPct,
+        targetPct: targetPct,
+        status: status ?? this.status,
+        winRate: winRate,
+        capitalRequired: capitalRequired,
+        createdAt: createdAt,
+      );
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
@@ -104,6 +134,9 @@ class SavedAlgoStrategyRecord {
         'timeframe': timeframe,
         'strategyType': strategyType,
         'indicatorRule': indicatorRule,
+        'programCode': programCode,
+        'qty': qty,
+        'exchange': exchange,
         'stopLossPct': stopLossPct,
         'targetPct': targetPct,
         'status': status,
@@ -119,6 +152,9 @@ class SavedAlgoStrategyRecord {
         timeframe: (j['timeframe'] ?? '5m').toString(),
         strategyType: (j['strategyType'] ?? 'Custom Strategy').toString(),
         indicatorRule: (j['indicatorRule'] ?? '').toString(),
+        programCode: (j['programCode'] ?? '').toString(),
+        qty: (j['qty'] as num?)?.toInt() ?? 1,
+        exchange: (j['exchange'] ?? 'NSE').toString(),
         stopLossPct: (j['stopLossPct'] as num?)?.toDouble() ?? 1.0,
         targetPct: (j['targetPct'] as num?)?.toDouble() ?? 2.0,
         status: (j['status'] ?? 'RUNNING').toString(),
@@ -132,6 +168,29 @@ class StrategyEngineService {
   static String get _storageKey {
     final uid = CopyTradingEngine.currentPyUserId();
     return 'py_user_algo_strategies_v2_${uid > 0 ? uid : 0}';
+  }
+
+  static String get _armedKey {
+    final uid = CopyTradingEngine.currentPyUserId();
+    return 'py_auto_exec_armed_${uid > 0 ? uid : 0}';
+  }
+
+  static bool isAutoExecuteArmed() {
+    try {
+      return html.window.sessionStorage[_armedKey] == 'true';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static void setAutoExecuteArmed(bool armed) {
+    try {
+      if (armed) {
+        html.window.sessionStorage[_armedKey] = 'true';
+      } else {
+        html.window.sessionStorage.remove(_armedKey);
+      }
+    } catch (_) {}
   }
 
   static List<SavedAlgoStrategyRecord> loadSavedStrategies() {
@@ -155,6 +214,20 @@ class StrategyEngineService {
       ..removeWhere((s) => s.id == record.id || s.name.toLowerCase() == record.name.toLowerCase());
     existing.insert(0, record);
     html.window.localStorage[_storageKey] = jsonEncode(existing.map((e) => e.toJson()).toList());
+  }
+
+  static void updateStrategyStatus(String id, String status) {
+    final existing = loadSavedStrategies();
+    bool changed = false;
+    for (int i = 0; i < existing.length; i++) {
+      if (existing[i].id == id) {
+        existing[i] = existing[i].copyWith(status: status);
+        changed = true;
+      }
+    }
+    if (changed) {
+      html.window.localStorage[_storageKey] = jsonEncode(existing.map((e) => e.toJson()).toList());
+    }
   }
 
   static void removeStrategy(String id) {
@@ -187,9 +260,16 @@ class StrategyEngineService {
       'ITC', 'LT', 'KOTAKBANK', 'AXISBANK', 'BAJFINANCE', 'TATAMOTORS', 'MARUTI',
       'SUNPHARMA', 'ADANIENT', 'WIPRO', 'HCLTECH', 'TITAN', 'TATASTEEL', 'NHPC',
       'HAL', 'BEL', 'NTPC', 'ONGC', 'POWERGRID', 'COALINDIA', 'BPCL', 'TRENT',
+      'GOLDM', 'SILVERM', 'NATURALGAS',
     ];
     for (final sym in commonEquities) {
       if (up.contains(sym)) return sym;
+    }
+    final svc = LiveMarketDataService();
+    final tokens = up.split(RegExp(r'[^A-Z0-9]+')).where((t) => t.length >= 2);
+    for (final tok in tokens) {
+      final cleanTok = tok.replaceAll(RegExp(r'-(EQ|INDEX|OPT|FUT)$'), '');
+      if (svc.getQuote(cleanTok) != null) return cleanTok;
     }
     return 'RELIANCE';
   }

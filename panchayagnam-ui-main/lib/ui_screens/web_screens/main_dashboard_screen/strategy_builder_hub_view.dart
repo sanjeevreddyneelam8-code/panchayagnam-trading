@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../../service/copy_trading_engine.dart';
 import '../../../service/live_market_data_service.dart';
+import '../../../service/pine_script_interpreter.dart';
 import '../../../service/strategy_engine_service.dart';
 import '../../../service/theme_mode_service.dart';
 import '../../../reusable_widets/copy_trade_receipt_dialog.dart';
@@ -15,7 +16,7 @@ class StrategyBuilderHubView extends StatefulWidget {
 }
 
 class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
-  int _activeBuilderTab = 0; // 0: Build with AI, 1: Visual Rule Builder, 2: Multi-Leg Options, 3: Pre-Built Templates
+  int _activeBuilderTab = 0; // 0: Build with AI, 1: Visual Rule Builder, 2: Program / Pine Script, 3: Multi-Leg Options, 4: Pre-Built Templates
 
   // AI Builder State
   final TextEditingController _aiPromptCtrl = TextEditingController(
@@ -36,6 +37,26 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
   late final TextEditingController _targetCtrl =
       TextEditingController(text: '2.0');
 
+  // Program / Pine Script Builder State
+  final TextEditingController _progSymbolCtrl = TextEditingController(text: 'RELIANCE');
+  String _progTimeframe = '5m';
+  String _progProductType = 'INTRADAY';
+  int _progQty = 1;
+  bool _isRunningProgram = false;
+  bool _isExecutingProgram = false;
+  PineExecutionResult? _progResult;
+  double _progResolvedLtp = 0.0;
+  final TextEditingController _progCodeCtrl = TextEditingController(
+    text: '//@version=5\n'
+        'strategy("EMA 9/21 Auto Buy/Sell", overlay=true)\n'
+        'fast = ta.ema(close, 9)\n'
+        'slow = ta.ema(close, 21)\n'
+        'if ta.crossover(fast, slow)\n'
+        '    strategy.entry("Buy", strategy.long)\n'
+        'if ta.crossunder(fast, slow)\n'
+        '    strategy.entry("Sell", strategy.short)',
+  );
+
   @override
   void dispose() {
     _aiPromptCtrl.dispose();
@@ -43,6 +64,8 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
     _entryCtrl2.dispose();
     _stopLossCtrl.dispose();
     _targetCtrl.dispose();
+    _progSymbolCtrl.dispose();
+    _progCodeCtrl.dispose();
     super.dispose();
   }
 
@@ -249,16 +272,18 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
                 ),
                 const SizedBox(height: 20),
 
-                // 4 Builder Mode Selector Cards
+                // 5 Builder Mode Selector Cards
                 Row(
                   children: [
                     _buildModeCard(0, '🤖 Build with AI', 'Plain-English Prompt', Icons.auto_awesome_rounded, const Color(0xFF2563EB)),
-                    const SizedBox(width: 14),
-                    _buildModeCard(1, '🧩 Visual Rule Builder', 'No-Code Condition Blocks', Icons.dashboard_customize_rounded, const Color(0xFF059669)),
-                    const SizedBox(width: 14),
-                    _buildModeCard(2, '📊 Multi-Leg Options', 'Payoff & Greeks Wizard', Icons.candlestick_chart_rounded, const Color(0xFF7C3AED)),
-                    const SizedBox(width: 14),
-                    _buildModeCard(3, '📦 Pre-Built Templates', '5Y Backtested Algos', Icons.library_books_rounded, const Color(0xFFD97706)),
+                    const SizedBox(width: 12),
+                    _buildModeCard(1, '🧩 Visual Rules', 'No-Code Condition Blocks', Icons.dashboard_customize_rounded, const Color(0xFF059669)),
+                    const SizedBox(width: 12),
+                    _buildModeCard(2, '💻 Program / Pine Code', 'Write Script & Auto-Buy', Icons.code_rounded, const Color(0xFF0EA5E9)),
+                    const SizedBox(width: 12),
+                    _buildModeCard(3, '📊 Multi-Leg Options', 'Payoff & Greeks Wizard', Icons.candlestick_chart_rounded, const Color(0xFF7C3AED)),
+                    const SizedBox(width: 12),
+                    _buildModeCard(4, '📦 Pre-Built Templates', 'Backtested Algos', Icons.library_books_rounded, const Color(0xFFD97706)),
                   ],
                 ),
                 const SizedBox(height: 24),
@@ -269,6 +294,8 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
                 else if (_activeBuilderTab == 1)
                   _buildVisualRuleSection(cardColor, borderColor, textColor, subTextColor)
                 else if (_activeBuilderTab == 2)
+                  _buildProgramCodeSection(cardColor, borderColor, textColor, subTextColor)
+                else if (_activeBuilderTab == 3)
                   const OptionsChainView(initialTabIndex: 2)
                 else
                   _buildTemplatesSection(cardColor, borderColor, textColor, subTextColor),
@@ -550,11 +577,19 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
                 ? null
                 : () async {
                     setState(() => _isBacktestingVisual = true);
-                    final prompt = '$_selectedInstrument $_selectedTimeframe ${_entryCtrl1.text} ${_entryCtrl2.text} SL ${_stopLossCtrl.text}% Target ${_targetCtrl.text}%';
-                    final spec = await StrategyEngineService.compileAndBacktestPrompt(prompt);
-                    if (!mounted) return;
-                    setState(() => _isBacktestingVisual = false);
-                    _showCompiledSpecDialog(spec);
+                    try {
+                      final prompt = '$_selectedInstrument $_selectedTimeframe ${_entryCtrl1.text} ${_entryCtrl2.text} SL ${_stopLossCtrl.text}% Target ${_targetCtrl.text}%';
+                      final spec = await StrategyEngineService.compileAndBacktestPrompt(prompt);
+                      if (!mounted) return;
+                      setState(() => _isBacktestingVisual = false);
+                      _showCompiledSpecDialog(spec);
+                    } catch (e) {
+                      if (!mounted) return;
+                      setState(() => _isBacktestingVisual = false);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Strategy backtest failed: $e'), backgroundColor: const Color(0xFFDC2626)),
+                      );
+                    }
                   },
             icon: _isBacktestingVisual
                 ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
@@ -568,6 +603,350 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static const Set<String> _mcxCommodities = {
+    'GOLD', 'GOLDM', 'GOLDPETAL', 'GOLDGUINEA',
+    'SILVER', 'SILVERM', 'SILVERMIC',
+    'CRUDEOIL', 'CRUDEOILM', 'NATURALGAS', 'NATGASMINI',
+    'COPPER', 'ZINC', 'ALUMINIUM', 'LEAD', 'NICKEL',
+  };
+
+  (String cleanSym, String exchange, String tradableSym) _resolveProgramSymbol() {
+    var raw = _progSymbolCtrl.text.trim().toUpperCase().replaceAll(' ', '').replaceAll('-EQ', '');
+    if (raw.isEmpty) raw = 'RELIANCE';
+    if (raw.startsWith('MCX:')) raw = raw.substring(4);
+    if (raw.startsWith('BSE:')) raw = raw.substring(4);
+    if (raw.startsWith('NSE:')) raw = raw.substring(4);
+    if (raw.length > 3 && raw.endsWith('MCX')) {
+      final candidate = raw.substring(0, raw.length - 3);
+      if (_mcxCommodities.contains(candidate)) raw = candidate;
+    }
+    final isMcx = _mcxCommodities.contains(raw);
+    final isBse = raw == 'SENSEX' || raw == 'BANKEX';
+    final ex = isMcx ? 'MCX' : (isBse ? 'BSE' : 'NSE');
+    final tradable = (isMcx || raw == 'NIFTY' || raw == 'BANKNIFTY' || raw == 'SENSEX' || raw == 'FINNIFTY' || raw == 'MIDCPNIFTY')
+        ? raw
+        : '$raw-EQ';
+    return (raw, ex, tradable);
+  }
+
+  Future<void> _runProgramCodeBacktest() async {
+    if (_isRunningProgram) return;
+    final code = _progCodeCtrl.text.trim();
+    if (code.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter or paste your Pine Script strategy code first.'), backgroundColor: Color(0xFFD97706)),
+      );
+      return;
+    }
+    setState(() => _isRunningProgram = true);
+    try {
+      final info = _resolveProgramSymbol();
+      final rawCandles = await LiveMarketDataService().fetchCandles(
+        symbol: info.$1,
+        exchange: info.$2,
+        timeframe: _progTimeframe,
+        limit: 600,
+      );
+      final converted = <Map<String, dynamic>>[];
+      for (final c in rawCandles) {
+        final tsMs = (c['ts'] as num?)?.toInt() ?? 0;
+        if (tsMs <= 0) continue;
+        converted.add({
+          'time': (tsMs ~/ 1000) + 19800,
+          'open': (c['open'] as num?)?.toDouble() ?? 0.0,
+          'high': (c['high'] as num?)?.toDouble() ?? 0.0,
+          'low': (c['low'] as num?)?.toDouble() ?? 0.0,
+          'close': (c['close'] as num?)?.toDouble() ?? 0.0,
+          'volume': (c['volume'] as num?)?.toInt() ?? 0,
+        });
+      }
+      final q = LiveMarketDataService().getQuote(info.$1);
+      final ltp = (q != null && q.ltp > 0) ? q.ltp : (converted.isNotEmpty ? (converted.last['close'] as num).toDouble() : 0.0);
+      final res = PineScriptInterpreter.execute(
+        code: code,
+        candles: converted,
+        fallbackName: '${info.$1} Program Strategy',
+      );
+      if (!mounted) return;
+      setState(() {
+        _isRunningProgram = false;
+        _progResult = res;
+        _progResolvedLtp = ltp;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isRunningProgram = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Program execution error: $e'), backgroundColor: const Color(0xFFDC2626)),
+      );
+    }
+  }
+
+  void _saveProgramStrategy() {
+    final code = _progCodeCtrl.text.trim();
+    if (code.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter your strategy program code first.'), backgroundColor: Color(0xFFD97706)),
+      );
+      return;
+    }
+    final info = _resolveProgramSymbol();
+    final nowStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final id = 'USR-${DateTime.now().millisecondsSinceEpoch % 100000}';
+    final title = _progResult?.title.isNotEmpty == true ? _progResult!.title : '${info.$1} Pine Program';
+    StrategyEngineService.saveStrategy(SavedAlgoStrategyRecord(
+      id: id,
+      name: title,
+      instrument: info.$3,
+      timeframe: _progTimeframe,
+      strategyType: 'Pine Script Program · $_progProductType',
+      indicatorRule: code.split('\n').take(3).join(' · '),
+      programCode: code,
+      qty: _progQty,
+      exchange: info.$2,
+      stopLossPct: 1.0,
+      targetPct: 2.0,
+      status: 'RUNNING',
+      winRate: _progResult?.winRatePct ?? 0.0,
+      capitalRequired: _progResolvedLtp > 0 ? '₹${(_progResolvedLtp * _progQty).toStringAsFixed(0)}' : 'Live Margin',
+      createdAt: nowStr,
+    ));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Saved "$title" (${info.$2}:${info.$1})! Open Auto Strategies and turn Auto-Execute: ON for hands-free BUY/SELL.'),
+        backgroundColor: const Color(0xFF059669),
+        duration: const Duration(seconds: 4),
+      ),
+    );
+  }
+
+  Future<void> _executeProgramSignalLive() async {
+    if (_isExecutingProgram) return;
+    final engine = CopyTradingEngine()..syncWithStorage();
+    if (!engine.hasConnectedAccount) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Connect at least one Broker Demat account in Account Tools -> Broker Accounts first.'),
+          backgroundColor: Color(0xFFD97706),
+        ),
+      );
+      return;
+    }
+    if (_progResult == null) {
+      await _runProgramCodeBacktest();
+    }
+    if (!mounted || _progResult == null) return;
+    final info = _resolveProgramSymbol();
+    final sig = _progResult!.lastSignal;
+    final side = sig == 'SELL' ? 'SELL' : 'BUY';
+    setState(() => _isExecutingProgram = true);
+    try {
+      final result = await engine.replicateTrade(
+        symbol: info.$3,
+        side: side,
+        baseQty: _progQty,
+        price: _progResolvedLtp,
+        orderType: 'MARKET',
+        productType: _progProductType,
+        lotSize: 1,
+        exchange: info.$2,
+      );
+      if (!mounted) return;
+      setState(() => _isExecutingProgram = false);
+      CopyTradeReceiptDialog.show(context, result);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isExecutingProgram = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Order execution failed: $e'), backgroundColor: const Color(0xFFDC2626)),
+      );
+    }
+  }
+
+  Widget _buildProgramCodeSection(Color cardColor, Color borderColor, Color textColor, Color subTextColor) {
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: cardColor,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: borderColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Programmatic / Pine Script Strategy Builder', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: textColor)),
+                    const SizedBox(height: 2),
+                    Text('Write custom Pine Script (v4/v5) rules, test bar-by-bar on live NSE/BSE/MCX candles, save for Auto-Execute, or fire live.', style: TextStyle(fontSize: 12, color: subTextColor)),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(color: const Color(0xFF0EA5E9).withOpacity(0.12), borderRadius: BorderRadius.circular(6)),
+                child: const Text('PINE SCRIPT ENGINE LIVE', style: TextStyle(color: Color(0xFF0284C7), fontSize: 10, fontWeight: FontWeight.w800)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: TextField(
+                  controller: _progSymbolCtrl,
+                  decoration: InputDecoration(
+                    labelText: 'Stock / Index / MCX Symbol (e.g. RELIANCE, NIFTY, GOLDM)',
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                    isDense: true,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 2,
+                child: DropdownButtonFormField<String>(
+                  value: _progTimeframe,
+                  items: const ['1m', '5m', '15m', '1h', '1D'].map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
+                  onChanged: (v) => setState(() => _progTimeframe = v ?? '5m'),
+                  decoration: InputDecoration(labelText: 'Timeframe', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 2,
+                child: DropdownButtonFormField<String>(
+                  value: _progProductType,
+                  items: const ['INTRADAY', 'DELIVERY', 'CARRYFORWARD'].map((p) => DropdownMenuItem(value: p, child: Text(p))).toList(),
+                  onChanged: (v) => setState(() => _progProductType = v ?? 'INTRADAY'),
+                  decoration: InputDecoration(labelText: 'Product', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                ),
+              ),
+              const SizedBox(width: 10),
+              SizedBox(
+                width: 90,
+                child: TextFormField(
+                  initialValue: '$_progQty',
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(labelText: 'Qty', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                  onChanged: (v) => _progQty = (int.tryParse(v) ?? 1).clamp(1, 5000),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: ['RELIANCE', 'HDFCBANK', 'TCS', 'INFY', 'SBIN', 'NIFTY', 'BANKNIFTY', 'SENSEX', 'GOLDM', 'CRUDEOIL']
+                .map((sym) => ActionChip(
+                      label: Text(sym, style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700)),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => setState(() {
+                        _progSymbolCtrl.text = sym;
+                        _progResult = null;
+                      }),
+                    ))
+                .toList(),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              ('EMA 9/21 Crossover', '//@version=5\nstrategy("EMA 9/21 Crossover", overlay=true)\nfast = ta.ema(close, 9)\nslow = ta.ema(close, 21)\nif ta.crossover(fast, slow)\n    strategy.entry("Buy", strategy.long)\nif ta.crossunder(fast, slow)\n    strategy.entry("Sell", strategy.short)'),
+              ('RSI(14) Mean Reversion', '//@version=5\nstrategy("RSI 14 Reversal", overlay=false)\nr = ta.rsi(close, 14)\nif r < 35\n    strategy.entry("Buy", strategy.long)\nif r > 65\n    strategy.entry("Sell", strategy.short)'),
+              ('Supertrend Breakout', '//@version=5\nstrategy("Supertrend 10/3", overlay=true)\n[st, dir] = ta.supertrend(3.0, 10)\nif dir < 0\n    strategy.entry("Buy", strategy.long)\nif dir > 0\n    strategy.entry("Sell", strategy.short)'),
+              ('MACD Signal Cross', '//@version=5\nstrategy("MACD Momentum", overlay=false)\n[m, sig, hist] = ta.macd(close, 12, 26, 9)\nif ta.crossover(m, sig)\n    strategy.entry("Buy", strategy.long)\nif ta.crossunder(m, sig)\n    strategy.entry("Sell", strategy.short)'),
+            ].map((preset) => OutlinedButton(
+                  onPressed: () => setState(() {
+                    _progCodeCtrl.text = preset.$2;
+                    _progResult = null;
+                  }),
+                  style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4), visualDensity: VisualDensity.compact),
+                  child: Text(preset.$1, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                )).toList(),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _progCodeCtrl,
+            maxLines: 9,
+            style: TextStyle(fontFamily: 'monospace', fontSize: 12.5, color: textColor),
+            decoration: InputDecoration(
+              labelText: 'Strategy Program (Pine Script v4/v5)',
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+          ),
+          if (_progResult != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFECFDF5),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFA7F3D0)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('${_progResult!.title} • ${_progSymbolCtrl.text.trim().toUpperCase()} ($_progTimeframe) @ ₹${_progResolvedLtp.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: Color(0xFF065F46))),
+                  const SizedBox(height: 4),
+                  Text('Backtest: ${_progResult!.summary} (${_progResult!.totalTrades} trades, Win ${_progResult!.winRatePct.toStringAsFixed(1)}%, ROI ${_progResult!.netReturnPct.toStringAsFixed(2)}%)', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF047857))),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Latest Live Candle Signal: ${_progResult!.lastSignal}',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w900,
+                      color: _progResult!.lastSignal == 'BUY'
+                          ? const Color(0xFF059669)
+                          : (_progResult!.lastSignal == 'SELL' ? const Color(0xFFDC2626) : const Color(0xFF475569)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              ElevatedButton.icon(
+                onPressed: _isRunningProgram ? null : _runProgramCodeBacktest,
+                icon: _isRunningProgram
+                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    : const Icon(Icons.play_arrow_rounded, size: 17),
+                label: Text(_isRunningProgram ? 'Running on Live Candles...' : 'Run & Backtest Code Live'),
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+              ),
+              OutlinedButton.icon(
+                onPressed: _saveProgramStrategy,
+                icon: const Icon(Icons.bookmark_add_rounded, size: 16),
+                label: const Text('Save to Auto-Execute'),
+              ),
+              ElevatedButton.icon(
+                onPressed: _isExecutingProgram ? null : _executeProgramSignalLive,
+                icon: _isExecutingProgram
+                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    : const Icon(Icons.bolt_rounded, size: 16),
+                label: Text('Execute ${_progResult?.lastSignal == 'SELL' ? 'SELL' : 'BUY'} Signal Live (${CopyTradingEngine().totalAccountsCount} Brokers)'),
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
+              ),
+            ],
           ),
         ],
       ),
@@ -627,10 +1006,18 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
                         ? null
                         : () async {
                             setState(() => _isGenerating = true);
-                            final spec = await StrategyEngineService.compileAndBacktestPrompt(t['prompt']!);
-                            if (!mounted) return;
-                            setState(() => _isGenerating = false);
-                            _showCompiledSpecDialog(spec);
+                            try {
+                              final spec = await StrategyEngineService.compileAndBacktestPrompt(t['prompt']!);
+                              if (!mounted) return;
+                              setState(() => _isGenerating = false);
+                              _showCompiledSpecDialog(spec);
+                            } catch (e) {
+                              if (!mounted) return;
+                              setState(() => _isGenerating = false);
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Template backtest failed: $e'), backgroundColor: const Color(0xFFDC2626)),
+                              );
+                            }
                           },
                     style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6)),
                     child: const Text('Backtest & Deploy', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),

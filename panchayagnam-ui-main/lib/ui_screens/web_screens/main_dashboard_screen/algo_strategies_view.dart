@@ -31,6 +31,9 @@ class AlgoStrategyModel {
   final String timeframe;
   final String strategyType;
   final String indicatorRule;
+  final String programCode;
+  final int qty;
+  final String exchange;
   final double stopLossPct;
   final double targetPct;
   String status; // 'RUNNING', 'PAUSED', 'DRAFT', 'STOPPED'
@@ -48,6 +51,9 @@ class AlgoStrategyModel {
     required this.timeframe,
     required this.strategyType,
     required this.indicatorRule,
+    this.programCode = '',
+    this.qty = 1,
+    this.exchange = 'NSE',
     required this.stopLossPct,
     required this.targetPct,
     required this.status,
@@ -513,6 +519,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             timeframe: s.timeframe,
             strategyType: s.strategyType,
             indicatorRule: s.indicatorRule,
+            programCode: s.programCode,
+            qty: s.qty,
+            exchange: s.exchange,
             stopLossPct: s.stopLossPct,
             targetPct: s.targetPct,
             status: s.status,
@@ -526,6 +535,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         );
       }
     }
+    _autoExecuteArmed = StrategyEngineService.isAutoExecuteArmed();
     _syncDeployedBrokersFromEngine();
     for (final s in _strategies) {
       s.todayPnl = 0.0;
@@ -580,13 +590,21 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     _isScanningSignals = true;
     if (mounted) setState(() {});
     try {
-      const syms = ['NIFTY', 'BANKNIFTY', 'RELIANCE', 'HDFCBANK', 'SBIN', 'INFY', 'TCS'];
+      final scanSet = <String>{'NIFTY', 'BANKNIFTY', 'RELIANCE', 'HDFCBANK', 'SBIN', 'INFY', 'TCS'};
+      for (final s in _strategies.where((st) => st.status == 'RUNNING')) {
+        scanSet.add(_strategyUnderlying(s));
+      }
+      final syms = scanSet.toList();
       final svc = LiveMarketDataService();
       await svc.fetchNow(force: true);
       final next = <String, _LiveSignalSnapshot>{};
       await Future.wait(syms.map((sym) async {
         try {
-          final candles = await svc.fetchCandles(symbol: sym, timeframe: '5m');
+          final candles = await svc.fetchCandles(
+            symbol: sym,
+            exchange: _exchangeForSymbol(sym),
+            timeframe: '5m',
+          );
           if (candles.length >= 15) {
             final closes = candles.map((c) => (c['close'] as num).toDouble()).toList();
             final highs = candles.map((c) => (c['high'] as num).toDouble()).toList();
@@ -695,19 +713,92 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     return totalV > 0 ? pv / totalV : closes.last;
   }
 
+  static const Set<String> _mcxUnderlyings = {
+    'GOLD', 'GOLDM', 'GOLDPETAL', 'GOLDGUINEA',
+    'SILVER', 'SILVERM', 'SILVERMIC',
+    'CRUDEOIL', 'CRUDEOILM', 'NATURALGAS', 'NATGASMINI',
+    'COPPER', 'ZINC', 'ALUMINIUM', 'LEAD', 'NICKEL',
+  };
+
+  String _exchangeForSymbol(String cleanSym) {
+    final up = cleanSym.toUpperCase().trim();
+    if (_mcxUnderlyings.contains(up)) return 'MCX';
+    if (up == 'SENSEX' || up == 'BANKEX') return 'BSE';
+    return 'NSE';
+  }
+
+  String _cleanTimeframe(String rawTf) {
+    final up = rawTf.toUpperCase().trim();
+    if (up.startsWith('1M') || up.contains('1M ')) return '1m';
+    if (up.startsWith('15M') || up.contains('15M')) return '15m';
+    if (up.startsWith('1H') || up.contains('60M')) return '1h';
+    if (up.startsWith('DAILY') || up.startsWith('1D') || up.contains('POSITIONAL')) return '1D';
+    return '5m';
+  }
+
   String _strategyUnderlying(AlgoStrategyModel s) {
-    final inst = s.instrument.toUpperCase();
+    var inst = s.instrument.trim().toUpperCase();
+    if (inst.startsWith('MCX:')) inst = inst.substring(4);
+    if (inst.startsWith('BSE:')) inst = inst.substring(4);
+    if (inst.startsWith('NSE:')) inst = inst.substring(4);
+    inst = inst
+        .replaceAll('-EQ', '')
+        .replaceAll('-OPT', '')
+        .replaceAll('-INDEX', '')
+        .replaceAll('-FUT', '')
+        .replaceAll(' FUT', '')
+        .replaceAll(' ', '')
+        .trim();
     if (inst.contains('BANKNIFTY')) return 'BANKNIFTY';
+    if (inst.contains('FINNIFTY')) return 'FINNIFTY';
+    if (inst.contains('MIDCPNIFTY')) return 'MIDCPNIFTY';
     if (inst.contains('SENSEX')) return 'SENSEX';
-    if (inst.contains('CRUDE')) return 'CRUDEOIL';
-    if (inst.contains('GOLD')) return 'GOLD';
-    if (inst.contains('NIFTY')) return 'NIFTY';
-    if (inst.contains('RELIANCE')) return 'RELIANCE';
-    if (inst.contains('HDFCBANK')) return 'HDFCBANK';
-    if (inst.contains('INFY')) return 'INFY';
-    if (inst.contains('TCS')) return 'TCS';
-    if (inst.contains('SBIN')) return 'SBIN';
-    return 'RELIANCE';
+    if (inst == 'NIFTY50' || inst.contains('NIFTY50')) return 'NIFTY';
+    if (inst.length > 3 && inst.endsWith('MCX')) {
+      final base = inst.substring(0, inst.length - 3);
+      if (_mcxUnderlyings.contains(base)) return base;
+    }
+    return inst.isNotEmpty ? inst : 'RELIANCE';
+  }
+
+  String _resolveStrategyExchange(AlgoStrategyModel s) {
+    if (s.exchange.trim().isNotEmpty && s.exchange != 'NSE') return s.exchange.trim().toUpperCase();
+    return _exchangeForSymbol(_strategyUnderlying(s));
+  }
+
+  Future<(String dir, double ltp)> _evaluateStrategyProgramSignal(AlgoStrategyModel s) async {
+    final code = s.programCode.trim();
+    if (code.isEmpty) return ('HOLD', 0.0);
+    final underlying = _strategyUnderlying(s);
+    final ex = _resolveStrategyExchange(s);
+    final tf = _cleanTimeframe(s.timeframe);
+    try {
+      final rawCandles = await LiveMarketDataService().fetchCandles(
+        symbol: underlying,
+        exchange: ex,
+        timeframe: tf,
+        limit: 400,
+      );
+      final converted = <Map<String, dynamic>>[];
+      for (final c in rawCandles) {
+        final tsMs = (c['ts'] as num?)?.toInt() ?? 0;
+        if (tsMs <= 0) continue;
+        converted.add({
+          'time': (tsMs ~/ 1000) + 19800,
+          'open': (c['open'] as num?)?.toDouble() ?? 0.0,
+          'high': (c['high'] as num?)?.toDouble() ?? 0.0,
+          'low': (c['low'] as num?)?.toDouble() ?? 0.0,
+          'close': (c['close'] as num?)?.toDouble() ?? 0.0,
+          'volume': (c['volume'] as num?)?.toInt() ?? 0,
+        });
+      }
+      if (converted.isEmpty) return ('HOLD', 0.0);
+      final res = PineScriptInterpreter.execute(code: code, candles: converted, fallbackName: s.name);
+      final ltp = (converted.last['close'] as num?)?.toDouble() ?? 0.0;
+      return (res.lastSignal, ltp);
+    } catch (_) {
+      return ('HOLD', 0.0);
+    }
   }
 
   void _onLiveMarketQuotesUpdated() {
@@ -786,7 +877,11 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     if (_autoExecuteCycleBusy || _isExecutingSimulation || !_autoExecuteArmed) return;
     final engine = CopyTradingEngine()..syncWithStorage();
     if (!engine.hasConnectedAccount) {
+      await engine.fetchServerChildAccountsAndBalances();
+    }
+    if (!engine.hasConnectedAccount) {
       if (mounted) {
+        StrategyEngineService.setAutoExecuteArmed(false);
         setState(() => _autoExecuteArmed = false);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -803,18 +898,29 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     try {
       final now = DateTime.now();
       for (final s in _strategies.where((st) => st.status == 'RUNNING')) {
-        final underlying = _strategyUnderlying(s);
-        final sig = _liveSignals[underlying];
-        if (sig == null || (sig.direction != 'BUY' && sig.direction != 'SELL')) continue;
+        String? dir;
+        if (s.programCode.trim().isNotEmpty) {
+          final res = await _evaluateStrategyProgramSignal(s);
+          if (res.$1 == 'BUY' || res.$1 == 'SELL') {
+            dir = res.$1;
+          }
+        } else {
+          final underlying = _strategyUnderlying(s);
+          final sig = _liveSignals[underlying];
+          if (sig != null && (sig.direction == 'BUY' || sig.direction == 'SELL')) {
+            dir = sig.direction;
+          }
+        }
+        if (dir == null) continue;
 
         final lastAt = _lastAutoExecAt[s.id];
         final lastDir = _lastAutoExecDir[s.id];
-        if (lastAt != null && now.difference(lastAt).inSeconds < 300 && lastDir == sig.direction) {
+        if (lastAt != null && now.difference(lastAt).inSeconds < 300 && lastDir == dir) {
           continue;
         }
         _lastAutoExecAt[s.id] = now;
-        _lastAutoExecDir[s.id] = sig.direction;
-        await _simulateStrategySignal(s, showDialogPopup: false);
+        _lastAutoExecDir[s.id] = dir;
+        await _simulateStrategySignal(s, showDialogPopup: false, overrideSide: dir);
         break; // At most 1 automated trigger per scan cycle to respect broker rate limits
       }
     } finally {
@@ -857,6 +963,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       ),
     );
     if (confirmed != true || !mounted) return;
+    StrategyEngineService.setAutoExecuteArmed(true);
     setState(() => _autoExecuteArmed = true);
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
@@ -1082,15 +1189,16 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     }
   }
 
-  Future<void> _simulateStrategySignal(AlgoStrategyModel strategy, {bool showDialogPopup = true}) async {
+  Future<void> _simulateStrategySignal(AlgoStrategyModel strategy, {bool showDialogPopup = true, String? overrideSide}) async {
     final engine = CopyTradingEngine()..syncWithStorage();
     if (engine.accounts.length <= 1) {
       await engine.fetchServerChildAccountsAndBalances();
     }
     if (!engine.hasConnectedAccount) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('No Broker Demat connected. Add your broker account in Parent Children Trading first.'),
+          content: Text('No Broker Demat connected. Add your broker account in Account Tools -> Broker Accounts first.'),
           backgroundColor: Color(0xFFD97706),
           behavior: SnackBarBehavior.floating,
         ),
@@ -1099,17 +1207,33 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     }
 
     final String underlying = _strategyUnderlying(strategy);
-    final String tradableSymbol = _toTradableSymbol(underlying);
-    final int qty = 1;
-    final sig = _liveSignals[underlying];
-    final String side = sig != null && (sig.direction == 'BUY' || sig.direction == 'SELL')
-        ? sig.direction
-        : (strategy.strategyType.contains('Selling') ? 'SELL' : 'BUY');
+    final String exch = _resolveStrategyExchange(strategy);
+    final String tradableSymbol = exch == 'MCX' ? underlying : _toTradableSymbol(underlying);
+    final int qty = strategy.qty > 0 ? strategy.qty : 1;
+    final String prodType = strategy.strategyType.toUpperCase().contains('DELIVERY')
+        ? 'DELIVERY'
+        : (strategy.strategyType.toUpperCase().contains('CARRY') ? 'CARRYFORWARD' : 'INTRADAY');
 
+    String side = overrideSide ?? 'HOLD';
+    double progLtp = 0.0;
+    if (overrideSide == null && strategy.programCode.trim().isNotEmpty) {
+      final progRes = await _evaluateStrategyProgramSignal(strategy);
+      side = progRes.$1;
+      progLtp = progRes.$2;
+    }
+    if (side != 'BUY' && side != 'SELL') {
+      final sig = _liveSignals[underlying];
+      side = (sig != null && (sig.direction == 'BUY' || sig.direction == 'SELL'))
+          ? sig.direction
+          : (strategy.strategyType.contains('Selling') ? 'SELL' : 'BUY');
+    }
+
+    if (!mounted) return;
     setState(() => _isExecutingSimulation = true);
-    final double livePrice = await _resolveLiveLtp(tradableSymbol);
+    final double livePrice = progLtp > 0 ? progLtp : await _resolveLiveLtp(tradableSymbol);
 
     CopyExecutionReceipt? copyReceipt;
+    String? execError;
     try {
       copyReceipt = await engine.replicateTrade(
         symbol: tradableSymbol,
@@ -1117,11 +1241,14 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         baseQty: qty,
         price: livePrice,
         orderType: 'MARKET',
-        productType: 'INTRADAY',
+        productType: prodType,
         lotSize: 1,
+        exchange: exch,
         replicateToChildren: true,
       );
-    } catch (_) {}
+    } catch (e) {
+      execError = e.toString();
+    }
 
     final filled = copyReceipt != null && copyReceipt.totalAccountsFilled > 0;
     final firstLeg = (copyReceipt != null && copyReceipt.legs.isNotEmpty) ? copyReceipt.legs.first : null;
@@ -1155,14 +1282,25 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       if (showDialogPopup) {
         CopyTradeReceiptDialog.show(context, copyReceipt);
       } else {
+        final failReason = (!filled && firstLeg != null && firstLeg.message.isNotEmpty)
+            ? ' — ${firstLeg.message}'
+            : '';
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('🤖 Auto-Execute (${strategy.name}): $side $qty $tradableSymbol — ${copyReceipt.totalAccountsFilled}/${copyReceipt.totalAccountsTargeted} filled'),
+            content: Text('🤖 Auto-Execute (${strategy.name}): $side $qty $tradableSymbol — ${copyReceipt.totalAccountsFilled}/${copyReceipt.totalAccountsTargeted} filled$failReason'),
             backgroundColor: filled ? const Color(0xFF059669) : const Color(0xFFDC2626),
             behavior: SnackBarBehavior.floating,
           ),
         );
       }
+    } else if (execError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Auto-Execute (${strategy.name}) failed: $execError'),
+          backgroundColor: const Color(0xFFDC2626),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
     }
   }
 
@@ -1865,7 +2003,17 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     );
   }
 
-  void _deployReadyMadeStrategy(String name, String instrument, String type, String rule) {
+  void _deployReadyMadeStrategy(
+    String name,
+    String instrument,
+    String type,
+    String rule, {
+    String programCode = '',
+    int qty = 1,
+    String exchange = 'NSE',
+    String timeframe = '5m / Live',
+    double winRate = 0.0,
+  }) {
     final id = 'USR-${DateTime.now().millisecondsSinceEpoch % 100000}';
     final dateStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
     final liveBrokers = CopyTradingEngine().accounts
@@ -1876,13 +2024,16 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       id: id,
       name: name,
       instrument: instrument,
-      timeframe: '5m / Live',
+      timeframe: timeframe,
       strategyType: type,
       indicatorRule: rule,
+      programCode: programCode,
+      qty: qty,
+      exchange: exchange,
       stopLossPct: 1.0,
       targetPct: 2.5,
       status: 'RUNNING',
-      winRate: 0.0,
+      winRate: winRate,
       capitalRequired: 'Live Margin',
       createdAt: dateStr,
     ));
@@ -1893,16 +2044,19 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           id: id,
           name: name,
           instrument: instrument,
-          timeframe: '5m / Live',
+          timeframe: timeframe,
           strategyType: type,
           indicatorRule: rule,
+          programCode: programCode,
+          qty: qty,
+          exchange: exchange,
           stopLossPct: 1.0,
           targetPct: 2.5,
           status: 'RUNNING',
           deployedBrokers: liveBrokers.isNotEmpty ? liveBrokers : const ['Connect Demat'],
           todayPnl: 0.0,
           signalsTriggered: 0,
-          winRate: 0.0,
+          winRate: winRate,
           capitalRequired: 'Live Margin',
           createdAt: dateStr,
         ),
@@ -2242,7 +2396,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   }
 
   void _showPineScriptBridgeDialog() {
-    String selectedSym = 'RELIANCE';
+    final symCtrl = TextEditingController(text: 'RELIANCE');
     String selectedTf = '5m';
     int qty = 1;
     final codeCtrl = TextEditingController(
@@ -2258,13 +2412,29 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     bool running = false;
     bool executing = false;
     PineExecutionResult? execRes;
-    double resolvedLtp = LiveMarketDataService().getQuote(selectedSym)?.ltp ?? 0.0;
+    double resolvedLtp = LiveMarketDataService().getQuote('RELIANCE')?.ltp ?? 0.0;
+
+    (String sym, String exch) parseDialogSym() {
+      var s = symCtrl.text.trim().toUpperCase().replaceAll(' ', '').replaceAll('-EQ', '');
+      if (s.startsWith('MCX:')) s = s.substring(4);
+      if (s.startsWith('BSE:')) s = s.substring(4);
+      if (s.startsWith('NSE:')) s = s.substring(4);
+      if (s.length > 3 && s.endsWith('MCX')) {
+        final cand = s.substring(0, s.length - 3);
+        if (_mcxUnderlyings.contains(cand)) s = cand;
+      }
+      if (s.isEmpty) s = 'RELIANCE';
+      return (s, _exchangeForSymbol(s));
+    }
 
     Future<void> runPineBacktest(StateSetter setDlg) async {
+      final parsed = parseDialogSym();
+      final selectedSym = parsed.$1;
+      final selectedEx = parsed.$2;
       setDlg(() => running = true);
       final rawCandles = await LiveMarketDataService().fetchCandles(
         symbol: selectedSym,
-        exchange: selectedSym == 'SENSEX' ? 'BSE' : 'NSE',
+        exchange: selectedEx,
         timeframe: selectedTf,
         limit: 600,
       );
@@ -2295,155 +2465,196 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (context, setDlg) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Row(
-            children: [
-              Icon(Icons.code_rounded, color: Color(0xFF059669)),
-              SizedBox(width: 10),
-              Text('Live Pine Script Strategy Runner', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-            ],
-          ),
-          content: SizedBox(
-            width: 560,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: DropdownButtonFormField<String>(
-                          value: selectedSym,
-                          items: const ['RELIANCE', 'HDFCBANK', 'TCS', 'INFY', 'SBIN', 'NIFTY', 'BANKNIFTY']
-                              .map((s) => DropdownMenuItem(value: s, child: Text(s)))
-                              .toList(),
-                          onChanged: (v) => setDlg(() => selectedSym = v ?? 'RELIANCE'),
-                          decoration: InputDecoration(labelText: 'Instrument', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+        builder: (context, setDlg) {
+          final parsed = parseDialogSym();
+          final selectedSym = parsed.$1;
+          final selectedEx = parsed.$2;
+          return AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            title: const Row(
+              children: [
+                Icon(Icons.code_rounded, color: Color(0xFF059669)),
+                SizedBox(width: 10),
+                Text('Live Pine Script Strategy Runner', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+              ],
+            ),
+            content: SizedBox(
+              width: 580,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          flex: 2,
+                          child: TextField(
+                            controller: symCtrl,
+                            onChanged: (_) => setDlg(() {}),
+                            decoration: InputDecoration(
+                              labelText: 'Instrument (NSE/BSE/MCX e.g. RELIANCE, NIFTY, GOLDM)',
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                              isDense: true,
+                            ),
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: DropdownButtonFormField<String>(
-                          value: selectedTf,
-                          items: const ['1m', '5m', '15m', '1h', '1D'].map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
-                          onChanged: (v) => setDlg(() => selectedTf = v ?? '5m'),
-                          decoration: InputDecoration(labelText: 'Timeframe', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            value: selectedTf,
+                            items: const ['1m', '5m', '15m', '1h', '1D'].map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
+                            onChanged: (v) => setDlg(() => selectedTf = v ?? '5m'),
+                            decoration: InputDecoration(labelText: 'Timeframe', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                          ),
                         ),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 90,
+                          child: TextFormField(
+                            initialValue: '$qty',
+                            keyboardType: TextInputType.number,
+                            decoration: InputDecoration(labelText: 'Qty', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                            onChanged: (v) => qty = (int.tryParse(v) ?? 1).clamp(1, 5000),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: ['RELIANCE', 'HDFCBANK', 'TCS', 'INFY', 'SBIN', 'NIFTY', 'BANKNIFTY', 'SENSEX', 'GOLDM', 'CRUDEOIL']
+                          .map((s) => ActionChip(
+                                label: Text(s, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700)),
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => setDlg(() {
+                                  symCtrl.text = s;
+                                  execRes = null;
+                                }),
+                              ))
+                          .toList(),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: codeCtrl,
+                      maxLines: 8,
+                      style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                      decoration: InputDecoration(
+                        labelText: 'Paste Your TradingView Pine Script Strategy (Real Bar-by-Bar Execution)',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                       ),
-                      const SizedBox(width: 8),
-                      SizedBox(
-                        width: 90,
-                        child: TextFormField(
-                          initialValue: '$qty',
-                          keyboardType: TextInputType.number,
-                          decoration: InputDecoration(labelText: 'Qty', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
-                          onChanged: (v) => qty = (int.tryParse(v) ?? 1).clamp(1, 5000),
+                    ),
+                    const SizedBox(height: 10),
+                    ElevatedButton.icon(
+                      onPressed: running ? null : () => runPineBacktest(setDlg),
+                      icon: running
+                          ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                          : const Icon(Icons.play_arrow_rounded, size: 17),
+                      label: Text(running ? 'Running on Live Candles...' : 'Run & Backtest Pine Script Live'),
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+                    ),
+                    if (execRes != null) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFECFDF5),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFA7F3D0)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('${execRes!.title} • $selectedEx:$selectedSym ($selectedTf) @ ₹${resolvedLtp.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: Color(0xFF065F46))),
+                            const SizedBox(height: 4),
+                            Text('Result: ${execRes!.summary}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF047857))),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Latest Live Candle Signal: ${execRes!.lastSignal}',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w900,
+                                color: execRes!.lastSignal == 'BUY'
+                                    ? const Color(0xFF059669)
+                                    : (execRes!.lastSignal == 'SELL' ? const Color(0xFFDC2626) : const Color(0xFF475569)),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: codeCtrl,
-                    maxLines: 8,
-                    style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-                    decoration: InputDecoration(
-                      labelText: 'Paste Your TradingView Pine Script Strategy (Real Bar-by-Bar Execution)',
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  ElevatedButton.icon(
-                    onPressed: running ? null : () => runPineBacktest(setDlg),
-                    icon: running
-                        ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                        : const Icon(Icons.play_arrow_rounded, size: 17),
-                    label: Text(running ? 'Running on Live Candles...' : 'Run & Backtest Pine Script Live'),
-                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
-                  ),
-                  if (execRes != null) ...[
-                    const SizedBox(height: 10),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFECFDF5),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: const Color(0xFFA7F3D0)),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('${execRes!.title} • $selectedSym ($selectedTf) @ ₹${resolvedLtp.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: Color(0xFF065F46))),
-                          const SizedBox(height: 4),
-                          Text('Result: ${execRes!.summary}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF047857))),
-                          const SizedBox(height: 2),
-                          Text(
-                            'Latest Live Candle Signal: ${execRes!.lastSignal}',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w900,
-                              color: execRes!.lastSignal == 'BUY'
-                                  ? const Color(0xFF059669)
-                                  : (execRes!.lastSignal == 'SELL' ? const Color(0xFFDC2626) : const Color(0xFF475569)),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
                   ],
-                ],
+                ),
               ),
             ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
-            OutlinedButton(
-              onPressed: () {
-                Navigator.pop(ctx);
-                _deployReadyMadeStrategy(
-                  execRes?.title ?? '$selectedSym Pine Script',
-                  selectedSym == 'NIFTY' ? 'NIFTY50-INDEX' : (selectedSym == 'BANKNIFTY' ? 'BANKNIFTY-OPT' : '$selectedSym-EQ'),
-                  'Pine Script Live Strategy',
-                  codeCtrl.text.replaceAll('\n', ' '),
-                );
-              },
-              child: const Text('Save Strategy'),
-            ),
-            ElevatedButton.icon(
-              onPressed: executing
-                  ? null
-                  : () async {
-                      if (execRes == null) await runPineBacktest(setDlg);
-                      final sig = execRes?.lastSignal ?? 'BUY';
-                      final side = sig == 'SELL' ? 'SELL' : 'BUY';
-                      final tradable = _toTradableSymbol(selectedSym);
-                      setDlg(() => executing = true);
-                      final engine = CopyTradingEngine()..syncWithStorage();
-                      final receipt = await engine.replicateTrade(
-                        symbol: tradable,
-                        side: side,
-                        baseQty: qty,
-                        price: resolvedLtp > 0 ? resolvedLtp : await _resolveLiveLtp(tradable),
-                        orderType: 'MARKET',
-                        productType: 'INTRADAY',
-                        lotSize: 1,
-                        exchange: 'NSE',
-                      );
-                      if (!mounted) return;
-                      Navigator.pop(ctx);
-                      CopyTradeReceiptDialog.show(context, receipt);
-                    },
-              icon: executing
-                  ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : const Icon(Icons.bolt_rounded, size: 16),
-              label: Text('Execute ${execRes?.lastSignal == 'SELL' ? 'SELL' : 'BUY'} Signal Live (${CopyTradingEngine().totalAccountsCount} Brokers)'),
-              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+              OutlinedButton(
+                onPressed: () {
+                  final rawCode = codeCtrl.text.trim();
+                  if (rawCode.isEmpty) return;
+                  Navigator.pop(ctx);
+                  final inst = selectedEx == 'MCX'
+                      ? selectedSym
+                      : (selectedSym == 'NIFTY' ? 'NIFTY50-INDEX' : (selectedSym == 'BANKNIFTY' ? 'BANKNIFTY-OPT' : '$selectedSym-EQ'));
+                  _deployReadyMadeStrategy(
+                    execRes?.title ?? '$selectedSym Pine Script',
+                    inst,
+                    'Pine Script Live Strategy',
+                    rawCode.split('\n').take(3).join(' · '),
+                    programCode: rawCode,
+                    qty: qty,
+                    exchange: selectedEx,
+                    timeframe: selectedTf,
+                    winRate: execRes?.winRatePct ?? 0.0,
+                  );
+                },
+                child: const Text('Save Strategy'),
+              ),
+              ElevatedButton.icon(
+                onPressed: executing
+                    ? null
+                    : () async {
+                        final engine = CopyTradingEngine()..syncWithStorage();
+                        if (!engine.hasConnectedAccount) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Connect at least one Broker Demat account in Account Tools -> Broker Accounts first.'),
+                              backgroundColor: Color(0xFFD97706),
+                            ),
+                          );
+                          return;
+                        }
+                        if (execRes == null) await runPineBacktest(setDlg);
+                        final sig = execRes?.lastSignal ?? 'BUY';
+                        final side = sig == 'SELL' ? 'SELL' : 'BUY';
+                        final tradable = selectedEx == 'MCX' ? selectedSym : _toTradableSymbol(selectedSym);
+                        setDlg(() => executing = true);
+                        final receipt = await engine.replicateTrade(
+                          symbol: tradable,
+                          side: side,
+                          baseQty: qty,
+                          price: resolvedLtp > 0 ? resolvedLtp : await _resolveLiveLtp(tradable),
+                          orderType: 'MARKET',
+                          productType: 'INTRADAY',
+                          lotSize: 1,
+                          exchange: selectedEx,
+                        );
+                        if (!mounted) return;
+                        Navigator.pop(ctx);
+                        CopyTradeReceiptDialog.show(context, receipt);
+                      },
+                icon: executing
+                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    : const Icon(Icons.bolt_rounded, size: 16),
+                label: Text('Execute ${execRes?.lastSignal == 'SELL' ? 'SELL' : 'BUY'} Signal Live (${CopyTradingEngine().totalAccountsCount} Brokers)'),
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -3901,6 +4112,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                   ElevatedButton.icon(
                     onPressed: () {
                       if (_autoExecuteArmed) {
+                        StrategyEngineService.setAutoExecuteArmed(false);
                         setState(() => _autoExecuteArmed = false);
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
@@ -4246,8 +4458,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                         // Pause / Resume Toggle
                         OutlinedButton.icon(
                           onPressed: () {
+                            final nextStatus = isRunning ? 'PAUSED' : 'RUNNING';
+                            StrategyEngineService.updateStrategyStatus(s.id, nextStatus);
                             setState(() {
-                              s.status = isRunning ? 'PAUSED' : 'RUNNING';
+                              s.status = nextStatus;
                             });
                           },
                           icon: Icon(isRunning ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 16),
