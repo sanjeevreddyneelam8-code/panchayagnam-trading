@@ -364,7 +364,7 @@ class StrategyEngineService {
   }) {
     final canon = canonicalSymbol(symbol);
     final items = loadPaperPositions()
-      ..removeWhere((p) => p['strategyId'] == strategyId || canonicalSymbol((p['symbol'] ?? '').toString()) == canon);
+      ..removeWhere((p) => p['strategyId'] == strategyId);
     items.insert(0, {
       'strategyId': strategyId,
       'strategyName': strategyName,

@@ -496,10 +496,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       id: 'AUTO-204',
       title: 'MCX Crude Oil Mini (₹25K–₹35K) Smart Trend (₹1,500 Target · ₹700 SL)',
       category: 'MCX Commodities · ₹25k–₹35k Capital',
-      description: 'Built for ₹25,000–₹35,000 MCX capital (2 Mini Lots CRUDEOILM ~₹29,000 MIS): 1 entry/day on EMA(9/21) + VWAP + RSI alignment. Auto-exits at ₹1,500 profit or ₹700 max loss.',
+      description: 'Built for ₹25,000–₹35,000 MCX capital (20 Qty / 2 Mini Lots CRUDEOILM ~₹29,000 MIS): 1 entry/day on EMA(9/21) + VWAP + RSI alignment. Auto-exits at ₹1,500 profit or ₹700 max loss.',
       instrument: 'CRUDEOILM-FUT',
       timeframe: '5m / MCX',
-      indicators: 'EMA(9/21) + VWAP + RSI(14) • 2 Mini Lots (~₹29,000 MIS)',
+      indicators: 'EMA(9/21) + VWAP + RSI(14) • 20 Qty (2 Mini Lots ~₹29,000 MIS)',
       winRate: 68.5,
       maxDrawdown: 1.8,
       targetRoi: 4.5,
@@ -1150,8 +1150,13 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         final String exch = _resolveStrategyExchange(s);
         final String tradableSymbol = exch == 'MCX' ? underlying : _toTradableSymbol(underlying);
         final String canonTarget = StrategyEngineService.canonicalSymbol(tradableSymbol);
-        if (openCanonSymbols.contains(canonTarget)) {
-          continue; // Same stock already has an active open trade today -> never stack!
+        if (!_effectivePaperMode && openCanonSymbols.contains(canonTarget)) {
+          continue; // In live trading, avoid stacking the same stock twice
+        }
+        final bool alreadyOpenInPaper = _effectivePaperMode &&
+            StrategyEngineService.loadPaperPositions().any((p) => (p['strategyId'] ?? '') == s.id);
+        if (alreadyOpenInPaper) {
+          continue;
         }
 
         String? dir;
@@ -1180,7 +1185,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         } finally {
           StrategyEngineService.releaseInFlight(s.id);
         }
-        break; // At most 1 automated entry per scan cycle
+        if (!_effectivePaperMode) {
+          break; // Live mode: at most 1 automated entry per scan cycle; Paper mode can test all running strategies!
+        }
       }
     } finally {
       _autoExecuteCycleBusy = false;
@@ -1970,7 +1977,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     ? 200
                     : (template.id == 'AUTO-202'
                         ? 60
-                        : (template.id == 'AUTO-203' ? 50 : (template.id == 'AUTO-204' ? 2 : 1)));
+                        : (template.id == 'AUTO-203' ? 50 : (template.id == 'AUTO-204' ? 20 : 1)));
                 final symExch = template.instrument.toUpperCase().contains('CRUDEOIL') ||
                         template.instrument.toUpperCase().contains('GOLD') ||
                         template.instrument.toUpperCase().contains('SILVER')
@@ -5094,7 +5101,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         ? 200
         : (t.id == 'AUTO-202'
             ? 60
-            : (t.id == 'AUTO-203' ? 50 : (t.id == 'AUTO-204' ? 2 : 1)));
+            : (t.id == 'AUTO-203' ? 50 : (t.id == 'AUTO-204' ? 20 : 1)));
     final String initialStatus = _autoExecuteArmed ? 'PAUSED' : 'RUNNING';
     final engine = CopyTradingEngine()..syncWithStorage();
     final brokers = engine.accounts
