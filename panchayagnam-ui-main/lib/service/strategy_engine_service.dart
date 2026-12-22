@@ -241,6 +241,116 @@ class StrategyEngineService {
     return 'py_auto_exec_armed_v2_${uid > 0 ? uid : 0}';
   }
 
+  static String get _paperModeKey {
+    final uid = CopyTradingEngine.currentPyUserId();
+    return 'py_auto_paper_mode_v1_${uid > 0 ? uid : 0}';
+  }
+
+  static String get _paperPositionsKey {
+    final uid = CopyTradingEngine.currentPyUserId();
+    return 'py_auto_paper_positions_v1_${uid > 0 ? uid : 0}';
+  }
+
+  static bool isAutoPaperMode() {
+    try {
+      return html.window.localStorage[_paperModeKey] == 'true';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static void setAutoPaperMode(bool enabled) {
+    try {
+      html.window.localStorage[_paperModeKey] = enabled ? 'true' : 'false';
+      if (enabled) ensurePnlMonitorRunning();
+      _bumpRevision();
+    } catch (_) {}
+  }
+
+  static List<Map<String, dynamic>> loadPaperPositions() {
+    try {
+      final raw = html.window.localStorage[_paperPositionsKey];
+      if (raw == null || raw.isEmpty) return [];
+      final dec = jsonDecode(raw);
+      if (dec is! List) return [];
+      return dec.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static void _writePaperPositions(List<Map<String, dynamic>> items) {
+    try {
+      html.window.localStorage[_paperPositionsKey] = jsonEncode(items);
+    } catch (_) {}
+  }
+
+  static void openPaperPosition({
+    required String strategyId,
+    required String strategyName,
+    required String symbol,
+    required String side,
+    required int qty,
+    required double entryPrice,
+  }) {
+    final canon = canonicalSymbol(symbol);
+    final items = loadPaperPositions()
+      ..removeWhere((p) => p['strategyId'] == strategyId || canonicalSymbol((p['symbol'] ?? '').toString()) == canon);
+    items.insert(0, {
+      'strategyId': strategyId,
+      'strategyName': strategyName,
+      'symbol': symbol,
+      'canonSymbol': canon,
+      'side': side.toUpperCase(),
+      'qty': qty,
+      'entryPrice': entryPrice,
+      'ltp': entryPrice,
+      'pnl': 0.0,
+      'openedAt': DateTime.now().toIso8601String(),
+    });
+    _writePaperPositions(items);
+    markStrategyInTrade(strategyId, symbol: symbol, side: side);
+    _bumpRevision();
+  }
+
+  static void closePaperPosition(String strategyId, {String reason = 'MANUAL_PAPER_CLOSE', double? overridePnl}) {
+    final items = loadPaperPositions();
+    final idx = items.indexWhere((p) => p['strategyId'] == strategyId);
+    double pnl = overridePnl ?? 0.0;
+    if (idx >= 0) {
+      pnl = overridePnl ?? ((items[idx]['pnl'] as num?)?.toDouble() ?? 0.0);
+      items.removeAt(idx);
+      _writePaperPositions(items);
+    }
+    markStrategyDoneToday(strategyId, reason: reason, pnl: pnl);
+    _bumpRevision();
+  }
+
+  static void resetStrategyCycleForPaperRetest(String id) {
+    final existing = loadSavedStrategies();
+    bool changed = false;
+    for (int i = 0; i < existing.length; i++) {
+      if (existing[i].id == id) {
+        existing[i] = existing[i].copyWith(
+          lastTradeDate: '',
+          dailyCycleState: 'IDLE',
+          dailyExitReason: '',
+          activeSymbol: '',
+          entrySide: '',
+          entryAtIso: '',
+          realizedTodayPnl: 0.0,
+        );
+        changed = true;
+      }
+    }
+    if (changed) {
+      _writeStrategiesRaw(existing);
+    }
+    final pList = loadPaperPositions()..removeWhere((p) => p['strategyId'] == id);
+    _writePaperPositions(pList);
+    _bumpRevision();
+  }
+
   static String todayIstDate() {
     final ist = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
     final mm = ist.month.toString().padLeft(2, '0');
@@ -509,12 +619,15 @@ class StrategyEngineService {
     if (changed) {
       _writeStrategiesRaw(existing);
     }
+    _writePaperPositions([]);
     _bumpRevision();
   }
 
   static void removeStrategy(String id) {
     final existing = loadSavedStrategies()..removeWhere((s) => s.id == id);
     _writeStrategiesRaw(existing);
+    final papers = loadPaperPositions()..removeWhere((p) => p['strategyId'] == id);
+    _writePaperPositions(papers);
     _inFlightStrategyIds.remove(id);
     _bumpRevision();
   }
@@ -533,12 +646,67 @@ class StrategyEngineService {
 
     _pnlMonitorBusy = true;
     try {
-      final engine = CopyTradingEngine()..syncWithStorage();
-      final openLegs = await engine.fetchAllOpenPositionLegs();
       final quoteSvc = LiveMarketDataService();
+      final paperList = loadPaperPositions();
+      final Map<String, Map<String, dynamic>> paperByStrat = {
+        for (final p in paperList) (p['strategyId'] ?? '').toString(): p
+      };
       bool anyUpdated = false;
 
+      // Evaluate Paper Sandbox positions cleanly without touching real brokers
+      final remainingPaper = <Map<String, dynamic>>[];
+      final liveInTrade = <SavedAlgoStrategyRecord>[];
       for (final s in inTrade) {
+        final paperPos = paperByStrat[s.id];
+        if (paperPos != null) {
+          final targetCanon = canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument);
+          final q = quoteSvc.getQuote(targetCanon);
+          final entryPx = (paperPos['entryPrice'] as num?)?.toDouble() ?? 0.0;
+          final curLtp = (q != null && q.ltp > 0) ? q.ltp : ((paperPos['ltp'] as num?)?.toDouble() ?? entryPx);
+          final qty = (paperPos['qty'] as num?)?.toInt() ?? 1;
+          final isBuy = (paperPos['side'] ?? 'BUY').toString().toUpperCase() == 'BUY';
+          final paperPnl = (curLtp > 0 && entryPx > 0) ? ((isBuy ? (curLtp - entryPx) : (entryPx - curLtp)) * qty) : 0.0;
+
+          final bool targetHit = s.dailyTargetInr > 0 && paperPnl >= s.dailyTargetInr;
+          final bool slHit = s.dailyMaxLossInr > 0 && paperPnl <= -s.dailyMaxLossInr;
+          if (targetHit || slHit) {
+            final label = targetHit
+                ? 'PAPER TARGET HIT (+₹${paperPnl.toStringAsFixed(0)})'
+                : 'PAPER SL HIT (-₹${paperPnl.abs().toStringAsFixed(0)})';
+            markStrategyDoneToday(s.id, reason: label, pnl: paperPnl);
+            anyUpdated = true;
+            continue;
+          }
+          paperPos['ltp'] = curLtp;
+          paperPos['pnl'] = paperPnl;
+          remainingPaper.add(paperPos);
+          final curList = loadSavedStrategies();
+          for (int i = 0; i < curList.length; i++) {
+            if (curList[i].id == s.id) curList[i] = curList[i].copyWith(realizedTodayPnl: paperPnl);
+          }
+          _writeStrategiesRaw(curList);
+          anyUpdated = true;
+        } else {
+          liveInTrade.add(s);
+        }
+      }
+      if (paperByStrat.isNotEmpty) {
+        for (final p in paperList) {
+          final sid = (p['strategyId'] ?? '').toString();
+          if (!inTrade.any((s) => s.id == sid)) remainingPaper.add(p);
+        }
+        _writePaperPositions(remainingPaper);
+      }
+
+      if (liveInTrade.isEmpty) {
+        if (anyUpdated) _bumpRevision();
+        return;
+      }
+
+      final engine = CopyTradingEngine()..syncWithStorage();
+      final openLegs = await engine.fetchAllOpenPositionLegs();
+
+      for (final s in liveInTrade) {
         final targetCanon = canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument);
         final matchingLegs = openLegs.where((leg) {
           final legCanon = canonicalSymbol((leg['symbol'] ?? '').toString());

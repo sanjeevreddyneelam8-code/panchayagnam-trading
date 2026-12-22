@@ -1,13 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 
 import '../../../constants/api_url_constants.dart';
-import '../../../constants/auth_header_helper.dart';
 import '../../../service/copy_trading_engine.dart';
 import '../../../service/live_market_data_service.dart';
 import '../../../service/pine_script_interpreter.dart';
@@ -201,12 +199,16 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   double _terminalPrice = 0.0;
   String _activeFilter = 'ALL';
   bool _isPaperMode = false;
+  bool _userPaperMode = false;
+  bool get _effectivePaperMode => _isPaperMode || _userPaperMode;
   bool _isScanningSignals = false;
   bool _autoExecuteArmed = false;
   bool _autoExecuteCycleBusy = false;
   final Map<String, DateTime> _lastAutoExecAt = {};
   final Map<String, String> _lastAutoExecDir = {};
   final Map<String, _LiveSignalSnapshot> _liveSignals = {};
+  final Map<String, String> _strategySignals = {};
+  final Map<String, double> _strategySignalPrices = {};
   DateTime? _lastSignalScanAt;
 
   // Strictly holds ONLY strategies explicitly deployed by the logged-in user (loaded from persistent storage).
@@ -512,6 +514,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     StrategyEngineService.ensurePnlMonitorRunning();
     _reloadStrategiesFromStorage();
     _autoExecuteArmed = StrategyEngineService.isAutoExecuteArmed();
+    _userPaperMode = StrategyEngineService.isAutoPaperMode();
 
     LiveMarketDataService().addListener(_onLiveMarketQuotesUpdated);
     LiveMarketDataService().start();
@@ -525,6 +528,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     if (!mounted) return;
     setState(() {
       _autoExecuteArmed = StrategyEngineService.isAutoExecuteArmed();
+      _userPaperMode = StrategyEngineService.isAutoPaperMode();
       _reloadStrategiesFromStorage();
     });
   }
@@ -604,7 +608,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     if (mounted) setState(() {});
     try {
       final scanSet = <String>{'NIFTY', 'BANKNIFTY', 'RELIANCE', 'HDFCBANK', 'SBIN', 'INFY', 'TCS'};
-      for (final s in _strategies.where((st) => st.status == 'RUNNING')) {
+      for (final s in _strategies) {
         scanSet.add(_strategyUnderlying(s));
       }
       final syms = scanSet.toList();
@@ -668,6 +672,20 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           }
         } catch (_) {}
       }));
+      final nextStratSigs = <String, String>{};
+      final nextStratPrices = <String, double>{};
+      for (final s in List<AlgoStrategyModel>.from(_strategies)) {
+        final under = _strategyUnderlying(s);
+        if (s.programCode.trim().isNotEmpty) {
+          final res = await _evaluateStrategyProgramSignal(s);
+          nextStratSigs[s.id] = res.$1;
+          if (res.$2 > 0) nextStratPrices[s.id] = res.$2;
+        } else {
+          final snap = next[under] ?? _liveSignals[under];
+          nextStratSigs[s.id] = snap?.direction ?? 'NEUTRAL';
+          if (snap != null && snap.ltp > 0) nextStratPrices[s.id] = snap.ltp;
+        }
+      }
       if (mounted) {
         setState(() {
           if (next.isNotEmpty) {
@@ -675,6 +693,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               ..clear()
               ..addAll(next);
           }
+          _strategySignals
+            ..clear()
+            ..addAll(nextStratSigs);
+          _strategySignalPrices
+            ..clear()
+            ..addAll(nextStratPrices);
           _lastSignalScanAt = DateTime.now();
         });
       }
@@ -889,33 +913,41 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   Future<void> _runAutoExecuteCycle() async {
     if (_autoExecuteCycleBusy || _isExecutingSimulation || !_autoExecuteArmed) return;
     final engine = CopyTradingEngine()..syncWithStorage();
-    if (!engine.hasConnectedAccount) {
-      await engine.fetchServerChildAccountsAndBalances();
-    }
-    if (!engine.hasConnectedAccount) {
-      if (mounted) {
-        StrategyEngineService.setAutoExecuteArmed(false);
-        setState(() => _autoExecuteArmed = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Auto-Execute disarmed: connect at least one Broker Demat account first.'),
-            backgroundColor: Color(0xFFD97706),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+    if (!_effectivePaperMode) {
+      if (!engine.hasConnectedAccount) {
+        await engine.fetchServerChildAccountsAndBalances();
       }
-      return;
+      if (!engine.hasConnectedAccount) {
+        if (mounted) {
+          StrategyEngineService.setAutoExecuteArmed(false);
+          setState(() => _autoExecuteArmed = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Auto-Execute disarmed: connect at least one Broker Demat account (or turn Paper Mode ON).'),
+              backgroundColor: Color(0xFFD97706),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+        return;
+      }
     }
 
     _autoExecuteCycleBusy = true;
     try {
       // Refresh & check open positions so we NEVER stack duplicate entries on the same stock
       final savedList = StrategyEngineService.loadSavedStrategies();
-      final openLegs = await engine.fetchAllOpenPositionLegs();
-      final openCanonSymbols = openLegs
-          .where((l) => ((l['netQty'] as num?)?.toInt() ?? 0) != 0)
-          .map((l) => StrategyEngineService.canonicalSymbol((l['symbol'] ?? '').toString()))
-          .toSet();
+      final openCanonSymbols = <String>{};
+      if (_effectivePaperMode) {
+        for (final p in StrategyEngineService.loadPaperPositions()) {
+          openCanonSymbols.add(StrategyEngineService.canonicalSymbol((p['symbol'] ?? '').toString()));
+        }
+      } else {
+        final openLegs = await engine.fetchAllOpenPositionLegs();
+        openCanonSymbols.addAll(openLegs
+            .where((l) => ((l['netQty'] as num?)?.toInt() ?? 0) != 0)
+            .map((l) => StrategyEngineService.canonicalSymbol((l['symbol'] ?? '').toString())));
+      }
       for (final st in savedList) {
         if (st.dailyCycleState == 'IN_TRADE' && st.activeSymbol.isNotEmpty) {
           openCanonSymbols.add(StrategyEngineService.canonicalSymbol(st.activeSymbol));
@@ -923,6 +955,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       }
 
       final today = StrategyEngineService.todayIstDate();
+      // ONLY process strategies whose status == 'RUNNING' (Resumed); never touch PAUSED strategies!
       for (final s in _strategies.where((st) => st.status == 'RUNNING')) {
         // Sync latest cycle state from persistent storage
         final persisted = savedList.where((p) => p.id == s.id).firstOrNull;
@@ -943,6 +976,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         String? dir;
         if (s.programCode.trim().isNotEmpty) {
           final res = await _evaluateStrategyProgramSignal(s);
+          _strategySignals[s.id] = res.$1;
+          if (res.$2 > 0) _strategySignalPrices[s.id] = res.$2;
           if (res.$1 == 'BUY' || res.$1 == 'SELL') {
             dir = res.$1;
           }
@@ -950,6 +985,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           final sig = _liveSignals[underlying];
           if (sig != null && (sig.direction == 'BUY' || sig.direction == 'SELL')) {
             dir = sig.direction;
+            _strategySignals[s.id] = sig.direction;
+            if (sig.ltp > 0) _strategySignalPrices[s.id] = sig.ltp;
           }
         }
         if (dir == null) continue;
@@ -971,23 +1008,28 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
   Future<void> _confirmArmAutoExecute() async {
     final runningCount = _strategies.where((s) => s.status == 'RUNNING').length;
+    final pausedCount = _strategies.where((s) => s.status != 'RUNNING').length;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.auto_mode_rounded, color: Color(0xFF059669)),
-            SizedBox(width: 8),
-            Text('Enable Live Auto-Execute?', style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800)),
+            Icon(Icons.auto_mode_rounded, color: _effectivePaperMode ? const Color(0xFFD97706) : const Color(0xFF059669)),
+            const SizedBox(width: 8),
+            Text(
+              _effectivePaperMode ? 'Enable Paper Auto-Execute?' : 'Enable Live Auto-Execute?',
+              style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
+            ),
           ],
         ),
         content: SizedBox(
           width: 440,
           child: Text(
-            'Auto-Execute turns Panchayagnam into a hands-free trading bot:\n\n'
-            '• Every 15 seconds it scans 5m EMA(9/21), VWAP & RSI(14) signals.\n'
-            '• When a RUNNING strategy ($runningCount currently active) matches a BUY or SELL signal, it automatically places a real order on your Master Demat and copies it to active Child Demats (5-min cooldown per strategy).\n\n'
+            'Mode: ${_effectivePaperMode ? "🧪 PAPER SANDBOX (Simulated orders only)" : "🔴 LIVE BROKER EXECUTION (Real Orders)"}\n\n'
+            '• Only RESUMED / RUNNING strategies ($runningCount active) will auto-execute.\n'
+            '• PAUSED strategies ($pausedCount paused) will NOT be touched.\n'
+            '• Strictly 1 entry per day per strategy, with auto-exit at Daily Profit Target / Max Loss SL (default ₹1,500 / ₹700).\n\n'
             'Turn Auto-Execute ON now?',
             style: const TextStyle(fontSize: 13, height: 1.45, color: Color(0xFF334155)),
           ),
@@ -997,8 +1039,11 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           ElevatedButton.icon(
             onPressed: () => Navigator.pop(ctx, true),
             icon: const Icon(Icons.bolt_rounded, size: 16),
-            label: const Text('Turn Auto-Execute ON'),
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
+            label: Text(_effectivePaperMode ? 'Turn Paper Auto ON' : 'Turn Live Auto ON'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _effectivePaperMode ? const Color(0xFFD97706) : const Color(0xFF059669),
+              foregroundColor: Colors.white,
+            ),
           ),
         ],
       ),
@@ -1007,9 +1052,11 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     StrategyEngineService.setAutoExecuteArmed(true);
     setState(() => _autoExecuteArmed = true);
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('🤖 Live Auto-Execute ARMED! Active RUNNING strategies will auto-trade on 5m signals.'),
-        backgroundColor: Color(0xFF059669),
+      SnackBar(
+        content: Text(_effectivePaperMode
+            ? '🧪 Paper Auto-Execute ON ($runningCount Running, $pausedCount Paused untouched).'
+            : '🤖 Live Auto-Execute ON ($runningCount Running, $pausedCount Paused untouched).'),
+        backgroundColor: _effectivePaperMode ? const Color(0xFFD97706) : const Color(0xFF059669),
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -1232,20 +1279,23 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   }
 
   Future<void> _simulateStrategySignal(AlgoStrategyModel strategy, {bool showDialogPopup = true, String? overrideSide}) async {
+    final bool isPaper = _effectivePaperMode;
     final engine = CopyTradingEngine()..syncWithStorage();
-    if (engine.accounts.length <= 1) {
-      await engine.fetchServerChildAccountsAndBalances();
-    }
-    if (!engine.hasConnectedAccount) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('No Broker Demat connected. Add your broker account in Account Tools -> Broker Accounts first.'),
-          backgroundColor: Color(0xFFD97706),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-      return;
+    if (!isPaper) {
+      if (engine.accounts.length <= 1) {
+        await engine.fetchServerChildAccountsAndBalances();
+      }
+      if (!engine.hasConnectedAccount) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No Broker Demat connected. Connect a Demat account or turn Paper Mode ON to test.'),
+            backgroundColor: Color(0xFFD97706),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        return;
+      }
     }
 
     final String underlying = _strategyUnderlying(strategy);
@@ -1265,14 +1315,93 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     }
     if (side != 'BUY' && side != 'SELL') {
       final sig = _liveSignals[underlying];
-      side = (sig != null && (sig.direction == 'BUY' || sig.direction == 'SELL'))
-          ? sig.direction
-          : (strategy.strategyType.contains('Selling') ? 'SELL' : 'BUY');
+      if (sig != null && (sig.direction == 'BUY' || sig.direction == 'SELL')) {
+        side = sig.direction;
+        if (sig.ltp > 0) progLtp = sig.ltp;
+      }
+    }
+
+    if (side != 'BUY' && side != 'SELL') {
+      if (!showDialogPopup || !mounted) return;
+      final pickedSide = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: const Text('Strategy Signal is NEUTRAL / Waiting', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+          content: SizedBox(
+            width: 400,
+            child: Text(
+              'No live BUY/SELL crossover is active right now for ${strategy.name}.\n\n'
+              'Choose "Wait for Signal" (recommended when Auto-Execute is ON), or pick BUY / SELL to test ${isPaper ? "in Paper Sandbox" : "with a real order"}.',
+              style: const TextStyle(fontSize: 12.5, color: Color(0xFF475569)),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, null), child: const Text('Wait for Signal')),
+            OutlinedButton(
+              onPressed: () => Navigator.pop(ctx, 'SELL'),
+              style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFDC2626)),
+              child: Text(isPaper ? 'Test SELL (Paper)' : 'Execute SELL'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, 'BUY'),
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
+              child: Text(isPaper ? 'Test BUY (Paper)' : 'Execute BUY'),
+            ),
+          ],
+        ),
+      );
+      if (pickedSide == null || !mounted) return;
+      side = pickedSide;
     }
 
     if (!mounted) return;
     setState(() => _isExecutingSimulation = true);
     final double livePrice = progLtp > 0 ? progLtp : await _resolveLiveLtp(tradableSymbol);
+
+    if (isPaper) {
+      StrategyEngineService.openPaperPosition(
+        strategyId: strategy.id,
+        strategyName: strategy.name,
+        symbol: tradableSymbol,
+        side: side,
+        qty: qty,
+        entryPrice: livePrice,
+      );
+      final timeStr = DateFormat('hh:mm:ss a').format(DateTime.now());
+      final paperLog = ExecutionLog(
+        id: 'PAPER-${DateTime.now().millisecondsSinceEpoch % 100000}',
+        timestamp: timeStr,
+        strategyName: '[PAPER] ${strategy.name}',
+        instrument: '$tradableSymbol (${strategy.id})',
+        action: side,
+        quantity: qty,
+        price: livePrice,
+        broker: 'PAPER SANDBOX',
+        latencyMs: 4,
+        orderId: 'SIM-${DateTime.now().millisecondsSinceEpoch % 100000}',
+        status: 'PAPER FILLED',
+      );
+      if (!mounted) return;
+      setState(() {
+        _isExecutingSimulation = false;
+        strategy.signalsTriggered += 1;
+        strategy.dailyCycleState = 'IN_TRADE';
+        strategy.lastTradeDate = StrategyEngineService.todayIstDate();
+        strategy.activeSymbol = StrategyEngineService.canonicalSymbol(tradableSymbol);
+        strategy.entrySide = side;
+        _executionLogs.insert(0, paperLog);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('🧪 PAPER $side: $qty $tradableSymbol @ ₹${livePrice.toStringAsFixed(2)} — Monitoring Target ₹${strategy.dailyTargetInr.toStringAsFixed(0)} / SL ₹${strategy.dailyMaxLossInr.toStringAsFixed(0)}.'),
+          backgroundColor: const Color(0xFFD97706),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 4),
+        ),
+      );
+      return;
+    }
 
     CopyExecutionReceipt? copyReceipt;
     String? execError;
@@ -3506,19 +3635,27 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     Row(
                       children: [
                         ElevatedButton.icon(
-                          onPressed: _isExecutingSimulation || _strategies.isEmpty
+                          onPressed: _isExecutingSimulation ||
+                                  !_strategies.any((s) => s.status == 'RUNNING')
                               ? null
-                              : () => _simulateStrategySignal(_strategies.first),
+                              : () {
+                                  final firstRunning = _strategies.where((s) => s.status == 'RUNNING').firstOrNull;
+                                  if (firstRunning != null) {
+                                    _simulateStrategySignal(firstRunning);
+                                  }
+                                },
                           icon: _isExecutingSimulation
                               ? const SizedBox(
                                   width: 16,
                                   height: 16,
                                   child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
                                 )
-                              : const Icon(Icons.bolt_rounded, size: 18),
-                          label: Text(_isExecutingSimulation ? 'Executing...' : '⚡ Execute Top Signal'),
+                              : Icon(_effectivePaperMode ? Icons.science_rounded : Icons.bolt_rounded, size: 18),
+                          label: Text(_isExecutingSimulation
+                              ? 'Executing...'
+                              : (_effectivePaperMode ? '🧪 Test Top Signal (Paper)' : '⚡ Execute Top Signal')),
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF059669),
+                            backgroundColor: _effectivePaperMode ? const Color(0xFFD97706) : const Color(0xFF059669),
                             foregroundColor: Colors.white,
                             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -3602,10 +3739,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     const SizedBox(width: 12),
                     _buildMetricCard(
                       label: 'EXECUTION ENGINE',
-                      value: _isPaperMode ? 'Paper Sandbox Mode' : 'LIVE BROKER ENGINE',
-                      subtext: _isPaperMode ? 'Simulated fill sandbox' : 'Direct KVM 2 Gateway (Real Orders)',
-                      color: _isPaperMode ? const Color(0xFFD97706) : const Color(0xFF059669),
-                      icon: Icons.security_rounded,
+                      value: _effectivePaperMode ? 'Paper Sandbox: ON' : 'LIVE BROKER ENGINE',
+                      subtext: _effectivePaperMode ? 'Simulated check mode (Zero risk)' : 'Direct KVM 2 Gateway (Real Orders)',
+                      color: _effectivePaperMode ? const Color(0xFFD97706) : const Color(0xFF059669),
+                      icon: _effectivePaperMode ? Icons.science_rounded : Icons.security_rounded,
                     ),
                   ],
                 ),
@@ -4204,8 +4341,46 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                   );
                 }).toList(),
               ),
-              Row(
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
                 children: [
+                  // Paper Trading ON / OFF Switch for Testing Strategies Safely
+                  ElevatedButton.icon(
+                    onPressed: () {
+                      if (_isPaperMode) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Backend server enforces Paper Mode globally.'),
+                            backgroundColor: Color(0xFFD97706),
+                          ),
+                        );
+                        return;
+                      }
+                      final nextPaper = !_userPaperMode;
+                      StrategyEngineService.setAutoPaperMode(nextPaper);
+                      setState(() => _userPaperMode = nextPaper);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(nextPaper
+                              ? '🧪 Paper Trading ON: Test strategies live with ₹0 real risk (Target ₹1,500 / SL ₹700 active).'
+                              : '🔴 Paper Trading OFF: Live Broker execution active.'),
+                          backgroundColor: nextPaper ? const Color(0xFFD97706) : const Color(0xFF059669),
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                    },
+                    icon: Icon(_effectivePaperMode ? Icons.science_rounded : Icons.science_outlined, size: 16),
+                    label: Text(
+                      _effectivePaperMode ? '🧪 Paper Mode: ON' : 'Paper Mode: OFF',
+                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _effectivePaperMode ? const Color(0xFFD97706) : const Color(0xFFF1F5F9),
+                      foregroundColor: _effectivePaperMode ? Colors.white : const Color(0xFF334155),
+                      elevation: _effectivePaperMode ? 2 : 0,
+                    ),
+                  ),
                   ElevatedButton.icon(
                     onPressed: () {
                       if (_autoExecuteArmed) {
@@ -4224,7 +4399,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     },
                     icon: Icon(_autoExecuteArmed ? Icons.auto_mode_rounded : Icons.play_circle_outline_rounded, size: 16),
                     label: Text(
-                      _autoExecuteArmed ? '🤖 Auto-Execute: ON' : 'Auto-Execute: OFF',
+                      _autoExecuteArmed
+                          ? '🤖 Auto: ON (${_strategies.where((s) => s.status == "RUNNING").length} Run · ${_strategies.where((s) => s.status != "RUNNING").length} Paused)'
+                          : 'Auto-Execute: OFF',
                       style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
                     ),
                     style: ElevatedButton.styleFrom(
@@ -4248,10 +4425,15 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                       side: const BorderSide(color: Color(0xFFA7F3D0)),
                     ),
                   ),
+                  const SizedBox(width: 8),
                 ],
               ),
             ],
           ),
+          if (_effectivePaperMode || StrategyEngineService.loadPaperPositions().isNotEmpty) ...[
+            const SizedBox(height: 14),
+            _buildPaperSandboxPositionsBanner(),
+          ],
           if (_liveSignals.isNotEmpty) ...[
             const SizedBox(height: 14),
             Container(
@@ -4448,6 +4630,210 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     lossCtrl.dispose();
   }
 
+  Widget _buildPaperSandboxPositionsBanner() {
+    final papers = StrategyEngineService.loadPaperPositions();
+    final totalPaperPnl = papers.fold<double>(0.0, (sum, p) => sum + ((p['pnl'] as num?)?.toDouble() ?? 0.0));
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFFCD34D)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.science_rounded, color: Color(0xFFD97706), size: 18),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'PAPER TRADING SANDBOX MODE ACTIVE (₹0 Real Orders — Live Quote M2M Testing)',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF92400E)),
+                ),
+              ),
+              Text(
+                'Paper M2M: ${totalPaperPnl >= 0 ? '+' : '-'}₹${totalPaperPnl.abs().toStringAsFixed(2)}',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w900,
+                  color: totalPaperPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                ),
+              ),
+            ],
+          ),
+          if (papers.isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text(
+                'Click "Test BUY/SELL (Paper)" on any deployed strategy or turn Auto-Execute ON to test live signals + Target ₹1,500 / SL ₹700 exits without placing broker orders.',
+                style: TextStyle(fontSize: 11.5, color: Color(0xFF78350F)),
+              ),
+            )
+          else ...[
+            const SizedBox(height: 10),
+            ...papers.map((p) {
+              final sid = (p['strategyId'] ?? '').toString();
+              final sym = (p['symbol'] ?? '').toString();
+              final side = (p['side'] ?? 'BUY').toString();
+              final qty = (p['qty'] as num?)?.toInt() ?? 1;
+              final entry = (p['entryPrice'] as num?)?.toDouble() ?? 0.0;
+              final ltp = (p['ltp'] as num?)?.toDouble() ?? entry;
+              final pnl = (p['pnl'] as num?)?.toDouble() ?? 0.0;
+              return Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFFFDE68A)),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: side == 'BUY' ? const Color(0xFFD1FAE5) : const Color(0xFFFEE2E2),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        side,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          color: side == 'BUY' ? const Color(0xFF065F46) : const Color(0xFF991B1B),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '$sym ($qty Qty) • Entry ₹${entry.toStringAsFixed(2)} → LTP ₹${ltp.toStringAsFixed(2)}',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
+                      ),
+                    ),
+                    Text(
+                      '${pnl >= 0 ? '+' : '-'}₹${pnl.abs().toStringAsFixed(2)}',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w900,
+                        color: pnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    OutlinedButton(
+                      onPressed: () {
+                        StrategyEngineService.closePaperPosition(sid, reason: 'MANUAL_PAPER_SQUARE_OFF', overridePnl: pnl);
+                        setState(() => _reloadStrategiesFromStorage());
+                      },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFFDC2626),
+                        side: const BorderSide(color: Color(0xFFFCA5A5)),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: const Text('Square Off (Paper)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
+        ],
+      ),
+    );
+  }
+
+  void _deployMarketplaceTemplate(MarketplaceTemplate t) {
+    final int defaultQty = t.id == 'AUTO-201'
+        ? 200
+        : (t.id == 'AUTO-202' ? 60 : (t.id == 'AUTO-203' ? 50 : 1));
+    final String initialStatus = _autoExecuteArmed ? 'PAUSED' : 'RUNNING';
+    final engine = CopyTradingEngine()..syncWithStorage();
+    final brokers = engine.accounts
+        .where((a) => a.isActive)
+        .map((a) => '${a.broker} (${a.clientId} · ${a.multiplier}x)')
+        .toList();
+    final id = 'USR-${DateTime.now().millisecondsSinceEpoch % 100000}';
+    final created = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final model = AlgoStrategyModel(
+      id: id,
+      name: t.title,
+      instrument: t.instrument,
+      timeframe: t.timeframe,
+      strategyType: t.category,
+      indicatorRule: t.indicators,
+      qty: defaultQty,
+      exchange: _exchangeForSymbol(_strategyUnderlying(AlgoStrategyModel(
+        id: id,
+        name: t.title,
+        instrument: t.instrument,
+        timeframe: t.timeframe,
+        strategyType: t.category,
+        indicatorRule: t.indicators,
+        stopLossPct: t.maxDrawdown,
+        targetPct: t.targetRoi,
+        status: initialStatus,
+        deployedBrokers: const [],
+        todayPnl: 0,
+        signalsTriggered: 0,
+        winRate: t.winRate,
+        capitalRequired: t.capitalReq,
+        createdAt: created,
+      ))),
+      stopLossPct: t.maxDrawdown,
+      targetPct: t.targetRoi,
+      dailyTargetInr: 1500.0,
+      dailyMaxLossInr: 700.0,
+      status: initialStatus,
+      deployedBrokers: brokers.isNotEmpty ? brokers : const ['Connect Demat'],
+      todayPnl: 0.0,
+      signalsTriggered: 0,
+      winRate: t.winRate,
+      capitalRequired: t.capitalReq,
+      createdAt: created,
+    );
+
+    StrategyEngineService.saveStrategy(SavedAlgoStrategyRecord(
+      id: model.id,
+      name: model.name,
+      instrument: model.instrument,
+      timeframe: model.timeframe,
+      strategyType: model.strategyType,
+      indicatorRule: model.indicatorRule,
+      qty: model.qty,
+      exchange: model.exchange,
+      stopLossPct: model.stopLossPct,
+      targetPct: model.targetPct,
+      dailyTargetInr: model.dailyTargetInr,
+      dailyMaxLossInr: model.dailyMaxLossInr,
+      status: model.status,
+      winRate: model.winRate,
+      capitalRequired: model.capitalRequired,
+      createdAt: model.createdAt,
+    ));
+
+    setState(() {
+      _reloadStrategiesFromStorage();
+      _tabController.animateTo(0);
+    });
+    _refreshLiveSignals();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          initialStatus == 'PAUSED'
+              ? 'Added "${t.title}" to Deployed Strategies (PAUSED because Auto-Execute is ON — check BUY/SELL signal & click Resume).'
+              : 'Added "${t.title}" to Deployed Strategies (No order placed). Check live BUY/SELL signal & execute or arm Auto-Execute.',
+        ),
+        backgroundColor: const Color(0xFF059669),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 4),
+      ),
+    );
+  }
+
   Widget _buildPanchayagnamStrategyCard(AlgoStrategyModel s) {
     final isRunning = s.status == 'RUNNING';
     final isInTrade = s.dailyCycleState == 'IN_TRADE';
@@ -4566,32 +4952,32 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                             s.indicatorRule,
                             style: TextStyle(fontSize: 12.5, color: Colors.grey.shade700, height: 1.3),
                           ),
-                          if (_liveSignals[_strategyUnderlying(s)] != null) ...[
-                            const SizedBox(height: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: _liveSignals[_strategyUnderlying(s)]!.direction == 'BUY'
-                                    ? const Color(0xFFECFDF5)
-                                    : (_liveSignals[_strategyUnderlying(s)]!.direction == 'SELL'
-                                        ? const Color(0xFFFEF2F2)
-                                        : const Color(0xFFF1F5F9)),
-                                borderRadius: BorderRadius.circular(5),
-                              ),
-                              child: Text(
-                                '${_liveSignals[_strategyUnderlying(s)]!.direction} • ${_liveSignals[_strategyUnderlying(s)]!.summary}',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: _liveSignals[_strategyUnderlying(s)]!.direction == 'BUY'
-                                      ? const Color(0xFF047857)
-                                      : (_liveSignals[_strategyUnderlying(s)]!.direction == 'SELL'
-                                          ? const Color(0xFFDC2626)
-                                          : const Color(0xFF475569)),
+                          Builder(builder: (_) {
+                            final snap = _liveSignals[_strategyUnderlying(s)];
+                            final sigDir = _strategySignals[s.id] ?? snap?.direction ?? 'NEUTRAL';
+                            final px = _strategySignalPrices[s.id] ?? snap?.ltp ?? 0.0;
+                            final isBuy = sigDir == 'BUY';
+                            final isSell = sigDir == 'SELL';
+                            final bg = isBuy
+                                ? const Color(0xFFD1FAE5)
+                                : (isSell ? const Color(0xFFFEE2E2) : const Color(0xFFF1F5F9));
+                            final fg = isBuy
+                                ? const Color(0xFF065F46)
+                                : (isSell ? const Color(0xFF991B1B) : const Color(0xFF475569));
+                            final pxText = px > 0 ? ' @ ₹${px.toStringAsFixed(2)}' : '';
+                            final sumText = snap != null ? ' • ${snap.summary}' : '';
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                                decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(6)),
+                                child: Text(
+                                  'SIGNAL: $sigDir$pxText$sumText',
+                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: fg),
                                 ),
                               ),
-                            ),
-                          ],
+                            );
+                          }),
                           const SizedBox(height: 12),
                           // Deployed Broker Badges
                           Row(
@@ -4678,18 +5064,57 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     ),
                     Row(
                       children: [
-                        // Test Execute Signal Button
-                        ElevatedButton.icon(
-                          onPressed: isRunning ? () => _simulateStrategySignal(s) : null,
-                          icon: const Icon(Icons.flash_on_rounded, size: 16),
-                          label: const Text('Execute Strategy Order'),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF059669),
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        // Live Strategy Signal Execute / Test Button
+                        Builder(builder: (_) {
+                          final sigDir = _strategySignals[s.id] ??
+                              _liveSignals[_strategyUnderlying(s)]?.direction ??
+                              'NEUTRAL';
+                          final bool isBuy = sigDir == 'BUY';
+                          final bool isSell = sigDir == 'SELL';
+                          final String actionText = _effectivePaperMode
+                              ? (isBuy
+                                  ? '🧪 Test BUY (Paper)'
+                                  : (isSell ? '🧪 Test SELL (Paper)' : '🧪 Test Signal (Paper)'))
+                              : (isBuy
+                                  ? '⚡ Execute BUY (${s.qty})'
+                                  : (isSell ? '⚡ Execute SELL (${s.qty})' : '⚡ Check & Execute'));
+                          final Color btnBg = _effectivePaperMode
+                              ? const Color(0xFFD97706)
+                              : (isSell ? const Color(0xFFDC2626) : const Color(0xFF059669));
+                          return ElevatedButton.icon(
+                            onPressed: isRunning && s.dailyCycleState == 'IDLE'
+                                ? () => _simulateStrategySignal(s)
+                                : null,
+                            icon: Icon(
+                              _effectivePaperMode
+                                  ? Icons.science_rounded
+                                  : (isSell ? Icons.trending_down_rounded : Icons.flash_on_rounded),
+                              size: 16,
+                            ),
+                            label: Text(actionText),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: btnBg,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            ),
+                          );
+                        }),
+                        if (_effectivePaperMode && s.dailyCycleState != 'IDLE') ...[
+                          const SizedBox(width: 8),
+                          OutlinedButton.icon(
+                            onPressed: () {
+                              StrategyEngineService.resetStrategyCycleForPaperRetest(s.id);
+                              setState(() => _reloadStrategiesFromStorage());
+                            },
+                            icon: const Icon(Icons.replay_rounded, size: 15),
+                            label: const Text('Reset Paper Test', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFFD97706),
+                              side: const BorderSide(color: Color(0xFFFCD34D)),
+                            ),
                           ),
-                        ),
+                        ],
                         const SizedBox(width: 10),
                         // Pause / Resume Toggle
                         OutlinedButton.icon(
@@ -5384,36 +5809,14 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                   ),
                   const SizedBox(width: 6),
                   ElevatedButton.icon(
-                    onPressed: () async {
-                      final cleanSym = _toTradableSymbol(t.instrument);
-                      final isMcx = cleanSym.contains('CRUDEOIL') || cleanSym.contains('GOLD') || cleanSym.contains('SILVER') || cleanSym.contains('NATURALGAS');
-                      final livePx = await _resolveLiveLtp(cleanSym, hintPrice: 0.0);
-                      final qty = cleanSym.contains('CRUDEOIL') ? 100 : (cleanSym.contains('GOLD') ? 100 : 1);
-                      final engine = CopyTradingEngine()..syncWithStorage();
-                      if (engine.accounts.length <= 1) {
-                        await engine.fetchServerChildAccountsAndBalances();
-                      }
-                      final result = await engine.replicateTrade(
-                        symbol: cleanSym,
-                        side: t.category.contains('Straddle') || t.category.contains('Defined Risk') || t.category.contains('Selling') ? 'BUY' : 'BUY',
-                        baseQty: qty,
-                        price: livePx,
-                        orderType: 'MARKET',
-                        productType: isMcx ? 'CARRYFORWARD' : 'INTRADAY (MIS)',
-                        lotSize: qty,
-                        exchange: isMcx ? 'MCX' : 'NSE',
-                      );
-                      if (context.mounted) {
-                        CopyTradeReceiptDialog.show(context, result);
-                      }
-                    },
+                    onPressed: () => _deployMarketplaceTemplate(t),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF059669),
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
                     ),
-                    icon: const Icon(Icons.flash_on_rounded, size: 14),
+                    icon: const Icon(Icons.playlist_add_check_rounded, size: 14),
                     label: Text('Deploy (${CopyTradingEngine().totalAccountsCount})', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                   ),
                 ],
