@@ -1616,74 +1616,114 @@ class _PositionsViewState extends State<PositionsView> {
                                     ),
                                   ),
 
-                                  // Protection Status Pill (Matching AutoTrader / Sensibull Protection Pill)
+                                  // Protection Status + Live Target/SL Progress
                                   Expanded(
                                     flex: 2,
-                                    child: prot == 'PROTECTED'
-                                        ? Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
-                                            decoration: BoxDecoration(
-                                              color: const Color(0xFFECFDF5),
-                                              borderRadius: BorderRadius.circular(6),
-                                              border: Border.all(color: const Color(0xFFA7F3D0)),
-                                            ),
-                                            child: Column(
-                                              crossAxisAlignment: CrossAxisAlignment.start,
-                                              children: [
-                                                const Row(
-                                                  mainAxisSize: MainAxisSize.min,
-                                                  children: [
-                                                    Icon(Icons.shield_rounded, size: 11, color: Color(0xFF059669)),
-                                                    SizedBox(width: 3),
-                                                    Text('SL & TARGET ARMED', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: Color(0xFF065F46))),
-                                                  ],
-                                                ),
-                                                Text('SL: ₹${(p['slPrice'] as double).toStringAsFixed(1)} | Tgt: ₹${(p['targetPrice'] as double).toStringAsFixed(1)}', style: const TextStyle(fontSize: 9, color: Color(0xFF047857), fontWeight: FontWeight.w600)),
-                                              ],
-                                            ),
-                                          )
-                                        : (prot == 'SL_ONLY'
-                                            ? Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
-                                                decoration: BoxDecoration(
-                                                  color: const Color(0xFFEFF6FF),
-                                                  borderRadius: BorderRadius.circular(6),
-                                                  border: Border.all(color: const Color(0xFFBFDBFE)),
-                                                ),
-                                                child: Column(
-                                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                                  children: [
-                                                    const Row(
-                                                      mainAxisSize: MainAxisSize.min,
-                                                      children: [
-                                                        Icon(Icons.check_circle_rounded, size: 11, color: Color(0xFF2563EB)),
-                                                        SizedBox(width: 3),
-                                                        Text('SL-M ACTIVE', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: Color(0xFF1E40AF))),
-                                                      ],
-                                                    ),
-                                                    Text('SL: ₹${(p['slPrice'] as double).toStringAsFixed(1)}', style: const TextStyle(fontSize: 9, color: Color(0xFF1D4ED8), fontWeight: FontWeight.w600)),
-                                                  ],
-                                                ),
-                                              )
-                                            : InkWell(
-                                                onTap: () => _showAddProtectionDialog(idx),
-                                                child: Container(
-                                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
-                                                  decoration: BoxDecoration(
-                                                    color: const Color(0xFFFEF3C7),
-                                                    borderRadius: BorderRadius.circular(6),
-                                                    border: Border.all(color: const Color(0xFFFCD34D)),
-                                                  ),
-                                                  child: const Row(
+                                    child: Builder(builder: (_) {
+                                      final canonPos = _canonicalPositionSymbol((p['symbol'] ?? '').toString());
+                                      final matchedStrat = StrategyEngineService.loadSavedStrategies()
+                                          .where((s) => StrategyEngineService.canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument) == canonPos)
+                                          .firstOrNull;
+                                      final double tgtInr = matchedStrat?.dailyTargetInr ?? 1500.0;
+                                      final double slInr = matchedStrat?.dailyMaxLossInr ?? 700.0;
+                                      final double prog = isProf
+                                          ? (tgtInr > 0 ? (pnl / tgtInr).clamp(0.0, 1.0) : 0.0)
+                                          : (slInr > 0 ? (pnl.abs() / slInr).clamp(0.0, 1.0) : 0.0);
+                                      final String distMsg = isProf
+                                          ? '₹${(tgtInr - pnl).clamp(0.0, tgtInr).toStringAsFixed(0)} left to ₹${tgtInr.toStringAsFixed(0)} Tgt (${(prog * 100).round()}%)'
+                                          : '₹${(slInr - pnl.abs()).clamp(0.0, slInr).toStringAsFixed(0)} buffer to ₹${slInr.toStringAsFixed(0)} SL';
+
+                                      return Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          if (prot == 'PROTECTED')
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFECFDF5),
+                                                borderRadius: BorderRadius.circular(6),
+                                                border: Border.all(color: const Color(0xFFA7F3D0)),
+                                              ),
+                                              child: Column(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                children: [
+                                                  const Row(
                                                     mainAxisSize: MainAxisSize.min,
                                                     children: [
-                                                      Icon(Icons.warning_amber_rounded, size: 11, color: Color(0xFFB45309)),
+                                                      Icon(Icons.shield_rounded, size: 11, color: Color(0xFF059669)),
                                                       SizedBox(width: 3),
-                                                      Text('UNPROTECTED · ADD SL', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: Color(0xFF92400E))),
+                                                      Text('SL & TARGET ARMED', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: Color(0xFF065F46))),
                                                     ],
                                                   ),
+                                                  Text('SL: ₹${(p['slPrice'] as double).toStringAsFixed(1)} | Tgt: ₹${(p['targetPrice'] as double).toStringAsFixed(1)}', style: const TextStyle(fontSize: 9, color: Color(0xFF047857), fontWeight: FontWeight.w600)),
+                                                ],
+                                              ),
+                                            )
+                                          else if (prot == 'SL_ONLY')
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFEFF6FF),
+                                                borderRadius: BorderRadius.circular(6),
+                                                border: Border.all(color: const Color(0xFFBFDBFE)),
+                                              ),
+                                              child: Column(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                children: [
+                                                  const Row(
+                                                    mainAxisSize: MainAxisSize.min,
+                                                    children: [
+                                                      Icon(Icons.check_circle_rounded, size: 11, color: Color(0xFF2563EB)),
+                                                      SizedBox(width: 3),
+                                                      Text('SL-M ACTIVE', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: Color(0xFF1E40AF))),
+                                                    ],
+                                                  ),
+                                                  Text('SL: ₹${(p['slPrice'] as double).toStringAsFixed(1)}', style: const TextStyle(fontSize: 9, color: Color(0xFF1D4ED8), fontWeight: FontWeight.w600)),
+                                                ],
+                                              ),
+                                            )
+                                          else
+                                            InkWell(
+                                              onTap: () => _showAddProtectionDialog(idx),
+                                              child: Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
+                                                decoration: BoxDecoration(
+                                                  color: const Color(0xFFFEF3C7),
+                                                  borderRadius: BorderRadius.circular(6),
+                                                  border: Border.all(color: const Color(0xFFFCD34D)),
                                                 ),
-                                              )),
+                                                child: const Row(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    Icon(Icons.warning_amber_rounded, size: 11, color: Color(0xFFB45309)),
+                                                    SizedBox(width: 3),
+                                                    Text('UNPROTECTED · ADD SL', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: Color(0xFF92400E))),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                          const SizedBox(height: 5),
+                                          ClipRRect(
+                                            borderRadius: BorderRadius.circular(3),
+                                            child: LinearProgressIndicator(
+                                              value: prog,
+                                              minHeight: 5,
+                                              backgroundColor: const Color(0xFFE2E8F0),
+                                              valueColor: AlwaysStoppedAnimation<Color>(isProf ? const Color(0xFF059669) : const Color(0xFFDC2626)),
+                                            ),
+                                          ),
+                                          const SizedBox(height: 3),
+                                          Text(
+                                            distMsg,
+                                            style: TextStyle(
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: isProf ? const Color(0xFF047857) : const Color(0xFFB91C1C),
+                                            ),
+                                          ),
+                                        ],
+                                      );
+                                    }),
                                   ),
 
                                   // Pooled M2M
@@ -3497,6 +3537,8 @@ class _PaperTradingViewState extends State<PaperTradingView> {
 
   List<Map<String, dynamic>> _openPositions = [];
   List<Map<String, dynamic>> _orderHistory = [];
+  List<Map<String, dynamic>> _backendOpenPositions = [];
+  List<Map<String, dynamic>> _backendOrderHistory = [];
 
   List<Map<String, dynamic>> get _brokerAccounts {
     final accounts = CopyTradingEngine().accounts;
@@ -3517,14 +3559,75 @@ class _PaperTradingViewState extends State<PaperTradingView> {
   @override
   void initState() {
     super.initState();
+    StrategyEngineService.revision.addListener(_onLocalPaperUpdated);
+    LiveMarketDataService().addListener(_onLocalPaperUpdated);
+    LiveMarketDataService().start();
+    _syncLocalStrategyPaperState();
     _fetchPaperData();
   }
 
   @override
   void dispose() {
+    StrategyEngineService.revision.removeListener(_onLocalPaperUpdated);
+    LiveMarketDataService().removeListener(_onLocalPaperUpdated);
     _qtyCtrl.dispose();
     _priceCtrl.dispose();
     super.dispose();
+  }
+
+  void _onLocalPaperUpdated() {
+    if (!mounted) return;
+    setState(() => _syncLocalStrategyPaperState());
+  }
+
+  void _syncLocalStrategyPaperState() {
+    final quoteSvc = LiveMarketDataService();
+    final savedStrategies = StrategyEngineService.loadSavedStrategies();
+    final localPos = StrategyEngineService.loadPaperPositions().map((p) {
+      final sym = (p['symbol'] ?? '').toString();
+      final canon = StrategyEngineService.canonicalSymbol(sym);
+      final q = quoteSvc.getQuote(canon);
+      final side = (p['side'] ?? 'BUY').toString().toUpperCase();
+      final rawQty = (p['qty'] as num?)?.toInt() ?? 1;
+      final signedQty = side == 'SELL' ? -rawQty.abs() : rawQty.abs();
+      final entry = (p['entryPrice'] as num?)?.toDouble() ?? 0.0;
+      final ltp = (q != null && q.ltp > 0) ? q.ltp : ((p['ltp'] as num?)?.toDouble() ?? entry);
+      final pnl = (ltp > 0 && entry > 0)
+          ? ((side == 'BUY' ? (ltp - entry) : (entry - ltp)) * rawQty.abs())
+          : ((p['pnl'] as num?)?.toDouble() ?? 0.0);
+      final matched = savedStrategies.where((st) => st.id == p['strategyId']).firstOrNull;
+      return <String, dynamic>{
+        'strategyId': (p['strategyId'] ?? '').toString(),
+        'strategyName': (p['strategyName'] ?? '').toString(),
+        'tradingSymbol': sym,
+        'exchange': 'NSE',
+        'side': side,
+        'quantity': signedQty,
+        'absQty': rawQty.abs(),
+        'averageBuyPrice': entry,
+        'lastSimulatedPrice': ltp,
+        'livePnl': pnl,
+        'targetInr': matched?.dailyTargetInr ?? 1500.0,
+        'maxLossInr': matched?.dailyMaxLossInr ?? 700.0,
+      };
+    }).toList();
+
+    final localOrders = StrategyEngineService.loadPaperOrders().map((po) {
+      return <String, dynamic>{
+        'orderid': (po['orderId'] ?? 'SIM').toString(),
+        'exchtime': '${(po['date'] ?? StrategyEngineService.todayIstDate())} ${(po['time'] ?? '00:00:00')}',
+        'tradingsymbol': (po['symbol'] ?? '').toString(),
+        'transactiontype': (po['side'] ?? 'BUY').toString(),
+        'quantity': po['qtyNum'] ?? po['qty'] ?? 1,
+        'price': ((po['price'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
+        'broker': 'PAPER SANDBOX',
+        'orderstatus': (po['status'] ?? 'PAPER FILLED').toString(),
+        'remarks': (po['remarks'] ?? '').toString(),
+      };
+    }).toList();
+
+    _openPositions = [...localPos, ..._backendOpenPositions];
+    _orderHistory = [...localOrders, ..._backendOrderHistory];
   }
 
   Future<void> _fetchPaperData() async {
@@ -3550,7 +3653,7 @@ class _PaperTradingViewState extends State<PaperTradingView> {
       if (posRes.statusCode == 200) {
         final posJson = jsonDecode(posRes.body);
         if (posJson is List) {
-          _openPositions = List<Map<String, dynamic>>.from(posJson);
+          _backendOpenPositions = List<Map<String, dynamic>>.from(posJson);
         }
       }
 
@@ -3560,12 +3663,13 @@ class _PaperTradingViewState extends State<PaperTradingView> {
       if (histRes.statusCode == 200) {
         final histJson = jsonDecode(histRes.body);
         if (histJson is Map && histJson['data'] is List) {
-          _orderHistory = List<Map<String, dynamic>>.from(histJson['data']);
+          _backendOrderHistory = List<Map<String, dynamic>>.from(histJson['data']);
         }
       }
     } catch (_) {
       // Local simulated fallback
     } finally {
+      _syncLocalStrategyPaperState();
       if (mounted) setState(() => _isLoading = false);
     }
   }
@@ -3644,6 +3748,27 @@ class _PaperTradingViewState extends State<PaperTradingView> {
     final symbol = pos['tradingSymbol'] ?? 'STOCK';
     final qty = pos['quantity'] ?? 10;
     final avgPrice = (pos['averageBuyPrice'] ?? 1000.0) as num;
+    final stratId = (pos['strategyId'] ?? '').toString();
+
+    if (stratId.isNotEmpty) {
+      final livePnl = (pos['livePnl'] as num?)?.toDouble();
+      StrategyEngineService.closePaperPosition(
+        stratId,
+        reason: 'MANUAL_PAPER_SQUARE_OFF',
+        overridePnl: livePnl,
+      );
+      _syncLocalStrategyPaperState();
+      if (!mounted) return;
+      setState(() {});
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('🧪 Squared off Paper position for $symbol!'),
+          backgroundColor: const Color(0xFFD97706),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
 
     setState(() => _isLoading = true);
 
@@ -3715,18 +3840,40 @@ class _PaperTradingViewState extends State<PaperTradingView> {
                     Text('Place virtual buy/sell trades with live order execution, balance tracking, and real-time open positions.', style: TextStyle(fontSize: 13, color: Colors.grey.shade600)),
                   ],
                 ),
-                ElevatedButton.icon(
-                  onPressed: _isLoading ? null : _fetchPaperData,
-                  icon: _isLoading
-                      ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                      : const Icon(Icons.refresh_rounded, size: 18),
-                  label: const Text('Refresh Station'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF059669),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
+                Row(
+                  children: [
+                    if (StrategyEngineService.loadPaperOrders().isNotEmpty) ...[
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          StrategyEngineService.clearPaperOrders();
+                          _syncLocalStrategyPaperState();
+                          setState(() {});
+                        },
+                        icon: const Icon(Icons.delete_sweep_rounded, size: 16),
+                        label: const Text('Clear Paper Orders'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFFB45309),
+                          side: const BorderSide(color: Color(0xFFFCD34D)),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                    ],
+                    ElevatedButton.icon(
+                      onPressed: _isLoading ? null : _fetchPaperData,
+                      icon: _isLoading
+                          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                          : const Icon(Icons.refresh_rounded, size: 18),
+                      label: const Text('Refresh Station'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF059669),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -4025,25 +4172,58 @@ class _PaperTradingViewState extends State<PaperTradingView> {
                       itemBuilder: (ctx, idx) {
                         final pos = _openPositions[idx];
                         final symbol = pos['tradingSymbol'] ?? '-';
-                        final qty = pos['quantity'] ?? 0;
+                        final qty = (pos['quantity'] ?? 0) as num;
                         final avgBuy = (pos['averageBuyPrice'] ?? 0.0) as num;
                         final ltp = (pos['lastSimulatedPrice'] ?? avgBuy) as num;
-                        final pnl = (ltp - avgBuy) * qty;
+                        final double pnl = pos['livePnl'] != null
+                            ? (pos['livePnl'] as num).toDouble()
+                            : (ltp - avgBuy).toDouble() * qty.toDouble();
+                        final double tgtInr = (pos['targetInr'] as num?)?.toDouble() ?? 1500.0;
+                        final double slInr = (pos['maxLossInr'] as num?)?.toDouble() ?? 700.0;
+                        final bool isProf = pnl >= 0;
+                        final String distText = isProf
+                            ? '₹${(tgtInr - pnl).clamp(0.0, tgtInr).toStringAsFixed(0)} left to ₹${tgtInr.toStringAsFixed(0)} Tgt'
+                            : '₹${(slInr - pnl.abs()).clamp(0.0, slInr).toStringAsFixed(0)} left to ₹${slInr.toStringAsFixed(0)} SL';
 
                         return Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
                           child: Row(
                             children: [
-                              Expanded(flex: 3, child: Text(symbol, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800))),
+                              Expanded(
+                                flex: 3,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(symbol, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800)),
+                                    if ((pos['strategyName'] ?? '').toString().isNotEmpty)
+                                      Text((pos['strategyName'] ?? '').toString(), style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B)), overflow: TextOverflow.ellipsis),
+                                  ],
+                                ),
+                              ),
                               Expanded(flex: 2, child: Text(pos['exchange'] ?? 'NSE', style: const TextStyle(fontSize: 12))),
-                              Expanded(flex: 2, child: Text('$qty', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700))),
+                              Expanded(
+                                flex: 2,
+                                child: Text(
+                                  '${qty > 0 ? '+' : ''}$qty',
+                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: qty >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626)),
+                                ),
+                              ),
                               Expanded(flex: 2, child: Text('₹${avgBuy.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12.5))),
                               Expanded(flex: 2, child: Text('₹${ltp.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600))),
                               Expanded(
                                 flex: 2,
-                                child: Text(
-                                  '${pnl >= 0 ? '+' : ''}₹${pnl.toStringAsFixed(2)}',
-                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: pnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626)),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${isProf ? '+' : ''}₹${pnl.toStringAsFixed(2)}',
+                                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: isProf ? const Color(0xFF059669) : const Color(0xFFDC2626)),
+                                    ),
+                                    Text(
+                                      distText,
+                                      style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: isProf ? const Color(0xFF047857) : const Color(0xFFB91C1C)),
+                                    ),
+                                  ],
                                 ),
                               ),
                               Expanded(
@@ -4122,7 +4302,17 @@ class _PaperTradingViewState extends State<PaperTradingView> {
                           child: Row(
                             children: [
                               Expanded(flex: 3, child: Text(order['orderid'] ?? '-', style: const TextStyle(fontSize: 11, fontFamily: 'monospace'))),
-                              Expanded(flex: 2, child: Text(order['exchtime']?.toString().substring(11, 19) ?? '-', style: const TextStyle(fontSize: 12))),
+                              Expanded(
+                                flex: 2,
+                                child: Text(
+                                  () {
+                                    final ts = (order['exchtime'] ?? '').toString();
+                                    if (ts.length >= 19) return ts.substring(11, 19);
+                                    return ts.isEmpty ? '-' : ts;
+                                  }(),
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                              ),
                               Expanded(flex: 2, child: Text(order['tradingsymbol'] ?? '-', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700))),
                               Expanded(
                                 flex: 1,

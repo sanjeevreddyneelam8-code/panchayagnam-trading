@@ -497,6 +497,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   final List<ExecutionLog> _executionLogs = [];
 
   Timer? _livePnlTimer;
+  List<Map<String, dynamic>> _liveBrokerPositions = [];
+  DateTime? _lastBrokerPosSyncAt;
+  bool _exitingWatchTrade = false;
 
   @override
   void initState() {
@@ -521,6 +524,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     LiveMarketDataService().fetchNow(force: true);
     _fetchTradingMode();
     _refreshLiveSignals();
+    _refreshLiveBrokerPositions();
     _startLivePnlStream();
   }
 
@@ -659,9 +663,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             final ltp = closes.last;
 
             String dir = 'NEUTRAL';
-            if (ema9 > ema21 && ltp >= vwap && rsi14 >= 52 && rsi14 <= 78) {
+            if (ema9 > ema21 && ltp >= vwap && rsi14 >= 50) {
               dir = 'BUY';
-            } else if (ema9 < ema21 && ltp <= vwap && rsi14 <= 48 && rsi14 >= 22) {
+            } else if (ema9 < ema21 && ltp <= vwap && rsi14 <= 50) {
               dir = 'SELL';
             }
 
@@ -856,10 +860,30 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       if (converted.isEmpty) return ('HOLD', 0.0);
       final res = PineScriptInterpreter.execute(code: code, candles: converted, fallbackName: s.name);
       final ltp = (converted.last['close'] as num?)?.toDouble() ?? 0.0;
-      return (res.lastSignal, ltp);
+      String dir = res.lastSignal.toUpperCase();
+      if (dir != 'BUY' && dir != 'SELL') {
+        dir = 'NEUTRAL';
+      } else if (res.markers.isNotEmpty && converted.length > 12) {
+        final recentCutoff = (converted[converted.length - 12]['time'] as num?)?.toInt() ?? 0;
+        final lastMarkerTs = (res.markers.last['time'] as num?)?.toInt() ?? 0;
+        if (lastMarkerTs > 0 && lastMarkerTs < recentCutoff) {
+          dir = 'NEUTRAL';
+        }
+      }
+      return (dir, ltp);
     } catch (_) {
-      return ('HOLD', 0.0);
+      return ('NEUTRAL', 0.0);
     }
+  }
+
+  String _resolveStrategySignalSync(AlgoStrategyModel s) {
+    final cached = (_strategySignals[s.id] ?? '').toUpperCase().trim();
+    if (cached == 'BUY' || cached == 'SELL') return cached;
+    if (s.programCode.trim().isEmpty) {
+      final snapDir = (_liveSignals[_strategyUnderlying(s)]?.direction ?? 'NEUTRAL').toUpperCase().trim();
+      if (snapDir == 'BUY' || snapDir == 'SELL') return snapDir;
+    }
+    return 'NEUTRAL';
   }
 
   void _onLiveMarketQuotesUpdated() {
@@ -880,6 +904,116 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     });
   }
 
+  Future<void> _refreshLiveBrokerPositions() async {
+    final engine = CopyTradingEngine()..syncWithStorage();
+    if (!engine.hasConnectedAccount) return;
+    try {
+      final legs = await engine.fetchAllOpenPositionLegs();
+      final Map<String, Map<String, dynamic>> grouped = {};
+      for (final leg in legs) {
+        final netQty = (leg['netQty'] as num?)?.toInt() ?? 0;
+        if (netQty == 0) continue;
+        final sym = (leg['symbol'] ?? '').toString().trim();
+        final canon = StrategyEngineService.canonicalSymbol(sym);
+        final avg = (leg['avgPrice'] as num?)?.toDouble() ?? 0.0;
+        final ltp = (leg['ltp'] as num?)?.toDouble() ?? avg;
+        final pnl = (leg['pnl'] as num?)?.toDouble() ?? ((ltp - avg) * netQty);
+        final g = grouped.putIfAbsent(canon, () => {
+              'canon': canon,
+              'symbol': sym,
+              'exchange': (leg['exchange'] ?? 'NSE').toString(),
+              'totalQty': 0,
+              'weightedCost': 0.0,
+              'ltp': ltp,
+              'pnl': 0.0,
+              'legs': <Map<String, dynamic>>[],
+            });
+        final prevQty = g['totalQty'] as int;
+        g['totalQty'] = prevQty + netQty;
+        g['weightedCost'] = (g['weightedCost'] as double) + (avg * netQty.abs());
+        if (ltp > 0) g['ltp'] = ltp;
+        g['pnl'] = (g['pnl'] as double) + pnl;
+        (g['legs'] as List<Map<String, dynamic>>).add(leg);
+      }
+      final next = <Map<String, dynamic>>[];
+      for (final entry in grouped.values) {
+        final totalQty = entry['totalQty'] as int;
+        if (totalQty == 0) continue;
+        final absQty = totalQty.abs();
+        final avg = absQty > 0 ? ((entry['weightedCost'] as double) / absQty) : 0.0;
+        final canon = entry['canon'] as String;
+        final q = LiveMarketDataService().getQuote(canon);
+        final liveLtp = (q != null && q.ltp > 0) ? q.ltp : ((entry['ltp'] as num?)?.toDouble() ?? avg);
+        final livePnl = (liveLtp > 0 && avg > 0) ? ((liveLtp - avg) * totalQty) : ((entry['pnl'] as num?)?.toDouble() ?? 0.0);
+        entry['avgPrice'] = avg;
+        entry['ltp'] = liveLtp;
+        entry['livePnl'] = livePnl;
+        next.add(entry);
+      }
+      if (!mounted) return;
+      setState(() {
+        _liveBrokerPositions = next;
+        _lastBrokerPosSyncAt = DateTime.now();
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _exitLiveBrokerPositionGroup(Map<String, dynamic> group) async {
+    if (_exitingWatchTrade) return;
+    setState(() => _exitingWatchTrade = true);
+    try {
+      final sym = (group['symbol'] ?? '').toString();
+      final legs = List<Map<String, dynamic>>.from(group['legs'] as List);
+      final (int okCount, List<String> failedMsgs) = await CopyTradingEngine().squareOffPositionLegs(legs);
+      StrategyEngineService.markSymbolClosedManuallyToday(sym, reason: 'MANUAL_WATCH_EXIT');
+      await _refreshLiveBrokerPositions();
+      if (!mounted) return;
+      setState(() => _reloadStrategiesFromStorage());
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            failedMsgs.isEmpty
+                ? 'Exited $sym across $okCount/${legs.length} account(s).'
+                : 'Exited $okCount/${legs.length} legs for $sym. Issues: ${failedMsgs.join(" | ")}',
+          ),
+          backgroundColor: failedMsgs.isEmpty ? const Color(0xFF059669) : const Color(0xFFDC2626),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _exitingWatchTrade = false);
+    }
+  }
+
+  Future<void> _exitAllWatchTrades() async {
+    if (_exitingWatchTrade) return;
+    setState(() => _exitingWatchTrade = true);
+    try {
+      final papers = StrategyEngineService.loadPaperPositions();
+      for (final p in papers) {
+        final sid = (p['strategyId'] ?? '').toString();
+        final pnl = (p['pnl'] as num?)?.toDouble() ?? 0.0;
+        StrategyEngineService.closePaperPosition(sid, reason: 'SQUARE_ALL_WATCH', overridePnl: pnl);
+      }
+      if (_liveBrokerPositions.isNotEmpty) {
+        StrategyEngineService.pauseAllRunningStrategies(reason: 'SQUARE_ALL_WATCH');
+        await CopyTradingEngine().emergencySquareOffDetailed();
+        await _refreshLiveBrokerPositions();
+      }
+      if (!mounted) return;
+      setState(() => _reloadStrategiesFromStorage());
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('All active Paper & Live open positions squared off safely.'),
+          backgroundColor: Color(0xFFDC2626),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _exitingWatchTrade = false);
+    }
+  }
+
   void _startLivePnlStream() {
     _livePnlTimer?.cancel();
     _livePnlTimer = Timer.periodic(const Duration(seconds: 2), (_) {
@@ -889,6 +1023,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       final scanInterval = _autoExecuteArmed ? 10 : 20;
       if (_lastSignalScanAt == null || DateTime.now().difference(_lastSignalScanAt!).inSeconds >= scanInterval) {
         _refreshLiveSignals();
+      }
+      if (_lastBrokerPosSyncAt == null || DateTime.now().difference(_lastBrokerPosSyncAt!).inSeconds >= 6) {
+        _refreshLiveBrokerPositions();
       }
       setState(() {});
     });
@@ -1089,7 +1226,34 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
   Future<void> _showScannerOrderConfirmDialog(_LiveSignalSnapshot sig) async {
     final tradable = _toTradableSymbol(sig.symbol);
-    String side = sig.direction == 'SELL' ? 'SELL' : 'BUY';
+    final String sigDir = sig.direction.toUpperCase().trim();
+    if (sigDir != 'BUY' && sigDir != 'SELL') {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: Text('${sig.symbol} Signal is NEUTRAL / Waiting', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+          content: SizedBox(
+            width: 400,
+            child: Text(
+              'Live Price: ₹${sig.ltp.toStringAsFixed(2)}\n${sig.summary}\n\n'
+              'There is no clear BUY or SELL signal active right now. Waiting for EMA/VWAP/RSI alignment before executing.',
+              style: const TextStyle(fontSize: 12.5, height: 1.4, color: Color(0xFF475569)),
+            ),
+          ),
+          actions: [
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx),
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF047857), foregroundColor: Colors.white),
+              child: const Text('OK (Keep Waiting)'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
+    final String side = sigDir;
     int qty = 1;
     final qtyCtrl = TextEditingController(text: '1');
 
@@ -1127,29 +1291,27 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Live Price: ₹${sig.ltp.toStringAsFixed(2)} • Detected Signal: ${sig.direction}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                      Text('Live Price: ₹${sig.ltp.toStringAsFixed(2)} • Active Strategy Signal: $side', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
                       const SizedBox(height: 4),
                       Text(sig.summary, style: const TextStyle(fontSize: 11.5, color: Color(0xFF475569))),
                     ],
                   ),
                 ),
                 const SizedBox(height: 14),
-                const Text('Choose Action & Quantity (Master + Active Children):', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                Text('Locked Signal Side ($side Only) & Quantity:', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 8),
                 Row(
                   children: [
-                    ChoiceChip(
-                      label: Text('BUY', style: TextStyle(fontWeight: FontWeight.bold, color: side == 'BUY' ? Colors.white : const Color(0xFF059669))),
-                      selected: side == 'BUY',
-                      selectedColor: const Color(0xFF059669),
-                      onSelected: (_) => setDlg(() => side = 'BUY'),
-                    ),
-                    const SizedBox(width: 8),
-                    ChoiceChip(
-                      label: Text('SELL', style: TextStyle(fontWeight: FontWeight.bold, color: side == 'SELL' ? Colors.white : const Color(0xFFDC2626))),
-                      selected: side == 'SELL',
-                      selectedColor: const Color(0xFFDC2626),
-                      onSelected: (_) => setDlg(() => side = 'SELL'),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: side == 'BUY' ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        '$side ONLY',
+                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12, color: Colors.white),
+                      ),
                     ),
                     const SizedBox(width: 14),
                     Expanded(
@@ -1174,7 +1336,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                 backgroundColor: side == 'BUY' ? const Color(0xFF059669) : const Color(0xFFDC2626),
                 foregroundColor: Colors.white,
               ),
-              child: Text('Confirm $side $qty $tradable'),
+              child: Text(_effectivePaperMode ? 'Paper $side $qty $tradable' : 'Confirm $side $qty $tradable'),
             ),
           ],
         ),
@@ -1212,10 +1374,53 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     bool showDialogPopup = true,
   }) async {
     final engine = CopyTradingEngine()..syncWithStorage();
+    final String cleanSymbol = _toTradableSymbol(symbol);
+    final double resolvedPrice = await _resolveLiveLtp(cleanSymbol, hintPrice: (cleanSymbol == 'NIFTYBEES' || cleanSymbol == 'BANKBEES') ? 0.0 : price);
+
+    if (_effectivePaperMode) {
+      final deskId = 'DESK-$cleanSymbol';
+      StrategyEngineService.openPaperPosition(
+        strategyId: deskId,
+        strategyName: strategyName,
+        symbol: cleanSymbol,
+        side: side,
+        qty: qty,
+        entryPrice: resolvedPrice,
+      );
+      final timeStr = DateFormat('hh:mm:ss a').format(DateTime.now());
+      final paperLog = ExecutionLog(
+        id: 'PAPER-${DateTime.now().millisecondsSinceEpoch % 100000}',
+        timestamp: timeStr,
+        strategyName: '[PAPER] $strategyName',
+        instrument: cleanSymbol,
+        action: side,
+        quantity: qty,
+        price: resolvedPrice,
+        broker: 'PAPER SANDBOX',
+        latencyMs: 4,
+        orderId: 'SIM-${DateTime.now().millisecondsSinceEpoch % 100000}',
+        status: 'PAPER FILLED',
+      );
+      if (!mounted) return;
+      setState(() {
+        _executionLogs.insert(0, paperLog);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('🧪 PAPER $side: $qty $cleanSymbol @ ₹${resolvedPrice.toStringAsFixed(2)} saved to Paper Trading.'),
+          backgroundColor: const Color(0xFFD97706),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 4),
+        ),
+      );
+      return;
+    }
+
     if (engine.accounts.length <= 1) {
       await engine.fetchServerChildAccountsAndBalances();
     }
     if (!engine.hasConnectedAccount) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('No Broker Demat connected. Add your broker account in Parent Children Trading first.'),
@@ -1228,8 +1433,6 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
     setState(() => _isExecutingSimulation = true);
     final master = engine.masterAccount;
-    final cleanSymbol = _toTradableSymbol(symbol);
-    final resolvedPrice = await _resolveLiveLtp(cleanSymbol, hintPrice: (cleanSymbol == 'NIFTYBEES' || cleanSymbol == 'BANKBEES') ? 0.0 : price);
 
     CopyExecutionReceipt? receipt;
     String? execErr;
@@ -1330,24 +1533,28 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         ? 'DELIVERY'
         : (strategy.strategyType.toUpperCase().contains('CARRY') ? 'CARRYFORWARD' : 'INTRADAY');
 
-    String side = overrideSide ?? 'HOLD';
-    double progLtp = 0.0;
-    if (overrideSide == null && strategy.programCode.trim().isNotEmpty) {
-      final progRes = await _evaluateStrategyProgramSignal(strategy);
-      side = progRes.$1;
-      progLtp = progRes.$2;
-    }
+    String side = (overrideSide ?? 'NEUTRAL').toUpperCase().trim();
+    double progLtp = _strategySignalPrices[strategy.id] ?? 0.0;
     if (side != 'BUY' && side != 'SELL') {
-      final sig = _liveSignals[underlying];
-      if (sig != null && (sig.direction == 'BUY' || sig.direction == 'SELL')) {
-        side = sig.direction;
-        if (sig.ltp > 0) progLtp = sig.ltp;
+      final displayedDir = _resolveStrategySignalSync(strategy);
+      if (displayedDir == 'BUY' || displayedDir == 'SELL') {
+        side = displayedDir;
+      } else if (strategy.programCode.trim().isNotEmpty) {
+        final progRes = await _evaluateStrategyProgramSignal(strategy);
+        side = progRes.$1;
+        if (progRes.$2 > 0) progLtp = progRes.$2;
+      } else {
+        final sig = _liveSignals[underlying];
+        if (sig != null && (sig.direction == 'BUY' || sig.direction == 'SELL')) {
+          side = sig.direction;
+          if (sig.ltp > 0) progLtp = sig.ltp;
+        }
       }
     }
 
     if (side != 'BUY' && side != 'SELL') {
       if (!showDialogPopup || !mounted) return;
-      final pickedSide = await showDialog<String>(
+      await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -1355,28 +1562,21 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           content: SizedBox(
             width: 400,
             child: Text(
-              'No live BUY/SELL crossover is active right now for ${strategy.name}.\n\n'
-              'Choose "Wait for Signal" (recommended when Auto-Execute is ON), or pick BUY / SELL to test ${isPaper ? "in Paper Sandbox" : "with a real order"}.',
-              style: const TextStyle(fontSize: 12.5, color: Color(0xFF475569)),
+              'No live BUY or SELL signal is active right now for ${strategy.name} ($underlying).\n\n'
+              'This strategy only executes its single active rule signal (BUY or SELL). Keep it RUNNING and wait for the next live BUY or SELL trigger.',
+              style: const TextStyle(fontSize: 12.5, height: 1.4, color: Color(0xFF475569)),
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, null), child: const Text('Wait for Signal')),
-            OutlinedButton(
-              onPressed: () => Navigator.pop(ctx, 'SELL'),
-              style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFDC2626)),
-              child: Text(isPaper ? 'Test SELL (Paper)' : 'Execute SELL'),
-            ),
             ElevatedButton(
-              onPressed: () => Navigator.pop(ctx, 'BUY'),
-              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
-              child: Text(isPaper ? 'Test BUY (Paper)' : 'Execute BUY'),
+              onPressed: () => Navigator.pop(ctx),
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF047857), foregroundColor: Colors.white),
+              child: const Text('OK (Keep Waiting)'),
             ),
           ],
         ),
       );
-      if (pickedSide == null || !mounted) return;
-      side = pickedSide;
+      return;
     }
 
     if (!mounted) return;
@@ -4454,12 +4654,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               ),
             ],
           ),
-          if (_effectivePaperMode ||
-              StrategyEngineService.loadPaperPositions().isNotEmpty ||
-              StrategyEngineService.loadPaperOrders().isNotEmpty) ...[
-            const SizedBox(height: 14),
-            _buildPaperSandboxPositionsBanner(),
-          ],
+          _buildActiveTradesWatchPanel(),
           if (_liveSignals.isNotEmpty) ...[
             const SizedBox(height: 14),
             Container(
@@ -4656,201 +4851,255 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     lossCtrl.dispose();
   }
 
-  Widget _buildPaperSandboxPositionsBanner() {
+  Widget _buildActiveTradesWatchPanel() {
     final papers = StrategyEngineService.loadPaperPositions();
-    final paperOrders = StrategyEngineService.loadPaperOrders();
-    final totalPaperPnl = papers.fold<double>(0.0, (sum, p) => sum + ((p['pnl'] as num?)?.toDouble() ?? 0.0));
+    final hasLive = _liveBrokerPositions.isNotEmpty;
+    final hasPaper = papers.isNotEmpty;
+    if (!hasLive && !hasPaper) return const SizedBox.shrink();
+
+    double totalWatchPnl = 0.0;
+    for (final p in papers) {
+      final canon = StrategyEngineService.canonicalSymbol((p['symbol'] ?? '').toString());
+      final q = LiveMarketDataService().getQuote(canon);
+      final entry = (p['entryPrice'] as num?)?.toDouble() ?? 0.0;
+      final ltp = (q != null && q.ltp > 0) ? q.ltp : ((p['ltp'] as num?)?.toDouble() ?? entry);
+      final qty = (p['qty'] as num?)?.toInt() ?? 1;
+      final isBuy = (p['side'] ?? 'BUY').toString().toUpperCase() == 'BUY';
+      final pnl = (ltp > 0 && entry > 0) ? ((isBuy ? (ltp - entry) : (entry - ltp)) * qty) : ((p['pnl'] as num?)?.toDouble() ?? 0.0);
+      totalWatchPnl += pnl;
+    }
+    for (final g in _liveBrokerPositions) {
+      final canon = (g['canon'] ?? '').toString();
+      final q = LiveMarketDataService().getQuote(canon);
+      final avg = (g['avgPrice'] as num?)?.toDouble() ?? 0.0;
+      final totalQty = (g['totalQty'] as num?)?.toInt() ?? 0;
+      final ltp = (q != null && q.ltp > 0) ? q.ltp : ((g['ltp'] as num?)?.toDouble() ?? avg);
+      final pnl = (ltp > 0 && avg > 0) ? ((ltp - avg) * totalQty) : ((g['livePnl'] as num?)?.toDouble() ?? 0.0);
+      totalWatchPnl += pnl;
+    }
+
+    final totalActiveCount = _liveBrokerPositions.length + papers.length;
+
     return Container(
       width: double.infinity,
+      margin: const EdgeInsets.only(top: 14),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFFFFFBEB),
+        color: const Color(0xFF0F172A),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFFCD34D)),
+        border: Border.all(color: totalWatchPnl >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444), width: 1.3),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(Icons.science_rounded, color: Color(0xFFD97706), size: 18),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  _effectivePaperMode
-                      ? 'PAPER TRADING SANDBOX MODE ACTIVE (₹0 Real Orders — Live Quote M2M Testing)'
-                      : 'SAVED PAPER TESTING ORDERS & POSITIONS',
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF92400E)),
-                ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(color: const Color(0xFF059669), borderRadius: BorderRadius.circular(6)),
+                child: const Text('LIVE TRADE WATCH & EXIT', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: Colors.white, letterSpacing: 0.5)),
               ),
+              const SizedBox(width: 10),
               Text(
-                'Paper M2M: ${totalPaperPnl >= 0 ? '+' : '-'}₹${totalPaperPnl.abs().toStringAsFixed(2)}',
+                '$totalActiveCount Active Open ${totalActiveCount == 1 ? "Trade" : "Trades"}',
+                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Colors.white),
+              ),
+              const Spacer(),
+              Text(
+                'Running M2M: ${totalWatchPnl >= 0 ? '+' : '-'}₹${totalWatchPnl.abs().toStringAsFixed(2)}',
                 style: TextStyle(
-                  fontSize: 12.5,
+                  fontSize: 14,
                   fontWeight: FontWeight.w900,
-                  color: totalPaperPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                  color: totalWatchPnl >= 0 ? const Color(0xFF34D399) : const Color(0xFFF87171),
                 ),
               ),
-              if (paperOrders.isNotEmpty) ...[
-                const SizedBox(width: 10),
-                TextButton(
-                  onPressed: () {
-                    StrategyEngineService.clearPaperOrders();
-                    setState(() {
-                      _executionLogs.removeWhere((e) => e.broker == 'PAPER SANDBOX');
-                    });
-                  },
-                  style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                  child: const Text('Clear Paper Orders', style: TextStyle(fontSize: 11, color: Color(0xFFB45309))),
+              const SizedBox(width: 12),
+              ElevatedButton.icon(
+                onPressed: _exitingWatchTrade ? null : _exitAllWatchTrades,
+                icon: const Icon(Icons.close_fullscreen_rounded, size: 14),
+                label: Text(_exitingWatchTrade ? 'Exiting...' : 'Exit All Open ($totalActiveCount)'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFDC2626),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  visualDensity: VisualDensity.compact,
                 ),
-              ],
+              ),
             ],
           ),
-          if (papers.isEmpty && paperOrders.isEmpty)
-            const Padding(
-              padding: EdgeInsets.only(top: 6),
-              child: Text(
-                'Click "Test BUY/SELL (Paper)" on any deployed strategy or turn Auto-Execute ON to test live signals + Target ₹1,500 / SL ₹700 exits without placing broker orders.',
-                style: TextStyle(fontSize: 11.5, color: Color(0xFF78350F)),
-              ),
-            )
-          else ...[
-            if (papers.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              const Text('OPEN PAPER POSITIONS:', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF92400E))),
-              const SizedBox(height: 6),
-            ],
-            ...papers.map((p) {
-              final sid = (p['strategyId'] ?? '').toString();
-              final sym = (p['symbol'] ?? '').toString();
-              final side = (p['side'] ?? 'BUY').toString();
-              final qty = (p['qty'] as num?)?.toInt() ?? 1;
-              final entry = (p['entryPrice'] as num?)?.toDouble() ?? 0.0;
-              final ltp = (p['ltp'] as num?)?.toDouble() ?? entry;
-              final pnl = (p['pnl'] as num?)?.toDouble() ?? 0.0;
-              return Container(
-                margin: const EdgeInsets.only(bottom: 6),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: const Color(0xFFFDE68A)),
-                ),
-                child: Row(
+          const SizedBox(height: 10),
+          // Live Broker Positions
+          ..._liveBrokerPositions.map((g) {
+            final canon = (g['canon'] ?? '').toString();
+            final sym = (g['symbol'] ?? canon).toString();
+            final q = LiveMarketDataService().getQuote(canon);
+            final totalQty = (g['totalQty'] as num?)?.toInt() ?? 0;
+            final isBuy = totalQty >= 0;
+            final side = isBuy ? 'BUY' : 'SELL';
+            final avg = (g['avgPrice'] as num?)?.toDouble() ?? 0.0;
+            final ltp = (q != null && q.ltp > 0) ? q.ltp : ((g['ltp'] as num?)?.toDouble() ?? avg);
+            final pnl = (ltp > 0 && avg > 0) ? ((ltp - avg) * totalQty) : ((g['livePnl'] as num?)?.toDouble() ?? 0.0);
+            final matched = _strategies.where((st) => StrategyEngineService.canonicalSymbol(st.activeSymbol.isNotEmpty ? st.activeSymbol : st.instrument) == canon).firstOrNull;
+            final double tgtInr = matched?.dailyTargetInr ?? 1500.0;
+            final double slInr = matched?.dailyMaxLossInr ?? 700.0;
+            return _buildWatchTradeRow(
+              isPaper: false,
+              title: matched?.name ?? sym,
+              symbol: sym,
+              side: side,
+              qty: totalQty.abs(),
+              entryPrice: avg,
+              ltp: ltp,
+              pnl: pnl,
+              targetInr: tgtInr,
+              maxLossInr: slInr,
+              onExit: () => _exitLiveBrokerPositionGroup(g),
+            );
+          }),
+          // Active Paper Sandbox Positions
+          ...papers.map((p) {
+            final sid = (p['strategyId'] ?? '').toString();
+            final sName = (p['strategyName'] ?? sid).toString();
+            final sym = (p['symbol'] ?? '').toString();
+            final canon = StrategyEngineService.canonicalSymbol(sym);
+            final q = LiveMarketDataService().getQuote(canon);
+            final side = (p['side'] ?? 'BUY').toString().toUpperCase();
+            final isBuy = side == 'BUY';
+            final qty = (p['qty'] as num?)?.toInt() ?? 1;
+            final entry = (p['entryPrice'] as num?)?.toDouble() ?? 0.0;
+            final ltp = (q != null && q.ltp > 0) ? q.ltp : ((p['ltp'] as num?)?.toDouble() ?? entry);
+            final pnl = (ltp > 0 && entry > 0) ? ((isBuy ? (ltp - entry) : (entry - ltp)) * qty) : ((p['pnl'] as num?)?.toDouble() ?? 0.0);
+            final matched = _strategies.where((st) => st.id == sid || StrategyEngineService.canonicalSymbol(st.activeSymbol.isNotEmpty ? st.activeSymbol : st.instrument) == canon).firstOrNull;
+            final double tgtInr = matched?.dailyTargetInr ?? 1500.0;
+            final double slInr = matched?.dailyMaxLossInr ?? 700.0;
+            return _buildWatchTradeRow(
+              isPaper: true,
+              title: sName,
+              symbol: sym,
+              side: side,
+              qty: qty,
+              entryPrice: entry,
+              ltp: ltp,
+              pnl: pnl,
+              targetInr: tgtInr,
+              maxLossInr: slInr,
+              onExit: () {
+                StrategyEngineService.closePaperPosition(sid, reason: 'MANUAL_WATCH_EXIT', overridePnl: pnl);
+                setState(() => _reloadStrategiesFromStorage());
+              },
+            );
+          }),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWatchTradeRow({
+    required bool isPaper,
+    required String title,
+    required String symbol,
+    required String side,
+    required int qty,
+    required double entryPrice,
+    required double ltp,
+    required double pnl,
+    required double targetInr,
+    required double maxLossInr,
+    required VoidCallback onExit,
+  }) {
+    final bool isProf = pnl >= 0;
+    final double targetPct = targetInr > 0 ? (pnl / targetInr).clamp(0.0, 1.0) : 0.0;
+    final double lossPct = maxLossInr > 0 && pnl < 0 ? (pnl.abs() / maxLossInr).clamp(0.0, 1.0) : 0.0;
+    final double progressVal = isProf ? targetPct : lossPct;
+    final String distanceText = isProf
+        ? '₹${(targetInr - pnl).clamp(0.0, targetInr).toStringAsFixed(0)} left to Target ₹${targetInr.toStringAsFixed(0)} (${(targetPct * 100).round()}%)'
+        : '₹${(maxLossInr - pnl.abs()).clamp(0.0, maxLossInr).toStringAsFixed(0)} buffer left before ₹${maxLossInr.toStringAsFixed(0)} Max Loss SL';
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1E293B),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: isProf ? const Color(0xFF065F46) : const Color(0xFF7F1D1D)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            decoration: BoxDecoration(
+              color: isPaper ? const Color(0xFFD97706) : const Color(0xFF2563EB),
+              borderRadius: BorderRadius.circular(5),
+            ),
+            child: Text(isPaper ? 'PAPER' : 'LIVE', style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: Colors.white)),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            decoration: BoxDecoration(
+              color: side == 'BUY' ? const Color(0xFF059669) : const Color(0xFFDC2626),
+              borderRadius: BorderRadius.circular(5),
+            ),
+            child: Text('$side $qty', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Colors.white)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            flex: 3,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('$symbol • $title', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Colors.white), overflow: TextOverflow.ellipsis),
+                const SizedBox(height: 2),
+                Text('Entry ₹${entryPrice.toStringAsFixed(2)} → Live LTP ₹${ltp.toStringAsFixed(2)}', style: const TextStyle(fontSize: 11, color: Color(0xFFCBD5E1))),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            flex: 3,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: side == 'BUY' ? const Color(0xFFD1FAE5) : const Color(0xFFFEE2E2),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        side,
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w800,
-                          color: side == 'BUY' ? const Color(0xFF065F46) : const Color(0xFF991B1B),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        '$sym ($qty Qty) • Entry ₹${entry.toStringAsFixed(2)} → LTP ₹${ltp.toStringAsFixed(2)}',
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
-                      ),
+                    Text(
+                      'P&L: ${isProf ? '+' : '-'}₹${pnl.abs().toStringAsFixed(2)}',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w900, color: isProf ? const Color(0xFF34D399) : const Color(0xFFF87171)),
                     ),
                     Text(
-                      '${pnl >= 0 ? '+' : '-'}₹${pnl.abs().toStringAsFixed(2)}',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w900,
-                        color: pnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    OutlinedButton(
-                      onPressed: () {
-                        StrategyEngineService.closePaperPosition(sid, reason: 'MANUAL_PAPER_SQUARE_OFF', overridePnl: pnl);
-                        setState(() => _reloadStrategiesFromStorage());
-                      },
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFFDC2626),
-                        side: const BorderSide(color: Color(0xFFFCA5A5)),
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      child: const Text('Square Off (Paper)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                      isProf ? 'TGT ₹${targetInr.toStringAsFixed(0)}' : 'SL -₹${maxLossInr.toStringAsFixed(0)}',
+                      style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF94A3B8)),
                     ),
                   ],
                 ),
-              );
-            }),
-            if (paperOrders.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'PAPER TESTING ORDERS (${paperOrders.length}):',
-                    style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF92400E)),
+                const SizedBox(height: 5),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    value: progressVal,
+                    minHeight: 7,
+                    backgroundColor: const Color(0xFF334155),
+                    valueColor: AlwaysStoppedAnimation<Color>(isProf ? const Color(0xFF10B981) : const Color(0xFFEF4444)),
                   ),
-                  TextButton(
-                    onPressed: () => _tabController.animateTo(2),
-                    style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                    child: const Text('Open Full Execution Feed →', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              ...paperOrders.take(6).map((po) {
-                final side = (po['side'] ?? 'BUY').toString();
-                final sym = (po['symbol'] ?? '').toString();
-                final qty = (po['qtyNum'] ?? po['qty'] ?? 1).toString();
-                final px = (po['price'] as num?)?.toDouble() ?? 0.0;
-                final status = (po['status'] ?? 'PAPER FILLED').toString();
-                final rem = (po['remarks'] ?? '').toString();
-                final t = (po['displayTime'] ?? po['time'] ?? '').toString();
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 4),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.85),
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: const Color(0xFFFDE68A)),
-                  ),
-                  child: Row(
-                    children: [
-                      Text(t, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontFamily: 'monospace')),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                        decoration: BoxDecoration(
-                          color: side == 'BUY' ? const Color(0xFFD1FAE5) : const Color(0xFFFEE2E2),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(side, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: side == 'BUY' ? const Color(0xFF065F46) : const Color(0xFF991B1B))),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          '$sym • Qty $qty @ ₹${px.toStringAsFixed(2)}${rem.isNotEmpty ? " ($rem)" : ""}',
-                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(color: const Color(0xFFFEF3C7), borderRadius: BorderRadius.circular(4)),
-                        child: Text(status, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFFB45309))),
-                      ),
-                    ],
-                  ),
-                );
-              }),
-            ],
-          ],
+                ),
+                const SizedBox(height: 4),
+                Text(distanceText, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: isProf ? const Color(0xFF6EE7B7) : const Color(0xFFFCA5A5))),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          ElevatedButton.icon(
+            onPressed: _exitingWatchTrade ? null : onExit,
+            icon: const Icon(Icons.logout_rounded, size: 15),
+            label: const Text('Exit Now', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            ),
+          ),
         ],
       ),
     );
@@ -5064,7 +5313,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                           ),
                           Builder(builder: (_) {
                             final snap = _liveSignals[_strategyUnderlying(s)];
-                            final sigDir = _strategySignals[s.id] ?? snap?.direction ?? 'NEUTRAL';
+                            final sigDir = _resolveStrategySignalSync(s);
                             final px = _strategySignalPrices[s.id] ?? snap?.ltp ?? 0.0;
                             final isBuy = sigDir == 'BUY';
                             final isSell = sigDir == 'SELL';
@@ -5174,31 +5423,36 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     ),
                     Row(
                       children: [
-                        // Live Strategy Signal Execute / Test Button
+                        // Live Strategy Signal Execute / Test Button (strictly single-direction)
                         Builder(builder: (_) {
-                          final sigDir = _strategySignals[s.id] ??
-                              _liveSignals[_strategyUnderlying(s)]?.direction ??
-                              'NEUTRAL';
+                          final sigDir = _resolveStrategySignalSync(s);
                           final bool isBuy = sigDir == 'BUY';
                           final bool isSell = sigDir == 'SELL';
                           final String actionText = _effectivePaperMode
                               ? (isBuy
                                   ? '🧪 Test BUY (Paper)'
-                                  : (isSell ? '🧪 Test SELL (Paper)' : '🧪 Test Signal (Paper)'))
+                                  : (isSell ? '🧪 Test SELL (Paper)' : '⏳ Waiting (NEUTRAL)'))
                               : (isBuy
                                   ? '⚡ Execute BUY (${s.qty})'
-                                  : (isSell ? '⚡ Execute SELL (${s.qty})' : '⚡ Check & Execute'));
-                          final Color btnBg = _effectivePaperMode
-                              ? const Color(0xFFD97706)
-                              : (isSell ? const Color(0xFFDC2626) : const Color(0xFF059669));
+                                  : (isSell ? '⚡ Execute SELL (${s.qty})' : '⏳ Waiting (NEUTRAL)'));
+                          final Color btnBg = (!isBuy && !isSell)
+                              ? const Color(0xFF64748B)
+                              : (_effectivePaperMode
+                                  ? (isSell ? const Color(0xFFB45309) : const Color(0xFFD97706))
+                                  : (isSell ? const Color(0xFFDC2626) : const Color(0xFF059669)));
                           return ElevatedButton.icon(
                             onPressed: isRunning && s.dailyCycleState == 'IDLE'
-                                ? () => _simulateStrategySignal(s)
+                                ? () => _simulateStrategySignal(
+                                      s,
+                                      overrideSide: (isBuy || isSell) ? sigDir : null,
+                                    )
                                 : null,
                             icon: Icon(
-                              _effectivePaperMode
-                                  ? Icons.science_rounded
-                                  : (isSell ? Icons.trending_down_rounded : Icons.flash_on_rounded),
+                              (!isBuy && !isSell)
+                                  ? Icons.hourglass_empty_rounded
+                                  : (_effectivePaperMode
+                                      ? Icons.science_rounded
+                                      : (isSell ? Icons.trending_down_rounded : Icons.flash_on_rounded)),
                               size: 16,
                             ),
                             label: Text(actionText),
