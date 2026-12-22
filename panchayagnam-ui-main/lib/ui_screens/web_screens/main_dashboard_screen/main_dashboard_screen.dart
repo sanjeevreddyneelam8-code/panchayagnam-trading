@@ -21,6 +21,7 @@ import '../../../bloc/auth_bloc/authbloc.dart';
 import '../../../constants/colors.dart';
 import '../../../service/copy_trading_engine.dart';
 import '../../../service/live_market_data_service.dart';
+import '../../../service/strategy_engine_service.dart';
 import '../../../service/wallet_service.dart';
 import '../../../service/subscription_service.dart';
 import '../../../reusable_widets/subscription_management_dialog.dart';
@@ -285,6 +286,8 @@ class _MainDashboardState extends State<MainDashboard> {
     CopyTradingEngine().syncForCurrentUser();
     LiveMarketDataService().addListener(_onLiveMarketQuotesUpdated);
     LiveMarketDataService().start();
+    StrategyEngineService.ensurePnlMonitorRunning();
+    StrategyEngineService.lastAutoExitAlert.addListener(_onGlobalStrategyAutoExit);
     _onLiveMarketQuotesUpdated();
     _startMarketLiveTicker();
     _startOwnerPendingUtrMonitor();
@@ -376,10 +379,25 @@ class _MainDashboardState extends State<MainDashboard> {
     if (MainDashboard.onNavigateToBrokersGlobal == _navigateToBrokers) {
       MainDashboard.onNavigateToBrokersGlobal = null;
     }
+    StrategyEngineService.lastAutoExitAlert.removeListener(_onGlobalStrategyAutoExit);
     LiveMarketDataService().removeListener(_onLiveMarketQuotesUpdated);
     _marketTickerTimer?.cancel();
     _ownerPendingPollTimer?.cancel();
     super.dispose();
+  }
+
+  void _onGlobalStrategyAutoExit() {
+    final msg = StrategyEngineService.lastAutoExitAlert.value;
+    if (!mounted || msg == null || msg.isEmpty) return;
+    final isTarget = msg.contains('TARGET');
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg, style: const TextStyle(fontWeight: FontWeight.w700)),
+        backgroundColor: isTarget ? const Color(0xFF059669) : const Color(0xFFDC2626),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 6),
+      ),
+    );
   }
 
   void _onLiveMarketQuotesUpdated() {

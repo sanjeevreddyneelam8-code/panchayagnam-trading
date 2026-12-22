@@ -223,6 +223,7 @@ class SavedAlgoStrategyRecord {
 
 class StrategyEngineService {
   static final ValueNotifier<int> revision = ValueNotifier<int>(0);
+  static final ValueNotifier<String?> lastAutoExitAlert = ValueNotifier<String?>(null);
   static Timer? _pnlMonitorTimer;
   static bool _pnlMonitorBusy = false;
   static bool _quoteListenerAttached = false;
@@ -801,6 +802,7 @@ class StrategyEngineService {
 
       // 1) Evaluate ALL open Paper Sandbox positions immediately on every quote tick (strategy + DESK)
       final remainingPaper = <Map<String, dynamic>>[];
+      final List<({String id, String label, double pnl})> exitedPaperStrategies = [];
       for (final p in paperList) {
         final sid = (p['strategyId'] ?? '').toString();
         final s = stratById[sid];
@@ -837,8 +839,9 @@ class StrategyEngineService {
             pnl: paperPnl,
           );
           if (s != null) {
-            markStrategyDoneToday(s.id, reason: label, pnl: paperPnl);
+            exitedPaperStrategies.add((id: s.id, label: label, pnl: paperPnl));
           }
+          lastAutoExitAlert.value = '🧪 ${s?.name ?? targetCanon}: $label @ ₹${curLtp.toStringAsFixed(2)}';
           paperChanged = true;
           anyUpdated = true;
           continue;
@@ -862,11 +865,18 @@ class StrategyEngineService {
       if (paperChanged) {
         _writePaperPositions(remainingPaper);
       }
+      for (final ex in exitedPaperStrategies) {
+        markStrategyDoneToday(ex.id, reason: ex.label, pnl: ex.pnl);
+      }
 
-      // 2) Evaluate ALL open Live Broker strategies immediately on quote tick using fast cached broker legs
+      // 2) Evaluate ALL open Live Broker positions for IN_TRADE or matching RUNNING strategies
       final Set<String> paperStratIds = paperList.map((p) => (p['strategyId'] ?? '').toString()).toSet();
-      final liveInTrade = inTrade.where((s) => !paperStratIds.contains(s.id)).toList();
-      if (liveInTrade.isEmpty) {
+      final liveCandidates = strategies.where((s) {
+        if (paperStratIds.contains(s.id)) return false;
+        if (s.dailyCycleState == 'IN_TRADE' && s.lastTradeDate == today) return true;
+        return s.status == 'RUNNING' && s.dailyCycleState == 'IDLE';
+      }).toList();
+      if (liveCandidates.isEmpty) {
         if (anyUpdated) _bumpRevision();
         return;
       }
@@ -880,7 +890,7 @@ class StrategyEngineService {
       }
       final openLegs = List<Map<String, dynamic>>.from(_cachedLiveLegs);
 
-      for (final s in liveInTrade) {
+      for (final s in liveCandidates) {
         final targetCanon = canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument);
         final matchingLegs = openLegs.where((leg) {
           final legCanon = canonicalSymbol((leg['symbol'] ?? '').toString());
@@ -888,6 +898,7 @@ class StrategyEngineService {
         }).toList();
 
         if (matchingLegs.isEmpty) {
+          if (s.dailyCycleState != 'IN_TRADE') continue;
           DateTime? enteredAt;
           try {
             if (s.entryAtIso.isNotEmpty) enteredAt = DateTime.parse(s.entryAtIso);
@@ -905,6 +916,15 @@ class StrategyEngineService {
             anyUpdated = true;
           }
           continue;
+        }
+
+        // Auto-promote matching IDLE RUNNING strategy to IN_TRADE if user placed its trade via Desk/Scanner/Prompt
+        if (s.dailyCycleState == 'IDLE') {
+          final firstNet = (matchingLegs.first['netQty'] as num?)?.toInt() ?? 0;
+          if (firstNet != 0) {
+            markStrategyInTrade(s.id, symbol: targetCanon, side: firstNet > 0 ? 'BUY' : 'SELL');
+            anyUpdated = true;
+          }
         }
 
         double livePnl = 0.0;
@@ -944,6 +964,7 @@ class StrategyEngineService {
                   ? 'TARGET HIT (+₹${livePnl.toStringAsFixed(0)})'
                   : 'MAX LOSS SL HIT (-₹${livePnl.abs().toStringAsFixed(0)})';
               markStrategyDoneToday(s.id, reason: label, pnl: livePnl);
+              lastAutoExitAlert.value = '⚡ ${s.name}: Auto Squared Off — $label across ${exitRes.$1} broker(s)!';
               anyUpdated = true;
             }
           } finally {

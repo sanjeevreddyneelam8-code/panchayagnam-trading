@@ -1495,6 +1495,17 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       _isExecutingSimulation = false;
       _executionLogs.insert(0, newLog);
     });
+    if (filled) {
+      final canonOrderSym = StrategyEngineService.canonicalSymbol(cleanSymbol);
+      final matchStrat = _strategies
+          .where((st) => st.status == 'RUNNING' && st.dailyCycleState == 'IDLE' &&
+              StrategyEngineService.canonicalSymbol(_strategyUnderlying(st)) == canonOrderSym)
+          .firstOrNull;
+      if (matchStrat != null) {
+        StrategyEngineService.markStrategyInTrade(matchStrat.id, symbol: cleanSymbol, side: side);
+      }
+      StrategyEngineService.ensurePnlMonitorRunning();
+    }
 
     if (receipt != null) {
       if (showDialogPopup) {
@@ -6044,6 +6055,13 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                 lotSize: spec.lotSize,
                 exchange: spec.exchange,
               );
+              if (receipt.totalAccountsFilled > 0) {
+                StrategyEngineService.markStrategyInTrade(
+                  id,
+                  symbol: spec.tradableSymbol,
+                  side: spec.side,
+                );
+              }
               if (mounted) {
                 CopyTradeReceiptDialog.show(context, receipt);
               }

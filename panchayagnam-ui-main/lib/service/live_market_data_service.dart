@@ -198,6 +198,9 @@ class LiveMarketDataService extends ChangeNotifier {
         .split('-')
         .first
         .trim();
+    clean = clean
+        .replaceFirst(RegExp(r'\d{1,2}[A-Z]{3}\d{2,4}FUT$'), '')
+        .replaceFirst(RegExp(r'FUT$'), '');
     if (clean.length > 3 && clean.endsWith('MCX')) {
       final base = clean.substring(0, clean.length - 3);
       if (_commodityAliases.contains(base)) {

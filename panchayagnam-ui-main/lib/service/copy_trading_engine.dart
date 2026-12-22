@@ -1401,7 +1401,12 @@ class CopyTradingEngine extends ChangeNotifier {
               ? 'INTRADAY'
               : (rawProd == 'C' ? 'DELIVERY' : (rawProd == 'M' ? 'CARRYFORWARD' : rawProd));
           final symTok = (item['symboltoken'] ?? item['symbolToken'] ?? item['token'] ?? '').toString();
-          final avg = double.tryParse((item['buyavgprice'] ?? item['avgprice'] ?? item['netavgprc'] ?? '0').toString()) ?? 0.0;
+          final buyAvg = double.tryParse((item['buyavgprice'] ?? item['daybuyavgprc'] ?? '0').toString()) ?? 0.0;
+          final sellAvg = double.tryParse((item['sellavgprice'] ?? item['daysellavgprc'] ?? '0').toString()) ?? 0.0;
+          final genAvg = double.tryParse((item['avgprice'] ?? item['netavgprc'] ?? '0').toString()) ?? 0.0;
+          final avg = netQty < 0
+              ? (sellAvg > 0 ? sellAvg : (genAvg > 0 ? genAvg : buyAvg))
+              : (buyAvg > 0 ? buyAvg : (genAvg > 0 ? genAvg : sellAvg));
           final ltp = double.tryParse((item['ltp'] ?? item['lp'] ?? '0').toString()) ?? avg;
           final pnl = double.tryParse((item['pnl'] ?? item['m2m'] ?? item['unrealised'] ?? '0').toString()) ?? ((ltp - avg) * netQty);
           out.add({

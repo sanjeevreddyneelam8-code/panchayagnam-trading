@@ -776,7 +776,12 @@ class _PositionsViewState extends State<PositionsView> {
             final effectiveQty = netQty != 0 ? netQty : (buyQty - sellQty);
             if (effectiveQty == 0) continue;
 
-            final avgPrice = double.tryParse((item['buyavgprice'] ?? item['avgprice'] ?? item['netavgprc'] ?? item['daybuyavgprc'] ?? '0').toString()) ?? 0.0;
+            final buyAvg = double.tryParse((item['buyavgprice'] ?? item['daybuyavgprc'] ?? '0').toString()) ?? 0.0;
+            final sellAvg = double.tryParse((item['sellavgprice'] ?? item['daysellavgprc'] ?? '0').toString()) ?? 0.0;
+            final genAvg = double.tryParse((item['avgprice'] ?? item['netavgprc'] ?? '0').toString()) ?? 0.0;
+            final avgPrice = effectiveQty < 0
+                ? (sellAvg > 0 ? sellAvg : (genAvg > 0 ? genAvg : buyAvg))
+                : (buyAvg > 0 ? buyAvg : (genAvg > 0 ? genAvg : sellAvg));
             final ltp = double.tryParse((item['ltp'] ?? item['lp'] ?? '0').toString()) ?? avgPrice;
             final pnl = double.tryParse((item['pnl'] ?? item['m2m'] ?? item['unrealised'] ?? item['urmtom'] ?? '0').toString()) ?? ((ltp - avgPrice) * effectiveQty);
             final rawProd = (item['producttype'] ?? item['productType'] ?? item['prd'] ?? 'INTRADAY').toString().toUpperCase();
