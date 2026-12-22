@@ -1465,7 +1465,16 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                             ? moErr.getCause().getMessage()
                             : (moErr.getMessage() != null ? moErr.getMessage() : "");
                     String lower = errMsg.toLowerCase();
-                    if (lower.contains("16387") || lower.contains("not allowed to trade")) {
+                    if (lower.contains("100024") || lower.contains("after mkt order")) {
+                        if ("Y".equalsIgnoreCase(placeRequest.getAmoOrder())) {
+                            placeRequest.setAmoOrder("N");
+                            log.warn("Motilal 100024 (AMO not allowed / live session active) for {}; retrying with amoOrder=N",
+                                    request.getTradingSymbol());
+                            moResponse = motilalClient.placeOrder(getBaseUrl(dematAccount), dematAccount.getClientId(), placeRequest).get();
+                        } else {
+                            throw new RuntimeException(errMsg);
+                        }
+                    } else if (lower.contains("16387") || lower.contains("not allowed to trade")) {
                         boolean changed = false;
                         if ("Y".equalsIgnoreCase(placeRequest.getAmoOrder())) {
                             placeRequest.setAmoOrder("N");
@@ -2415,6 +2424,14 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                 && mins >= (9 * 60 + 15) && mins <= (15 * 60 + 30);
     }
 
+    private static boolean isMcxLiveHoursNow() {
+        java.time.ZonedDateTime istNow = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Kolkata"));
+        java.time.DayOfWeek dow = istNow.getDayOfWeek();
+        int mins = istNow.getHour() * 60 + istNow.getMinute();
+        return dow != java.time.DayOfWeek.SATURDAY && dow != java.time.DayOfWeek.SUNDAY
+                && mins >= (9 * 60) && mins <= (23 * 60 + 30);
+    }
+
     public MotilolOrderParams getMotiolOrderParams(IndividualOrderRequest request) {
         MotilolOrderParams orderParams = new MotilolOrderParams();
         orderParams.setExchange(request.getExchange());
@@ -2426,7 +2443,10 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
             default                                  -> "MARKET";
         };
         orderParams.setOrderType(orderType);
-        boolean isLiveHours = isLiveHoursNow();
+        String reqEx = request.getExchange() != null ? request.getExchange().toUpperCase() : "NSE";
+        boolean isLiveHours = ("MCX".equals(reqEx) || "NCDEX".equals(reqEx))
+                ? isMcxLiveHoursNow()
+                : isLiveHoursNow();
 
         String productType = switch (request.getProductType()) {
             case "DELIVERY"              -> "DELIVERY";
@@ -2435,8 +2455,7 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
             default                      -> "NORMAL";
         };
         if (!isLiveHours && "VALUEPLUS".equals(productType)) {
-            String moEx = request.getExchange() != null ? request.getExchange().toUpperCase() : "NSE";
-            productType = ("NSE".equals(moEx) || "BSE".equals(moEx)) ? "DELIVERY" : "NORMAL";
+            productType = ("NSE".equals(reqEx) || "BSE".equals(reqEx)) ? "DELIVERY" : "NORMAL";
         }
         orderParams.setProductType(productType);
         orderParams.setOrderDuration("DAY");

@@ -184,13 +184,13 @@ public class AngelOneApisService {
             // Detect Options (e.g. "NIFTY 24800 CE", "BANKNIFTY 62000 PE", "CRUDEOIL 8100 CE")
             Matcher optMatcher = Pattern.compile("^([A-Z]+)\\s+(\\d+)\\s+(CE|PE)$").matcher(upperSym);
             boolean isOption = optMatcher.matches() || upperSym.endsWith("CE") || upperSym.endsWith("PE");
-            boolean isFuture = upperSym.contains(" FUT") || upperSym.endsWith("FUT");
             boolean isCommodity = upperSym.startsWith("CRUDEOIL") || upperSym.startsWith("GOLD")
                     || upperSym.startsWith("SILVER") || upperSym.startsWith("NATURALGAS")
                     || upperSym.startsWith("NATGASMINI")
                     || upperSym.startsWith("COPPER") || upperSym.startsWith("ZINC")
                     || upperSym.startsWith("ALUMINIUM") || upperSym.startsWith("LEAD")
                     || upperSym.startsWith("NICKEL");
+            boolean isFuture = upperSym.contains(" FUT") || upperSym.endsWith("FUT") || (isCommodity && !isOption);
 
             if (isCommodity) {
                 exchange = "MCX";
@@ -218,13 +218,10 @@ public class AngelOneApisService {
             }
 
             // 1. Instant O(1) lookup from Angel One official OpenAPIScripMaster
-            // Always verify cash equities against ScripMaster even when caller passed a token (prevents AB1019 mismatches)
+            // Always resolve lotSize & contract details even when caller pre-filled symbolToken (prevents AB4014 lot-size mismatches on NFO/MCX)
             int resolvedLotSize = 1;
-            if (!upperSym.isEmpty() && scripMasterService != null && (symbolToken.isEmpty() || (!isOption && !isFuture && !isCommodity))) {
-                AngelOneScripMasterService.ScripEntry match = null;
-
-                // Direct symbol lookup (e.g. "IOC23NOV26147CE", "NIFTY23NOV2624950CE")
-                match = scripMasterService.findBySymbol(upperSym.replace(" ", ""));
+            if (!upperSym.isEmpty() && scripMasterService != null) {
+                AngelOneScripMasterService.ScripEntry match = scripMasterService.findBySymbol(upperSym.replace(" ", ""));
 
                 if (match == null && optMatcher.matches()) {
                     String underlying = optMatcher.group(1);
@@ -248,10 +245,12 @@ public class AngelOneApisService {
                     match = scripMasterService.findEquity(exchange, upperSym);
                 }
                 if (match != null) {
-                    exchange = match.exchange;
-                    tradingSymbol = match.symbol;
-                    symbolToken = match.token;
-                    resolvedLotSize = match.lotSize;
+                    resolvedLotSize = Math.max(1, match.lotSize);
+                    if (symbolToken.isEmpty() || (!isOption && !isFuture && !isCommodity)) {
+                        exchange = match.exchange;
+                        tradingSymbol = match.symbol;
+                        symbolToken = match.token;
+                    }
                     log.info("✅ Resolved from AngelOneScripMaster | query={} -> exchange={} symbol={} token={} lot={}",
                             upperSym, exchange, tradingSymbol, symbolToken, resolvedLotSize);
                 }
