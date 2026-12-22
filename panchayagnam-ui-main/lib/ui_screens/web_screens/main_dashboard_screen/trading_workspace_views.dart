@@ -726,9 +726,13 @@ class _PositionsViewState extends State<PositionsView> {
     LiveMarketDataService().addListener(_syncLivePositions);
     LiveMarketDataService().start();
     _fetchRealPositions();
-    _ticker = Timer.periodic(const Duration(seconds: 4), (_) {
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      final svc = LiveMarketDataService();
+      svc.setExtraWatchSymbols(_positions.map((p) => StrategyEngineService.canonicalSymbol((p['symbol'] ?? '').toString())));
+      svc.fetchPriorityNow();
+      svc.fetchCommoditiesNow();
       _syncLivePositions();
-      if (_lastPositionsFetch == null || DateTime.now().difference(_lastPositionsFetch!).inSeconds >= 15) {
+      if (_lastPositionsFetch == null || DateTime.now().difference(_lastPositionsFetch!).inSeconds >= 4) {
         _fetchRealPositions();
       }
     });
@@ -874,7 +878,7 @@ class _PositionsViewState extends State<PositionsView> {
     final svc = LiveMarketDataService();
     bool changed = false;
     for (var p in _positions) {
-      final sym = (p['symbol'] ?? '').toString().replaceAll(' EQ', '').replaceAll('-EQ', '').trim().toUpperCase();
+      final sym = StrategyEngineService.canonicalSymbol((p['symbol'] ?? '').toString());
       final q = svc.getQuote(sym);
       if (q != null && q.ltp > 0) {
         p['ltp'] = q.ltp;

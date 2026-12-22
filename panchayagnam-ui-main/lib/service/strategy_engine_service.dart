@@ -225,7 +225,12 @@ class StrategyEngineService {
   static final ValueNotifier<int> revision = ValueNotifier<int>(0);
   static Timer? _pnlMonitorTimer;
   static bool _pnlMonitorBusy = false;
+  static bool _quoteListenerAttached = false;
+  static bool _liveLegsSyncBusy = false;
+  static DateTime? _lastLiveLegsSyncAt;
+  static List<Map<String, dynamic>> _cachedLiveLegs = [];
   static final Set<String> _inFlightStrategyIds = <String>{};
+  static final Set<String> _inFlightExitStrategyIds = <String>{};
 
   static String get _storageKey {
     final uid = CopyTradingEngine.currentPyUserId();
@@ -453,15 +458,21 @@ class StrategyEngineService {
   }
 
   static String canonicalSymbol(String raw) {
-    return raw
+    var clean = raw
         .toUpperCase()
+        .replaceAll('MCX:', '')
+        .replaceAll('NSE:', '')
+        .replaceAll('BSE:', '')
         .replaceAll(' (ETF)', '')
-        .replaceFirst(RegExp(r'-(EQ|BE|FUT|OPT|INDEX)$'), '')
-        .replaceAll('NIFTY 50', 'NIFTYBEES')
-        .replaceAll('NIFTY50', 'NIFTYBEES')
-        .replaceAll('BANK NIFTY', 'BANKBEES')
-        .replaceAll('BANKNIFTY', 'BANKBEES')
         .trim();
+    clean = clean.replaceAll(RegExp(r'\s+'), '');
+    clean = clean
+        .replaceFirst(RegExp(r'-(EQ|BE|FUT|OPT|INDEX)$'), '')
+        .replaceFirst(RegExp(r'\d{1,2}[A-Z]{3}\d{2,4}FUT$'), '')
+        .replaceFirst(RegExp(r'FUT$'), '');
+    if (clean == 'NIFTY50' || clean == 'NIFTY') return 'NIFTYBEES';
+    if (clean == 'BANKNIFTY') return 'BANKBEES';
+    return clean.trim();
   }
 
   static void _bumpRevision() {
@@ -495,10 +506,18 @@ class StrategyEngineService {
     CopyTradingEngine.onSymbolSquaredOffHook = (String symbol, String reason) {
       markSymbolClosedManuallyToday(symbol, reason: reason);
     };
+    if (!_quoteListenerAttached) {
+      _quoteListenerAttached = true;
+      LiveMarketDataService().addListener(_onLiveMarketTickEvaluateTargets);
+    }
     if (_pnlMonitorTimer != null && _pnlMonitorTimer!.isActive) return;
-    _pnlMonitorTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+    _pnlMonitorTimer = Timer.periodic(const Duration(milliseconds: 600), (_) {
       checkOpenStrategyTargetsAndManualCloses();
     });
+  }
+
+  static void _onLiveMarketTickEvaluateTargets() {
+    checkOpenStrategyTargetsAndManualCloses();
   }
 
   static List<SavedAlgoStrategyRecord> loadSavedStrategies() {
@@ -734,9 +753,22 @@ class StrategyEngineService {
     _bumpRevision();
   }
 
-  /// Background P&L monitor for all open 'IN_TRADE' strategies:
-  /// 1) Exits automatically once P&L >= dailyTargetInr (default ₹1,500) or <= -dailyMaxLossInr (default ₹700)
-  /// 2) Detects manual exits on broker side and locks DONE_TODAY so no duplicate re-entry occurs
+  /// Background P&L monitor for all open trades (sub-second tick-driven + 600ms poll):
+  /// 1) Exits automatically the millisecond P&L >= dailyTargetInr (default ₹1,500) or <= -dailyMaxLossInr (default ₹700)
+  /// 2) Handles BOTH saved strategy positions AND standalone Desk Paper positions cleanly
+  /// 3) Syncs live broker legs in the background (~1.8s) so tick checks NEVER stall behind slow HTTP calls
+  static Future<void> _refreshLiveLegsInBackground(CopyTradingEngine engine) async {
+    if (_liveLegsSyncBusy) return;
+    _liveLegsSyncBusy = true;
+    try {
+      _cachedLiveLegs = await engine.fetchAllOpenPositionLegs();
+      _lastLiveLegsSyncAt = DateTime.now();
+    } catch (_) {
+    } finally {
+      _liveLegsSyncBusy = false;
+    }
+  }
+
   static Future<void> checkOpenStrategyTargetsAndManualCloses() async {
     if (_pnlMonitorBusy) return;
     final today = todayIstDate();
@@ -744,81 +776,109 @@ class StrategyEngineService {
     final inTrade = strategies
         .where((s) => s.dailyCycleState == 'IN_TRADE' && s.lastTradeDate == today)
         .toList();
-    if (inTrade.isEmpty) return;
+    final paperList = loadPaperPositions();
+    if (inTrade.isEmpty && paperList.isEmpty) return;
 
     _pnlMonitorBusy = true;
     try {
       final quoteSvc = LiveMarketDataService();
-      final paperList = loadPaperPositions();
-      final Map<String, Map<String, dynamic>> paperByStrat = {
-        for (final p in paperList) (p['strategyId'] ?? '').toString(): p
+      final watchSyms = <String>{};
+      for (final s in inTrade) {
+        watchSyms.add(canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument));
+      }
+      for (final p in paperList) {
+        watchSyms.add(canonicalSymbol((p['symbol'] ?? '').toString()));
+      }
+      if (watchSyms.isNotEmpty) {
+        quoteSvc.setExtraWatchSymbols(watchSyms);
+      }
+
+      final Map<String, SavedAlgoStrategyRecord> stratById = {
+        for (final s in strategies) s.id: s
       };
       bool anyUpdated = false;
+      bool paperChanged = false;
 
-      // Evaluate Paper Sandbox positions cleanly without touching real brokers
+      // 1) Evaluate ALL open Paper Sandbox positions immediately on every quote tick (strategy + DESK)
       final remainingPaper = <Map<String, dynamic>>[];
-      final liveInTrade = <SavedAlgoStrategyRecord>[];
-      for (final s in inTrade) {
-        final paperPos = paperByStrat[s.id];
-        if (paperPos != null) {
-          final targetCanon = canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument);
-          final q = quoteSvc.getQuote(targetCanon);
-          final entryPx = (paperPos['entryPrice'] as num?)?.toDouble() ?? 0.0;
-          final curLtp = (q != null && q.ltp > 0) ? q.ltp : ((paperPos['ltp'] as num?)?.toDouble() ?? entryPx);
-          final qty = (paperPos['qty'] as num?)?.toInt() ?? 1;
-          final isBuy = (paperPos['side'] ?? 'BUY').toString().toUpperCase() == 'BUY';
-          final paperPnl = (curLtp > 0 && entryPx > 0) ? ((isBuy ? (curLtp - entryPx) : (entryPx - curLtp)) * qty) : 0.0;
+      for (final p in paperList) {
+        final sid = (p['strategyId'] ?? '').toString();
+        final s = stratById[sid];
+        final targetCanon = canonicalSymbol((p['symbol'] ?? s?.activeSymbol ?? s?.instrument ?? '').toString());
+        final q = quoteSvc.getQuote(targetCanon);
+        final entryPx = (p['entryPrice'] as num?)?.toDouble() ?? 0.0;
+        final prevLtp = (p['ltp'] as num?)?.toDouble() ?? entryPx;
+        final curLtp = (q != null && q.ltp > 0) ? q.ltp : prevLtp;
+        final qty = (p['qty'] as num?)?.toInt() ?? 1;
+        final isBuy = (p['side'] ?? 'BUY').toString().toUpperCase() == 'BUY';
+        final prevPnl = (p['pnl'] as num?)?.toDouble() ?? 0.0;
+        final paperPnl = (curLtp > 0 && entryPx > 0)
+            ? ((isBuy ? (curLtp - entryPx) : (entryPx - curLtp)) * qty)
+            : prevPnl;
 
-          final bool targetHit = s.dailyTargetInr > 0 && paperPnl >= s.dailyTargetInr;
-          final bool slHit = s.dailyMaxLossInr > 0 && paperPnl <= -s.dailyMaxLossInr;
-          if (targetHit || slHit) {
-            final label = targetHit
-                ? 'PAPER TARGET HIT (+₹${paperPnl.toStringAsFixed(0)})'
-                : 'PAPER SL HIT (-₹${paperPnl.abs().toStringAsFixed(0)})';
-            final exitSide = isBuy ? 'SELL' : 'BUY';
-            recordPaperOrder(
-              strategyId: s.id,
-              strategyName: s.name,
-              symbol: (paperPos['symbol'] ?? s.instrument).toString(),
-              side: exitSide,
-              qty: qty,
-              price: curLtp,
-              status: 'PAPER EXITED',
-              remarks: '$label @ ₹${curLtp.toStringAsFixed(2)}',
-              pnl: paperPnl,
-            );
+        final double tgtInr = s?.dailyTargetInr ?? 1500.0;
+        final double slInr = s?.dailyMaxLossInr ?? 700.0;
+        final bool targetHit = tgtInr > 0 && paperPnl >= tgtInr;
+        final bool slHit = slInr > 0 && paperPnl <= -slInr;
+        if (targetHit || slHit) {
+          final label = targetHit
+              ? 'PAPER TARGET HIT (+₹${paperPnl.toStringAsFixed(0)})'
+              : 'PAPER SL HIT (-₹${paperPnl.abs().toStringAsFixed(0)})';
+          final exitSide = isBuy ? 'SELL' : 'BUY';
+          recordPaperOrder(
+            strategyId: sid,
+            strategyName: s?.name ?? (p['strategyName'] ?? sid).toString(),
+            symbol: (p['symbol'] ?? s?.instrument ?? targetCanon).toString(),
+            side: exitSide,
+            qty: qty,
+            price: curLtp,
+            status: 'PAPER EXITED',
+            remarks: '$label @ ₹${curLtp.toStringAsFixed(2)}',
+            pnl: paperPnl,
+          );
+          if (s != null) {
             markStrategyDoneToday(s.id, reason: label, pnl: paperPnl);
-            anyUpdated = true;
-            continue;
           }
-          paperPos['ltp'] = curLtp;
-          paperPos['pnl'] = paperPnl;
-          remainingPaper.add(paperPos);
-          final curList = loadSavedStrategies();
-          for (int i = 0; i < curList.length; i++) {
-            if (curList[i].id == s.id) curList[i] = curList[i].copyWith(realizedTodayPnl: paperPnl);
-          }
-          _writeStrategiesRaw(curList);
+          paperChanged = true;
           anyUpdated = true;
-        } else {
-          liveInTrade.add(s);
+          continue;
         }
+
+        if ((curLtp - prevLtp).abs() >= 0.01 || (paperPnl - prevPnl).abs() >= 0.05) {
+          p['ltp'] = curLtp;
+          p['pnl'] = paperPnl;
+          paperChanged = true;
+          if (s != null) {
+            final curList = loadSavedStrategies();
+            for (int i = 0; i < curList.length; i++) {
+              if (curList[i].id == s.id) curList[i] = curList[i].copyWith(realizedTodayPnl: paperPnl);
+            }
+            _writeStrategiesRaw(curList);
+            anyUpdated = true;
+          }
+        }
+        remainingPaper.add(p);
       }
-      if (paperByStrat.isNotEmpty) {
-        for (final p in paperList) {
-          final sid = (p['strategyId'] ?? '').toString();
-          if (!inTrade.any((s) => s.id == sid)) remainingPaper.add(p);
-        }
+      if (paperChanged) {
         _writePaperPositions(remainingPaper);
       }
 
+      // 2) Evaluate ALL open Live Broker strategies immediately on quote tick using fast cached broker legs
+      final Set<String> paperStratIds = paperList.map((p) => (p['strategyId'] ?? '').toString()).toSet();
+      final liveInTrade = inTrade.where((s) => !paperStratIds.contains(s.id)).toList();
       if (liveInTrade.isEmpty) {
         if (anyUpdated) _bumpRevision();
         return;
       }
 
       final engine = CopyTradingEngine()..syncWithStorage();
-      final openLegs = await engine.fetchAllOpenPositionLegs();
+      final now = DateTime.now();
+      if (_lastLiveLegsSyncAt == null) {
+        await _refreshLiveLegsInBackground(engine);
+      } else if (now.difference(_lastLiveLegsSyncAt!).inMilliseconds >= 1800) {
+        _refreshLiveLegsInBackground(engine); // Non-blocking background sync!
+      }
+      final openLegs = List<Map<String, dynamic>>.from(_cachedLiveLegs);
 
       for (final s in liveInTrade) {
         final targetCanon = canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument);
@@ -828,23 +888,28 @@ class StrategyEngineService {
         }).toList();
 
         if (matchingLegs.isEmpty) {
-          // Guard 15s grace window right after entry order submission
           DateTime? enteredAt;
           try {
             if (s.entryAtIso.isNotEmpty) enteredAt = DateTime.parse(s.entryAtIso);
           } catch (_) {}
-          if (enteredAt != null && DateTime.now().difference(enteredAt).inSeconds < 15) {
+          if (enteredAt != null && now.difference(enteredAt).inSeconds < 18) {
+            if (now.difference(_lastLiveLegsSyncAt ?? DateTime(2000)).inMilliseconds >= 1000) {
+              _refreshLiveLegsInBackground(engine);
+            }
             continue;
           }
-          // Human closed manually (either via Square Off or directly inside broker app) -> accept manual close
-          markStrategyDoneToday(s.id, reason: 'MANUAL_CLOSE (Accepted)');
-          anyUpdated = true;
+          // Only mark manually closed if cached legs were freshly synced after entry grace period
+          if (_lastLiveLegsSyncAt != null &&
+              (enteredAt == null || _lastLiveLegsSyncAt!.isAfter(enteredAt.add(const Duration(seconds: 12))))) {
+            markStrategyDoneToday(s.id, reason: 'MANUAL_CLOSE (Accepted)');
+            anyUpdated = true;
+          }
           continue;
         }
 
         double livePnl = 0.0;
+        final q = quoteSvc.getQuote(targetCanon);
         for (final leg in matchingLegs) {
-          final q = quoteSvc.getQuote(targetCanon);
           final netQty = (leg['netQty'] as num).toInt();
           final avgPrice = (leg['avgPrice'] as num).toDouble();
           final brokerLtp = (leg['ltp'] as num).toDouble();
@@ -856,24 +921,34 @@ class StrategyEngineService {
           }
         }
 
-        // Update live P&L snapshot
-        final curList = loadSavedStrategies();
-        for (int i = 0; i < curList.length; i++) {
-          if (curList[i].id == s.id) {
-            curList[i] = curList[i].copyWith(realizedTodayPnl: livePnl);
+        if ((livePnl - s.realizedTodayPnl).abs() >= 0.05) {
+          final curList = loadSavedStrategies();
+          for (int i = 0; i < curList.length; i++) {
+            if (curList[i].id == s.id) {
+              curList[i] = curList[i].copyWith(realizedTodayPnl: livePnl);
+            }
           }
+          _writeStrategiesRaw(curList);
+          anyUpdated = true;
         }
-        _writeStrategiesRaw(curList);
-        anyUpdated = true;
 
         final bool targetHit = s.dailyTargetInr > 0 && livePnl >= s.dailyTargetInr;
         final bool slHit = s.dailyMaxLossInr > 0 && livePnl <= -s.dailyMaxLossInr;
-        if (targetHit || slHit) {
-          await engine.squareOffPositionLegs(matchingLegs);
-          final label = targetHit
-              ? 'TARGET HIT (+₹${livePnl.toStringAsFixed(0)})'
-              : 'MAX LOSS SL HIT (-₹${livePnl.abs().toStringAsFixed(0)})';
-          markStrategyDoneToday(s.id, reason: label, pnl: livePnl);
+        if ((targetHit || slHit) && !_inFlightExitStrategyIds.contains(s.id)) {
+          _inFlightExitStrategyIds.add(s.id);
+          try {
+            final exitRes = await engine.squareOffPositionLegs(matchingLegs);
+            if (exitRes.$1 > 0 || exitRes.$2.isEmpty) {
+              _cachedLiveLegs.removeWhere((leg) => canonicalSymbol((leg['symbol'] ?? '').toString()) == targetCanon);
+              final label = targetHit
+                  ? 'TARGET HIT (+₹${livePnl.toStringAsFixed(0)})'
+                  : 'MAX LOSS SL HIT (-₹${livePnl.abs().toStringAsFixed(0)})';
+              markStrategyDoneToday(s.id, reason: label, pnl: livePnl);
+              anyUpdated = true;
+            }
+          } finally {
+            _inFlightExitStrategyIds.remove(s.id);
+          }
         }
       }
 

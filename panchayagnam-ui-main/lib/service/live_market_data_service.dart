@@ -67,15 +67,18 @@ class LiveMarketDataService extends ChangeNotifier {
   DateTime? _lastPriorityFetch;
   DateTime? _lastCommoditiesFetch;
   DateTime? _backoffUntil;
-  int _backoffSeconds = 4;
+  int _backoffSeconds = 2;
   String _serverOutboundIp = '200.97.177.140';
   String? _activeWatchSymbol;
+  final Set<String> _extraWatchSymbols = {};
 
   static const List<String> _prioritySymbols = [
     'NIFTY',
     'BANKNIFTY',
     'SENSEX',
     'INDIAVIX',
+    'NIFTYBEES',
+    'BANKBEES',
     'RELIANCE',
     'HDFCBANK',
     'INFY',
@@ -83,12 +86,29 @@ class LiveMarketDataService extends ChangeNotifier {
     'ICICIBANK',
   ];
 
-  static const Duration _priorityPollInterval = Duration(milliseconds: 500);
-  static const Duration _quotesPollInterval = Duration(milliseconds: 1500);
-  static const Duration _minPriorityCooldown = Duration(milliseconds: 350);
-  static const Duration _minQuotesCooldown = Duration(milliseconds: 1100);
-  static const Duration _minCommoditiesCooldown = Duration(milliseconds: 1000);
-  static const Duration _minOptionChainCooldown = Duration(milliseconds: 1200);
+  static const Duration _priorityPollInterval = Duration(milliseconds: 350);
+  static const Duration _quotesPollInterval = Duration(milliseconds: 700);
+  static const Duration _minPriorityCooldown = Duration(milliseconds: 250);
+  static const Duration _minQuotesCooldown = Duration(milliseconds: 500);
+  static const Duration _minCommoditiesCooldown = Duration(milliseconds: 500);
+  static const Duration _minOptionChainCooldown = Duration(milliseconds: 900);
+
+  void setExtraWatchSymbols(Iterable<String> symbols) {
+    final next = <String>{};
+    for (final raw in symbols) {
+      final clean = _normalizeSymbolKey(raw);
+      if (clean.isNotEmpty) next.add(clean);
+    }
+    if (next.length != _extraWatchSymbols.length || !next.every(_extraWatchSymbols.contains)) {
+      _extraWatchSymbols
+        ..clear()
+        ..addAll(next);
+      fetchPriorityNow(force: true);
+      if (_extraWatchSymbols.any(_commodityAliases.contains)) {
+        fetchCommoditiesNow(force: true);
+      }
+    }
+  }
 
   void setActiveWatchSymbol(String? rawSymbol) {
     if (rawSymbol == null || rawSymbol.trim().isEmpty) {
@@ -131,12 +151,12 @@ class LiveMarketDataService extends ChangeNotifier {
   void _triggerBackoff({int? overrideSeconds}) {
     final secs = overrideSeconds ?? _backoffSeconds;
     _backoffUntil = DateTime.now().add(Duration(seconds: secs));
-    _backoffSeconds = (_backoffSeconds + 2).clamp(4, 10);
+    _backoffSeconds = (_backoffSeconds + 1).clamp(1, 3);
   }
 
   void _resetBackoff() {
     _backoffUntil = null;
-    _backoffSeconds = 4;
+    _backoffSeconds = 1;
   }
 
   /// Non-blocking brief pause, capped to 2 seconds max so UI never appears frozen
@@ -242,6 +262,11 @@ class LiveMarketDataService extends ChangeNotifier {
       final watch = _activeWatchSymbol;
       if (watch != null && watch.isNotEmpty && !syms.contains(watch)) {
         syms.add(watch);
+      }
+      for (final extra in _extraWatchSymbols) {
+        if (extra.isNotEmpty && !syms.contains(extra) && syms.length < 18) {
+          syms.add(extra);
+        }
       }
       final resp = await http
           .get(Uri.parse('${ApiUrls.baseUrl}/api/v1/market/quotes?symbols=${Uri.encodeComponent(syms.join(','))}'))
@@ -353,7 +378,7 @@ class LiveMarketDataService extends ChangeNotifier {
         }
       }
     } catch (_) {
-      _triggerBackoff();
+      _triggerBackoff(overrideSeconds: 1);
     } finally {
       _isFetching = false;
     }
@@ -373,7 +398,7 @@ class LiveMarketDataService extends ChangeNotifier {
     try {
       final resp = await http
           .get(Uri.parse('${ApiUrls.baseUrl}/api/v1/market/commodities'))
-          .timeout(const Duration(seconds: 12));
+          .timeout(const Duration(seconds: 6));
 
       if (resp.statusCode == 429 || resp.statusCode == 503) {
         _triggerBackoff();
@@ -387,10 +412,14 @@ class LiveMarketDataService extends ChangeNotifier {
           bool updated = false;
           dataMap.forEach((k, v) {
             if (v is Map) {
+              final symKey = k.toString().toUpperCase();
               final q = LiveQuote.fromJson(k.toString(), Map<String, dynamic>.from(v));
               if (q.ltp > 0) {
-                _commodities[k.toString().toUpperCase()] = q;
-                updated = true;
+                final prev = _commodities[symKey];
+                if (prev == null || prev.ltp != q.ltp || prev.volume != q.volume) {
+                  updated = true;
+                }
+                _commodities[symKey] = q;
               }
             }
           });
@@ -402,7 +431,7 @@ class LiveMarketDataService extends ChangeNotifier {
         }
       }
     } catch (_) {
-      _triggerBackoff();
+      _triggerBackoff(overrideSeconds: 1);
     } finally {
       _isFetchingCommodities = false;
     }

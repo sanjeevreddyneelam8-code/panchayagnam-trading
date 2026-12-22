@@ -1036,15 +1036,18 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
   void _startLivePnlStream() {
     _livePnlTimer?.cancel();
-    _livePnlTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+    _livePnlTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
       final svc = LiveMarketDataService();
+      svc.setExtraWatchSymbols(_strategies.map(_strategyUnderlying));
+      svc.fetchPriorityNow();
       svc.fetchNow();
-      final scanInterval = _autoExecuteArmed ? 10 : 20;
+      svc.fetchCommoditiesNow();
+      final scanInterval = _autoExecuteArmed ? 6 : 12;
       if (_lastSignalScanAt == null || DateTime.now().difference(_lastSignalScanAt!).inSeconds >= scanInterval) {
         _refreshLiveSignals();
       }
-      if (_lastBrokerPosSyncAt == null || DateTime.now().difference(_lastBrokerPosSyncAt!).inSeconds >= 6) {
+      if (_lastBrokerPosSyncAt == null || DateTime.now().difference(_lastBrokerPosSyncAt!).inSeconds >= 2) {
         _refreshLiveBrokerPositions();
       }
       setState(() {});
