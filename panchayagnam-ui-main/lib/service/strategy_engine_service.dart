@@ -810,7 +810,11 @@ class StrategyEngineService {
         final q = quoteSvc.getQuote(targetCanon);
         final entryPx = (p['entryPrice'] as num?)?.toDouble() ?? 0.0;
         final prevLtp = (p['ltp'] as num?)?.toDouble() ?? entryPx;
-        final curLtp = (q != null && q.ltp > 0) ? q.ltp : prevLtp;
+        double curLtp = (q != null && q.ltp > 0) ? q.ltp : prevLtp;
+        // Sanity guard against accidental unit mismatch (e.g. USD vs INR commodity ticks >45% single-tick deviation)
+        if (entryPx > 0 && curLtp > 0 && (curLtp / entryPx < 0.55 || curLtp / entryPx > 1.8)) {
+          curLtp = prevLtp;
+        }
         final qty = (p['qty'] as num?)?.toInt() ?? 1;
         final isBuy = (p['side'] ?? 'BUY').toString().toUpperCase() == 'BUY';
         final prevPnl = (p['pnl'] as num?)?.toDouble() ?? 0.0;
@@ -933,7 +937,10 @@ class StrategyEngineService {
           final netQty = (leg['netQty'] as num).toInt();
           final avgPrice = (leg['avgPrice'] as num).toDouble();
           final brokerLtp = (leg['ltp'] as num).toDouble();
-          final useLtp = (q != null && q.ltp > 0) ? q.ltp : brokerLtp;
+          double useLtp = (q != null && q.ltp > 0) ? q.ltp : brokerLtp;
+          if (avgPrice > 0 && useLtp > 0 && (useLtp / avgPrice < 0.55 || useLtp / avgPrice > 1.8)) {
+            useLtp = brokerLtp > 0 ? brokerLtp : avgPrice;
+          }
           if (useLtp > 0 && avgPrice > 0) {
             livePnl += (useLtp - avgPrice) * netQty;
           } else {

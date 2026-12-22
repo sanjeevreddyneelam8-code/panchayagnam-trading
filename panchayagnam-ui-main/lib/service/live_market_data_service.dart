@@ -212,6 +212,9 @@ class LiveMarketDataService extends ChangeNotifier {
 
   LiveQuote? getQuote(String rawSymbol) {
     final clean = _normalizeSymbolKey(rawSymbol);
+    if (_commodityAliases.contains(clean)) {
+      if (_commodities.containsKey(clean)) return _commodities[clean];
+    }
     if (_quotes.containsKey(clean)) return _quotes[clean];
     if (_commodities.containsKey(clean)) return _commodities[clean];
     if (clean == 'NIFTY50' && _quotes.containsKey('NIFTY')) return _quotes['NIFTY'];
@@ -263,11 +266,11 @@ class LiveMarketDataService extends ChangeNotifier {
     try {
       final syms = <String>[..._prioritySymbols];
       final watch = _activeWatchSymbol;
-      if (watch != null && watch.isNotEmpty && !syms.contains(watch)) {
+      if (watch != null && watch.isNotEmpty && !_commodityAliases.contains(watch) && !syms.contains(watch)) {
         syms.add(watch);
       }
       for (final extra in _extraWatchSymbols) {
-        if (extra.isNotEmpty && !syms.contains(extra) && syms.length < 18) {
+        if (extra.isNotEmpty && !_commodityAliases.contains(extra) && !syms.contains(extra) && syms.length < 18) {
           syms.add(extra);
         }
       }

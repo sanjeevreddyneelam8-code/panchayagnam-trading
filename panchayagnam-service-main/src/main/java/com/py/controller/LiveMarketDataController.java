@@ -1896,13 +1896,40 @@ public class LiveMarketDataController {
     }
 
     private Map<String, Map<String, Object>> fetchAllLiveQuotes(List<String> symbols) {
-        Map<String, Map<String, Object>> quotes = fetchFromAngelOneBatch(symbols);
-        if (!quotes.isEmpty()) {
+        Map<String, Map<String, Object>> quotes = new LinkedHashMap<>();
+        List<String> equitySymbols = new ArrayList<>();
+        for (String sym : symbols) {
+            if (isMcxCommoditySymbol(sym)) {
+                String cleanComm = normalizeMcxSymbol(sym);
+                if (cachedCommodityQuotes.isEmpty()) {
+                    Map<String, Map<String, Object>> freshComm = fetchMcxCommoditiesLive();
+                    if (freshComm.isEmpty()) freshComm = fetchLiveCommoditiesFromYahoo();
+                    if (!freshComm.isEmpty()) {
+                        cachedCommodityQuotes = new ConcurrentHashMap<>(freshComm);
+                        lastCommodityCacheMs = System.currentTimeMillis();
+                    }
+                }
+                Map<String, Object> commQ = cachedCommodityQuotes.get(cleanComm);
+                if (commQ != null) {
+                    Map<String, Object> copy = new LinkedHashMap<>(commQ);
+                    copy.put("symbol", sym);
+                    quotes.put(sym, copy);
+                }
+            } else {
+                equitySymbols.add(sym);
+            }
+        }
+        if (equitySymbols.isEmpty()) {
+            return quotes;
+        }
+        Map<String, Map<String, Object>> angelQuotes = fetchFromAngelOneBatch(equitySymbols);
+        if (!angelQuotes.isEmpty()) {
+            quotes.putAll(angelQuotes);
             lastSource = "ANGELONE_LIVE_NSE";
         }
 
         List<String> missing = new ArrayList<>();
-        for (String sym : symbols) {
+        for (String sym : equitySymbols) {
             if (!quotes.containsKey(sym)) {
                 missing.add(sym);
             }
@@ -1921,7 +1948,7 @@ public class LiveMarketDataController {
         }
 
         List<String> stillMissing = new ArrayList<>();
-        for (String sym : symbols) {
+        for (String sym : equitySymbols) {
             if (!quotes.containsKey(sym)) {
                 stillMissing.add(sym);
             }
@@ -1997,6 +2024,16 @@ public class LiveMarketDataController {
                 double high = meta.optDouble("regularMarketDayHigh", Math.max(ltp, prevClose));
                 double low = meta.optDouble("regularMarketDayLow", Math.min(ltp, prevClose));
                 long volume = meta.optLong("regularMarketVolume", 0L);
+
+                if (isMcxCommoditySymbol(origSym)) {
+                    String cleanComm = normalizeMcxSymbol(origSym);
+                    double scale = resolveMcxInrScale(cleanComm, yt);
+                    ltp *= scale;
+                    prevClose *= scale;
+                    change *= scale;
+                    high *= scale;
+                    low *= scale;
+                }
 
                 Map<String, Object> q = new LinkedHashMap<>();
                 q.put("symbol", origSym);
