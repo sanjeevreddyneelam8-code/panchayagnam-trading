@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../app_route/user_session.dart';
+import '../service/subscription_service.dart';
 import '../service/wallet_service.dart';
 
 class WalletRechargeDialog extends StatefulWidget {
@@ -142,9 +143,12 @@ class _WalletRechargeDialogState extends State<WalletRechargeDialog> {
     }
 
     Navigator.pop(context, true);
+    await SubscriptionService.instance.syncFromBackend();
     widget.onRechargeSuccess?.call();
 
-    final dematSlots = (_selectedAmount / WalletService.costPerDematSlot).floor();
+    final renewalCycles = (_selectedAmount / WalletService.costPerDematSlot).floor();
+    final renewedDays = renewalCycles * 30;
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Row(
@@ -153,7 +157,9 @@ class _WalletRechargeDialogState extends State<WalletRechargeDialog> {
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                '✅ ₹${NumberFormat('#,##,##0').format(_selectedAmount)} added to wallet! You can now connect $dematSlots Demat account(s).',
+                renewalCycles >= 1
+                    ? '✅ ₹${NumberFormat('#,##,##0').format(_selectedAmount)} added! Auto-renewed $renewalCycles active renewal${renewalCycles > 1 ? 's' : ''} ($renewedDays Days).'
+                    : '✅ ₹${NumberFormat('#,##,##0').format(_selectedAmount)} added to wallet!',
                 style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
               ),
             ),
@@ -446,8 +452,8 @@ class _WalletRechargeDialogState extends State<WalletRechargeDialog> {
               ),
               const SizedBox(height: 18),
 
-              // Demat Accounts Multi-Pack Selector
-              const Text('Select Number of Demat Accounts to Add Funds For:', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Color(0xFF334155))),
+              // Subscription Auto-Renewal Packs Selector
+              const Text('Select Pack (Auto-Renews Subscription Based on Amount — ₹500 = 1 Renewal / 30 Days):', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Color(0xFF334155))),
               const SizedBox(height: 10),
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
@@ -461,7 +467,7 @@ class _WalletRechargeDialogState extends State<WalletRechargeDialog> {
                         onTap: () => _onSelectDematCount(count),
                         borderRadius: BorderRadius.circular(8),
                         child: Container(
-                          width: 125,
+                          width: 145,
                           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                           decoration: BoxDecoration(
                             color: isSel ? const Color(0xFFECFDF5) : Colors.white,
@@ -475,9 +481,9 @@ class _WalletRechargeDialogState extends State<WalletRechargeDialog> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                '$count Demat${count > 1 ? 's' : ''}',
+                                '$count ${count > 1 ? "Active Renewals" : "Renewal"}',
                                 style: TextStyle(
-                                  fontSize: 13,
+                                  fontSize: 12,
                                   fontWeight: FontWeight.w800,
                                   color: isSel ? const Color(0xFF065F46) : const Color(0xFF1E293B),
                                 ),
@@ -493,7 +499,7 @@ class _WalletRechargeDialogState extends State<WalletRechargeDialog> {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                '₹500 / account',
+                                '${count * 30} Days Active Auto-Renew',
                                 style: TextStyle(fontSize: 9.5, color: isSel ? const Color(0xFF047857) : Colors.grey.shade500),
                               ),
                             ],

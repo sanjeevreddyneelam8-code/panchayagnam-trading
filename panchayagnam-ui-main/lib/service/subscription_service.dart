@@ -71,6 +71,7 @@ class SubscriptionStatusInfo {
   final bool canRenew;
   final bool isOwnerExempt;
   final bool isLegacyUser;
+  final int activeRenewalsCount;
   final List<SubscriptionBillingEntry> billingHistory;
 
   const SubscriptionStatusInfo({
@@ -99,6 +100,7 @@ class SubscriptionStatusInfo {
     required this.canRenew,
     required this.isOwnerExempt,
     this.isLegacyUser = false,
+    this.activeRenewalsCount = 1,
     required this.billingHistory,
   });
 
@@ -138,6 +140,8 @@ class SubscriptionStatusInfo {
       canRenew: m['canRenew'] != false,
       isOwnerExempt: m['isOwnerExempt'] == true,
       isLegacyUser: m['isLegacyUser'] == true,
+      activeRenewalsCount: (m['activeRenewalsCount'] as num?)?.toInt() ??
+          (m['isTrial'] == true ? 0 : (((m['totalCycleDays'] as num?)?.toInt() ?? 30) / 30).round()),
       billingHistory: history,
     );
   }

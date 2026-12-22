@@ -492,6 +492,24 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       risk: 'MEDIUM',
       tags: ['PRICE ACTION', 'INSIDE BAR', 'SQUEEZE', 'INTRADAY'],
     ),
+    MarketplaceTemplate(
+      id: 'AUTO-204',
+      title: 'MCX Crude Oil Mini (₹25K–₹35K) Smart Trend (₹1,500 Target · ₹700 SL)',
+      category: 'MCX Commodities · ₹25k–₹35k Capital',
+      description: 'Built for ₹25,000–₹35,000 MCX capital (2 Mini Lots CRUDEOILM ~₹29,000 MIS): 1 entry/day on EMA(9/21) + VWAP + RSI alignment. Auto-exits at ₹1,500 profit or ₹700 max loss.',
+      instrument: 'CRUDEOILM-FUT',
+      timeframe: '5m / MCX',
+      indicators: 'EMA(9/21) + VWAP + RSI(14) • 2 Mini Lots (~₹29,000 MIS)',
+      winRate: 68.5,
+      maxDrawdown: 1.8,
+      targetRoi: 4.5,
+      capitalReq: '₹29,000 MIS (₹25k–₹35k)',
+      risk: 'LOW-MEDIUM',
+      sharpeRatio: 2.54,
+      calmarRatio: 3.35,
+      tags: ['MCX ₹25K-35K', 'CRUDEOILM', 'DAILY 1-TRADE', '₹1,500 TARGET'],
+      monthlyPnl: [5.1, 4.2, -1.0, 6.3, 4.8, 3.2, 5.9, 2.7, 6.1, 4.4, 5.2, 5.8],
+    ),
   ];
 
   final List<ExecutionLog> _executionLogs = [];
@@ -500,6 +518,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   List<Map<String, dynamic>> _liveBrokerPositions = [];
   DateTime? _lastBrokerPosSyncAt;
   bool _exitingWatchTrade = false;
+  String? _lastDeployTemplateId;
+  DateTime? _lastDeployAt;
 
   @override
   void initState() {
@@ -1387,24 +1407,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         qty: qty,
         entryPrice: resolvedPrice,
       );
-      final timeStr = DateFormat('hh:mm:ss a').format(DateTime.now());
-      final paperLog = ExecutionLog(
-        id: 'PAPER-${DateTime.now().millisecondsSinceEpoch % 100000}',
-        timestamp: timeStr,
-        strategyName: '[PAPER] $strategyName',
-        instrument: cleanSymbol,
-        action: side,
-        quantity: qty,
-        price: resolvedPrice,
-        broker: 'PAPER SANDBOX',
-        latencyMs: 4,
-        orderId: 'SIM-${DateTime.now().millisecondsSinceEpoch % 100000}',
-        status: 'PAPER FILLED',
-      );
       if (!mounted) return;
-      setState(() {
-        _executionLogs.insert(0, paperLog);
-      });
+      setState(() => _reloadStrategiesFromStorage());
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('🧪 PAPER $side: $qty $cleanSymbol @ ₹${resolvedPrice.toStringAsFixed(2)} saved to Paper Trading.'),
@@ -1592,29 +1596,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         qty: qty,
         entryPrice: livePrice,
       );
-      final timeStr = DateFormat('hh:mm:ss a').format(DateTime.now());
-      final paperLog = ExecutionLog(
-        id: 'PAPER-${DateTime.now().millisecondsSinceEpoch % 100000}',
-        timestamp: timeStr,
-        strategyName: '[PAPER] ${strategy.name}',
-        instrument: '$tradableSymbol (${strategy.id})',
-        action: side,
-        quantity: qty,
-        price: livePrice,
-        broker: 'PAPER SANDBOX',
-        latencyMs: 4,
-        orderId: 'SIM-${DateTime.now().millisecondsSinceEpoch % 100000}',
-        status: 'PAPER FILLED',
-      );
       if (!mounted) return;
       setState(() {
         _isExecutingSimulation = false;
-        strategy.signalsTriggered += 1;
-        strategy.dailyCycleState = 'IN_TRADE';
-        strategy.lastTradeDate = StrategyEngineService.todayIstDate();
-        strategy.activeSymbol = StrategyEngineService.canonicalSymbol(tradableSymbol);
-        strategy.entrySide = side;
-        _executionLogs.insert(0, paperLog);
+        _reloadStrategiesFromStorage();
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -1983,7 +1968,15 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               onPressed: () {
                 final int defaultQty = template.id == 'AUTO-201'
                     ? 200
-                    : (template.id == 'AUTO-202' ? 60 : (template.id == 'AUTO-203' ? 50 : 1));
+                    : (template.id == 'AUTO-202'
+                        ? 60
+                        : (template.id == 'AUTO-203' ? 50 : (template.id == 'AUTO-204' ? 2 : 1)));
+                final symExch = template.instrument.toUpperCase().contains('CRUDEOIL') ||
+                        template.instrument.toUpperCase().contains('GOLD') ||
+                        template.instrument.toUpperCase().contains('SILVER')
+                    ? 'MCX'
+                    : 'NSE';
+                final initialStatus = _autoExecuteArmed ? 'PAUSED' : 'RUNNING';
                 final newStrat = AlgoStrategyModel(
                   id: 'USR-${DateTime.now().millisecondsSinceEpoch % 100000}',
                   name: template.title,
@@ -1992,11 +1985,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                   strategyType: template.category,
                   indicatorRule: template.indicators,
                   qty: defaultQty,
+                  exchange: symExch,
                   stopLossPct: template.maxDrawdown,
                   targetPct: template.targetRoi,
                   dailyTargetInr: 1500.0,
                   dailyMaxLossInr: 700.0,
-                  status: 'RUNNING',
+                  status: initialStatus,
                   deployedBrokers: selectedBrokers.map((b) => '${b.split(' ')[0]} (${multiplier}x)').toList(),
                   todayPnl: 0.0,
                   signalsTriggered: 0,
@@ -2013,6 +2007,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                   strategyType: newStrat.strategyType,
                   indicatorRule: newStrat.indicatorRule,
                   qty: newStrat.qty,
+                  exchange: newStrat.exchange,
                   stopLossPct: newStrat.stopLossPct,
                   targetPct: newStrat.targetPct,
                   dailyTargetInr: newStrat.dailyTargetInr,
@@ -2024,7 +2019,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                 ));
 
                 setState(() {
-                  _strategies.insert(0, newStrat);
+                  _reloadStrategiesFromStorage();
                   _tabController.animateTo(0); // Switch to deployed strategies tab
                 });
 
@@ -2457,30 +2452,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       createdAt: dateStr,
     ));
     setState(() {
-      _strategies.insert(
-        0,
-        AlgoStrategyModel(
-          id: id,
-          name: name,
-          instrument: instrument,
-          timeframe: timeframe,
-          strategyType: type,
-          indicatorRule: rule,
-          programCode: programCode,
-          qty: qty,
-          exchange: exchange,
-          stopLossPct: 1.0,
-          targetPct: 2.5,
-          status: 'RUNNING',
-          deployedBrokers: liveBrokers.isNotEmpty ? liveBrokers : const ['Connect Demat'],
-          todayPnl: 0.0,
-          signalsTriggered: 0,
-          winRate: winRate,
-          capitalRequired: 'Live Margin',
-          createdAt: dateStr,
-        ),
-      );
+      _reloadStrategiesFromStorage();
+      _tabController.animateTo(0);
     });
+    _refreshLiveSignals();
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -5106,9 +5081,20 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   }
 
   void _deployMarketplaceTemplate(MarketplaceTemplate t) {
+    final now = DateTime.now();
+    if (_lastDeployTemplateId == t.id &&
+        _lastDeployAt != null &&
+        now.difference(_lastDeployAt!).inMilliseconds < 800) {
+      return;
+    }
+    _lastDeployTemplateId = t.id;
+    _lastDeployAt = now;
+
     final int defaultQty = t.id == 'AUTO-201'
         ? 200
-        : (t.id == 'AUTO-202' ? 60 : (t.id == 'AUTO-203' ? 50 : 1));
+        : (t.id == 'AUTO-202'
+            ? 60
+            : (t.id == 'AUTO-203' ? 50 : (t.id == 'AUTO-204' ? 2 : 1)));
     final String initialStatus = _autoExecuteArmed ? 'PAUSED' : 'RUNNING';
     final engine = CopyTradingEngine()..syncWithStorage();
     final brokers = engine.accounts
@@ -5965,6 +5951,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                 timeframe: '${spec.timeframe} · Live',
                 strategyType: '${spec.side} · ${spec.productType}',
                 indicatorRule: spec.ruleSummary,
+                qty: spec.lotSize,
+                exchange: spec.exchange,
                 stopLossPct: spec.stopLossPct,
                 targetPct: spec.targetPct,
                 status: 'RUNNING',
@@ -5973,26 +5961,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                 createdAt: created,
               ));
               setState(() {
-                _strategies.insert(
-                  0,
-                  AlgoStrategyModel(
-                    id: id,
-                    name: spec.name,
-                    instrument: spec.tradableSymbol,
-                    timeframe: '${spec.timeframe} · Live',
-                    strategyType: '${spec.side} · ${spec.productType}',
-                    indicatorRule: spec.ruleSummary,
-                    stopLossPct: spec.stopLossPct,
-                    targetPct: spec.targetPct,
-                    status: 'RUNNING',
-                    deployedBrokers: CopyTradingEngine().accounts.where((a) => a.isActive).map((a) => '${a.broker} (${a.clientId})').toList(),
-                    todayPnl: 0.0,
-                    signalsTriggered: 0,
-                    winRate: bt.winRatePct,
-                    capitalRequired: '₹${(spec.liveLtp * spec.lotSize).toStringAsFixed(0)}',
-                    createdAt: created,
-                  ),
-                );
+                _reloadStrategiesFromStorage();
+                _tabController.animateTo(0);
               });
               Navigator.pop(ctx);
               ScaffoldMessenger.of(context).showSnackBar(
@@ -6016,6 +5986,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                 timeframe: '${spec.timeframe} · Live',
                 strategyType: '${spec.side} · ${spec.productType}',
                 indicatorRule: spec.ruleSummary,
+                qty: spec.lotSize,
+                exchange: spec.exchange,
                 stopLossPct: spec.stopLossPct,
                 targetPct: spec.targetPct,
                 status: 'RUNNING',
@@ -6024,10 +5996,33 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                 createdAt: created,
               ));
               Navigator.pop(ctx);
-              final engine = CopyTradingEngine()..syncWithStorage();
               final execLtp = spec.liveLtp > 0
                   ? spec.liveLtp
                   : (LiveMarketDataService().getQuote(spec.underlying)?.ltp ?? 0.0);
+              if (_effectivePaperMode) {
+                StrategyEngineService.openPaperPosition(
+                  strategyId: id,
+                  strategyName: spec.name,
+                  symbol: spec.tradableSymbol,
+                  side: spec.side,
+                  qty: spec.lotSize,
+                  entryPrice: execLtp,
+                );
+                if (mounted) {
+                  setState(() {
+                    _reloadStrategiesFromStorage();
+                    _tabController.animateTo(0);
+                  });
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('🧪 PAPER ${spec.side}: ${spec.lotSize} ${spec.tradableSymbol} @ ₹${execLtp.toStringAsFixed(2)} saved to Paper Trading.'),
+                      backgroundColor: const Color(0xFFD97706),
+                    ),
+                  );
+                }
+                return;
+              }
+              final engine = CopyTradingEngine()..syncWithStorage();
               final isOpt = spec.exchange == 'NFO' || spec.exchange == 'BFO' || spec.exchange == 'MCX';
               final receipt = await engine.replicateTrade(
                 symbol: spec.tradableSymbol,
@@ -6044,8 +6039,13 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               }
             },
             icon: const Icon(Icons.rocket_launch_rounded, size: 16),
-            label: Text('Execute Live (${CopyTradingEngine().totalAccountsCount} Brokers)'),
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
+            label: Text(_effectivePaperMode
+                ? 'Execute in Paper Mode'
+                : 'Execute Live (${CopyTradingEngine().totalAccountsCount} Brokers)'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _effectivePaperMode ? const Color(0xFFD97706) : const Color(0xFF059669),
+              foregroundColor: Colors.white,
+            ),
           ),
         ],
       ),

@@ -516,10 +516,18 @@ class StrategyEngineService {
       if (raw.isEmpty) return [];
       final decoded = jsonDecode(raw);
       if (decoded is! List) return [];
+      final seenKeys = <String>{};
       final list = decoded
           .whereType<Map>()
           .map((m) => SavedAlgoStrategyRecord.fromJson(Map<String, dynamic>.from(m)))
-          .where((s) => s.id.isNotEmpty && s.name.isNotEmpty)
+          .where((s) {
+            if (s.id.isEmpty || s.name.isEmpty) return false;
+            final nameKey = s.name.trim().toLowerCase();
+            if (seenKeys.contains(s.id) || seenKeys.contains(nameKey)) return false;
+            seenKeys.add(s.id);
+            seenKeys.add(nameKey);
+            return true;
+          })
           .toList();
       return normalizeStrategiesForToday(list, persist: true);
     } catch (_) {

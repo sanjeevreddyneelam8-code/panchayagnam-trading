@@ -51,6 +51,7 @@ class _SubscriptionManagementContentState
   final NumberFormat _inrFmt = NumberFormat('#,##,##0.00', 'en_IN');
 
   String _paymentTab = 'WALLET'; // WALLET or UPI_UTR
+  int _selectedRenewCycles = 1; // 1 = ₹500 (30d), 2 = ₹1,000 (60d), 3 = ₹1,500 (90d)
   bool _busy = false;
   String? _statusFeedback;
   bool _feedbackIsError = false;
@@ -426,10 +427,33 @@ class _SubscriptionManagementContentState
                               ValueListenableBuilder<double>(
                                 valueListenable: WalletService.instance.balanceNotifier,
                                 builder: (context, bal, _) {
-                                  final hasEnough = bal >= fee;
+                                  final double selectedFee = _selectedRenewCycles * fee;
+                                  final hasEnough = bal >= selectedFee;
                                   return Column(
                                     crossAxisAlignment: CrossAxisAlignment.stretch,
                                     children: [
+                                      Wrap(
+                                        spacing: 8,
+                                        runSpacing: 8,
+                                        children: [1, 2, 3].map((cycles) {
+                                          final amt = cycles * fee;
+                                          final isSel = _selectedRenewCycles == cycles;
+                                          return ChoiceChip(
+                                            selected: isSel,
+                                            selectedColor: const Color(0xFFECFDF5),
+                                            label: Text(
+                                              '₹${amt.toStringAsFixed(0)} · $cycles ${cycles > 1 ? "Active Renewals" : "Renewal"} (${cycles * 30}d)',
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: isSel ? const Color(0xFF065F46) : const Color(0xFF334155),
+                                              ),
+                                            ),
+                                            onSelected: (_) => setState(() => _selectedRenewCycles = cycles),
+                                          );
+                                        }).toList(),
+                                      ),
+                                      const SizedBox(height: 10),
                                       Container(
                                         padding: const EdgeInsets.all(12),
                                         decoration: BoxDecoration(
@@ -447,14 +471,14 @@ class _SubscriptionManagementContentState
                                             const SizedBox(width: 8),
                                             Expanded(
                                               child: Text(
-                                                'Wallet Balance: ₹${_inrFmt.format(bal)} • Plan Fee: ₹${fee.toStringAsFixed(0)}',
-                                                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                                                'Wallet Balance: ₹${_inrFmt.format(bal)} • Selected: ₹${selectedFee.toStringAsFixed(0)} ($_selectedRenewCycles ${ _selectedRenewCycles > 1 ? "Active Renewals" : "Renewal"} · ${_selectedRenewCycles * 30} Days)',
+                                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                                               ),
                                             ),
                                             if (!hasEnough)
                                               TextButton(
                                                 onPressed: () async {
-                                                  await WalletRechargeDialog.show(context, requiredAmount: fee);
+                                                  await WalletRechargeDialog.show(context, requiredAmount: selectedFee);
                                                 },
                                                 child: const Text('Add Wallet Funds', style: TextStyle(fontWeight: FontWeight.w800)),
                                               ),
@@ -463,12 +487,12 @@ class _SubscriptionManagementContentState
                                       ),
                                       const SizedBox(height: 12),
                                       ElevatedButton.icon(
-                                        onPressed: _busy ? null : () => _handleWalletRenew(fee),
+                                        onPressed: _busy ? null : () => _handleWalletRenew(selectedFee),
                                         icon: _busy
                                             ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                                             : const Icon(Icons.verified_rounded, size: 18),
                                         label: Text(
-                                          _busy ? 'Processing Renewal...' : 'Renew Subscription Now (₹${fee.toStringAsFixed(0)})',
+                                          _busy ? 'Processing Renewal...' : 'Renew $_selectedRenewCycles ${_selectedRenewCycles > 1 ? "Cycles" : "Cycle"} (${_selectedRenewCycles * 30} Days) — ₹${selectedFee.toStringAsFixed(0)}',
                                           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
                                         ),
                                         style: ElevatedButton.styleFrom(
