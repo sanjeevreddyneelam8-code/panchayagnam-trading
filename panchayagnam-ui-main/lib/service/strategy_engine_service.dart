@@ -4,6 +4,7 @@ import 'dart:html' as html;
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:intl/intl.dart';
 import '../constants/api_url_constants.dart';
 import 'copy_trading_engine.dart';
 import 'live_market_data_service.dart';
@@ -251,6 +252,74 @@ class StrategyEngineService {
     return 'py_auto_paper_positions_v1_${uid > 0 ? uid : 0}';
   }
 
+  static String get _paperOrdersKey {
+    final uid = CopyTradingEngine.currentPyUserId();
+    return 'py_auto_paper_orders_v1_${uid > 0 ? uid : 0}';
+  }
+
+  static List<Map<String, dynamic>> loadPaperOrders() {
+    try {
+      final raw = html.window.localStorage[_paperOrdersKey];
+      if (raw == null || raw.isEmpty) return [];
+      final dec = jsonDecode(raw);
+      if (dec is! List) return [];
+      return dec.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static void _writePaperOrders(List<Map<String, dynamic>> items) {
+    try {
+      html.window.localStorage[_paperOrdersKey] = jsonEncode(items.take(150).toList());
+    } catch (_) {}
+  }
+
+  static void recordPaperOrder({
+    required String strategyId,
+    required String strategyName,
+    required String symbol,
+    required String side,
+    required int qty,
+    required double price,
+    required String status,
+    String remarks = '',
+    double? pnl,
+  }) {
+    final now = DateTime.now();
+    final orders = loadPaperOrders();
+    orders.insert(0, {
+      'orderId': 'PAPER-${now.millisecondsSinceEpoch % 1000000}',
+      'time': DateFormat('dd-MMM-yyyy HH:mm:ss').format(now),
+      'displayTime': DateFormat('hh:mm:ss a').format(now),
+      'sortTs': now.millisecondsSinceEpoch,
+      'strategyId': strategyId,
+      'strategyName': strategyName,
+      'symbol': symbol,
+      'side': side.toUpperCase(),
+      'type': 'MARKET',
+      'product': 'INTRADAY (PAPER)',
+      'qty': '$qty / $qty',
+      'qtyNum': qty,
+      'price': price,
+      'status': status,
+      'clientId': 'PAPER-SANDBOX',
+      'broker': 'PAPER SANDBOX',
+      'source': '🧪 PAPER ($strategyName)',
+      'remarks': remarks,
+      'pnl': pnl,
+      'latency': '4ms',
+      'isPaper': true,
+    });
+    _writePaperOrders(orders);
+    _bumpRevision();
+  }
+
+  static void clearPaperOrders() {
+    _writePaperOrders([]);
+    _bumpRevision();
+  }
+
   static bool isAutoPaperMode() {
     try {
       return html.window.localStorage[_paperModeKey] == 'true';
@@ -310,6 +379,16 @@ class StrategyEngineService {
     });
     _writePaperPositions(items);
     markStrategyInTrade(strategyId, symbol: symbol, side: side);
+    recordPaperOrder(
+      strategyId: strategyId,
+      strategyName: strategyName,
+      symbol: symbol,
+      side: side,
+      qty: qty,
+      price: entryPrice,
+      status: 'PAPER FILLED',
+      remarks: 'Simulated Entry (${side.toUpperCase()} $qty @ ₹${entryPrice.toStringAsFixed(2)})',
+    );
     _bumpRevision();
   }
 
@@ -318,9 +397,24 @@ class StrategyEngineService {
     final idx = items.indexWhere((p) => p['strategyId'] == strategyId);
     double pnl = overridePnl ?? 0.0;
     if (idx >= 0) {
-      pnl = overridePnl ?? ((items[idx]['pnl'] as num?)?.toDouble() ?? 0.0);
+      final p = items[idx];
+      pnl = overridePnl ?? ((p['pnl'] as num?)?.toDouble() ?? 0.0);
+      final exitSide = (p['side'] ?? 'BUY').toString().toUpperCase() == 'BUY' ? 'SELL' : 'BUY';
+      final exitPx = (p['ltp'] as num?)?.toDouble() ?? ((p['entryPrice'] as num?)?.toDouble() ?? 0.0);
+      final qty = (p['qty'] as num?)?.toInt() ?? 1;
       items.removeAt(idx);
       _writePaperPositions(items);
+      recordPaperOrder(
+        strategyId: strategyId,
+        strategyName: (p['strategyName'] ?? strategyId).toString(),
+        symbol: (p['symbol'] ?? '').toString(),
+        side: exitSide,
+        qty: qty,
+        price: exitPx,
+        status: 'PAPER EXITED',
+        remarks: '$reason • P&L ${pnl >= 0 ? "+" : "-"}₹${pnl.abs().toStringAsFixed(2)}',
+        pnl: pnl,
+      );
     }
     markStrategyDoneToday(strategyId, reason: reason, pnl: pnl);
     _bumpRevision();
@@ -673,6 +767,18 @@ class StrategyEngineService {
             final label = targetHit
                 ? 'PAPER TARGET HIT (+₹${paperPnl.toStringAsFixed(0)})'
                 : 'PAPER SL HIT (-₹${paperPnl.abs().toStringAsFixed(0)})';
+            final exitSide = isBuy ? 'SELL' : 'BUY';
+            recordPaperOrder(
+              strategyId: s.id,
+              strategyName: s.name,
+              symbol: (paperPos['symbol'] ?? s.instrument).toString(),
+              side: exitSide,
+              qty: qty,
+              price: curLtp,
+              status: 'PAPER EXITED',
+              remarks: '$label @ ₹${curLtp.toStringAsFixed(2)}',
+              pnl: paperPnl,
+            );
             markStrategyDoneToday(s.id, reason: label, pnl: paperPnl);
             anyUpdated = true;
             continue;

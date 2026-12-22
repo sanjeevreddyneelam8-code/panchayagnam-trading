@@ -39,12 +39,19 @@ class _OrdersViewState extends State<OrdersView> {
   @override
   void initState() {
     super.initState();
+    StrategyEngineService.revision.addListener(_onPaperOrdersUpdated);
     _fetchRealOrders();
     _orderTimer = Timer.periodic(const Duration(seconds: 10), (_) => _fetchRealOrders());
   }
 
+  void _onPaperOrdersUpdated() {
+    if (!mounted) return;
+    _fetchRealOrders();
+  }
+
   @override
   void dispose() {
+    StrategyEngineService.revision.removeListener(_onPaperOrdersUpdated);
     _orderTimer?.cancel();
     super.dispose();
   }
@@ -120,7 +127,17 @@ class _OrdersViewState extends State<OrdersView> {
     if (_isLoadingOrders) return;
     final engine = CopyTradingEngine()..syncWithStorage();
     final accounts = engine.accounts.where((a) => a.isActive).toList();
-    if (accounts.isEmpty) return;
+    final paperOrders = StrategyEngineService.loadPaperOrders();
+    if (accounts.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _orders
+            ..clear()
+            ..addAll(paperOrders);
+        });
+      }
+      return;
+    }
 
     _lastOrdersFetch = DateTime.now();
     if (mounted) {
@@ -252,6 +269,9 @@ class _OrdersViewState extends State<OrdersView> {
         }
       }
 
+      for (final po in paperOrders) {
+        fetched.add(Map<String, dynamic>.from(po));
+      }
       fetched.sort((a, b) => ((b['sortTs'] as int?) ?? 0).compareTo((a['sortTs'] as int?) ?? 0));
 
       if (mounted) {
@@ -278,7 +298,9 @@ class _OrdersViewState extends State<OrdersView> {
   Widget build(BuildContext context) {
     final filtered = _orders.where((o) {
       final st = (o['status'] ?? '').toString().toUpperCase();
-      if (_filter == 'COMPLETED' && st != 'COMPLETE' && st != 'COMPLETED') return false;
+      final isPaper = o['isPaper'] == true || st.contains('PAPER');
+      if (_filter == 'PAPER' && !isPaper) return false;
+      if (_filter == 'COMPLETED' && st != 'COMPLETE' && st != 'COMPLETED' && !isPaper) return false;
       if (_filter == 'REJECTED' && st != 'REJECTED' && st != 'FAILED' && st != 'CANCELLED') return false;
       if (_filter == 'BUY' && o['side'] != 'BUY') return false;
       if (_filter == 'SELL' && o['side'] != 'SELL') return false;
@@ -374,12 +396,17 @@ class _OrdersViewState extends State<OrdersView> {
                 // Filter chips
                 Wrap(
                   spacing: 8,
-                  children: ['ALL', 'COMPLETED', 'REJECTED', 'BUY', 'SELL'].map((f) {
+                  children: ['ALL', 'PAPER', 'COMPLETED', 'REJECTED', 'BUY', 'SELL'].map((f) {
                     final isSel = _filter == f;
                     return ChoiceChip(
-                      label: Text(f, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: isSel ? Colors.white : const Color(0xFF475569))),
+                      label: Text(
+                        f == 'PAPER' ? '🧪 PAPER ORDERS' : f,
+                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: isSel ? Colors.white : const Color(0xFF475569)),
+                      ),
                       selected: isSel,
-                      selectedColor: f == 'REJECTED' ? const Color(0xFFDC2626) : const Color(0xFF059669),
+                      selectedColor: f == 'REJECTED'
+                          ? const Color(0xFFDC2626)
+                          : (f == 'PAPER' ? const Color(0xFFD97706) : const Color(0xFF059669)),
                       backgroundColor: Colors.white,
                       onSelected: (_) => setState(() => _filter = f),
                     );
@@ -474,13 +501,13 @@ class _OrdersViewState extends State<OrdersView> {
                       final isBuy = o['side'] == 'BUY';
                       final status = (o['status'] ?? '').toString().toUpperCase();
                       final isRejected = status == 'REJECTED' || status == 'FAILED' || status == 'CANCELLED';
-                      final isOpen = status == 'OPEN' || status.contains('PENDING');
+                      final isPaperOrOpen = status == 'OPEN' || status.contains('PENDING') || status.contains('PAPER');
                       final statusBg = isRejected
                           ? const Color(0xFFFEF2F2)
-                          : (isOpen ? const Color(0xFFFEF3C7) : const Color(0xFFECFDF5));
+                          : (isPaperOrOpen ? const Color(0xFFFEF3C7) : const Color(0xFFECFDF5));
                       final statusFg = isRejected
                           ? const Color(0xFFDC2626)
-                          : (isOpen ? const Color(0xFFB45309) : const Color(0xFF059669));
+                          : (isPaperOrOpen ? const Color(0xFFB45309) : const Color(0xFF059669));
                       final clientId = (o['clientId'] ?? '').toString();
                       final brokerName = (o['broker'] ?? '').toString();
                       final remarks = (o['remarks'] ?? '').toString();

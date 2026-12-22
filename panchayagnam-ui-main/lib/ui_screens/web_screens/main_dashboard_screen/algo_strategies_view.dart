@@ -565,6 +565,30 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             createdAt: s.createdAt,
           )));
     _syncDeployedBrokersFromEngine();
+    // Sync persisted Paper Sandbox Orders into Live Execution Feed so they survive tab changes & refresh
+    final persistedPaper = StrategyEngineService.loadPaperOrders();
+    final existingIds = _executionLogs.map((e) => e.orderId).toSet();
+    for (final po in persistedPaper.reversed) {
+      final oid = (po['orderId'] ?? '').toString();
+      if (oid.isNotEmpty && !existingIds.contains(oid)) {
+        _executionLogs.insert(
+          0,
+          ExecutionLog(
+            id: oid,
+            timestamp: (po['displayTime'] ?? po['time'] ?? '').toString(),
+            strategyName: '[PAPER] ${(po['strategyName'] ?? '').toString()}',
+            instrument: (po['symbol'] ?? '').toString(),
+            action: (po['side'] ?? 'BUY').toString(),
+            quantity: (po['qtyNum'] as num?)?.toInt() ?? 1,
+            price: (po['price'] as num?)?.toDouble() ?? 0.0,
+            broker: 'PAPER SANDBOX',
+            latencyMs: 4,
+            orderId: oid,
+            status: (po['status'] ?? 'PAPER FILLED').toString(),
+          ),
+        );
+      }
+    }
   }
 
   void _onCopyEngineChanged() {
@@ -4430,7 +4454,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               ),
             ],
           ),
-          if (_effectivePaperMode || StrategyEngineService.loadPaperPositions().isNotEmpty) ...[
+          if (_effectivePaperMode ||
+              StrategyEngineService.loadPaperPositions().isNotEmpty ||
+              StrategyEngineService.loadPaperOrders().isNotEmpty) ...[
             const SizedBox(height: 14),
             _buildPaperSandboxPositionsBanner(),
           ],
@@ -4632,6 +4658,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
   Widget _buildPaperSandboxPositionsBanner() {
     final papers = StrategyEngineService.loadPaperPositions();
+    final paperOrders = StrategyEngineService.loadPaperOrders();
     final totalPaperPnl = papers.fold<double>(0.0, (sum, p) => sum + ((p['pnl'] as num?)?.toDouble() ?? 0.0));
     return Container(
       width: double.infinity,
@@ -4648,10 +4675,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             children: [
               const Icon(Icons.science_rounded, color: Color(0xFFD97706), size: 18),
               const SizedBox(width: 8),
-              const Expanded(
+              Expanded(
                 child: Text(
-                  'PAPER TRADING SANDBOX MODE ACTIVE (₹0 Real Orders — Live Quote M2M Testing)',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF92400E)),
+                  _effectivePaperMode
+                      ? 'PAPER TRADING SANDBOX MODE ACTIVE (₹0 Real Orders — Live Quote M2M Testing)'
+                      : 'SAVED PAPER TESTING ORDERS & POSITIONS',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF92400E)),
                 ),
               ),
               Text(
@@ -4662,9 +4691,22 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                   color: totalPaperPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
                 ),
               ),
+              if (paperOrders.isNotEmpty) ...[
+                const SizedBox(width: 10),
+                TextButton(
+                  onPressed: () {
+                    StrategyEngineService.clearPaperOrders();
+                    setState(() {
+                      _executionLogs.removeWhere((e) => e.broker == 'PAPER SANDBOX');
+                    });
+                  },
+                  style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                  child: const Text('Clear Paper Orders', style: TextStyle(fontSize: 11, color: Color(0xFFB45309))),
+                ),
+              ],
             ],
           ),
-          if (papers.isEmpty)
+          if (papers.isEmpty && paperOrders.isEmpty)
             const Padding(
               padding: EdgeInsets.only(top: 6),
               child: Text(
@@ -4673,7 +4715,11 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               ),
             )
           else ...[
-            const SizedBox(height: 10),
+            if (papers.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              const Text('OPEN PAPER POSITIONS:', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF92400E))),
+              const SizedBox(height: 6),
+            ],
             ...papers.map((p) {
               final sid = (p['strategyId'] ?? '').toString();
               final sym = (p['symbol'] ?? '').toString();
@@ -4740,6 +4786,70 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                 ),
               );
             }),
+            if (paperOrders.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'PAPER TESTING ORDERS (${paperOrders.length}):',
+                    style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF92400E)),
+                  ),
+                  TextButton(
+                    onPressed: () => _tabController.animateTo(2),
+                    style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                    child: const Text('Open Full Execution Feed →', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              ...paperOrders.take(6).map((po) {
+                final side = (po['side'] ?? 'BUY').toString();
+                final sym = (po['symbol'] ?? '').toString();
+                final qty = (po['qtyNum'] ?? po['qty'] ?? 1).toString();
+                final px = (po['price'] as num?)?.toDouble() ?? 0.0;
+                final status = (po['status'] ?? 'PAPER FILLED').toString();
+                final rem = (po['remarks'] ?? '').toString();
+                final t = (po['displayTime'] ?? po['time'] ?? '').toString();
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.85),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: const Color(0xFFFDE68A)),
+                  ),
+                  child: Row(
+                    children: [
+                      Text(t, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontFamily: 'monospace')),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                        decoration: BoxDecoration(
+                          color: side == 'BUY' ? const Color(0xFFD1FAE5) : const Color(0xFFFEE2E2),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(side, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: side == 'BUY' ? const Color(0xFF065F46) : const Color(0xFF991B1B))),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '$sym • Qty $qty @ ₹${px.toStringAsFixed(2)}${rem.isNotEmpty ? " ($rem)" : ""}',
+                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(color: const Color(0xFFFEF3C7), borderRadius: BorderRadius.circular(4)),
+                        child: Text(status, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFFB45309))),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+            ],
           ],
         ],
       ),
