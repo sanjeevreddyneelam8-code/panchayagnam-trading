@@ -249,7 +249,8 @@ public class PySubscriptionLifecycleService {
 
         PySubscription sub = ensureTrialOnRegistrationOrFetch(user);
         boolean isTrial = Boolean.TRUE.equals(sub.getIsTrial());
-        int totalCycleDays = isTrial ? FREE_TRIAL_DAYS : PAID_CYCLE_DAYS;
+        int subMonths = (!isTrial && sub.getPlanMonths() != null && sub.getPlanMonths() > 0) ? sub.getPlanMonths() : 1;
+        int totalCycleDays = isTrial ? FREE_TRIAL_DAYS : (subMonths * PAID_CYCLE_DAYS);
 
         LocalDate today = LocalDate.now();
         LocalDate startDay = sub.getStartDate() != null ? sub.getStartDate().toLocalDate() : today;
@@ -299,7 +300,7 @@ public class PySubscriptionLifecycleService {
             if (reachedExpiry) {
                 notificationLevel = "EXPIRED";
                 notificationMessage = MSG_PAID_EXPIRED;
-            } else if (cycleDay == 29 || daysRemaining == 1) {
+            } else if (cycleDay == (totalCycleDays - 1) || daysRemaining == 1) {
                 notificationLevel = "WARNING";
                 notificationMessage = MSG_PAID_DAY_29;
             }
@@ -355,6 +356,7 @@ public class PySubscriptionLifecycleService {
         out.put("endDateFormatted", endDay.atStartOfDay().format(DATE_FMT));
         out.put("cycleDay", cycleDay);
         out.put("totalCycleDays", totalCycleDays);
+        out.put("activeRenewalsCount", (isTrial || reachedExpiry) ? 0 : subMonths);
         out.put("daysRemaining", daysRemaining);
         out.put("expired", reachedExpiry);
         out.put("tradingAllowed", tradingAllowed);
@@ -521,7 +523,8 @@ public class PySubscriptionLifecycleService {
     }
 
     /**
-     * Activates a 30-day Paid Subscription billing cycle ONLY after verified payment success,
+     * Activates one or more 30-day Paid Subscription billing cycles based on payment amount
+     * (₹500 = 1 active renewal / 30 days, ₹1,000 = 2 active renewals / 60 days, etc.)
      * and automatically reactivates all eligible paused Demat accounts.
      */
     @Transactional
@@ -531,30 +534,64 @@ public class PySubscriptionLifecycleService {
             String method,
             String reference,
             String planLabel) {
+        int cycles = paidAmount >= DEFAULT_MONTHLY_FEE
+                ? Math.max(1, (int) Math.floor(paidAmount / DEFAULT_MONTHLY_FEE))
+                : 1;
+        return activateMultiCycleSubscriptionAfterPayment(user, paidAmount, cycles, method, reference, planLabel);
+    }
+
+    @Transactional
+    public Map<String, Object> activateMultiCycleSubscriptionAfterPayment(
+            PyUser user,
+            double paidAmount,
+            int explicitCycles,
+            String method,
+            String reference,
+            String planLabel) {
         LocalDateTime now = LocalDateTime.now();
         PySubscription current = ensureTrialOnRegistrationOrFetch(user);
 
-        LocalDateTime newStart = now;
-        // Seamless renewal on Day 29 / active paid cycle: extend from current expiry day
-        if (!Boolean.TRUE.equals(current.getIsTrial())
+        int addCycles = Math.max(1, explicitCycles);
+        int addDays = addCycles * PAID_CYCLE_DAYS;
+
+        boolean extendingActivePaid = !Boolean.TRUE.equals(current.getIsTrial())
                 && current.getStatus() == PySubscription.Status.ACTIVE
                 && current.getEndDate() != null
-                && current.getEndDate().isAfter(now)) {
-            newStart = current.getEndDate();
+                && current.getEndDate().isAfter(now);
+
+        LocalDateTime newStart;
+        LocalDateTime newEnd;
+        int totalMonths;
+        double cumulativePaid;
+        if (extendingActivePaid) {
+            newStart = current.getStartDate() != null ? current.getStartDate() : now;
+            newEnd = current.getEndDate().toLocalDate().plusDays(addDays).atStartOfDay();
+            int prevMonths = (current.getPlanMonths() != null && current.getPlanMonths() > 0) ? current.getPlanMonths() : 1;
+            totalMonths = prevMonths + addCycles;
+            double prevPaid = current.getPaidAmount() != null ? current.getPaidAmount() : 0.0;
+            cumulativePaid = prevPaid + paidAmount;
+        } else {
+            newStart = now;
+            newEnd = now.toLocalDate().plusDays((long) addDays - 1L).atStartOfDay();
+            totalMonths = addCycles;
+            cumulativePaid = paidAmount;
         }
-        LocalDateTime newEnd = newStart.toLocalDate().plusDays(PAID_CYCLE_DAYS - 1L).atStartOfDay();
+
+        String defaultPlan = totalMonths > 1
+                ? "Panchayagnam Pro (" + totalMonths + " Active Renewals · " + (totalMonths * PAID_CYCLE_DAYS) + " Days)"
+                : "Panchayagnam 30-Day Pro";
 
         PySubscription nextSub = new PySubscription();
         nextSub.setPyUser(user);
         nextSub.setType(resolveSubType(user));
         nextSub.setIsTrial(false);
         nextSub.setStatus(PySubscription.Status.ACTIVE);
-        nextSub.setPlanName(planLabel != null && !planLabel.isBlank() ? planLabel : "Panchayagnam 30-Day Pro");
+        nextSub.setPlanName(planLabel != null && !planLabel.isBlank() ? planLabel : defaultPlan);
         nextSub.setPaymentStatus("PAID");
         nextSub.setPaymentMethod(method);
         nextSub.setPaymentReference(reference);
-        nextSub.setPaidAmount(paidAmount);
-        nextSub.setPlanMonths(1);
+        nextSub.setPaidAmount(cumulativePaid);
+        nextSub.setPlanMonths(totalMonths);
         nextSub.setNoOfClients(Math.max(10, (int) brokerAccountRepository.countByPyUser(user)));
         nextSub.setStartDate(newStart);
         nextSub.setEndDate(newEnd);
@@ -563,8 +600,77 @@ public class PySubscriptionLifecycleService {
         int reactivated = reactivateEligibleDematAccounts(user);
         Map<String, Object> status = evaluateAndGetStatus(user);
         status.put("reactivatedAccountsCount", reactivated);
+        status.put("activatedCycles", addCycles);
+        status.put("activatedDays", addDays);
         status.put("renewalResult", "ACTIVATED");
         return status;
+    }
+
+    /**
+     * Automatically renews client's subscription immediately when money is credited to their wallet:
+     * ₹500 -> 1 active renewal (30 days), ₹1,000 -> 2 active renewals (60 days), ₹1,500 -> 3 renewals (90 days), etc.
+     * Any remainder below ₹500 stays in the wallet balance.
+     */
+    @Transactional
+    public Map<String, Object> autoRenewAfterWalletCredit(
+            PyUser user,
+            double creditedAmount,
+            String sourceMethod,
+            String reference) {
+        if (user == null || isOwnerExempt(user) || creditedAmount < DEFAULT_MONTHLY_FEE) {
+            return Map.of("autoRenewed", false, "autoRenewedCycles", 0, "autoRenewedDays", 0);
+        }
+        int cycles = (int) Math.floor(creditedAmount / DEFAULT_MONTHLY_FEE);
+        double renewFee = cycles * DEFAULT_MONTHLY_FEE;
+        if (cycles <= 0 || user.getWalletBalance() < renewFee) {
+            return Map.of("autoRenewed", false, "autoRenewedCycles", 0, "autoRenewedDays", 0);
+        }
+
+        double updatedBalance = user.getWalletBalance() - renewFee;
+        user.setWalletBalance(updatedBalance);
+        userRepository.save(user);
+
+        int addDays = cycles * PAID_CYCLE_DAYS;
+        String txnRef = "AUTORENEW-" + cycles + "X-" + System.currentTimeMillis();
+        if (walletTransactionRepository != null) {
+            PyWalletTransactionEntity wTxn = new PyWalletTransactionEntity();
+            wTxn.setPyUserId(user.getId());
+            wTxn.setTitle("Auto Subscription Renewal (" + cycles + " Active "
+                    + (cycles > 1 ? "Renewals" : "Renewal") + " · " + addDays + " Days)");
+            wTxn.setType("DEBIT");
+            wTxn.setAmount(renewFee);
+            wTxn.setBalanceAfter(updatedBalance);
+            wTxn.setReferenceId(txnRef);
+            walletTransactionRepository.save(wTxn);
+        }
+
+        String planLabel = cycles > 1
+                ? "Panchayagnam Pro (" + cycles + " Active Renewals · " + addDays + " Days)"
+                : "Panchayagnam 30-Day Pro";
+        PySubscriptionPaymentEntity paid = new PySubscriptionPaymentEntity();
+        paid.setPyUserId(user.getId());
+        paid.setUserFullName(user.getFullName());
+        paid.setUserPhone(user.getPhoneNumber());
+        paid.setPlanName(planLabel);
+        paid.setBillingCycleDays(addDays);
+        paid.setAmount(renewFee);
+        paid.setMethod("WALLET_AUTO_RENEW");
+        paid.setUtr(txnRef);
+        paid.setStatus("PAID");
+        paid.setAdminRemarks("Auto-renewed " + cycles + " cycle(s) / " + addDays + " days from wallet top-up"
+                + (reference != null && !reference.isBlank() ? " (Ref: " + reference + ")" : ""));
+        paid.setReviewedAt(LocalDateTime.now());
+        paymentRepository.save(paid);
+
+        Map<String, Object> activated = activateMultiCycleSubscriptionAfterPayment(
+                user, renewFee, cycles, "WALLET_AUTO_RENEW", txnRef, null);
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("autoRenewed", true);
+        res.put("autoRenewedCycles", cycles);
+        res.put("autoRenewedDays", addDays);
+        res.put("reactivatedAccountsCount", activated.getOrDefault("reactivatedAccountsCount", 0));
+        res.put("subscriptionStatus", activated);
+        return res;
     }
 
     /**
@@ -606,15 +712,19 @@ public class PySubscriptionLifecycleService {
 
     @Transactional
     public Map<String, Object> renewViaWallet(PyUser user, Double requestedAmount) {
-        double fee = (requestedAmount != null && requestedAmount >= DEFAULT_MONTHLY_FEE) ? requestedAmount : DEFAULT_MONTHLY_FEE;
+        int cycles = (requestedAmount != null && requestedAmount >= DEFAULT_MONTHLY_FEE)
+                ? Math.max(1, (int) Math.floor(requestedAmount / DEFAULT_MONTHLY_FEE))
+                : 1;
+        double fee = cycles * DEFAULT_MONTHLY_FEE;
+        int addDays = cycles * PAID_CYCLE_DAYS;
         if (!isOwnerExempt(user) && user.getWalletBalance() < fee) {
             String err = "Payment failed: Insufficient wallet balance (₹" + String.format("%.2f", user.getWalletBalance())
-                    + "). Minimum ₹" + String.format("%.0f", fee) + " required to renew 30-day subscription.";
+                    + "). Minimum ₹" + String.format("%.0f", fee) + " required for " + cycles + " renewal cycle(s) (" + addDays + " days).";
             recordFailedPaymentAttempt(user, fee, "WALLET", "WALLET_INSUFFICIENT", err);
             throw new IllegalStateException(err);
         }
 
-        String txnRef = "SUB30D-" + System.currentTimeMillis();
+        String txnRef = "SUB" + addDays + "D-" + System.currentTimeMillis();
         if (!isOwnerExempt(user)) {
             double updated = user.getWalletBalance() - fee;
             user.setWalletBalance(updated);
@@ -623,7 +733,7 @@ public class PySubscriptionLifecycleService {
             if (walletTransactionRepository != null) {
                 PyWalletTransactionEntity wTxn = new PyWalletTransactionEntity();
                 wTxn.setPyUserId(user.getId());
-                wTxn.setTitle("Panchayagnam 30-Day Subscription Renewal");
+                wTxn.setTitle("Panchayagnam " + addDays + "-Day Subscription (" + cycles + "x Renewal)");
                 wTxn.setType("DEBIT");
                 wTxn.setAmount(fee);
                 wTxn.setBalanceAfter(updated);
@@ -632,21 +742,24 @@ public class PySubscriptionLifecycleService {
             }
         }
 
+        String planLabel = cycles > 1
+                ? "Panchayagnam Pro (" + cycles + " Active Renewals · " + addDays + " Days)"
+                : "Panchayagnam 30-Day Pro";
         PySubscriptionPaymentEntity paid = new PySubscriptionPaymentEntity();
         paid.setPyUserId(user.getId());
         paid.setUserFullName(user.getFullName());
         paid.setUserPhone(user.getPhoneNumber());
-        paid.setPlanName("Panchayagnam 30-Day Pro");
-        paid.setBillingCycleDays(PAID_CYCLE_DAYS);
+        paid.setPlanName(planLabel);
+        paid.setBillingCycleDays(addDays);
         paid.setAmount(fee);
         paid.setMethod("WALLET");
         paid.setUtr(txnRef);
         paid.setStatus("PAID");
-        paid.setAdminRemarks("Instant Wallet Subscription Renewal (30 Days)");
+        paid.setAdminRemarks("Instant Wallet Subscription Renewal (" + cycles + "x = " + addDays + " Days)");
         paid.setReviewedAt(LocalDateTime.now());
         paymentRepository.save(paid);
 
-        return activate30DaySubscriptionAfterPayment(user, fee, "WALLET", txnRef, "Panchayagnam 30-Day Pro");
+        return activateMultiCycleSubscriptionAfterPayment(user, fee, cycles, "WALLET", txnRef, null);
     }
 
     @Transactional

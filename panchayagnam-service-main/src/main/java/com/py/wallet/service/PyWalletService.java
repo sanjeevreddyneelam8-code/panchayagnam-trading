@@ -3,6 +3,7 @@ package com.py.wallet.service;
 import com.py.common.util.PyJwtUtil;
 import com.py.entity.PyUser;
 import com.py.repo.PyUserRepository;
+import com.py.service.PySubscriptionLifecycleService;
 import com.py.wallet.entity.PyWalletRechargeRequestEntity;
 import com.py.wallet.entity.PyWalletTransactionEntity;
 import com.py.wallet.repository.PyWalletRechargeRequestRepository;
@@ -13,6 +14,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.security.core.Authentication;
@@ -61,6 +63,10 @@ public class PyWalletService {
 
     @Autowired(required = false)
     private PyJwtUtil pyJwtUtil;
+
+    @Autowired(required = false)
+    @Lazy
+    private PySubscriptionLifecycleService subscriptionLifecycleService;
 
     @Value("${app.mail.from:customersupport@panchayagnam.com}")
     private String mailFrom;
@@ -326,9 +332,14 @@ public class PyWalletService {
         try {
             if ("APPROVE".equals(cleanAction)) {
                 Map<String, Object> res = approveRechargeRequest(requestId, owner, "1-Click Owner Email Approval");
+                int cycles = (res.get("autoRenewedCycles") instanceof Number n) ? n.intValue() : 0;
+                int days = (res.get("autoRenewedDays") instanceof Number n) ? n.intValue() : 0;
+                String renewNote = cycles > 0
+                        ? " Auto-renewed " + cycles + " active subscription cycle(s) (" + days + " days)!"
+                        : "";
                 return buildHtmlResponse(true, "Wallet Credited Successfully!",
                         "₹" + res.get("amount") + " has been credited to " + escapeHtml(String.valueOf(res.get("userFullName")))
-                                + " (UTR: " + escapeHtml(String.valueOf(res.get("utr"))) + "). Client can now connect Demat slots.");
+                                + " (UTR: " + escapeHtml(String.valueOf(res.get("utr"))) + ")." + renewNote);
             } else if ("REJECT".equals(cleanAction)) {
                 Map<String, Object> res = rejectRechargeRequest(requestId, owner, "Rejected by Owner via quick verification");
                 return buildHtmlResponse(true, "Request Rejected",
@@ -471,8 +482,15 @@ public class PyWalletService {
         txn.setReferenceId(referenceId);
         transactionRepository.save(txn);
 
+        Map<String, Object> autoRenewInfo = Map.of("autoRenewed", false, "autoRenewedCycles", 0, "autoRenewedDays", 0);
+        if (!isOwnerExempt(user) && amount >= COST_PER_DEMAT_SLOT && subscriptionLifecycleService != null) {
+            autoRenewInfo = subscriptionLifecycleService.autoRenewAfterWalletCredit(user, amount, method, referenceId);
+            user = pyUserRepository.findById(user.getId()).orElse(user);
+        }
+
         Map<String, Object> summary = getWalletSummary(user);
         summary.put("approvalStatus", "APPROVED");
+        summary.putAll(autoRenewInfo);
         return summary;
     }
 
@@ -503,8 +521,13 @@ public class PyWalletService {
         req.setAdminRemarks(remarks != null && !remarks.isBlank() ? remarks : "Payment verified & credited");
         rechargeRequestRepository.save(req);
 
-        directCreditUser(targetUser, req.getAmount(), req.getMethod() + " (UTR: " + req.getUtr() + ")", req.getUtr());
-        return mapRechargeRequest(req);
+        Map<String, Object> creditSummary = directCreditUser(
+                targetUser, req.getAmount(), req.getMethod() + " (UTR: " + req.getUtr() + ")", req.getUtr());
+        Map<String, Object> out = new LinkedHashMap<>(mapRechargeRequest(req));
+        out.put("autoRenewed", creditSummary.getOrDefault("autoRenewed", false));
+        out.put("autoRenewedCycles", creditSummary.getOrDefault("autoRenewedCycles", 0));
+        out.put("autoRenewedDays", creditSummary.getOrDefault("autoRenewedDays", 0));
+        return out;
     }
 
     @Transactional
