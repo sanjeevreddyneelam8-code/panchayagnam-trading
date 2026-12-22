@@ -248,6 +248,7 @@ public class LiveMarketDataController {
 
     private static final List<String> PRIORITY_SYMBOLS = List.of(
             "NIFTY", "BANKNIFTY", "SENSEX", "INDIAVIX", "FINNIFTY",
+            "NIFTYBEES", "BANKBEES",
             "RELIANCE", "HDFCBANK", "INFY", "TCS", "ICICIBANK", "SBIN", "TATAMOTORS"
     );
 
@@ -261,9 +262,9 @@ public class LiveMarketDataController {
     private volatile long growwBlockedUntilMs = 0L;
     private volatile long lastYahooFallbackMs = 0L;
     private final Semaphore growwConcurrencyLimiter = new Semaphore(6);
-    private static final long CACHE_TTL_MS = 1800L;
-    private static final long PRIORITY_CACHE_TTL_MS = 380L;
-    private static final long COMMODITY_CACHE_TTL_MS = 1500L;
+    private static final long CACHE_TTL_MS = 650L;
+    private static final long PRIORITY_CACHE_TTL_MS = 220L;
+    private static final long COMMODITY_CACHE_TTL_MS = 500L;
 
     // MCX commodity active future token cache (refreshed every 6 hours)
     private final Map<String, String[]> mcxTokenCache = new ConcurrentHashMap<>(); // sym -> [token, tradingsymbol]
@@ -273,17 +274,17 @@ public class LiveMarketDataController {
     private volatile long lastCommodityCacheMs = 0L;
     private volatile boolean commodityRefreshRunning = false;
 
-    @Scheduled(fixedDelay = 450L, initialDelay = 2000L)
+    @Scheduled(fixedDelay = 250L, initialDelay = 2000L)
     public void backgroundRefreshPriorityQuotes() {
         refreshPriorityQuotesAsync();
     }
 
-    @Scheduled(fixedDelay = 2500L, initialDelay = 3000L)
+    @Scheduled(fixedDelay = 700L, initialDelay = 3000L)
     public void backgroundRefreshLiveQuotes() {
         refreshDefaultQuotesAsync(false);
     }
 
-    @Scheduled(fixedDelay = 2000L, initialDelay = 4500L)
+    @Scheduled(fixedDelay = 550L, initialDelay = 4500L)
     public void backgroundRefreshCommodities() {
         refreshCommoditiesAsync();
     }
