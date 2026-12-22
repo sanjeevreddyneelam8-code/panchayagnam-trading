@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:html' as html;
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../constants/api_url_constants.dart';
 import 'copy_trading_engine.dart';
@@ -80,7 +82,16 @@ class SavedAlgoStrategyRecord {
   final String exchange;
   final double stopLossPct;
   final double targetPct;
-  final String status;
+  final double dailyTargetInr;
+  final double dailyMaxLossInr;
+  final String status; // 'RUNNING' | 'PAUSED'
+  final String lastTradeDate; // IST YYYY-MM-DD
+  final String dailyCycleState; // 'IDLE' | 'IN_TRADE' | 'DONE_TODAY'
+  final String dailyExitReason;
+  final String activeSymbol;
+  final String entrySide;
+  final String entryAtIso;
+  final double realizedTodayPnl;
   final double winRate;
   final String capitalRequired;
   final String createdAt;
@@ -97,7 +108,16 @@ class SavedAlgoStrategyRecord {
     this.exchange = 'NSE',
     required this.stopLossPct,
     required this.targetPct,
+    this.dailyTargetInr = 1500.0,
+    this.dailyMaxLossInr = 700.0,
     required this.status,
+    this.lastTradeDate = '',
+    this.dailyCycleState = 'IDLE',
+    this.dailyExitReason = '',
+    this.activeSymbol = '',
+    this.entrySide = '',
+    this.entryAtIso = '',
+    this.realizedTodayPnl = 0.0,
     required this.winRate,
     required this.capitalRequired,
     required this.createdAt,
@@ -108,6 +128,15 @@ class SavedAlgoStrategyRecord {
     String? programCode,
     int? qty,
     String? exchange,
+    double? dailyTargetInr,
+    double? dailyMaxLossInr,
+    String? lastTradeDate,
+    String? dailyCycleState,
+    String? dailyExitReason,
+    String? activeSymbol,
+    String? entrySide,
+    String? entryAtIso,
+    double? realizedTodayPnl,
   }) =>
       SavedAlgoStrategyRecord(
         id: id,
@@ -121,7 +150,16 @@ class SavedAlgoStrategyRecord {
         exchange: exchange ?? this.exchange,
         stopLossPct: stopLossPct,
         targetPct: targetPct,
+        dailyTargetInr: dailyTargetInr ?? this.dailyTargetInr,
+        dailyMaxLossInr: dailyMaxLossInr ?? this.dailyMaxLossInr,
         status: status ?? this.status,
+        lastTradeDate: lastTradeDate ?? this.lastTradeDate,
+        dailyCycleState: dailyCycleState ?? this.dailyCycleState,
+        dailyExitReason: dailyExitReason ?? this.dailyExitReason,
+        activeSymbol: activeSymbol ?? this.activeSymbol,
+        entrySide: entrySide ?? this.entrySide,
+        entryAtIso: entryAtIso ?? this.entryAtIso,
+        realizedTodayPnl: realizedTodayPnl ?? this.realizedTodayPnl,
         winRate: winRate,
         capitalRequired: capitalRequired,
         createdAt: createdAt,
@@ -139,7 +177,16 @@ class SavedAlgoStrategyRecord {
         'exchange': exchange,
         'stopLossPct': stopLossPct,
         'targetPct': targetPct,
+        'dailyTargetInr': dailyTargetInr,
+        'dailyMaxLossInr': dailyMaxLossInr,
         'status': status,
+        'lastTradeDate': lastTradeDate,
+        'dailyCycleState': dailyCycleState,
+        'dailyExitReason': dailyExitReason,
+        'activeSymbol': activeSymbol,
+        'entrySide': entrySide,
+        'entryAtIso': entryAtIso,
+        'realizedTodayPnl': realizedTodayPnl,
         'winRate': winRate,
         'capitalRequired': capitalRequired,
         'createdAt': createdAt,
@@ -157,7 +204,16 @@ class SavedAlgoStrategyRecord {
         exchange: (j['exchange'] ?? 'NSE').toString(),
         stopLossPct: (j['stopLossPct'] as num?)?.toDouble() ?? 1.0,
         targetPct: (j['targetPct'] as num?)?.toDouble() ?? 2.0,
-        status: (j['status'] ?? 'RUNNING').toString(),
+        dailyTargetInr: (j['dailyTargetInr'] as num?)?.toDouble() ?? 1500.0,
+        dailyMaxLossInr: (j['dailyMaxLossInr'] as num?)?.toDouble() ?? 700.0,
+        status: ((j['status'] ?? 'PAUSED').toString().toUpperCase() == 'RUNNING') ? 'RUNNING' : 'PAUSED',
+        lastTradeDate: (j['lastTradeDate'] ?? '').toString(),
+        dailyCycleState: (j['dailyCycleState'] ?? 'IDLE').toString(),
+        dailyExitReason: (j['dailyExitReason'] ?? '').toString(),
+        activeSymbol: (j['activeSymbol'] ?? '').toString(),
+        entrySide: (j['entrySide'] ?? '').toString(),
+        entryAtIso: (j['entryAtIso'] ?? '').toString(),
+        realizedTodayPnl: (j['realizedTodayPnl'] as num?)?.toDouble() ?? 0.0,
         winRate: (j['winRate'] as num?)?.toDouble() ?? 0.0,
         capitalRequired: (j['capitalRequired'] ?? '₹25,000').toString(),
         createdAt: (j['createdAt'] ?? '').toString(),
@@ -165,19 +221,52 @@ class SavedAlgoStrategyRecord {
 }
 
 class StrategyEngineService {
+  static final ValueNotifier<int> revision = ValueNotifier<int>(0);
+  static Timer? _pnlMonitorTimer;
+  static bool _pnlMonitorBusy = false;
+  static final Set<String> _inFlightStrategyIds = <String>{};
+
   static String get _storageKey {
+    final uid = CopyTradingEngine.currentPyUserId();
+    return 'py_user_algo_strategies_v3_${uid > 0 ? uid : 0}';
+  }
+
+  static String get _legacyStorageKey {
     final uid = CopyTradingEngine.currentPyUserId();
     return 'py_user_algo_strategies_v2_${uid > 0 ? uid : 0}';
   }
 
   static String get _armedKey {
     final uid = CopyTradingEngine.currentPyUserId();
-    return 'py_auto_exec_armed_${uid > 0 ? uid : 0}';
+    return 'py_auto_exec_armed_v2_${uid > 0 ? uid : 0}';
+  }
+
+  static String todayIstDate() {
+    final ist = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+    final mm = ist.month.toString().padLeft(2, '0');
+    final dd = ist.day.toString().padLeft(2, '0');
+    return '${ist.year}-$mm-$dd';
+  }
+
+  static String canonicalSymbol(String raw) {
+    return raw
+        .toUpperCase()
+        .replaceAll(' (ETF)', '')
+        .replaceFirst(RegExp(r'-(EQ|BE|FUT|OPT|INDEX)$'), '')
+        .replaceAll('NIFTY 50', 'NIFTYBEES')
+        .replaceAll('NIFTY50', 'NIFTYBEES')
+        .replaceAll('BANK NIFTY', 'BANKBEES')
+        .replaceAll('BANKNIFTY', 'BANKBEES')
+        .trim();
+  }
+
+  static void _bumpRevision() {
+    revision.value = revision.value + 1;
   }
 
   static bool isAutoExecuteArmed() {
     try {
-      return html.window.sessionStorage[_armedKey] == 'true';
+      return html.window.localStorage[_armedKey] == 'true';
     } catch (_) {
       return false;
     }
@@ -186,53 +275,333 @@ class StrategyEngineService {
   static void setAutoExecuteArmed(bool armed) {
     try {
       if (armed) {
-        html.window.sessionStorage[_armedKey] = 'true';
+        html.window.localStorage[_armedKey] = 'true';
+        ensurePnlMonitorRunning();
       } else {
-        html.window.sessionStorage.remove(_armedKey);
+        html.window.localStorage[_armedKey] = 'false';
       }
+      _bumpRevision();
     } catch (_) {}
+  }
+
+  static void ensurePnlMonitorRunning() {
+    CopyTradingEngine.onEmergencyKillSwitchHook = () {
+      pauseAllRunningStrategies(reason: 'KILL_SWITCH');
+    };
+    CopyTradingEngine.onSymbolSquaredOffHook = (String symbol, String reason) {
+      markSymbolClosedManuallyToday(symbol, reason: reason);
+    };
+    if (_pnlMonitorTimer != null && _pnlMonitorTimer!.isActive) return;
+    _pnlMonitorTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      checkOpenStrategyTargetsAndManualCloses();
+    });
   }
 
   static List<SavedAlgoStrategyRecord> loadSavedStrategies() {
     try {
-      final raw = html.window.localStorage[_storageKey];
-      if (raw == null || raw.isEmpty) return [];
+      String? raw = html.window.localStorage[_storageKey];
+      if (raw == null) {
+        final legacy = html.window.localStorage[_legacyStorageKey];
+        if (legacy != null && legacy.isNotEmpty) {
+          html.window.localStorage[_storageKey] = legacy;
+          raw = legacy;
+        } else {
+          return [];
+        }
+      }
+      if (raw.isEmpty) return [];
       final decoded = jsonDecode(raw);
       if (decoded is! List) return [];
-      return decoded
+      final list = decoded
           .whereType<Map>()
           .map((m) => SavedAlgoStrategyRecord.fromJson(Map<String, dynamic>.from(m)))
           .where((s) => s.id.isNotEmpty && s.name.isNotEmpty)
           .toList();
+      return normalizeStrategiesForToday(list, persist: true);
     } catch (_) {
       return [];
     }
+  }
+
+  static List<SavedAlgoStrategyRecord> normalizeStrategiesForToday(
+    List<SavedAlgoStrategyRecord> list, {
+    bool persist = false,
+  }) {
+    final today = todayIstDate();
+    bool changed = false;
+    final out = <SavedAlgoStrategyRecord>[];
+    for (final s in list) {
+      if (s.lastTradeDate.isNotEmpty && s.lastTradeDate != today) {
+        // New trading day! Repeat ONLY if human left status == 'RUNNING'; if 'PAUSED', stay PAUSED & IDLE.
+        out.add(s.copyWith(
+          lastTradeDate: '',
+          dailyCycleState: 'IDLE',
+          dailyExitReason: s.status == 'PAUSED' ? 'PAUSED' : '',
+          activeSymbol: '',
+          entrySide: '',
+          entryAtIso: '',
+          realizedTodayPnl: 0.0,
+        ));
+        changed = true;
+      } else {
+        out.add(s);
+      }
+    }
+    if (changed && persist) {
+      _writeStrategiesRaw(out);
+    }
+    return out;
+  }
+
+  static void _writeStrategiesRaw(List<SavedAlgoStrategyRecord> list) {
+    try {
+      html.window.localStorage[_storageKey] = jsonEncode(list.map((e) => e.toJson()).toList());
+    } catch (_) {}
   }
 
   static void saveStrategy(SavedAlgoStrategyRecord record) {
     final existing = loadSavedStrategies()
       ..removeWhere((s) => s.id == record.id || s.name.toLowerCase() == record.name.toLowerCase());
     existing.insert(0, record);
-    html.window.localStorage[_storageKey] = jsonEncode(existing.map((e) => e.toJson()).toList());
+    _writeStrategiesRaw(existing);
+    ensurePnlMonitorRunning();
+    _bumpRevision();
   }
 
   static void updateStrategyStatus(String id, String status) {
+    final normStatus = status.toUpperCase() == 'RUNNING' ? 'RUNNING' : 'PAUSED';
     final existing = loadSavedStrategies();
     bool changed = false;
     for (int i = 0; i < existing.length; i++) {
       if (existing[i].id == id) {
-        existing[i] = existing[i].copyWith(status: status);
+        existing[i] = existing[i].copyWith(
+          status: normStatus,
+          dailyExitReason: normStatus == 'PAUSED' ? 'PAUSED BY USER' : (existing[i].dailyCycleState == 'IDLE' ? '' : existing[i].dailyExitReason),
+        );
         changed = true;
       }
     }
     if (changed) {
-      html.window.localStorage[_storageKey] = jsonEncode(existing.map((e) => e.toJson()).toList());
+      _writeStrategiesRaw(existing);
+      _bumpRevision();
     }
+  }
+
+  static void updateDailyLimits(String id, double dailyTargetInr, double dailyMaxLossInr) {
+    final existing = loadSavedStrategies();
+    bool changed = false;
+    for (int i = 0; i < existing.length; i++) {
+      if (existing[i].id == id) {
+        existing[i] = existing[i].copyWith(
+          dailyTargetInr: dailyTargetInr.clamp(50.0, 1000000.0),
+          dailyMaxLossInr: dailyMaxLossInr.clamp(50.0, 1000000.0),
+        );
+        changed = true;
+      }
+    }
+    if (changed) {
+      _writeStrategiesRaw(existing);
+      _bumpRevision();
+    }
+  }
+
+  static bool tryAcquireInFlight(String id) => _inFlightStrategyIds.add(id);
+  static void releaseInFlight(String id) => _inFlightStrategyIds.remove(id);
+
+  static void markStrategyInTrade(String id, {required String symbol, required String side}) {
+    final today = todayIstDate();
+    final existing = loadSavedStrategies();
+    bool changed = false;
+    for (int i = 0; i < existing.length; i++) {
+      if (existing[i].id == id) {
+        existing[i] = existing[i].copyWith(
+          lastTradeDate: today,
+          dailyCycleState: 'IN_TRADE',
+          dailyExitReason: '',
+          activeSymbol: canonicalSymbol(symbol),
+          entrySide: side.toUpperCase(),
+          entryAtIso: DateTime.now().toIso8601String(),
+          realizedTodayPnl: 0.0,
+        );
+        changed = true;
+      }
+    }
+    if (changed) {
+      _writeStrategiesRaw(existing);
+      ensurePnlMonitorRunning();
+      _bumpRevision();
+    }
+  }
+
+  static void markStrategyDoneToday(
+    String id, {
+    required String reason,
+    double? pnl,
+    bool alsoPause = false,
+  }) {
+    final today = todayIstDate();
+    final existing = loadSavedStrategies();
+    bool changed = false;
+    for (int i = 0; i < existing.length; i++) {
+      if (existing[i].id == id) {
+        existing[i] = existing[i].copyWith(
+          status: alsoPause ? 'PAUSED' : existing[i].status,
+          lastTradeDate: today,
+          dailyCycleState: 'DONE_TODAY',
+          dailyExitReason: reason,
+          activeSymbol: '',
+          realizedTodayPnl: pnl ?? existing[i].realizedTodayPnl,
+        );
+        changed = true;
+      }
+    }
+    if (changed) {
+      _writeStrategiesRaw(existing);
+      _bumpRevision();
+    }
+  }
+
+  static void markSymbolClosedManuallyToday(String symbol, {String reason = 'MANUAL_SQUARE_OFF'}) {
+    final canon = canonicalSymbol(symbol);
+    if (canon.isEmpty) return;
+    final today = todayIstDate();
+    final existing = loadSavedStrategies();
+    bool changed = false;
+    for (int i = 0; i < existing.length; i++) {
+      final s = existing[i];
+      final sCanon = canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument);
+      if (sCanon == canon && (s.dailyCycleState == 'IN_TRADE' || s.status == 'RUNNING')) {
+        existing[i] = s.copyWith(
+          lastTradeDate: today,
+          dailyCycleState: 'DONE_TODAY',
+          dailyExitReason: reason,
+          activeSymbol: '',
+        );
+        changed = true;
+      }
+    }
+    if (changed) {
+      _writeStrategiesRaw(existing);
+      _bumpRevision();
+    }
+  }
+
+  static void pauseAllRunningStrategies({String reason = 'KILL_SWITCH'}) {
+    try {
+      html.window.localStorage[_armedKey] = 'false';
+    } catch (_) {}
+    final today = todayIstDate();
+    final existing = loadSavedStrategies();
+    bool changed = false;
+    for (int i = 0; i < existing.length; i++) {
+      final s = existing[i];
+      if (s.status == 'RUNNING' || s.dailyCycleState == 'IN_TRADE') {
+        existing[i] = s.copyWith(
+          status: 'PAUSED',
+          lastTradeDate: s.dailyCycleState == 'IN_TRADE' ? today : s.lastTradeDate,
+          dailyCycleState: s.dailyCycleState == 'IN_TRADE' ? 'DONE_TODAY' : s.dailyCycleState,
+          dailyExitReason: reason,
+          activeSymbol: '',
+        );
+        changed = true;
+      }
+    }
+    if (changed) {
+      _writeStrategiesRaw(existing);
+    }
+    _bumpRevision();
   }
 
   static void removeStrategy(String id) {
     final existing = loadSavedStrategies()..removeWhere((s) => s.id == id);
-    html.window.localStorage[_storageKey] = jsonEncode(existing.map((e) => e.toJson()).toList());
+    _writeStrategiesRaw(existing);
+    _inFlightStrategyIds.remove(id);
+    _bumpRevision();
+  }
+
+  /// Background P&L monitor for all open 'IN_TRADE' strategies:
+  /// 1) Exits automatically once P&L >= dailyTargetInr (default ₹1,500) or <= -dailyMaxLossInr (default ₹700)
+  /// 2) Detects manual exits on broker side and locks DONE_TODAY so no duplicate re-entry occurs
+  static Future<void> checkOpenStrategyTargetsAndManualCloses() async {
+    if (_pnlMonitorBusy) return;
+    final today = todayIstDate();
+    final strategies = loadSavedStrategies();
+    final inTrade = strategies
+        .where((s) => s.dailyCycleState == 'IN_TRADE' && s.lastTradeDate == today)
+        .toList();
+    if (inTrade.isEmpty) return;
+
+    _pnlMonitorBusy = true;
+    try {
+      final engine = CopyTradingEngine()..syncWithStorage();
+      final openLegs = await engine.fetchAllOpenPositionLegs();
+      final quoteSvc = LiveMarketDataService();
+      bool anyUpdated = false;
+
+      for (final s in inTrade) {
+        final targetCanon = canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument);
+        final matchingLegs = openLegs.where((leg) {
+          final legCanon = canonicalSymbol((leg['symbol'] ?? '').toString());
+          return legCanon == targetCanon && ((leg['netQty'] as num?)?.toInt() ?? 0) != 0;
+        }).toList();
+
+        if (matchingLegs.isEmpty) {
+          // Guard 15s grace window right after entry order submission
+          DateTime? enteredAt;
+          try {
+            if (s.entryAtIso.isNotEmpty) enteredAt = DateTime.parse(s.entryAtIso);
+          } catch (_) {}
+          if (enteredAt != null && DateTime.now().difference(enteredAt).inSeconds < 15) {
+            continue;
+          }
+          // Human closed manually (either via Square Off or directly inside broker app) -> accept manual close
+          markStrategyDoneToday(s.id, reason: 'MANUAL_CLOSE (Accepted)');
+          anyUpdated = true;
+          continue;
+        }
+
+        double livePnl = 0.0;
+        for (final leg in matchingLegs) {
+          final q = quoteSvc.getQuote(targetCanon);
+          final netQty = (leg['netQty'] as num).toInt();
+          final avgPrice = (leg['avgPrice'] as num).toDouble();
+          final brokerLtp = (leg['ltp'] as num).toDouble();
+          final useLtp = (q != null && q.ltp > 0) ? q.ltp : brokerLtp;
+          if (useLtp > 0 && avgPrice > 0) {
+            livePnl += (useLtp - avgPrice) * netQty;
+          } else {
+            livePnl += (leg['pnl'] as num?)?.toDouble() ?? 0.0;
+          }
+        }
+
+        // Update live P&L snapshot
+        final curList = loadSavedStrategies();
+        for (int i = 0; i < curList.length; i++) {
+          if (curList[i].id == s.id) {
+            curList[i] = curList[i].copyWith(realizedTodayPnl: livePnl);
+          }
+        }
+        _writeStrategiesRaw(curList);
+        anyUpdated = true;
+
+        final bool targetHit = s.dailyTargetInr > 0 && livePnl >= s.dailyTargetInr;
+        final bool slHit = s.dailyMaxLossInr > 0 && livePnl <= -s.dailyMaxLossInr;
+        if (targetHit || slHit) {
+          await engine.squareOffPositionLegs(matchingLegs);
+          final label = targetHit
+              ? 'TARGET HIT (+₹${livePnl.toStringAsFixed(0)})'
+              : 'MAX LOSS SL HIT (-₹${livePnl.abs().toStringAsFixed(0)})';
+          markStrategyDoneToday(s.id, reason: label, pnl: livePnl);
+        }
+      }
+
+      if (anyUpdated) {
+        _bumpRevision();
+      }
+    } catch (_) {
+    } finally {
+      _pnlMonitorBusy = false;
+    }
   }
 
   static String _detectTimeframe(String text) {

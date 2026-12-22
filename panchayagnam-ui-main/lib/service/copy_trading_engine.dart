@@ -201,9 +201,27 @@ class CopyExecutionReceipt {
   });
 }
 
+class EmergencyKillSwitchResult {
+  final int targetedLegs;
+  final int squaredCount;
+  final int cancelledOrdersCount;
+  final List<String> failedMessages;
+
+  const EmergencyKillSwitchResult({
+    required this.targetedLegs,
+    required this.squaredCount,
+    required this.cancelledOrdersCount,
+    required this.failedMessages,
+  });
+}
+
 class CopyTradingEngine extends ChangeNotifier {
   static final CopyTradingEngine _instance = CopyTradingEngine._internal();
   factory CopyTradingEngine() => _instance;
+
+  /// Registered by StrategyEngineService to freeze/pause algos & mark manual square-offs.
+  static void Function()? onEmergencyKillSwitchHook;
+  static void Function(String symbol, String reason)? onSymbolSquaredOffHook;
 
   CopyTradingEngine._internal() {
     _initDefaultAccounts();
@@ -1348,66 +1366,200 @@ class CopyTradingEngine extends ChangeNotifier {
     }
   }
 
-  Future<int> emergencySquareOffAll() async {
-    int squaredCount = 0;
+  /// Fetches every active account's non-zero open broker position legs.
+  Future<List<Map<String, dynamic>>> fetchAllOpenPositionLegs() async {
     final headers = Map<String, String>.from(AuthHeaderHelper.getHeaders());
+    if (_accounts.isEmpty || _accounts.any((a) => a.isActive && (resolveNumericAccId(a) ?? 0) <= 0)) {
+      await fetchServerChildAccountsAndBalances();
+    }
     final activeAccs = _accounts.where((a) => a.isActive && a.clientId.isNotEmpty).toList();
-    final futures = activeAccs.map((acc) async {
+    final perAccFutures = activeAccs.map((acc) async {
       final int? accId = resolveNumericAccId(acc);
-      if (accId == null || accId <= 0) return 0;
-      int accSquared = 0;
+      if (accId == null || accId <= 0) return <Map<String, dynamic>>[];
       try {
         final posResp = await http
             .get(Uri.parse('${ApiUrls.baseUrl}/pyBrokerApi/order/positions?accId=$accId'), headers: headers)
             .timeout(const Duration(seconds: 15));
-        if (posResp.statusCode == 200) {
-          final decoded = jsonDecode(posResp.body);
-          final List<dynamic> list = decoded is Map && decoded['data'] is List
-              ? decoded['data'] as List
-              : (decoded is List ? decoded : const []);
-          for (final item in list) {
-            if (item is! Map) continue;
-            final netQty = int.tryParse((item['netqty'] ?? item['netQty'] ?? '0').toString()) ?? 0;
-            if (netQty == 0) continue;
-            final tsym = (item['tradingsymbol'] ?? item['tradingSymbol'] ?? item['tsym'] ?? '').toString();
-            final ex = (item['exchange'] ?? item['exch'] ?? 'NSE').toString();
-            final prod = (item['producttype'] ?? item['productType'] ?? item['prd'] ?? 'INTRADAY').toString();
-            final symTok = (item['symboltoken'] ?? item['symbolToken'] ?? item['token'] ?? '').toString();
-            final ltp = double.tryParse((item['ltp'] ?? item['lp'] ?? '0').toString()) ?? 0.0;
-            if (tsym.isEmpty) continue;
-            final exitSide = netQty > 0 ? 'SELL' : 'BUY';
-            final upperTsym = tsym.toUpperCase().replaceAll(' ', '');
-            final isOpt = RegExp(r'(?:^|\s|\d)(CE|PE)$').hasMatch(upperTsym) ||
-                RegExp(r'^([A-Z&-]+?)(\d{1,2}[A-Z]{3}\d{2,4})?([CP])(\d+(?:\.\d+)?)$').hasMatch(upperTsym);
-            final double bufferedOptPrice = isOpt && ltp > 0
-                ? (((exitSide == 'SELL' ? math.max(0.05, ltp * 0.985) : ltp * 1.015) * 20.0).round() / 20.0)
-                : 0.0;
-            final res = await _dispatchLiveOrder(
-              account: acc,
-              symbol: tsym,
-              side: exitSide,
-              qty: netQty.abs(),
-              price: isOpt ? bufferedOptPrice : 0.0,
-              orderType: isOpt ? 'LIMIT' : 'MARKET',
-              productType: prod,
-              exchangeOverride: ex,
-              symbolTokenOverride: symTok,
-            );
-            if (res.success) {
-              acc.lastOrderId = res.orderId;
-              accSquared++;
-            }
+        if (posResp.statusCode != 200) return <Map<String, dynamic>>[];
+        final decoded = jsonDecode(posResp.body);
+        final List<dynamic> list = decoded is Map && decoded['data'] is List
+            ? decoded['data'] as List
+            : (decoded is List ? decoded : const []);
+        final out = <Map<String, dynamic>>[];
+        for (final item in list) {
+          if (item is! Map) continue;
+          final rawNet = int.tryParse((item['netqty'] ?? item['netQty'] ?? '0').toString()) ?? 0;
+          final buyQty = int.tryParse((item['buyqty'] ?? item['cfbuyqty'] ?? '0').toString()) ?? 0;
+          final sellQty = int.tryParse((item['sellqty'] ?? item['cfsellqty'] ?? '0').toString()) ?? 0;
+          final netQty = rawNet != 0 ? rawNet : (buyQty - sellQty);
+          if (netQty == 0) continue;
+          final tsym = (item['tradingsymbol'] ?? item['tradingSymbol'] ?? item['tsym'] ?? '').toString().trim();
+          if (tsym.isEmpty) continue;
+          final ex = (item['exchange'] ?? item['exch'] ?? 'NSE').toString().toUpperCase();
+          final rawProd = (item['producttype'] ?? item['productType'] ?? item['prd'] ?? 'INTRADAY').toString().toUpperCase();
+          final prod = rawProd == 'I'
+              ? 'INTRADAY'
+              : (rawProd == 'C' ? 'DELIVERY' : (rawProd == 'M' ? 'CARRYFORWARD' : rawProd));
+          final symTok = (item['symboltoken'] ?? item['symbolToken'] ?? item['token'] ?? '').toString();
+          final avg = double.tryParse((item['buyavgprice'] ?? item['avgprice'] ?? item['netavgprc'] ?? '0').toString()) ?? 0.0;
+          final ltp = double.tryParse((item['ltp'] ?? item['lp'] ?? '0').toString()) ?? avg;
+          final pnl = double.tryParse((item['pnl'] ?? item['m2m'] ?? item['unrealised'] ?? '0').toString()) ?? ((ltp - avg) * netQty);
+          out.add({
+            'account': acc,
+            'accId': accId,
+            'clientId': acc.clientId,
+            'broker': acc.broker,
+            'symbol': tsym,
+            'exchange': ex,
+            'symbolToken': symTok,
+            'productType': prod,
+            'netQty': netQty,
+            'avgPrice': avg,
+            'ltp': ltp > 0 ? ltp : avg,
+            'pnl': pnl,
+          });
+        }
+        return out;
+      } catch (_) {
+        return <Map<String, dynamic>>[];
+      }
+    }).toList();
+
+    final nested = await Future.wait(perAccFutures);
+    return nested.expand((e) => e).toList();
+  }
+
+  /// Squares off a list of open broker position legs cleanly in parallel.
+  Future<(int okCount, List<String> failedMessages)> squareOffPositionLegs(
+    List<Map<String, dynamic>> legs,
+  ) async {
+    if (legs.isEmpty) return (0, <String>[]);
+    final outcomes = await Future.wait(legs.map((leg) async {
+      final int netQty = (leg['netQty'] as num).toInt();
+      if (netQty == 0) return (true, '');
+      ChildAccountConfig? acc = leg['account'] is ChildAccountConfig ? leg['account'] as ChildAccountConfig : null;
+      final cid = (leg['clientId'] ?? '').toString();
+      acc ??= _accounts.where((a) => a.clientId.toUpperCase() == cid.toUpperCase()).firstOrNull;
+      if (acc == null) {
+        final accId = (leg['accId'] as num?)?.toInt();
+        acc = ChildAccountConfig(
+          id: accId?.toString() ?? cid,
+          name: cid,
+          broker: (leg['broker'] ?? 'ANGELONE').toString(),
+          clientId: cid,
+        );
+      }
+      final tsym = (leg['symbol'] ?? '').toString();
+      final ex = (leg['exchange'] ?? 'NSE').toString();
+      final prod = (leg['productType'] ?? 'INTRADAY').toString();
+      final symTok = (leg['symbolToken'] ?? '').toString();
+      final ltp = (leg['ltp'] as num?)?.toDouble() ?? 0.0;
+      final exitSide = netQty > 0 ? 'SELL' : 'BUY';
+      final upperTsym = tsym.toUpperCase().replaceAll(' ', '');
+      final isOpt = RegExp(r'(?:^|\s|\d)(CE|PE)$').hasMatch(upperTsym) ||
+          RegExp(r'^([A-Z&-]+?)(\d{1,2}[A-Z]{3}\d{2,4})?([CP])(\d+(?:\.\d+)?)$').hasMatch(upperTsym);
+      final double bufferedOptPrice = isOpt && ltp > 0
+          ? (((exitSide == 'SELL' ? math.max(0.05, ltp * 0.985) : ltp * 1.015) * 20.0).round() / 20.0)
+          : 0.0;
+      final res = await _dispatchLiveOrder(
+        account: acc,
+        symbol: tsym,
+        side: exitSide,
+        qty: netQty.abs(),
+        price: isOpt ? bufferedOptPrice : 0.0,
+        orderType: isOpt ? 'LIMIT' : 'MARKET',
+        productType: prod,
+        exchangeOverride: ex,
+        symbolTokenOverride: symTok,
+      );
+      if (res.success) {
+        acc.lastOrderId = res.orderId;
+        return (true, '');
+      }
+      return (false, '${acc.broker} ${acc.clientId} ($tsym): ${res.message}');
+    }).toList());
+
+    int okCount = 0;
+    final failed = <String>[];
+    for (final o in outcomes) {
+      if (o.$1) {
+        okCount++;
+      } else if (o.$2.isNotEmpty) {
+        failed.add(o.$2);
+      }
+    }
+    notifyListeners();
+    return (okCount, failed);
+  }
+
+  Future<int> emergencySquareOffAll() async {
+    final detailed = await emergencySquareOffDetailed();
+    return detailed.squaredCount;
+  }
+
+  Future<EmergencyKillSwitchResult> emergencySquareOffDetailed() async {
+    // 1. Freeze Auto-Execute & pause all running strategies FIRST so nothing re-fires during exit
+    try {
+      onEmergencyKillSwitchHook?.call();
+    } catch (_) {}
+
+    final headers = Map<String, String>.from(AuthHeaderHelper.getHeaders());
+    if (_accounts.isEmpty || _accounts.any((a) => a.isActive && (resolveNumericAccId(a) ?? 0) <= 0)) {
+      await fetchServerChildAccountsAndBalances();
+    }
+    final activeAccs = _accounts.where((a) => a.isActive && a.clientId.isNotEmpty).toList();
+
+    // 2. Best-effort cancel any open/pending orders across active accounts
+    int cancelledOrders = 0;
+    final cancelCounts = await Future.wait(activeAccs.map((acc) async {
+      final int? accId = resolveNumericAccId(acc);
+      if (accId == null || accId <= 0) return 0;
+      int accCancelled = 0;
+      try {
+        final histResp = await http
+            .get(Uri.parse('${ApiUrls.baseUrl}/pyBrokerApi/order/history?accId=$accId'), headers: headers)
+            .timeout(const Duration(seconds: 10));
+        if (histResp.statusCode == 200) {
+          final dec = jsonDecode(histResp.body);
+          final List<dynamic> orders = dec is Map && dec['data'] is List
+              ? dec['data'] as List
+              : (dec is List ? dec : const []);
+          for (final o in orders) {
+            if (o is! Map) continue;
+            final st = (o['status'] ?? o['orderstatus'] ?? '').toString().toUpperCase();
+            final isPending = st == 'OPEN' || st == 'PENDING' || st == 'TRIGGER PENDING' || st == 'AFTER MARKET ORDER REQ RECEIVED';
+            if (!isPending) continue;
+            final oid = (o['orderid'] ?? o['orderId'] ?? o['norenordno'] ?? o['uniqueorderid'] ?? '').toString().trim();
+            if (oid.isEmpty) continue;
+            final variety = (o['variety'] ?? 'NORMAL').toString().trim();
+            try {
+              final cResp = await http
+                  .post(
+                    Uri.parse('${ApiUrls.baseUrl}/pyBrokerApi/cancelOrder'),
+                    headers: headers,
+                    body: jsonEncode({'accId': accId, 'orderId': oid, 'variety': variety}),
+                  )
+                  .timeout(const Duration(seconds: 8));
+              if (cResp.statusCode == 200) accCancelled++;
+            } catch (_) {}
           }
         }
       } catch (_) {}
-      return accSquared;
-    }).toList();
-
-    final counts = await Future.wait(futures);
-    for (final c in counts) {
-      squaredCount += c;
+      return accCancelled;
+    }).toList());
+    for (final c in cancelCounts) {
+      cancelledOrders += c;
     }
+
+    // 3. Fetch ALL non-zero open legs across active accounts and square off in parallel
+    final openLegs = await fetchAllOpenPositionLegs();
+    final outcome = await squareOffPositionLegs(openLegs);
     notifyListeners();
-    return squaredCount;
+    return EmergencyKillSwitchResult(
+      targetedLegs: openLegs.length,
+      squaredCount: outcome.$1,
+      cancelledOrdersCount: cancelledOrders,
+      failedMessages: outcome.$2,
+    );
   }
 }

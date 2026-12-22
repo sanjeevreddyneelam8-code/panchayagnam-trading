@@ -10,6 +10,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import '../../../service/copy_trading_engine.dart';
 import '../../../service/live_market_data_service.dart';
+import '../../../service/strategy_engine_service.dart';
 import '../../../service/subscription_service.dart';
 import '../../../reusable_widets/copy_trade_receipt_dialog.dart';
 import '../../../reusable_widets/order_placement_ticket_dialog.dart';
@@ -689,6 +690,7 @@ class _PositionsViewState extends State<PositionsView> {
 
   final List<Map<String, dynamic>> _positions = [];
   bool _isLoadingPositions = false;
+  bool _killSwitchBusy = false;
   DateTime? _lastPositionsFetch;
 
   @override
@@ -993,6 +995,9 @@ class _PositionsViewState extends State<PositionsView> {
     final okCount = outcomes.where((o) => o.$1).length;
     final failedList = outcomes.where((o) => !o.$1).map((o) => '${o.$2}: ${o.$3}').toList();
 
+    // Lock any deployed auto-strategy on this symbol so it NEVER re-enters again today after manual square off
+    StrategyEngineService.markSymbolClosedManuallyToday(sym, reason: 'MANUAL_SQUARE_OFF');
+
     await _fetchRealPositions();
 
     if (!mounted) return;
@@ -1010,104 +1015,32 @@ class _PositionsViewState extends State<PositionsView> {
     );
   }
 
-  void _showEmergencyKillSwitchDialog() {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Row(
-          children: [
-            Icon(Icons.dangerous_rounded, color: Color(0xFFDC2626), size: 28),
-            SizedBox(width: 10),
-            Text('EMERGENCY KILL SWITCH', style: TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF991B1B))),
-          ],
+  Future<void> _executeOneClickKillSwitch() async {
+    if (_killSwitchBusy) return;
+    setState(() => _killSwitchBusy = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      // Immediately pause all running strategies + disarm Auto-Execute before sending exits
+      StrategyEngineService.pauseAllRunningStrategies(reason: 'KILL_SWITCH');
+      final engine = CopyTradingEngine();
+      final res = await engine.emergencySquareOffDetailed();
+      await _fetchRealPositions();
+      if (!mounted) return;
+      final bool hasFail = res.failedMessages.isNotEmpty;
+      final String msg = hasFail
+          ? 'Kill Switch: ${res.squaredCount}/${res.targetedLegs} legs squared off, ${res.cancelledOrdersCount} pending cancelled, all strategies PAUSED. Failed: ${res.failedMessages.join(" | ")}'
+          : '🚨 KILL SWITCH COMPLETE: Squared off ${res.squaredCount}/${res.targetedLegs} positions, cancelled ${res.cancelledOrdersCount} pending orders, and PAUSED all auto strategies.';
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          backgroundColor: hasFail ? const Color(0xFFD97706) : const Color(0xFF991B1B),
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: hasFail ? 8 : 5),
         ),
-        content: SizedBox(
-          width: 440,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFEF2F2),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: const Color(0xFFFCA5A5)),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(Icons.warning_amber_rounded, color: Color(0xFFDC2626), size: 20),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'WARNING: This will instantly cancel ALL 14 pending orders, market square-off all open positions across ALL ${CopyTradingEngine().totalAccountsCount} Brokers, and freeze all automated algo strategies.',
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF7F1D1D)),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-              const Text('Actions to be executed synchronously in < 15ms:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 8),
-              _buildKillSwitchItem('Cancel pending Limit & SL orders across ${CopyTradingEngine().totalAccountsCount} Brokers (14 orders)'),
-              _buildKillSwitchItem('Execute Market Square-Off on 4 open multi-broker legs'),
-              _buildKillSwitchItem('Pause 3 running Algorithmic Strategies'),
-              _buildKillSwitchItem('Halt incoming TradingView webhooks for the day'),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel / Keep Positions Open', style: TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.bold)),
-          ),
-          ElevatedButton.icon(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              final count = _positions.length;
-              setState(() {
-                _positions.clear();
-              });
-              final engine = CopyTradingEngine();
-              await engine.emergencySquareOffAll();
-              if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('KILL SWITCH ACTIVATED: $count positions squared off across ${engine.totalAccountsCount} Brokers. Portfolio is 100% Flat.'),
-                    backgroundColor: const Color(0xFF991B1B),
-                    behavior: SnackBarBehavior.floating,
-                    duration: const Duration(seconds: 4),
-                  ),
-                );
-              }
-            },
-            icon: const Icon(Icons.flash_on_rounded, size: 18),
-            label: const Text('CONFIRM EMERGENCY EXIT'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFDC2626),
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  static Widget _buildKillSwitchItem(String label) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Row(
-        children: [
-          const Icon(Icons.check_circle_outline_rounded, color: Color(0xFFDC2626), size: 14),
-          const SizedBox(width: 6),
-          Expanded(child: Text(label, style: const TextStyle(fontSize: 11.5, color: Color(0xFF334155)))),
-        ],
-      ),
-    );
+      );
+    } finally {
+      if (mounted) setState(() => _killSwitchBusy = false);
+    }
   }
 
   void _showTrailingSlConfigDialog() {
@@ -1317,20 +1250,24 @@ class _PositionsViewState extends State<PositionsView> {
                       label: Text(_trailingSlActive ? 'Trailing SL: ARMED 🟢' : 'Trailing SL: OFF', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                     ),
                     const SizedBox(width: 10),
-                    // EMERGENCY KILL SWITCH
-                    if (_positions.isNotEmpty)
-                      ElevatedButton.icon(
-                        onPressed: _showEmergencyKillSwitchDialog,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFFDC2626),
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                          elevation: 3,
-                        ),
-                        icon: const Icon(Icons.dangerous_rounded, size: 18),
-                        label: const Text('🚨 EMERGENCY KILL SWITCH', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w900, letterSpacing: 0.3)),
+                    // EMERGENCY KILL SWITCH (1-Click Square All + Pause Strategies)
+                    ElevatedButton.icon(
+                      onPressed: _killSwitchBusy ? null : _executeOneClickKillSwitch,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFFDC2626),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        elevation: 3,
                       ),
+                      icon: _killSwitchBusy
+                          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                          : const Icon(Icons.dangerous_rounded, size: 18),
+                      label: Text(
+                        _killSwitchBusy ? 'SQUARING ALL...' : '🚨 SQUARE ALL (KILL SWITCH)',
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w900, letterSpacing: 0.3),
+                      ),
+                    ),
                   ],
                 ),
               ],
@@ -3700,6 +3637,8 @@ class _PaperTradingViewState extends State<PaperTradingView> {
         headers: AuthHeaderHelper.getHeaders(),
         body: jsonEncode(payload),
       ).timeout(const Duration(seconds: 8));
+
+      StrategyEngineService.markSymbolClosedManuallyToday(symbol.toString(), reason: 'MANUAL_SQUARE_OFF');
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
