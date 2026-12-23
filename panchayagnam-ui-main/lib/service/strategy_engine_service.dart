@@ -129,6 +129,8 @@ class SavedAlgoStrategyRecord {
     String? programCode,
     int? qty,
     String? exchange,
+    double? stopLossPct,
+    double? targetPct,
     double? dailyTargetInr,
     double? dailyMaxLossInr,
     String? lastTradeDate,
@@ -149,8 +151,8 @@ class SavedAlgoStrategyRecord {
         programCode: programCode ?? this.programCode,
         qty: qty ?? this.qty,
         exchange: exchange ?? this.exchange,
-        stopLossPct: stopLossPct,
-        targetPct: targetPct,
+        stopLossPct: stopLossPct ?? this.stopLossPct,
+        targetPct: targetPct ?? this.targetPct,
         dailyTargetInr: dailyTargetInr ?? this.dailyTargetInr,
         dailyMaxLossInr: dailyMaxLossInr ?? this.dailyMaxLossInr,
         status: status ?? this.status,
@@ -541,7 +543,7 @@ class StrategyEngineService {
     } catch (_) {}
   }
 
-  static void openPaperPosition({
+  static bool openPaperPosition({
     required String strategyId,
     required String strategyName,
     required String symbol,
@@ -549,6 +551,14 @@ class StrategyEngineService {
     required int qty,
     required double entryPrice,
   }) {
+    final today = todayIstDate();
+    final existingPaperStrats = loadSavedStrategies(isPaper: true);
+    final matchedStrat = existingPaperStrats.where((s) => s.id == strategyId).firstOrNull;
+    if (matchedStrat != null &&
+        matchedStrat.lastTradeDate == today &&
+        matchedStrat.dailyCycleState != 'IDLE') {
+      return false; // Strictly 1 entry per day! Wait until tomorrow.
+    }
     final canon = canonicalSymbol(symbol);
     final items = loadPaperPositions()
       ..removeWhere((p) => p['strategyId'] == strategyId);
@@ -578,6 +588,7 @@ class StrategyEngineService {
       remarks: 'Simulated Entry (${side.toUpperCase()} $qty @ ₹${entryPrice.toStringAsFixed(2)})',
     );
     _bumpRevision();
+    return true;
   }
 
   static void closePaperPosition(String strategyId, {String reason = 'MANUAL_PAPER_CLOSE', double? overridePnl}) {
@@ -747,7 +758,20 @@ class StrategyEngineService {
     final today = todayIstDate();
     bool changed = false;
     final out = <SavedAlgoStrategyRecord>[];
-    for (final s in list) {
+    for (final rawS in list) {
+      var s = rawS;
+      // Ensure MCX Crude Oil Mini uses 10 lot size and realistic per-trade % limits
+      if (s.instrument.toUpperCase().contains('CRUDEOILM') && s.qty == 20) {
+        s = s.copyWith(qty: 10);
+        changed = true;
+      }
+      if (s.targetPct > 15.0 || s.targetPct <= 0.1 || s.stopLossPct <= 0.1 || s.stopLossPct > 10.0) {
+        s = s.copyWith(
+          targetPct: (s.targetPct > 15.0 || s.targetPct <= 0.1) ? 2.0 : s.targetPct,
+          stopLossPct: (s.stopLossPct <= 0.1 || s.stopLossPct > 10.0) ? 1.0 : s.stopLossPct,
+        );
+        changed = true;
+      }
       if (s.lastTradeDate.isNotEmpty && s.lastTradeDate != today) {
         // New trading day! Repeat ONLY if human left status == 'RUNNING'; if 'PAUSED', stay PAUSED & IDLE.
         out.add(s.copyWith(
@@ -852,14 +876,14 @@ class StrategyEngineService {
     }
   }
 
-  static void updateDailyLimits(String id, double dailyTargetInr, double dailyMaxLossInr, {bool isPaper = false}) {
+  static void updatePercentLimits(String id, double targetPct, double stopLossPct, {bool isPaper = false}) {
     final existing = loadSavedStrategies(isPaper: isPaper);
     bool changed = false;
     for (int i = 0; i < existing.length; i++) {
       if (existing[i].id == id) {
         existing[i] = existing[i].copyWith(
-          dailyTargetInr: dailyTargetInr.clamp(50.0, 1000000.0),
-          dailyMaxLossInr: dailyMaxLossInr.clamp(50.0, 1000000.0),
+          targetPct: targetPct.clamp(0.1, 25.0),
+          stopLossPct: stopLossPct.clamp(0.1, 25.0),
         );
         changed = true;
       }
@@ -1079,14 +1103,16 @@ class StrategyEngineService {
             ? ((isBuy ? (curLtp - entryPx) : (entryPx - curLtp)) * qty)
             : prevPnl;
 
-        final double tgtInr = s?.dailyTargetInr ?? 1500.0;
-        final double slInr = s?.dailyMaxLossInr ?? 700.0;
-        final bool targetHit = tgtInr > 0 && paperPnl >= tgtInr;
-        final bool slHit = slInr > 0 && paperPnl <= -slInr;
+        final double paperNotional = entryPx * qty;
+        final double paperPnlPct = paperNotional > 0 ? (paperPnl / paperNotional) * 100.0 : 0.0;
+        final double tgtPct = (s != null && s.targetPct > 0 && s.targetPct <= 25.0) ? s.targetPct : 2.0;
+        final double slPct = (s != null && s.stopLossPct > 0 && s.stopLossPct <= 25.0) ? s.stopLossPct : 1.0;
+        final bool targetHit = tgtPct > 0 && paperPnlPct >= tgtPct;
+        final bool slHit = slPct > 0 && paperPnlPct <= -slPct;
         if (targetHit || slHit) {
           final label = targetHit
-              ? 'PAPER TARGET HIT (+₹${paperPnl.toStringAsFixed(0)})'
-              : 'PAPER SL HIT (-₹${paperPnl.abs().toStringAsFixed(0)})';
+              ? 'Today Target Reached (+${paperPnlPct.toStringAsFixed(2)}% / +₹${paperPnl.toStringAsFixed(0)}) • Auto-Exited (Next day will work)'
+              : 'Today Stop Loss Reached (-${paperPnlPct.abs().toStringAsFixed(2)}% / -₹${paperPnl.abs().toStringAsFixed(0)}) • Auto-Exited (Next day will work)';
           final exitSide = isBuy ? 'SELL' : 'BUY';
           recordPaperOrder(
             strategyId: sid,
@@ -1102,7 +1128,9 @@ class StrategyEngineService {
           if (s != null) {
             exitedPaperStrategies.add((id: s.id, label: label, pnl: paperPnl));
           }
-          lastAutoExitAlert.value = '🧪 ${s?.name ?? targetCanon}: $label @ ₹${curLtp.toStringAsFixed(2)}';
+          lastAutoExitAlert.value = targetHit
+              ? '🎯 ${s?.name ?? targetCanon}: Today Target Reached (+${paperPnlPct.toStringAsFixed(2)}%) & Auto-Exited! Tomorrow it will work automatically.'
+              : '🛑 ${s?.name ?? targetCanon}: Today Stop Loss Reached (-${paperPnlPct.abs().toStringAsFixed(2)}%) & Auto-Exited! Tomorrow it will work automatically.';
           paperChanged = true;
           anyUpdated = true;
           continue;
@@ -1187,6 +1215,7 @@ class StrategyEngineService {
         }
 
         double livePnl = 0.0;
+        double liveNotional = 0.0;
         final q = quoteSvc.getQuote(targetCanon);
         for (final leg in matchingLegs) {
           final netQty = (leg['netQty'] as num).toInt();
@@ -1196,12 +1225,16 @@ class StrategyEngineService {
           if (_isLikelyMcxUsdGlitch(targetCanon, useLtp, avgPrice)) {
             useLtp = brokerLtp > 0 ? brokerLtp : avgPrice;
           }
+          if (avgPrice > 0) {
+            liveNotional += avgPrice * netQty.abs();
+          }
           if (useLtp > 0 && avgPrice > 0) {
             livePnl += (useLtp - avgPrice) * netQty;
           } else {
             livePnl += (leg['pnl'] as num?)?.toDouble() ?? 0.0;
           }
         }
+        final double livePnlPct = liveNotional > 0 ? (livePnl / liveNotional) * 100.0 : 0.0;
 
         if ((livePnl - s.realizedTodayPnl).abs() >= 0.05) {
           final curList = loadSavedStrategies(isPaper: false);
@@ -1214,8 +1247,10 @@ class StrategyEngineService {
           anyUpdated = true;
         }
 
-        final bool targetHit = s.dailyTargetInr > 0 && livePnl >= s.dailyTargetInr;
-        final bool slHit = s.dailyMaxLossInr > 0 && livePnl <= -s.dailyMaxLossInr;
+        final double tgtPct = (s.targetPct > 0 && s.targetPct <= 25.0) ? s.targetPct : 2.0;
+        final double slPct = (s.stopLossPct > 0 && s.stopLossPct <= 25.0) ? s.stopLossPct : 1.0;
+        final bool targetHit = tgtPct > 0 && livePnlPct >= tgtPct;
+        final bool slHit = slPct > 0 && livePnlPct <= -slPct;
         if ((targetHit || slHit) && !_inFlightExitStrategyIds.contains(s.id)) {
           _inFlightExitStrategyIds.add(s.id);
           try {
@@ -1223,8 +1258,8 @@ class StrategyEngineService {
             if (exitRes.$1 > 0 || exitRes.$2.isEmpty) {
               _cachedLiveLegs.removeWhere((leg) => canonicalSymbol((leg['symbol'] ?? '').toString()) == targetCanon);
               final label = targetHit
-                  ? 'TARGET HIT (+₹${livePnl.toStringAsFixed(0)})'
-                  : 'MAX LOSS SL HIT (-₹${livePnl.abs().toStringAsFixed(0)})';
+                  ? 'Today Target Reached (+${livePnlPct.toStringAsFixed(2)}% / +₹${livePnl.toStringAsFixed(0)}) • Auto-Exited (Next day will work)'
+                  : 'Today Stop Loss Reached (-${livePnlPct.abs().toStringAsFixed(2)}% / -₹${livePnl.abs().toStringAsFixed(0)}) • Auto-Exited (Next day will work)';
               markStrategyDoneToday(s.id, reason: label, pnl: livePnl, isPaper: false);
               final int netQtySum = matchingLegs.fold<int>(0, (acc, l) => acc + ((l['netQty'] as num?)?.toInt() ?? 0).abs());
               final int firstQty = matchingLegs.isNotEmpty ? ((matchingLegs.first['netQty'] as num?)?.toInt() ?? 1) : 1;
@@ -1243,7 +1278,9 @@ class StrategyEngineService {
                 remarks: '$label @ ₹${lastPx.toStringAsFixed(2)}',
                 pnl: livePnl,
               );
-              lastAutoExitAlert.value = '⚡ ${s.name}: Auto Squared Off — $label across ${exitRes.$1} broker(s)!';
+              lastAutoExitAlert.value = targetHit
+                  ? '🎯 ${s.name}: Today Target Reached (+${livePnlPct.toStringAsFixed(2)}%) & Auto-Exited! Tomorrow it will work automatically.'
+                  : '🛑 ${s.name}: Today Stop Loss Reached (-${livePnlPct.abs().toStringAsFixed(2)}%) & Auto-Exited! Tomorrow it will work automatically.';
               anyUpdated = true;
             }
           } finally {

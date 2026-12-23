@@ -39,8 +39,8 @@ class AlgoStrategyModel {
   final String programCode;
   final int qty;
   final String exchange;
-  final double stopLossPct;
-  final double targetPct;
+  double stopLossPct;
+  double targetPct;
   double dailyTargetInr;
   double dailyMaxLossInr;
   String status; // 'RUNNING', 'PAUSED'
@@ -225,59 +225,59 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   final List<MarketplaceTemplate> _marketplaceTemplates = [
     MarketplaceTemplate(
       id: 'AUTO-201',
-      title: 'NIFTYBEES 15m Pullback + Trend Rider (₹1,500 Target · ₹700 Max SL)',
+      title: 'NIFTYBEES 15m Pullback + Trend Rider (1.8% Target · 0.9% Max SL)',
       category: 'Disciplined ETF Trend · Intraday MIS',
-      description: '1 entry per trading day on NIFTYBEES-EQ: Buy EMA(9) > EMA(21) above EMA(50) & RSI 50-72. Auto-exits at ₹1,500 profit or ₹700 max loss and waits for next day.',
+      description: '1 entry per trading day on NIFTYBEES-EQ: Buy EMA(9) > EMA(21) above EMA(50) & RSI 50-72. Auto-exits at +1.8% target or -0.9% stop loss and waits for tomorrow.',
       instrument: 'NIFTYBEES-EQ',
       timeframe: '15m / Intraday',
-      indicators: 'EMA(9/21/50) + RSI(14) • ₹1,500 Target / ₹700 SL',
+      indicators: 'EMA(9/21/50) + RSI(14) • 1.8% Target / 0.9% SL',
       winRate: 64.0,
       maxDrawdown: 0.9,
-      targetRoi: 48.6,
+      targetRoi: 1.8,
       cagr1y: 48.6,
       capitalReq: '₹11,000 MIS',
       risk: 'LOW',
       sharpeRatio: 2.35,
       calmarRatio: 3.10,
-      tags: ['DAILY 1-TRADE', 'NIFTYBEES', '₹1,500 TARGET', '₹700 SL'],
+      tags: ['DAILY 1-TRADE', 'NIFTYBEES', '1.8% TARGET', '0.9% SL'],
       monthlyPnl: [4.2, 3.8, 1.5, 5.1, 3.9, 2.8, 4.6, 2.1, 5.4, 3.7, 4.1, 4.8],
     ),
     MarketplaceTemplate(
       id: 'AUTO-202',
-      title: 'HDFCBANK 15m Supertrend + EMA20 (₹1,500 Target · ₹700 Max SL)',
+      title: 'HDFCBANK 15m Supertrend + EMA20 (1.5% Target · 0.75% Max SL)',
       category: 'Large-Cap Momentum · Intraday MIS',
-      description: '1 entry per trading day on HDFCBANK-EQ: Supertrend(10, 2.5) + Close >= EMA(20) + RSI < 70. Auto-exits at ₹1,500 profit or ₹700 max loss.',
+      description: '1 entry per trading day on HDFCBANK-EQ: Supertrend(10, 2.5) + Close >= EMA(20) + RSI < 70. Auto-exits at +1.5% target or -0.75% stop loss and waits for tomorrow.',
       instrument: 'HDFCBANK-EQ',
       timeframe: '15m / Intraday',
-      indicators: 'Supertrend(10, 2.5) + EMA(20) • ₹1,500 Target / ₹700 SL',
+      indicators: 'Supertrend(10, 2.5) + EMA(20) • 1.5% Target / 0.75% SL',
       winRate: 62.5,
       maxDrawdown: 0.75,
-      targetRoi: 44.2,
+      targetRoi: 1.5,
       cagr1y: 44.2,
       capitalReq: '₹12,000 MIS',
       risk: 'LOW',
       sharpeRatio: 2.18,
       calmarRatio: 2.95,
-      tags: ['DAILY 1-TRADE', 'HDFCBANK', '₹1,500 TARGET', '₹700 SL'],
+      tags: ['DAILY 1-TRADE', 'HDFCBANK', '1.5% TARGET', '0.75% SL'],
       monthlyPnl: [3.6, 2.9, -0.4, 4.4, 3.5, 2.2, 4.9, 1.8, 4.2, 3.1, 3.8, 4.0],
     ),
     MarketplaceTemplate(
       id: 'AUTO-203',
-      title: 'RELIANCE 5m Bollinger + RSI Reversal (₹1,500 Target · ₹700 Max SL)',
+      title: 'RELIANCE 5m Bollinger + RSI Reversal (1.6% Target · 0.8% Max SL)',
       category: 'Mean-Reversion Range · Intraday MIS',
-      description: '1 entry per trading day on RELIANCE-EQ: Bollinger Bands(20,2) + RSI(14) reversal. Auto-exits at ₹1,500 profit or ₹700 max loss.',
+      description: '1 entry per trading day on RELIANCE-EQ: Bollinger Bands(20,2) + RSI(14) reversal. Auto-exits at +1.6% target or -0.8% stop loss and waits for tomorrow.',
       instrument: 'RELIANCE-EQ',
       timeframe: '5m / Intraday',
-      indicators: 'BB(20,2) + RSI(14) • ₹1,500 Target / ₹700 SL',
+      indicators: 'BB(20,2) + RSI(14) • 1.6% Target / 0.8% SL',
       winRate: 66.0,
       maxDrawdown: 0.8,
-      targetRoi: 51.8,
+      targetRoi: 1.6,
       cagr1y: 51.8,
       capitalReq: '₹12,500 MIS',
       risk: 'LOW-MEDIUM',
       sharpeRatio: 2.42,
       calmarRatio: 3.25,
-      tags: ['DAILY 1-TRADE', 'RELIANCE', '₹1,500 TARGET', '₹700 SL'],
+      tags: ['DAILY 1-TRADE', 'RELIANCE', '1.6% TARGET', '0.8% SL'],
       monthlyPnl: [4.8, 3.4, 2.1, 5.2, 4.0, -0.6, 5.7, 3.1, 4.9, 3.8, 4.4, 5.0],
     ),
     MarketplaceTemplate(
@@ -504,21 +504,21 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     ),
     MarketplaceTemplate(
       id: 'AUTO-204',
-      title: 'MCX Crude Oil Mini (₹25K–₹35K) Smart Trend (₹1,500 Target · ₹700 SL)',
-      category: 'MCX Commodities · ₹25k–₹35k Capital',
-      description: 'Built for ₹25,000–₹35,000 MCX capital (20 Qty / 2 Mini Lots CRUDEOILM ~₹29,000 MIS): 1 entry/day on EMA(9/21) + VWAP + RSI alignment. Auto-exits at ₹1,500 profit or ₹700 max loss.',
+      title: 'MCX Crude Oil Mini (Lot 10 · 2.0% Target · 1.0% SL)',
+      category: 'MCX Commodities · 1 Mini Lot (10 Qty)',
+      description: '1 entry per trading day on CRUDEOILM-FUT (Lot Size 10): EMA(9/21) + VWAP + RSI alignment. Auto-exits at +2.0% target or -1.0% stop loss and waits for tomorrow.',
       instrument: 'CRUDEOILM-FUT',
       timeframe: '5m / MCX',
-      indicators: 'EMA(9/21) + VWAP + RSI(14) • 20 Qty (2 Mini Lots ~₹29,000 MIS)',
+      indicators: 'EMA(9/21) + VWAP + RSI(14) • Lot Size 10 • 2.0% Target / 1.0% SL',
       winRate: 68.5,
-      maxDrawdown: 1.8,
-      targetRoi: 58.4,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
       cagr1y: 58.4,
-      capitalReq: '₹29,000 MIS (₹25k–₹35k)',
+      capitalReq: '₹25,000–₹35,000 MIS',
       risk: 'LOW-MEDIUM',
       sharpeRatio: 2.54,
       calmarRatio: 3.35,
-      tags: ['MCX ₹25K-35K', 'CRUDEOILM', 'DAILY 1-TRADE', '₹1,500 TARGET'],
+      tags: ['MCX LOT 10', 'CRUDEOILM', 'DAILY 1-TRADE', '2.0% TARGET'],
       monthlyPnl: [5.1, 4.2, -1.0, 6.3, 4.8, 3.2, 5.9, 2.7, 6.1, 4.4, 5.2, 5.8],
     ),
   ];
@@ -1293,7 +1293,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             'Mode: ${_effectivePaperMode ? "🧪 PAPER SANDBOX (Simulated orders only)" : "🔴 LIVE BROKER EXECUTION (Real Orders)"}\n\n'
             '• Only RESUMED / RUNNING strategies ($runningCount active) will auto-execute.\n'
             '• PAUSED strategies ($pausedCount paused) will NOT be touched.\n'
-            '• Strictly 1 entry per day per strategy, with auto-exit at Daily Profit Target / Max Loss SL (default ₹1,500 / ₹700).\n\n'
+            '• Strictly 1 entry per day per strategy, with auto-exit at Target % / Stop Loss % (resumes next trading day automatically).\n\n'
             'Turn Auto-Execute ON now?',
             style: const TextStyle(fontSize: 13, height: 1.45, color: Color(0xFF334155)),
           ),
@@ -1616,6 +1616,31 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
   Future<void> _simulateStrategySignal(AlgoStrategyModel strategy, {bool showDialogPopup = true, String? overrideSide}) async {
     final bool isPaper = _effectivePaperMode;
+    final String today = StrategyEngineService.todayIstDate();
+    final persisted = StrategyEngineService.loadSavedStrategies(isPaper: isPaper)
+        .where((st) => st.id == strategy.id)
+        .firstOrNull;
+    final effectiveCycle = persisted?.dailyCycleState ?? strategy.dailyCycleState;
+    final effectiveDate = persisted?.lastTradeDate ?? strategy.lastTradeDate;
+    if (effectiveDate == today && effectiveCycle != 'IDLE') {
+      if (showDialogPopup && mounted) {
+        final reason = persisted?.dailyExitReason ?? strategy.dailyExitReason;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              reason.isNotEmpty
+                  ? '✓ ${strategy.name}: $reason'
+                  : '✓ ${strategy.name}: Already traded once today. It will work again tomorrow automatically.',
+            ),
+            backgroundColor: const Color(0xFF6B21A8),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 4),
+          ),
+        );
+      }
+      return;
+    }
+
     final engine = CopyTradingEngine()..syncWithStorage();
     if (!isPaper) {
       if (engine.accounts.length <= 1) {
@@ -1711,7 +1736,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     }
 
     if (isPaper) {
-      StrategyEngineService.openPaperPosition(
+      final opened = StrategyEngineService.openPaperPosition(
         strategyId: strategy.id,
         strategyName: strategy.name,
         symbol: tradableSymbol,
@@ -1726,8 +1751,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('🧪 PAPER $side: $qty $tradableSymbol @ ₹${livePrice.toStringAsFixed(2)} — Monitoring Target ₹${strategy.dailyTargetInr.toStringAsFixed(0)} / SL ₹${strategy.dailyMaxLossInr.toStringAsFixed(0)}.'),
-          backgroundColor: const Color(0xFFD97706),
+          content: Text(opened
+              ? '🧪 PAPER $side: $qty $tradableSymbol @ ₹${livePrice.toStringAsFixed(2)} — Monitoring +${strategy.targetPct.toStringAsFixed(1)}% Target / -${strategy.stopLossPct.toStringAsFixed(1)}% SL (1 trade/day).'
+              : '✓ ${strategy.name}: Already completed today — tomorrow it will run again.'),
+          backgroundColor: opened ? const Color(0xFFD97706) : const Color(0xFF6B21A8),
           behavior: SnackBarBehavior.floating,
           duration: const Duration(seconds: 4),
         ),
@@ -2100,16 +2127,14 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             ),
             ElevatedButton.icon(
               onPressed: () {
-                final int defaultQty = template.id == 'AUTO-201'
-                    ? 200
-                    : (template.id == 'AUTO-202'
-                        ? 60
-                        : (template.id == 'AUTO-203' ? 50 : (template.id == 'AUTO-204' ? 20 : 1)));
+                final int defaultQty = _defaultQtyForTemplate(template);
                 final symExch = template.instrument.toUpperCase().contains('CRUDEOIL') ||
                         template.instrument.toUpperCase().contains('GOLD') ||
                         template.instrument.toUpperCase().contains('SILVER')
                     ? 'MCX'
                     : 'NSE';
+                final double tgtPct = (template.targetRoi > 0 && template.targetRoi <= 15.0) ? template.targetRoi : 2.0;
+                final double slPct = (template.maxDrawdown > 0 && template.maxDrawdown <= 10.0) ? template.maxDrawdown : 1.0;
                 final initialStatus = _autoExecuteArmed ? 'PAUSED' : 'RUNNING';
                 final newStrat = AlgoStrategyModel(
                   id: 'USR-${DateTime.now().millisecondsSinceEpoch % 100000}',
@@ -2120,8 +2145,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                   indicatorRule: template.indicators,
                   qty: defaultQty,
                   exchange: symExch,
-                  stopLossPct: template.maxDrawdown,
-                  targetPct: template.targetRoi,
+                  stopLossPct: slPct,
+                  targetPct: tgtPct,
                   dailyTargetInr: 1500.0,
                   dailyMaxLossInr: 700.0,
                   status: initialStatus,
@@ -4027,12 +4052,14 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                         ],
                         ElevatedButton.icon(
                           onPressed: _isExecutingSimulation ||
-                                  !_strategies.any((s) => s.status == 'RUNNING')
+                                  !_strategies.any((s) => s.status == 'RUNNING' && s.dailyCycleState == 'IDLE')
                               ? null
                               : () {
-                                  final firstRunning = _strategies.where((s) => s.status == 'RUNNING').firstOrNull;
-                                  if (firstRunning != null) {
-                                    _simulateStrategySignal(firstRunning);
+                                  final firstReady = _strategies
+                                      .where((s) => s.status == 'RUNNING' && s.dailyCycleState == 'IDLE')
+                                      .firstOrNull;
+                                  if (firstReady != null) {
+                                    _simulateStrategySignal(firstReady);
                                   }
                                 },
                           icon: _isExecutingSimulation
@@ -4456,7 +4483,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                       const SizedBox(height: 2),
                       Text(
                         _isPaperView
-                            ? 'Test instant BUY/SELL paper orders with live market prices & auto ₹1,500 Target / ₹700 SL exit monitoring.'
+                            ? 'Test instant BUY/SELL paper orders with live market prices & auto Target (%) / SL (%) exit monitoring.'
                             : 'Orders fill first on Master Demat (${master.broker} • ${master.clientId.isEmpty ? 'Active' : master.clientId}), then automatically replicate across all $childCount active Child Demats.',
                         style: TextStyle(fontSize: 11.5, color: textSub),
                       ),
@@ -5031,40 +5058,40 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     );
   }
 
-  Future<void> _showEditRupeeLimitsDialog(AlgoStrategyModel s) async {
-    final targetCtrl = TextEditingController(text: s.dailyTargetInr.toStringAsFixed(0));
-    final lossCtrl = TextEditingController(text: s.dailyMaxLossInr.toStringAsFixed(0));
+  Future<void> _showEditPercentLimitsDialog(AlgoStrategyModel s) async {
+    final targetCtrl = TextEditingController(text: s.targetPct.toStringAsFixed(2));
+    final lossCtrl = TextEditingController(text: s.stopLossPct.toStringAsFixed(2));
     final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        title: const Text('Daily Profit Target & Max Loss (₹)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+        title: const Text('Target & Stop Loss (%)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
         content: SizedBox(
-          width: 380,
+          width: 390,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               const Text(
-                'Strategy enters at most once per day. As soon as combined live M2M hits either Profit Target or Max Loss (or you square off manually), it exits cleanly and waits until next trading day (unless paused).',
+                'Strategy executes once per trading day. As soon as live % move hits either Target (%) or Stop Loss (%), it exits automatically and resumes tomorrow.',
                 style: TextStyle(fontSize: 12, color: Color(0xFF475569)),
               ),
               const SizedBox(height: 14),
               TextField(
                 controller: targetCtrl,
-                keyboardType: TextInputType.number,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: const InputDecoration(
-                  labelText: 'Daily Profit Target (₹) — Auto Exit',
-                  prefixText: '₹ ',
+                  labelText: 'Target Profit (%) — Auto Exit',
+                  suffixText: '%',
                   border: OutlineInputBorder(),
                 ),
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: lossCtrl,
-                keyboardType: TextInputType.number,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: const InputDecoration(
-                  labelText: 'Daily Max Loss (₹) — Auto Stop Exit',
-                  prefixText: '₹ ',
+                  labelText: 'Max Stop Loss (%) — Auto Stop Exit',
+                  suffixText: '%',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -5076,18 +5103,18 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
-            child: const Text('Save Limits'),
+            child: const Text('Save % Limits'),
           ),
         ],
       ),
     );
     if (saved == true && mounted) {
-      final newTgt = (double.tryParse(targetCtrl.text.trim()) ?? s.dailyTargetInr).clamp(50.0, 1000000.0);
-      final newLoss = (double.tryParse(lossCtrl.text.trim()) ?? s.dailyMaxLossInr).clamp(50.0, 1000000.0);
-      StrategyEngineService.updateDailyLimits(s.id, newTgt, newLoss, isPaper: _isPaperView);
+      final newTgtPct = (double.tryParse(targetCtrl.text.trim()) ?? s.targetPct).clamp(0.1, 25.0);
+      final newSlPct = (double.tryParse(lossCtrl.text.trim()) ?? s.stopLossPct).clamp(0.1, 25.0);
+      StrategyEngineService.updatePercentLimits(s.id, newTgtPct, newSlPct, isPaper: _isPaperView);
       setState(() {
-        s.dailyTargetInr = newTgt;
-        s.dailyMaxLossInr = newLoss;
+        s.targetPct = newTgtPct;
+        s.stopLossPct = newSlPct;
       });
     }
     targetCtrl.dispose();
@@ -5196,8 +5223,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             final ltp = (q != null && q.ltp > 0) ? q.ltp : ((g['ltp'] as num?)?.toDouble() ?? avg);
             final pnl = (ltp > 0 && avg > 0) ? ((ltp - avg) * totalQty) : ((g['livePnl'] as num?)?.toDouble() ?? 0.0);
             final matched = _strategies.where((st) => StrategyEngineService.canonicalSymbol(st.activeSymbol.isNotEmpty ? st.activeSymbol : st.instrument) == canon).firstOrNull;
-            final double tgtInr = matched?.dailyTargetInr ?? 1500.0;
-            final double slInr = matched?.dailyMaxLossInr ?? 700.0;
+            final double tgtPct = (matched != null && matched.targetPct > 0 && matched.targetPct <= 25.0)
+                ? matched.targetPct
+                : 2.0;
+            final double slPct = (matched != null && matched.stopLossPct > 0 && matched.stopLossPct <= 25.0)
+                ? matched.stopLossPct
+                : 1.0;
             return _buildWatchTradeRow(
               isPaper: false,
               title: matched?.name ?? sym,
@@ -5207,8 +5238,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               entryPrice: avg,
               ltp: ltp,
               pnl: pnl,
-              targetInr: tgtInr,
-              maxLossInr: slInr,
+              targetPct: tgtPct,
+              stopLossPct: slPct,
               onExit: () => _exitLiveBrokerPositionGroup(g),
             );
           }),
@@ -5226,8 +5257,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             final ltp = (q != null && q.ltp > 0) ? q.ltp : ((p['ltp'] as num?)?.toDouble() ?? entry);
             final pnl = (ltp > 0 && entry > 0) ? ((isBuy ? (ltp - entry) : (entry - ltp)) * qty) : ((p['pnl'] as num?)?.toDouble() ?? 0.0);
             final matched = _strategies.where((st) => st.id == sid || StrategyEngineService.canonicalSymbol(st.activeSymbol.isNotEmpty ? st.activeSymbol : st.instrument) == canon).firstOrNull;
-            final double tgtInr = matched?.dailyTargetInr ?? 1500.0;
-            final double slInr = matched?.dailyMaxLossInr ?? 700.0;
+            final double tgtPct = (matched != null && matched.targetPct > 0 && matched.targetPct <= 25.0)
+                ? matched.targetPct
+                : 2.0;
+            final double slPct = (matched != null && matched.stopLossPct > 0 && matched.stopLossPct <= 25.0)
+                ? matched.stopLossPct
+                : 1.0;
             return _buildWatchTradeRow(
               isPaper: true,
               title: sName,
@@ -5237,8 +5272,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               entryPrice: entry,
               ltp: ltp,
               pnl: pnl,
-              targetInr: tgtInr,
-              maxLossInr: slInr,
+              targetPct: tgtPct,
+              stopLossPct: slPct,
               onExit: () {
                 StrategyEngineService.closePaperPosition(sid, reason: 'MANUAL_WATCH_EXIT', overridePnl: pnl);
                 setState(() => _reloadStrategiesFromStorage());
@@ -5259,17 +5294,19 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     required double entryPrice,
     required double ltp,
     required double pnl,
-    required double targetInr,
-    required double maxLossInr,
+    required double targetPct,
+    required double stopLossPct,
     required VoidCallback onExit,
   }) {
     final bool isProf = pnl >= 0;
-    final double targetPct = targetInr > 0 ? (pnl / targetInr).clamp(0.0, 1.0) : 0.0;
-    final double lossPct = maxLossInr > 0 && pnl < 0 ? (pnl.abs() / maxLossInr).clamp(0.0, 1.0) : 0.0;
-    final double progressVal = isProf ? targetPct : lossPct;
+    final double notional = entryPrice * qty;
+    final double pnlPct = notional > 0 ? (pnl / notional) * 100.0 : 0.0;
+    final double tgtProgress = targetPct > 0 && isProf ? (pnlPct / targetPct).clamp(0.0, 1.0) : 0.0;
+    final double slProgress = stopLossPct > 0 && !isProf ? (pnlPct.abs() / stopLossPct).clamp(0.0, 1.0) : 0.0;
+    final double progressVal = isProf ? tgtProgress : slProgress;
     final String distanceText = isProf
-        ? '₹${(targetInr - pnl).clamp(0.0, targetInr).toStringAsFixed(0)} left to Target ₹${targetInr.toStringAsFixed(0)} (${(targetPct * 100).round()}%)'
-        : '₹${(maxLossInr - pnl.abs()).clamp(0.0, maxLossInr).toStringAsFixed(0)} buffer left before ₹${maxLossInr.toStringAsFixed(0)} Max Loss SL';
+        ? '${(targetPct - pnlPct).clamp(0.0, targetPct).toStringAsFixed(2)}% left to Target +${targetPct.toStringAsFixed(1)}% (${(tgtProgress * 100).round()}%)'
+        : '${(stopLossPct - pnlPct.abs()).clamp(0.0, stopLossPct).toStringAsFixed(2)}% buffer left before -${stopLossPct.toStringAsFixed(1)}% Stop Loss';
 
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
@@ -5320,11 +5357,11 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      'P&L: ${isProf ? '+' : '-'}₹${pnl.abs().toStringAsFixed(2)}',
-                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w900, color: isProf ? const Color(0xFF34D399) : const Color(0xFFF87171)),
+                      '${pnlPct >= 0 ? "+" : "-"}${pnlPct.abs().toStringAsFixed(2)}% (${isProf ? '+' : '-'}₹${pnl.abs().toStringAsFixed(2)})',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: isProf ? const Color(0xFF34D399) : const Color(0xFFF87171)),
                     ),
                     Text(
-                      isProf ? 'TGT ₹${targetInr.toStringAsFixed(0)}' : 'SL -₹${maxLossInr.toStringAsFixed(0)}',
+                      isProf ? 'TGT +${targetPct.toStringAsFixed(1)}%' : 'SL -${stopLossPct.toStringAsFixed(1)}%',
                       style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF94A3B8)),
                     ),
                   ],
@@ -5365,13 +5402,15 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       ? 200
       : (t.id == 'AUTO-202'
           ? 60
-          : (t.id == 'AUTO-203' ? 50 : (t.id == 'AUTO-204' ? 20 : 1)));
+          : (t.id == 'AUTO-203' ? 50 : (t.id == 'AUTO-204' ? 10 : 1)));
 
   SavedAlgoStrategyRecord _recordFromTemplate(MarketplaceTemplate t, {required String status}) {
     final id = _isPaperView
         ? 'PPR-${t.id}'
         : 'USR-${DateTime.now().millisecondsSinceEpoch % 100000}';
     final created = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final double slPct = (t.maxDrawdown > 0 && t.maxDrawdown <= 10.0) ? t.maxDrawdown : 1.0;
+    final double tgtPct = (t.targetRoi > 0 && t.targetRoi <= 15.0) ? t.targetRoi : 2.0;
     final tmpModel = AlgoStrategyModel(
       id: id,
       name: t.title,
@@ -5379,8 +5418,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       timeframe: t.timeframe,
       strategyType: t.category,
       indicatorRule: t.indicators,
-      stopLossPct: t.maxDrawdown,
-      targetPct: t.targetRoi,
+      stopLossPct: slPct,
+      targetPct: tgtPct,
       status: status,
       deployedBrokers: const [],
       todayPnl: 0,
@@ -5398,8 +5437,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       indicatorRule: t.indicators,
       qty: _defaultQtyForTemplate(t),
       exchange: _exchangeForSymbol(_strategyUnderlying(tmpModel)),
-      stopLossPct: t.maxDrawdown,
-      targetPct: t.targetRoi,
+      stopLossPct: slPct,
+      targetPct: tgtPct,
       dailyTargetInr: 1500.0,
       dailyMaxLossInr: 700.0,
       status: status,
@@ -5533,9 +5572,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     final String statusLabel = !isRunning
         ? (s.dailyExitReason.isNotEmpty ? 'PAUSED • ${s.dailyExitReason}' : 'PAUSED')
         : (isInTrade
-            ? 'IN TRADE (${s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument} · Monitoring ₹ Target/SL)'
+            ? 'IN TRADE (${s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument} · Monitoring +${s.targetPct.toStringAsFixed(1)}% / -${s.stopLossPct.toStringAsFixed(1)}%)'
             : (isDoneToday
-                ? 'DONE TODAY • ${s.dailyExitReason.isNotEmpty ? s.dailyExitReason : "Completed"} • Next Day Repeat'
+                ? 'TODAY COMPLETED • Auto-Exited (Works Tomorrow)'
                 : 'RUNNING • 1 ENTRY/DAY READY'));
     final Color statusBg = !isRunning
         ? const Color(0xFFFEF3C7)
@@ -5722,7 +5761,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            'Target ₹${s.dailyTargetInr.toStringAsFixed(0)} · Max Loss ₹${s.dailyMaxLossInr.toStringAsFixed(0)}',
+                            'Target +${s.targetPct.toStringAsFixed(1)}% · Max SL -${s.stopLossPct.toStringAsFixed(1)}%',
                             style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.grey.shade600),
                           ),
                         ],
@@ -5730,6 +5769,44 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     ),
                   ],
                 ),
+                if (isDoneToday) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                    decoration: BoxDecoration(
+                      color: s.todayPnl >= 0 ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: s.todayPnl >= 0 ? const Color(0xFFA7F3D0) : const Color(0xFFFECACA),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          s.todayPnl >= 0 ? Icons.check_circle_rounded : Icons.shield_rounded,
+                          size: 16,
+                          color: s.todayPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            s.dailyExitReason.isNotEmpty
+                                ? s.dailyExitReason
+                                : (s.todayPnl >= 0
+                                    ? 'Today Target Reached & Auto-Exited — Tomorrow it will work automatically.'
+                                    : 'Today Stop Loss Reached & Auto-Exited — Tomorrow it will work automatically.'),
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: s.todayPnl >= 0 ? const Color(0xFF065F46) : const Color(0xFF991B1B),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 16),
                 const Divider(height: 1),
                 const SizedBox(height: 14),
@@ -5743,13 +5820,13 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                       runSpacing: 6,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Text('Target Exit: ₹${s.dailyTargetInr.toStringAsFixed(0)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF059669))),
-                        Text('Max Loss Exit: ₹${s.dailyMaxLossInr.toStringAsFixed(0)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFFDC2626))),
-                        Text('Qty: ${s.qty}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.grey.shade700)),
+                        Text('Target Exit: +${s.targetPct.toStringAsFixed(1)}%', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF059669))),
+                        Text('Stop Loss Exit: -${s.stopLossPct.toStringAsFixed(1)}%', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFFDC2626))),
+                        Text('Lot / Qty: ${s.qty}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.grey.shade700)),
                         TextButton.icon(
-                          onPressed: () => _showEditRupeeLimitsDialog(s),
+                          onPressed: () => _showEditPercentLimitsDialog(s),
                           icon: const Icon(Icons.tune_rounded, size: 14),
-                          label: const Text('Edit ₹ Target/SL', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                          label: const Text('Edit % Target/SL', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
                           style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
                         ),
                       ],
@@ -6521,7 +6598,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                 _buildMetricCol('WIN RATE', '${t.winRate}%', const Color(0xFF059669)),
                 _buildMetricCol('SHARPE', '${t.sharpeRatio}', const Color(0xFF2563EB)),
                 _buildMetricCol('MAX DD', '-${t.maxDrawdown}%', const Color(0xFFDC2626)),
-                _buildMetricCol('1Y CAGR', '+${(t.targetRoi > 15 ? t.targetRoi : t.cagr1y).toStringAsFixed(1)}%', const Color(0xFF059669)),
+                _buildMetricCol('1Y CAGR', '+${(t.cagr1y != 64.5 ? t.cagr1y : (t.targetRoi > 15 ? t.targetRoi : 64.5)).toStringAsFixed(1)}%', const Color(0xFF059669)),
               ],
             ),
           ),
