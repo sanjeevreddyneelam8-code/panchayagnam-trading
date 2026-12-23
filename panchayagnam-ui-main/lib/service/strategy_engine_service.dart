@@ -335,9 +335,17 @@ class StrategyEngineService {
     return 'py_auto_paper_orders_v1_${uid > 0 ? uid : 0}';
   }
 
-  static List<Map<String, dynamic>> loadPaperOrders() {
+  static String get _liveOrdersKey {
+    final uid = CopyTradingEngine.currentPyUserId();
+    return 'py_auto_live_orders_v1_${uid > 0 ? uid : 0}';
+  }
+
+  static List<Map<String, dynamic>> loadPaperOrders() => _loadOrderList(_paperOrdersKey);
+  static List<Map<String, dynamic>> loadLiveOrders() => _loadOrderList(_liveOrdersKey);
+
+  static List<Map<String, dynamic>> _loadOrderList(String key) {
     try {
-      final raw = html.window.localStorage[_paperOrdersKey];
+      final raw = html.window.localStorage[key];
       if (raw == null || raw.isEmpty) return [];
       final dec = jsonDecode(raw);
       if (dec is! List) return [];
@@ -347,9 +355,9 @@ class StrategyEngineService {
     }
   }
 
-  static void _writePaperOrders(List<Map<String, dynamic>> items) {
+  static void _writeOrderList(String key, List<Map<String, dynamic>> items) {
     try {
-      html.window.localStorage[_paperOrdersKey] = jsonEncode(items.take(500).toList());
+      html.window.localStorage[key] = jsonEncode(items.take(500).toList());
     } catch (_) {}
   }
 
@@ -364,10 +372,85 @@ class StrategyEngineService {
     String remarks = '',
     double? pnl,
   }) {
+    _appendOrderRecord(
+      key: _paperOrdersKey,
+      idPrefix: 'PAPER',
+      product: 'INTRADAY (PAPER)',
+      clientId: 'PAPER-SANDBOX',
+      broker: 'PAPER SANDBOX',
+      source: 'PAPER ($strategyName)',
+      isPaper: true,
+      strategyId: strategyId,
+      strategyName: strategyName,
+      symbol: symbol,
+      side: side,
+      qty: qty,
+      price: price,
+      status: status,
+      remarks: remarks,
+      pnl: pnl,
+    );
+  }
+
+  static void recordLiveOrder({
+    required String strategyId,
+    required String strategyName,
+    required String symbol,
+    required String side,
+    required int qty,
+    required double price,
+    required String status,
+    String broker = 'BROKER',
+    String remarks = '',
+    double? pnl,
+    String? orderId,
+  }) {
+    _appendOrderRecord(
+      key: _liveOrdersKey,
+      idPrefix: 'LIVE',
+      product: 'INTRADAY',
+      clientId: broker,
+      broker: broker,
+      source: 'AUTO ($strategyName)',
+      isPaper: false,
+      strategyId: strategyId,
+      strategyName: strategyName,
+      symbol: symbol,
+      side: side,
+      qty: qty,
+      price: price,
+      status: status,
+      remarks: remarks,
+      pnl: pnl,
+      explicitOrderId: orderId,
+    );
+  }
+
+  static void _appendOrderRecord({
+    required String key,
+    required String idPrefix,
+    required String product,
+    required String clientId,
+    required String broker,
+    required String source,
+    required bool isPaper,
+    required String strategyId,
+    required String strategyName,
+    required String symbol,
+    required String side,
+    required int qty,
+    required double price,
+    required String status,
+    String remarks = '',
+    double? pnl,
+    String? explicitOrderId,
+  }) {
     final now = DateTime.now();
-    final orders = loadPaperOrders();
+    final orders = _loadOrderList(key);
     orders.insert(0, {
-      'orderId': 'PAPER-${now.millisecondsSinceEpoch % 1000000}',
+      'orderId': (explicitOrderId != null && explicitOrderId.isNotEmpty)
+          ? explicitOrderId
+          : '$idPrefix-${now.millisecondsSinceEpoch % 1000000}',
       'date': todayIstDate(),
       'time': DateFormat('dd-MMM-yyyy HH:mm:ss').format(now),
       'displayTime': DateFormat('hh:mm:ss a').format(now),
@@ -377,25 +460,30 @@ class StrategyEngineService {
       'symbol': symbol,
       'side': side.toUpperCase(),
       'type': 'MARKET',
-      'product': 'INTRADAY (PAPER)',
+      'product': product,
       'qty': '$qty / $qty',
       'qtyNum': qty,
       'price': price,
       'status': status,
-      'clientId': 'PAPER-SANDBOX',
-      'broker': 'PAPER SANDBOX',
-      'source': '🧪 PAPER ($strategyName)',
+      'clientId': clientId,
+      'broker': broker,
+      'source': source,
       'remarks': remarks,
       'pnl': pnl,
-      'latency': '4ms',
-      'isPaper': true,
+      'latency': isPaper ? '4ms' : '12ms',
+      'isPaper': isPaper,
     });
-    _writePaperOrders(orders);
+    _writeOrderList(key, orders);
     _bumpRevision();
   }
 
   static void clearPaperOrders() {
-    _writePaperOrders([]);
+    _writeOrderList(_paperOrdersKey, []);
+    _bumpRevision();
+  }
+
+  static void clearLiveOrders() {
+    _writeOrderList(_liveOrdersKey, []);
     _bumpRevision();
   }
 
@@ -1099,6 +1187,23 @@ class StrategyEngineService {
                   ? 'TARGET HIT (+₹${livePnl.toStringAsFixed(0)})'
                   : 'MAX LOSS SL HIT (-₹${livePnl.abs().toStringAsFixed(0)})';
               markStrategyDoneToday(s.id, reason: label, pnl: livePnl, isPaper: false);
+              final int netQtySum = matchingLegs.fold<int>(0, (acc, l) => acc + ((l['netQty'] as num?)?.toInt() ?? 0).abs());
+              final int firstQty = matchingLegs.isNotEmpty ? ((matchingLegs.first['netQty'] as num?)?.toInt() ?? 1) : 1;
+              final double lastPx = (q != null && q.ltp > 0)
+                  ? q.ltp
+                  : (matchingLegs.isNotEmpty ? ((matchingLegs.first['ltp'] as num?)?.toDouble() ?? 0.0) : 0.0);
+              recordLiveOrder(
+                strategyId: s.id,
+                strategyName: s.name,
+                symbol: targetCanon,
+                side: firstQty >= 0 ? 'SELL' : 'BUY',
+                qty: netQtySum > 0 ? netQtySum : s.qty,
+                price: lastPx,
+                status: 'LIVE EXITED',
+                broker: '${exitRes.$1} Broker(s)',
+                remarks: '$label @ ₹${lastPx.toStringAsFixed(2)}',
+                pnl: livePnl,
+              );
               lastAutoExitAlert.value = '⚡ ${s.name}: Auto Squared Off — $label across ${exitRes.$1} broker(s)!';
               anyUpdated = true;
             }
@@ -1140,17 +1245,6 @@ class StrategyEngineService {
   static List<DailyPaperPnlSummary> computePaperDailyPnlBreakdown() {
     final orders = loadPaperOrders();
     final openPos = loadPaperPositions();
-    final today = todayIstDate();
-
-    final Map<String, List<Map<String, dynamic>>> ordersByDate = {};
-    for (final po in orders) {
-      final d = _extractOrderIstDate(po);
-      ordersByDate.putIfAbsent(d, () => []).add(po);
-    }
-    if (openPos.isNotEmpty) {
-      ordersByDate.putIfAbsent(today, () => []);
-    }
-
     final quoteSvc = LiveMarketDataService();
     double todayOpenM2m = 0.0;
     for (final p in openPos) {
@@ -1167,6 +1261,54 @@ class StrategyEngineService {
           ? ((isBuy ? (ltp - entry) : (entry - ltp)) * qty)
           : ((p['pnl'] as num?)?.toDouble() ?? 0.0);
     }
+    return _computeDailyPnlBreakdownFromOrders(
+      orders,
+      todayOpenM2m,
+      hasOpenPositions: openPos.isNotEmpty,
+      fallbackLabel: 'Paper',
+    );
+  }
+
+  static List<DailyPaperPnlSummary> computeLiveDailyPnlBreakdown(List<Map<String, dynamic>> liveBrokerPositions) {
+    final orders = loadLiveOrders();
+    final quoteSvc = LiveMarketDataService();
+    double todayOpenM2m = 0.0;
+    for (final g in liveBrokerPositions) {
+      final canon = (g['canon'] ?? '').toString();
+      final q = quoteSvc.getQuote(canon);
+      final avg = (g['avgPrice'] as num?)?.toDouble() ?? 0.0;
+      final totalQty = (g['totalQty'] as num?)?.toInt() ?? 0;
+      double ltp = (q != null && q.ltp > 0) ? q.ltp : ((g['ltp'] as num?)?.toDouble() ?? avg);
+      if (avg > 0 && ltp > 0 && (ltp / avg < 0.55 || ltp / avg > 1.8)) {
+        ltp = (g['ltp'] as num?)?.toDouble() ?? avg;
+      }
+      todayOpenM2m += (ltp > 0 && avg > 0)
+          ? ((ltp - avg) * totalQty)
+          : ((g['livePnl'] as num?)?.toDouble() ?? 0.0);
+    }
+    return _computeDailyPnlBreakdownFromOrders(
+      orders,
+      todayOpenM2m,
+      hasOpenPositions: liveBrokerPositions.isNotEmpty || loadSavedStrategies(isPaper: false).isNotEmpty,
+      fallbackLabel: 'Live',
+    );
+  }
+
+  static List<DailyPaperPnlSummary> _computeDailyPnlBreakdownFromOrders(
+    List<Map<String, dynamic>> orders,
+    double todayOpenM2m, {
+    required bool hasOpenPositions,
+    required String fallbackLabel,
+  }) {
+    final today = todayIstDate();
+    final Map<String, List<Map<String, dynamic>>> ordersByDate = {};
+    for (final po in orders) {
+      final d = _extractOrderIstDate(po);
+      ordersByDate.putIfAbsent(d, () => []).add(po);
+    }
+    if (hasOpenPositions) {
+      ordersByDate.putIfAbsent(today, () => []);
+    }
 
     final dates = ordersByDate.keys.toList()..sort((a, b) => b.compareTo(a));
     final List<DailyPaperPnlSummary> out = [];
@@ -1180,7 +1322,7 @@ class StrategyEngineService {
 
       for (final po in dayOrders) {
         final st = (po['status'] ?? '').toString().toUpperCase();
-        final sName = (po['strategyName'] ?? po['symbol'] ?? 'Paper').toString();
+        final sName = (po['strategyName'] ?? po['symbol'] ?? fallbackLabel).toString();
         final pnlVal = (po['pnl'] as num?)?.toDouble();
         if (st.contains('EXIT') && pnlVal != null) {
           closedTrades++;
@@ -1212,16 +1354,39 @@ class StrategyEngineService {
     return out;
   }
 
+  static List<PaperStrategyPerformance> computeLiveStrategyLeaderboard(List<Map<String, dynamic>> liveBrokerPositions) {
+    final liveStrats = loadSavedStrategies(isPaper: false);
+    final orders = loadLiveOrders();
+    final quoteSvc = LiveMarketDataService();
+    final Map<String, ({double openPnl, bool inTrade, String sym, String name})> openById = {};
+    for (final s in liveStrats) {
+      final canon = canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument);
+      final match = liveBrokerPositions.where((g) => (g['canon'] ?? '').toString() == canon).firstOrNull;
+      if (match != null) {
+        final q = quoteSvc.getQuote(canon);
+        final avg = (match['avgPrice'] as num?)?.toDouble() ?? 0.0;
+        final totalQty = (match['totalQty'] as num?)?.toInt() ?? 0;
+        double ltp = (q != null && q.ltp > 0) ? q.ltp : ((match['ltp'] as num?)?.toDouble() ?? avg);
+        if (avg > 0 && ltp > 0 && (ltp / avg < 0.55 || ltp / avg > 1.8)) {
+          ltp = (match['ltp'] as num?)?.toDouble() ?? avg;
+        }
+        final pnl = (ltp > 0 && avg > 0) ? ((ltp - avg) * totalQty) : ((match['livePnl'] as num?)?.toDouble() ?? 0.0);
+        openById[s.id] = (openPnl: pnl, inTrade: true, sym: canon, name: s.name);
+      } else if (s.dailyCycleState == 'DONE_TODAY' && orders.where((o) => o['strategyId'] == s.id).isEmpty) {
+        // Reflect today's completed live strategy P&L if exited before live order logger
+        if (s.realizedTodayPnl != 0.0) {
+          openById[s.id] = (openPnl: s.realizedTodayPnl, inTrade: false, sym: canon, name: s.name);
+        }
+      }
+    }
+    return _buildLeaderboardFromInputs(liveStrats, orders, openById);
+  }
+
   static List<PaperStrategyPerformance> computePaperStrategyLeaderboard() {
     final paperStrats = loadSavedStrategies(isPaper: true);
     final orders = loadPaperOrders();
     final openPos = loadPaperPositions();
-    final today = todayIstDate();
     final quoteSvc = LiveMarketDataService();
-
-    final Map<String, SavedAlgoStrategyRecord> stratById = {
-      for (final s in paperStrats) s.id: s,
-    };
     final Map<String, ({double openPnl, bool inTrade, String sym, String name})> openById = {};
     for (final p in openPos) {
       final sid = (p['strategyId'] ?? '').toString();
@@ -1244,6 +1409,18 @@ class StrategyEngineService {
         name: (p['strategyName'] ?? sid).toString(),
       );
     }
+    return _buildLeaderboardFromInputs(paperStrats, orders, openById);
+  }
+
+  static List<PaperStrategyPerformance> _buildLeaderboardFromInputs(
+    List<SavedAlgoStrategyRecord> strategies,
+    List<Map<String, dynamic>> orders,
+    Map<String, ({double openPnl, bool inTrade, String sym, String name})> openById,
+  ) {
+    final today = todayIstDate();
+    final Map<String, SavedAlgoStrategyRecord> stratById = {
+      for (final s in strategies) s.id: s,
+    };
 
     final Map<String, List<Map<String, dynamic>>> ordersByStrat = {};
     for (final po in orders) {
