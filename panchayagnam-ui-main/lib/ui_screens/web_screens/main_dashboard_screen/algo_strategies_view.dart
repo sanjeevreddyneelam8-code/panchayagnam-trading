@@ -14,7 +14,14 @@ import '../../../reusable_widets/copy_trade_receipt_dialog.dart';
 import '../../../service/theme_mode_service.dart';
 
 class AlgoStrategiesView extends StatefulWidget {
-  const AlgoStrategiesView({super.key});
+  final bool paperTradingOnly;
+  final VoidCallback? onNavigateToRealAutoTrading;
+
+  const AlgoStrategiesView({
+    super.key,
+    this.paperTradingOnly = false,
+    this.onNavigateToRealAutoTrading,
+  });
 
   @override
   State<AlgoStrategiesView> createState() => _AlgoStrategiesViewState();
@@ -199,8 +206,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   double _terminalPrice = 0.0;
   String _activeFilter = 'ALL';
   bool _isPaperMode = false;
-  bool _userPaperMode = false;
-  bool get _effectivePaperMode => _isPaperMode || _userPaperMode;
+  bool get _isPaperView => widget.paperTradingOnly;
+  bool get _effectivePaperMode => widget.paperTradingOnly;
   bool _isScanningSignals = false;
   bool _autoExecuteArmed = false;
   bool _autoExecuteCycleBusy = false;
@@ -524,7 +531,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 4, vsync: this);
+    _tabController = TabController(length: _isPaperView ? 5 : 4, vsync: this);
     _tabController.addListener(() {
       if (mounted) setState(() {});
     });
@@ -532,33 +539,35 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     // Wire real connected client brokers dynamically from CopyTradingEngine
     final engine = CopyTradingEngine()..syncWithStorage();
     engine.addListener(_onCopyEngineChanged);
-    engine.fetchServerChildAccountsAndBalances();
+    if (!_isPaperView) {
+      engine.fetchServerChildAccountsAndBalances();
+    }
     StrategyEngineService.revision.addListener(_onStrategiesRevisionChanged);
     StrategyEngineService.ensurePnlMonitorRunning();
     _reloadStrategiesFromStorage();
-    _autoExecuteArmed = StrategyEngineService.isAutoExecuteArmed();
-    _userPaperMode = StrategyEngineService.isAutoPaperMode();
+    _autoExecuteArmed = StrategyEngineService.isAutoExecuteArmed(isPaper: _isPaperView);
 
     LiveMarketDataService().addListener(_onLiveMarketQuotesUpdated);
     LiveMarketDataService().start();
     LiveMarketDataService().fetchNow(force: true);
-    _fetchTradingMode();
+    if (!_isPaperView) {
+      _fetchTradingMode();
+      _refreshLiveBrokerPositions();
+    }
     _refreshLiveSignals();
-    _refreshLiveBrokerPositions();
     _startLivePnlStream();
   }
 
   void _onStrategiesRevisionChanged() {
     if (!mounted) return;
     setState(() {
-      _autoExecuteArmed = StrategyEngineService.isAutoExecuteArmed();
-      _userPaperMode = StrategyEngineService.isAutoPaperMode();
+      _autoExecuteArmed = StrategyEngineService.isAutoExecuteArmed(isPaper: _isPaperView);
       _reloadStrategiesFromStorage();
     });
   }
 
   void _reloadStrategiesFromStorage() {
-    final savedCustom = StrategyEngineService.loadSavedStrategies();
+    final savedCustom = StrategyEngineService.loadSavedStrategies(isPaper: _isPaperView);
     _strategies
       ..clear()
       ..addAll(savedCustom.map((s) => AlgoStrategyModel(
@@ -581,36 +590,39 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             dailyExitReason: s.dailyExitReason,
             activeSymbol: s.activeSymbol,
             entrySide: s.entrySide,
-            deployedBrokers: const ['Synced'],
+            deployedBrokers: _isPaperView ? const ['PAPER SANDBOX'] : const ['Synced'],
             todayPnl: s.realizedTodayPnl,
             signalsTriggered: s.dailyCycleState == 'IDLE' ? 0 : 1,
             winRate: s.winRate,
             capitalRequired: s.capitalRequired,
             createdAt: s.createdAt,
           )));
-    _syncDeployedBrokersFromEngine();
-    // Sync persisted Paper Sandbox Orders into Live Execution Feed so they survive tab changes & refresh
-    final persistedPaper = StrategyEngineService.loadPaperOrders();
-    final existingIds = _executionLogs.map((e) => e.orderId).toSet();
-    for (final po in persistedPaper.reversed) {
-      final oid = (po['orderId'] ?? '').toString();
-      if (oid.isNotEmpty && !existingIds.contains(oid)) {
-        _executionLogs.insert(
-          0,
-          ExecutionLog(
-            id: oid,
-            timestamp: (po['displayTime'] ?? po['time'] ?? '').toString(),
-            strategyName: '[PAPER] ${(po['strategyName'] ?? '').toString()}',
-            instrument: (po['symbol'] ?? '').toString(),
-            action: (po['side'] ?? 'BUY').toString(),
-            quantity: (po['qtyNum'] as num?)?.toInt() ?? 1,
-            price: (po['price'] as num?)?.toDouble() ?? 0.0,
-            broker: 'PAPER SANDBOX',
-            latencyMs: 4,
-            orderId: oid,
-            status: (po['status'] ?? 'PAPER FILLED').toString(),
-          ),
-        );
+    if (!_isPaperView) {
+      _syncDeployedBrokersFromEngine();
+    } else {
+      // In Paper Trading view ONLY: sync persisted Paper Sandbox Orders into Paper Execution Feed
+      final persistedPaper = StrategyEngineService.loadPaperOrders();
+      final existingIds = _executionLogs.map((e) => e.orderId).toSet();
+      for (final po in persistedPaper.reversed) {
+        final oid = (po['orderId'] ?? '').toString();
+        if (oid.isNotEmpty && !existingIds.contains(oid)) {
+          _executionLogs.insert(
+            0,
+            ExecutionLog(
+              id: oid,
+              timestamp: (po['displayTime'] ?? po['time'] ?? '').toString(),
+              strategyName: (po['strategyName'] ?? '').toString(),
+              instrument: (po['symbol'] ?? '').toString(),
+              action: (po['side'] ?? 'BUY').toString(),
+              quantity: (po['qtyNum'] as num?)?.toInt() ?? 1,
+              price: (po['price'] as num?)?.toDouble() ?? 0.0,
+              broker: 'PAPER SANDBOX',
+              latencyMs: 4,
+              orderId: oid,
+              status: (po['status'] ?? 'PAPER FILLED').toString(),
+            ),
+          );
+        }
       }
     }
   }
@@ -1009,26 +1021,39 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     if (_exitingWatchTrade) return;
     setState(() => _exitingWatchTrade = true);
     try {
-      final papers = StrategyEngineService.loadPaperPositions();
-      for (final p in papers) {
-        final sid = (p['strategyId'] ?? '').toString();
-        final pnl = (p['pnl'] as num?)?.toDouble() ?? 0.0;
-        StrategyEngineService.closePaperPosition(sid, reason: 'SQUARE_ALL_WATCH', overridePnl: pnl);
+      if (_isPaperView) {
+        final papers = StrategyEngineService.loadPaperPositions();
+        for (final p in papers) {
+          final sid = (p['strategyId'] ?? '').toString();
+          final pnl = (p['pnl'] as num?)?.toDouble() ?? 0.0;
+          StrategyEngineService.closePaperPosition(sid, reason: 'SQUARE_ALL_PAPER', overridePnl: pnl);
+        }
+        StrategyEngineService.pauseAllRunningStrategies(reason: 'SQUARE_ALL_PAPER', isPaper: true);
+        if (!mounted) return;
+        setState(() => _reloadStrategiesFromStorage());
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('🧪 All open Paper positions squared off cleanly.'),
+            backgroundColor: Color(0xFFD97706),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      } else {
+        if (_liveBrokerPositions.isNotEmpty) {
+          StrategyEngineService.pauseAllRunningStrategies(reason: 'SQUARE_ALL_WATCH', isPaper: false);
+          await CopyTradingEngine().emergencySquareOffDetailed();
+          await _refreshLiveBrokerPositions();
+        }
+        if (!mounted) return;
+        setState(() => _reloadStrategiesFromStorage());
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('All active Live open positions squared off safely.'),
+            backgroundColor: Color(0xFFDC2626),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
       }
-      if (_liveBrokerPositions.isNotEmpty) {
-        StrategyEngineService.pauseAllRunningStrategies(reason: 'SQUARE_ALL_WATCH');
-        await CopyTradingEngine().emergencySquareOffDetailed();
-        await _refreshLiveBrokerPositions();
-      }
-      if (!mounted) return;
-      setState(() => _reloadStrategiesFromStorage());
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('All active Paper & Live open positions squared off safely.'),
-          backgroundColor: Color(0xFFDC2626),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
     } finally {
       if (mounted) setState(() => _exitingWatchTrade = false);
     }
@@ -1047,7 +1072,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       if (_lastSignalScanAt == null || DateTime.now().difference(_lastSignalScanAt!).inSeconds >= scanInterval) {
         _refreshLiveSignals();
       }
-      if (_lastBrokerPosSyncAt == null || DateTime.now().difference(_lastBrokerPosSyncAt!).inSeconds >= 2) {
+      if (!_isPaperView && (_lastBrokerPosSyncAt == null || DateTime.now().difference(_lastBrokerPosSyncAt!).inSeconds >= 2)) {
         _refreshLiveBrokerPositions();
       }
       setState(() {});
@@ -1103,11 +1128,11 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       }
       if (!engine.hasConnectedAccount) {
         if (mounted) {
-          StrategyEngineService.setAutoExecuteArmed(false);
+          StrategyEngineService.setAutoExecuteArmed(false, isPaper: false);
           setState(() => _autoExecuteArmed = false);
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-              content: Text('Auto-Execute disarmed: connect at least one Broker Demat account (or turn Paper Mode ON).'),
+              content: Text('Auto-Execute disarmed: connect at least one Broker Demat account.'),
               backgroundColor: Color(0xFFD97706),
               behavior: SnackBarBehavior.floating,
             ),
@@ -1120,7 +1145,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     _autoExecuteCycleBusy = true;
     try {
       // Refresh & check open positions so we NEVER stack duplicate entries on the same stock
-      final savedList = StrategyEngineService.loadSavedStrategies();
+      final savedList = StrategyEngineService.loadSavedStrategies(isPaper: _isPaperView);
       final openCanonSymbols = <String>{};
       if (_effectivePaperMode) {
         for (final p in StrategyEngineService.loadPaperPositions()) {
@@ -1240,7 +1265,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       ),
     );
     if (confirmed != true || !mounted) return;
-    StrategyEngineService.setAutoExecuteArmed(true);
+    StrategyEngineService.setAutoExecuteArmed(true, isPaper: _isPaperView);
     setState(() => _autoExecuteArmed = true);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -1502,7 +1527,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               StrategyEngineService.canonicalSymbol(_strategyUnderlying(st)) == canonOrderSym)
           .firstOrNull;
       if (matchStrat != null) {
-        StrategyEngineService.markStrategyInTrade(matchStrat.id, symbol: cleanSymbol, side: side);
+        StrategyEngineService.markStrategyInTrade(matchStrat.id, symbol: cleanSymbol, side: side, isPaper: _isPaperView);
       }
       StrategyEngineService.ensurePnlMonitorRunning();
     }
@@ -2037,7 +2062,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                   winRate: newStrat.winRate,
                   capitalRequired: newStrat.capitalRequired,
                   createdAt: newStrat.createdAt,
-                ));
+                ), isPaper: _isPaperView);
 
                 setState(() {
                   _reloadStrategiesFromStorage();
@@ -2047,7 +2072,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                 Navigator.of(ctx).pop();
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
-                    content: Text('🚀 Strategy "${template.title}" deployed successfully across ${selectedBrokers.length} brokers!'),
+                    content: Text(_isPaperView
+                        ? '🧪 Strategy "${template.title}" added to Paper Trading!'
+                        : '🚀 Strategy "${template.title}" deployed successfully across ${selectedBrokers.length} brokers!'),
                     backgroundColor: const Color(0xFF059669),
                     behavior: SnackBarBehavior.floating,
                   ),
@@ -2471,7 +2498,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       winRate: winRate,
       capitalRequired: 'Live Margin',
       createdAt: dateStr,
-    ));
+    ), isPaper: _isPaperView);
     setState(() {
       _reloadStrategiesFromStorage();
       _tabController.animateTo(0);
@@ -3817,27 +3844,40 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                         Container(
                           padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              colors: [Color(0xFF059669), Color(0xFF4F46E5)],
+                            gradient: LinearGradient(
+                              colors: _isPaperView
+                                  ? const [Color(0xFFD97706), Color(0xFFB45309)]
+                                  : const [Color(0xFF059669), Color(0xFF4F46E5)],
                             ),
                             borderRadius: BorderRadius.circular(12),
                           ),
-                          child: const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 24),
+                          child: Icon(
+                            _isPaperView ? Icons.science_rounded : Icons.auto_awesome_rounded,
+                            color: Colors.white,
+                            size: 24,
+                          ),
                         ),
                         const SizedBox(width: 14),
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Row(
+                            Row(
                               children: [
                                 Text(
-                                  'Auto Trading Station',
-                                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Color(0xFF111827)),
+                                  _isPaperView ? 'Paper Trading Station' : 'Auto Trading Station',
+                                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Color(0xFF111827)),
                                 ),
-                                SizedBox(width: 8),
+                                const SizedBox(width: 8),
                                 Chip(
-                                  label: Text('Panchayagnam Mode', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF047857))),
-                                  backgroundColor: Color(0xFFF5F3FF),
+                                  label: Text(
+                                    _isPaperView ? 'Virtual ₹0 Risk Lab · Daily P&L' : 'Live Broker Auto Execution',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: _isPaperView ? const Color(0xFFB45309) : const Color(0xFF047857),
+                                    ),
+                                  ),
+                                  backgroundColor: _isPaperView ? const Color(0xFFFEF3C7) : const Color(0xFFECFDF5),
                                   visualDensity: VisualDensity.compact,
                                   padding: EdgeInsets.zero,
                                 ),
@@ -3845,7 +3885,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              'Multi-broker algorithmic execution with live tick analysis, paper sandbox, and 1-click test trading.',
+                              _isPaperView
+                                  ? 'Test all strategies live with ₹0 real risk, track Daily Profit & Loss, find the highest-profit strategy, and deploy winners to Real Auto Trading.'
+                                  : 'Multi-broker live algorithmic execution with real-time tick analysis, auto Target/SL exits, and child-account replication.',
                               style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
                             ),
                           ],
@@ -3854,6 +3896,20 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     ),
                     Row(
                       children: [
+                        if (_isPaperView) ...[
+                          ElevatedButton.icon(
+                            onPressed: _deployAllMarketplaceToPaper,
+                            icon: const Icon(Icons.playlist_add_check_rounded, size: 18),
+                            label: Text('Deploy All (${_marketplaceTemplates.length}) to Paper'),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF047857),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                        ],
                         ElevatedButton.icon(
                           onPressed: _isExecutingSimulation ||
                                   !_strategies.any((s) => s.status == 'RUNNING')
@@ -3870,12 +3926,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                                   height: 16,
                                   child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
                                 )
-                              : Icon(_effectivePaperMode ? Icons.science_rounded : Icons.bolt_rounded, size: 18),
+                              : Icon(_isPaperView ? Icons.science_rounded : Icons.bolt_rounded, size: 18),
                           label: Text(_isExecutingSimulation
                               ? 'Executing...'
-                              : (_effectivePaperMode ? '🧪 Test Top Signal (Paper)' : '⚡ Execute Top Signal')),
+                              : (_isPaperView ? '🧪 Test Top Signal (Paper)' : '⚡ Execute Top Signal')),
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: _effectivePaperMode ? const Color(0xFFD97706) : const Color(0xFF059669),
+                            backgroundColor: _isPaperView ? const Color(0xFFD97706) : const Color(0xFF059669),
                             foregroundColor: Colors.white,
                             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -3885,7 +3941,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                         ElevatedButton.icon(
                           onPressed: _showPanchayagnamCreateMegaMenu,
                           icon: const Icon(Icons.add_rounded, size: 18),
-                          label: const Text('Create Strategy'),
+                          label: Text(_isPaperView ? 'Create Paper Strategy' : 'Create Strategy'),
                           style: ElevatedButton.styleFrom(
                             backgroundColor: const Color(0xFF059669),
                             foregroundColor: Colors.white,
@@ -3898,7 +3954,11 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                           onPressed: _isExecutingSimulation
                               ? null
                               : () async {
-                                  StrategyEngineService.pauseAllRunningStrategies(reason: 'KILL_SWITCH');
+                                  if (_isPaperView) {
+                                    await _exitAllWatchTrades();
+                                    return;
+                                  }
+                                  StrategyEngineService.pauseAllRunningStrategies(reason: 'KILL_SWITCH', isPaper: false);
                                   final messenger = ScaffoldMessenger.of(context);
                                   final res = await CopyTradingEngine().emergencySquareOffDetailed();
                                   if (!mounted) return;
@@ -3916,7 +3976,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                                   );
                                 },
                           icon: const Icon(Icons.dangerous_rounded, size: 18),
-                          label: const Text('🚨 Square All'),
+                          label: Text(_isPaperView ? '🧹 Square All Paper' : '🚨 Square All'),
                           style: ElevatedButton.styleFrom(
                             backgroundColor: const Color(0xFFDC2626),
                             foregroundColor: Colors.white,
@@ -3931,41 +3991,91 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                 const SizedBox(height: 16),
 
                 // ── Performance Metrics Strip ──
-                Row(
-                  children: [
-                    _buildMetricCard(
-                      label: 'TODAY\'S AUTO P&L',
-                      value: '${totalPnl >= 0 ? '+' : '-'}₹${NumberFormat('#,##,##0.00').format(totalPnl.abs())}',
-                      subtext: '${_executionLogs.length} live session executions',
-                      color: totalPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
-                      icon: totalPnl >= 0 ? Icons.trending_up_rounded : Icons.trending_down_rounded,
-                    ),
-                    const SizedBox(width: 12),
-                    _buildMetricCard(
-                      label: 'RUNNING STRATEGIES',
-                      value: '$activeCount / ${_strategies.length} Active',
-                      subtext: 'Auto-executing on signals',
-                      color: const Color(0xFF059669),
-                      icon: Icons.play_circle_outline_rounded,
-                    ),
-                    const SizedBox(width: 12),
-                    _buildMetricCard(
-                      label: 'CONNECTED BROKERS',
-                      value: '$connectedCount Demat Accounts Ready',
-                      subtext: brokerStr,
-                      color: const Color(0xFF059669),
-                      icon: Icons.hub_rounded,
-                    ),
-                    const SizedBox(width: 12),
-                    _buildMetricCard(
-                      label: 'EXECUTION ENGINE',
-                      value: _effectivePaperMode ? 'Paper Sandbox: ON' : 'LIVE BROKER ENGINE',
-                      subtext: _effectivePaperMode ? 'Simulated check mode (Zero risk)' : 'Direct KVM 2 Gateway (Real Orders)',
-                      color: _effectivePaperMode ? const Color(0xFFD97706) : const Color(0xFF059669),
-                      icon: _effectivePaperMode ? Icons.science_rounded : Icons.security_rounded,
-                    ),
-                  ],
-                ),
+                Builder(builder: (_) {
+                  if (_isPaperView) {
+                    final dailyList = StrategyEngineService.computePaperDailyPnlBreakdown();
+                    final leaderboard = StrategyEngineService.computePaperStrategyLeaderboard();
+                    final todayStr = StrategyEngineService.todayIstDate();
+                    final todayRow = dailyList.where((d) => d.date == todayStr).firstOrNull;
+                    final double todayPaperPnl = todayRow?.netPnl ?? totalPnl;
+                    final double cumPaperPnl = dailyList.fold(0.0, (a, b) => a + b.netPnl);
+                    final topLeader = leaderboard.firstOrNull;
+                    return Row(
+                      children: [
+                        _buildMetricCard(
+                          label: 'TODAY\'S DAILY PAPER P&L',
+                          value: '${todayPaperPnl >= 0 ? '+' : '-'}₹${NumberFormat('#,##,##0.00').format(todayPaperPnl.abs())}',
+                          subtext: 'Realized ${(todayRow?.realizedPnl ?? 0) >= 0 ? '+' : '-'}₹${(todayRow?.realizedPnl ?? 0).abs().toStringAsFixed(0)} • Open M2M ${(todayRow?.unrealizedPnl ?? 0) >= 0 ? '+' : '-'}₹${(todayRow?.unrealizedPnl ?? 0).abs().toStringAsFixed(0)}',
+                          color: todayPaperPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                          icon: todayPaperPnl >= 0 ? Icons.trending_up_rounded : Icons.trending_down_rounded,
+                        ),
+                        const SizedBox(width: 12),
+                        _buildMetricCard(
+                          label: 'CUMULATIVE PAPER P&L',
+                          value: '${cumPaperPnl >= 0 ? '+' : '-'}₹${NumberFormat('#,##,##0.00').format(cumPaperPnl.abs())}',
+                          subtext: '${dailyList.fold<int>(0, (a, b) => a + b.wins)} Wins / ${dailyList.fold<int>(0, (a, b) => a + b.losses)} Losses (${dailyList.length} Days)',
+                          color: cumPaperPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                          icon: Icons.calendar_today_rounded,
+                        ),
+                        const SizedBox(width: 12),
+                        _buildMetricCard(
+                          label: 'TOP PROFITABLE STRATEGY',
+                          value: topLeader != null
+                              ? '${topLeader.totalPnl >= 0 ? '+' : '-'}₹${topLeader.totalPnl.abs().toStringAsFixed(0)}'
+                              : 'No Trades Yet',
+                          subtext: topLeader != null
+                              ? '${topLeader.strategyName} (${topLeader.winRatePct.toStringAsFixed(0)}% Win)'
+                              : 'Test strategies to rank highest profit',
+                          color: const Color(0xFFD97706),
+                          icon: Icons.emoji_events_rounded,
+                        ),
+                        const SizedBox(width: 12),
+                        _buildMetricCard(
+                          label: 'PAPER STRATEGIES ACTIVE',
+                          value: '$activeCount / ${_strategies.length} Running',
+                          subtext: 'Zero Real Money Risk (₹10L Sandbox)',
+                          color: const Color(0xFF047857),
+                          icon: Icons.science_rounded,
+                        ),
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      _buildMetricCard(
+                        label: 'TODAY\'S AUTO P&L',
+                        value: '${totalPnl >= 0 ? '+' : '-'}₹${NumberFormat('#,##,##0.00').format(totalPnl.abs())}',
+                        subtext: '${_executionLogs.length} live session executions',
+                        color: totalPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                        icon: totalPnl >= 0 ? Icons.trending_up_rounded : Icons.trending_down_rounded,
+                      ),
+                      const SizedBox(width: 12),
+                      _buildMetricCard(
+                        label: 'RUNNING STRATEGIES',
+                        value: '$activeCount / ${_strategies.length} Active',
+                        subtext: 'Auto-executing on signals',
+                        color: const Color(0xFF059669),
+                        icon: Icons.play_circle_outline_rounded,
+                      ),
+                      const SizedBox(width: 12),
+                      _buildMetricCard(
+                        label: 'CONNECTED BROKERS',
+                        value: '$connectedCount Demat Accounts Ready',
+                        subtext: brokerStr,
+                        color: const Color(0xFF059669),
+                        icon: Icons.hub_rounded,
+                      ),
+                      const SizedBox(width: 12),
+                      _buildMetricCard(
+                        label: 'EXECUTION ENGINE',
+                        value: 'LIVE BROKER ENGINE',
+                        subtext: 'Direct KVM 2 Gateway (Real Orders)',
+                        color: const Color(0xFF059669),
+                        icon: Icons.security_rounded,
+                      ),
+                    ],
+                  );
+                }),
               ],
             ),
           ),
@@ -4040,11 +4150,28 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                       children: [
                         const Icon(Icons.dashboard_customize_rounded, size: 16, color: Colors.black),
                         const SizedBox(width: 8),
-                        Text('Deployed Strategies (${_strategies.length})', style: const TextStyle(color: Colors.black, fontWeight: FontWeight.w900)),
+                        Text(
+                          _isPaperView ? 'Paper Strategies (${_strategies.length})' : 'Deployed Strategies (${_strategies.length})',
+                          style: const TextStyle(color: Colors.black, fontWeight: FontWeight.w900),
+                        ),
                       ],
                     ),
                   ),
                 ),
+                if (_isPaperView)
+                  const Tab(
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.emoji_events_rounded, size: 16, color: Colors.black),
+                          SizedBox(width: 8),
+                          Text('Daily P&L & Profit Ranking', style: TextStyle(color: Colors.black, fontWeight: FontWeight.w900)),
+                        ],
+                      ),
+                    ),
+                  ),
                 Tab(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -4066,7 +4193,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                       children: [
                         const Icon(Icons.receipt_long_rounded, size: 16, color: Colors.black),
                         const SizedBox(width: 8),
-                        Text('Live Execution Feed (${_executionLogs.length})', style: const TextStyle(color: Colors.black, fontWeight: FontWeight.w900)),
+                        Text(
+                          _isPaperView ? 'Paper Execution Feed (${_executionLogs.length})' : 'Live Execution Feed (${_executionLogs.length})',
+                          style: const TextStyle(color: Colors.black, fontWeight: FontWeight.w900),
+                        ),
                       ],
                     ),
                   ),
@@ -4088,15 +4218,30 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             ),
           ),
           // ── Active Tab Content (Unified Full-Page Scrolling) ──
-          if (_tabController.index == 0) ...[
-            _buildInstantAutoTerminal(isDark, cardBg, borderCol, textMain, textSub),
-            _buildDeployedStrategiesTab(),
-          ] else if (_tabController.index == 1) ...[
-            _buildMarketplaceTab(),
-          ] else if (_tabController.index == 2) ...[
-            _buildExecutionFeedTab(),
+          if (_isPaperView) ...[
+            if (_tabController.index == 0) ...[
+              _buildInstantAutoTerminal(isDark, cardBg, borderCol, textMain, textSub),
+              _buildDeployedStrategiesTab(),
+            ] else if (_tabController.index == 1) ...[
+              _buildPaperDailyPnlAndLeaderboardTab(),
+            ] else if (_tabController.index == 2) ...[
+              _buildMarketplaceTab(),
+            ] else if (_tabController.index == 3) ...[
+              _buildExecutionFeedTab(),
+            ] else ...[
+              _buildRuleBuilderTab(),
+            ],
           ] else ...[
-            _buildRuleBuilderTab(),
+            if (_tabController.index == 0) ...[
+              _buildInstantAutoTerminal(isDark, cardBg, borderCol, textMain, textSub),
+              _buildDeployedStrategiesTab(),
+            ] else if (_tabController.index == 1) ...[
+              _buildMarketplaceTab(),
+            ] else if (_tabController.index == 2) ...[
+              _buildExecutionFeedTab(),
+            ] else ...[
+              _buildRuleBuilderTab(),
+            ],
           ],
         ],
       ),
@@ -4181,26 +4326,32 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                       Row(
                         children: [
                           Text(
-                            '⚡ Instant Auto Trading Desk',
+                            _isPaperView ? '🧪 Instant Paper Trading Desk' : '⚡ Instant Auto Trading Desk',
                             style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w900, color: textMain),
                           ),
                           const SizedBox(width: 8),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFECFDF5),
+                              color: _isPaperView ? const Color(0xFFFEF3C7) : const Color(0xFFECFDF5),
                               borderRadius: BorderRadius.circular(4),
                             ),
-                            child: const Text(
-                              'MASTER ➔ CHILD AUTO-REPLICATION',
-                              style: TextStyle(color: Color(0xFF065F46), fontSize: 10, fontWeight: FontWeight.w900),
+                            child: Text(
+                              _isPaperView ? 'VIRTUAL SANDBOX · ₹0 REAL RISK' : 'MASTER ➔ CHILD AUTO-REPLICATION',
+                              style: TextStyle(
+                                color: _isPaperView ? const Color(0xFFB45309) : const Color(0xFF065F46),
+                                fontSize: 10,
+                                fontWeight: FontWeight.w900,
+                              ),
                             ),
                           ),
                         ],
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Orders fill first on Master Demat (${master.broker} • ${master.clientId.isEmpty ? 'Active' : master.clientId}), then automatically replicate across all $childCount active Child Demats.',
+                        _isPaperView
+                            ? 'Test instant BUY/SELL paper orders with live market prices & auto ₹1,500 Target / ₹700 SL exit monitoring.'
+                            : 'Orders fill first on Master Demat (${master.broker} • ${master.clientId.isEmpty ? 'Active' : master.clientId}), then automatically replicate across all $childCount active Child Demats.',
                         style: TextStyle(fontSize: 11.5, color: textSub),
                       ),
                     ],
@@ -4429,7 +4580,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                       },
                 icon: const Icon(Icons.arrow_upward_rounded, size: 16),
                 label: Text(
-                  '🟢 AUTO BUY ($_terminalQty)',
+                  _isPaperView ? '🧪 PAPER BUY ($_terminalQty)' : '🟢 AUTO BUY ($_terminalQty)',
                   style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13, letterSpacing: 0.3),
                 ),
                 style: ElevatedButton.styleFrom(
@@ -4460,7 +4611,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                       },
                 icon: const Icon(Icons.arrow_downward_rounded, size: 16),
                 label: Text(
-                  '🔴 AUTO SELL ($_terminalQty)',
+                  _isPaperView ? '🧪 PAPER SELL ($_terminalQty)' : '🔴 AUTO SELL ($_terminalQty)',
                   style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13, letterSpacing: 0.3),
                 ),
                 style: ElevatedButton.styleFrom(
@@ -4565,51 +4716,30 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  // Paper Trading ON / OFF Switch for Testing Strategies Safely
-                  ElevatedButton.icon(
-                    onPressed: () {
-                      if (_isPaperMode) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Backend server enforces Paper Mode globally.'),
-                            backgroundColor: Color(0xFFD97706),
-                          ),
-                        );
-                        return;
-                      }
-                      final nextPaper = !_userPaperMode;
-                      StrategyEngineService.setAutoPaperMode(nextPaper);
-                      setState(() => _userPaperMode = nextPaper);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(nextPaper
-                              ? '🧪 Paper Trading ON: Test strategies live with ₹0 real risk (Target ₹1,500 / SL ₹700 active).'
-                              : '🔴 Paper Trading OFF: Live Broker execution active.'),
-                          backgroundColor: nextPaper ? const Color(0xFFD97706) : const Color(0xFF059669),
-                          behavior: SnackBarBehavior.floating,
-                        ),
-                      );
-                    },
-                    icon: Icon(_effectivePaperMode ? Icons.science_rounded : Icons.science_outlined, size: 16),
-                    label: Text(
-                      _effectivePaperMode ? '🧪 Paper Mode: ON' : 'Paper Mode: OFF',
-                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                  if (_isPaperView)
+                    ElevatedButton.icon(
+                      onPressed: _deployAllMarketplaceToPaper,
+                      icon: const Icon(Icons.playlist_add_check_rounded, size: 16),
+                      label: Text(
+                        'Deploy All (${_marketplaceTemplates.length}) to Paper',
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF047857),
+                        foregroundColor: Colors.white,
+                      ),
                     ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: _effectivePaperMode ? const Color(0xFFD97706) : const Color(0xFFF1F5F9),
-                      foregroundColor: _effectivePaperMode ? Colors.white : const Color(0xFF334155),
-                      elevation: _effectivePaperMode ? 2 : 0,
-                    ),
-                  ),
                   ElevatedButton.icon(
                     onPressed: () {
                       if (_autoExecuteArmed) {
-                        StrategyEngineService.setAutoExecuteArmed(false);
+                        StrategyEngineService.setAutoExecuteArmed(false, isPaper: _isPaperView);
                         setState(() => _autoExecuteArmed = false);
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Auto-Execute Loop paused (Manual mode).'),
-                            backgroundColor: Color(0xFF475569),
+                          SnackBar(
+                            content: Text(_isPaperView
+                                ? 'Paper Auto-Execute Loop paused (Manual Paper mode).'
+                                : 'Auto-Execute Loop paused (Manual mode).'),
+                            backgroundColor: const Color(0xFF475569),
                             behavior: SnackBarBehavior.floating,
                           ),
                         );
@@ -4620,12 +4750,16 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     icon: Icon(_autoExecuteArmed ? Icons.auto_mode_rounded : Icons.play_circle_outline_rounded, size: 16),
                     label: Text(
                       _autoExecuteArmed
-                          ? '🤖 Auto: ON (${_strategies.where((s) => s.status == "RUNNING").length} Run · ${_strategies.where((s) => s.status != "RUNNING").length} Paused)'
-                          : 'Auto-Execute: OFF',
+                          ? (_isPaperView
+                              ? '🤖 Paper Auto: ON (${_strategies.where((s) => s.status == "RUNNING").length} Run · ${_strategies.where((s) => s.status != "RUNNING").length} Paused)'
+                              : '🤖 Auto: ON (${_strategies.where((s) => s.status == "RUNNING").length} Run · ${_strategies.where((s) => s.status != "RUNNING").length} Paused)')
+                          : (_isPaperView ? 'Paper Auto-Execute: OFF' : 'Auto-Execute: OFF'),
                       style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
                     ),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: _autoExecuteArmed ? const Color(0xFF059669) : const Color(0xFFF1F5F9),
+                      backgroundColor: _autoExecuteArmed
+                          ? (_isPaperView ? const Color(0xFFD97706) : const Color(0xFF059669))
+                          : const Color(0xFFF1F5F9),
                       foregroundColor: _autoExecuteArmed ? Colors.white : const Color(0xFF334155),
                       elevation: _autoExecuteArmed ? 2 : 0,
                     ),
@@ -4753,11 +4887,18 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     spacing: 10,
                     children: [
                       ElevatedButton.icon(
-                        onPressed: () => _tabController.animateTo(1),
+                        onPressed: () => _tabController.animateTo(_isPaperView ? 2 : 1),
                         icon: const Icon(Icons.storefront_rounded, size: 16),
                         label: const Text('Browse Strategy Marketplace'),
                         style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
                       ),
+                      if (_isPaperView)
+                        ElevatedButton.icon(
+                          onPressed: _deployAllMarketplaceToPaper,
+                          icon: const Icon(Icons.playlist_add_check_rounded, size: 16),
+                          label: Text('Deploy All (${_marketplaceTemplates.length}) to Paper'),
+                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFD97706), foregroundColor: Colors.white),
+                        ),
                       OutlinedButton.icon(
                         onPressed: _showPanchayagnamCreateMegaMenu,
                         icon: const Icon(Icons.add_rounded, size: 16),
@@ -4837,7 +4978,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     if (saved == true && mounted) {
       final newTgt = (double.tryParse(targetCtrl.text.trim()) ?? s.dailyTargetInr).clamp(50.0, 1000000.0);
       final newLoss = (double.tryParse(lossCtrl.text.trim()) ?? s.dailyMaxLossInr).clamp(50.0, 1000000.0);
-      StrategyEngineService.updateDailyLimits(s.id, newTgt, newLoss);
+      StrategyEngineService.updateDailyLimits(s.id, newTgt, newLoss, isPaper: _isPaperView);
       setState(() {
         s.dailyTargetInr = newTgt;
         s.dailyMaxLossInr = newLoss;
@@ -4848,8 +4989,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   }
 
   Widget _buildActiveTradesWatchPanel() {
-    final papers = StrategyEngineService.loadPaperPositions();
-    final hasLive = _liveBrokerPositions.isNotEmpty;
+    final papers = _isPaperView ? StrategyEngineService.loadPaperPositions() : const <Map<String, dynamic>>[];
+    final liveGroups = _isPaperView ? const <Map<String, dynamic>>[] : _liveBrokerPositions;
+    final hasLive = liveGroups.isNotEmpty;
     final hasPaper = papers.isNotEmpty;
     if (!hasLive && !hasPaper) return const SizedBox.shrink();
 
@@ -4858,23 +5000,29 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       final canon = StrategyEngineService.canonicalSymbol((p['symbol'] ?? '').toString());
       final q = LiveMarketDataService().getQuote(canon);
       final entry = (p['entryPrice'] as num?)?.toDouble() ?? 0.0;
-      final ltp = (q != null && q.ltp > 0) ? q.ltp : ((p['ltp'] as num?)?.toDouble() ?? entry);
+      double ltp = (q != null && q.ltp > 0) ? q.ltp : ((p['ltp'] as num?)?.toDouble() ?? entry);
+      if (entry > 0 && ltp > 0 && (ltp / entry < 0.55 || ltp / entry > 1.8)) {
+        ltp = (p['ltp'] as num?)?.toDouble() ?? entry;
+      }
       final qty = (p['qty'] as num?)?.toInt() ?? 1;
       final isBuy = (p['side'] ?? 'BUY').toString().toUpperCase() == 'BUY';
       final pnl = (ltp > 0 && entry > 0) ? ((isBuy ? (ltp - entry) : (entry - ltp)) * qty) : ((p['pnl'] as num?)?.toDouble() ?? 0.0);
       totalWatchPnl += pnl;
     }
-    for (final g in _liveBrokerPositions) {
+    for (final g in liveGroups) {
       final canon = (g['canon'] ?? '').toString();
       final q = LiveMarketDataService().getQuote(canon);
       final avg = (g['avgPrice'] as num?)?.toDouble() ?? 0.0;
       final totalQty = (g['totalQty'] as num?)?.toInt() ?? 0;
-      final ltp = (q != null && q.ltp > 0) ? q.ltp : ((g['ltp'] as num?)?.toDouble() ?? avg);
+      double ltp = (q != null && q.ltp > 0) ? q.ltp : ((g['ltp'] as num?)?.toDouble() ?? avg);
+      if (avg > 0 && ltp > 0 && (ltp / avg < 0.55 || ltp / avg > 1.8)) {
+        ltp = ((g['ltp'] as num?)?.toDouble() ?? avg);
+      }
       final pnl = (ltp > 0 && avg > 0) ? ((ltp - avg) * totalQty) : ((g['livePnl'] as num?)?.toDouble() ?? 0.0);
       totalWatchPnl += pnl;
     }
 
-    final totalActiveCount = _liveBrokerPositions.length + papers.length;
+    final totalActiveCount = liveGroups.length + papers.length;
 
     return Container(
       width: double.infinity,
@@ -4892,8 +5040,14 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             children: [
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(color: const Color(0xFF059669), borderRadius: BorderRadius.circular(6)),
-                child: const Text('LIVE TRADE WATCH & EXIT', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: Colors.white, letterSpacing: 0.5)),
+                decoration: BoxDecoration(
+                  color: _isPaperView ? const Color(0xFFD97706) : const Color(0xFF059669),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  _isPaperView ? 'PAPER TRADE WATCH & EXIT' : 'LIVE TRADE WATCH & EXIT',
+                  style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: Colors.white, letterSpacing: 0.5),
+                ),
               ),
               const SizedBox(width: 10),
               Text(
@@ -4913,7 +5067,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               ElevatedButton.icon(
                 onPressed: _exitingWatchTrade ? null : _exitAllWatchTrades,
                 icon: const Icon(Icons.close_fullscreen_rounded, size: 14),
-                label: Text(_exitingWatchTrade ? 'Exiting...' : 'Exit All Open ($totalActiveCount)'),
+                label: Text(_exitingWatchTrade ? 'Exiting...' : (_isPaperView ? 'Exit All Paper ($totalActiveCount)' : 'Exit All Open ($totalActiveCount)')),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFFDC2626),
                   foregroundColor: Colors.white,
@@ -4925,7 +5079,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           ),
           const SizedBox(height: 10),
           // Live Broker Positions
-          ..._liveBrokerPositions.map((g) {
+          ...liveGroups.map((g) {
             final canon = (g['canon'] ?? '').toString();
             final sym = (g['symbol'] ?? canon).toString();
             final q = LiveMarketDataService().getQuote(canon);
@@ -5101,7 +5255,132 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     );
   }
 
-  void _deployMarketplaceTemplate(MarketplaceTemplate t) {
+  int _defaultQtyForTemplate(MarketplaceTemplate t) => t.id == 'AUTO-201'
+      ? 200
+      : (t.id == 'AUTO-202'
+          ? 60
+          : (t.id == 'AUTO-203' ? 50 : (t.id == 'AUTO-204' ? 20 : 1)));
+
+  SavedAlgoStrategyRecord _recordFromTemplate(MarketplaceTemplate t, {required String status}) {
+    final id = _isPaperView
+        ? 'PPR-${t.id}'
+        : 'USR-${DateTime.now().millisecondsSinceEpoch % 100000}';
+    final created = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final tmpModel = AlgoStrategyModel(
+      id: id,
+      name: t.title,
+      instrument: t.instrument,
+      timeframe: t.timeframe,
+      strategyType: t.category,
+      indicatorRule: t.indicators,
+      stopLossPct: t.maxDrawdown,
+      targetPct: t.targetRoi,
+      status: status,
+      deployedBrokers: const [],
+      todayPnl: 0,
+      signalsTriggered: 0,
+      winRate: t.winRate,
+      capitalRequired: t.capitalReq,
+      createdAt: created,
+    );
+    return SavedAlgoStrategyRecord(
+      id: id,
+      name: t.title,
+      instrument: t.instrument,
+      timeframe: t.timeframe,
+      strategyType: t.category,
+      indicatorRule: t.indicators,
+      qty: _defaultQtyForTemplate(t),
+      exchange: _exchangeForSymbol(_strategyUnderlying(tmpModel)),
+      stopLossPct: t.maxDrawdown,
+      targetPct: t.targetRoi,
+      dailyTargetInr: 1500.0,
+      dailyMaxLossInr: 700.0,
+      status: status,
+      winRate: t.winRate,
+      capitalRequired: t.capitalReq,
+      createdAt: created,
+    );
+  }
+
+  void _deployAllMarketplaceToPaper() {
+    final existing = StrategyEngineService.loadSavedStrategies(isPaper: true);
+    final existingNames = existing.map((e) => e.name.trim().toLowerCase()).toSet();
+    int added = 0;
+    for (final t in _marketplaceTemplates) {
+      if (!existingNames.contains(t.title.trim().toLowerCase())) {
+        StrategyEngineService.saveStrategy(_recordFromTemplate(t, status: 'RUNNING'), isPaper: true);
+        added++;
+      }
+    }
+    setState(() {
+      _reloadStrategiesFromStorage();
+    });
+    _refreshLiveSignals();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(added > 0
+            ? '🧪 Added $added strategies to Paper Trading! Turn Paper Auto-Execute ON or test signals in Daily P&L & Profit Ranking.'
+            : 'All ${_marketplaceTemplates.length} marketplace strategies are already loaded in Paper Trading.'),
+        backgroundColor: const Color(0xFF047857),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 4),
+      ),
+    );
+  }
+
+  void _deployToRealTradingFromPaper(SavedAlgoStrategyRecord? paperRecord, {MarketplaceTemplate? template}) {
+    final SavedAlgoStrategyRecord? src = paperRecord ??
+        (template != null ? _recordFromTemplate(template, status: 'RUNNING') : null);
+    if (src == null) return;
+    StrategyEngineService.deployPaperStrategyToReal(src);
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('🚀 "${src.name}" deployed to Real Auto Trading!'),
+        backgroundColor: const Color(0xFF059669),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 5),
+        action: widget.onNavigateToRealAutoTrading != null
+            ? SnackBarAction(
+                label: 'Open Auto Trading',
+                textColor: Colors.white,
+                onPressed: widget.onNavigateToRealAutoTrading!,
+              )
+            : null,
+      ),
+    );
+  }
+
+  Future<void> _runAllActiveSignalsInPaper() async {
+    if (_isExecutingSimulation) return;
+    _deployAllMarketplaceToPaper();
+    await _refreshLiveSignals();
+    if (!mounted) return;
+    final paperStrats = _strategies.where((s) => s.status == 'RUNNING' && s.dailyCycleState == 'IDLE').toList();
+    int triggered = 0;
+    for (final s in paperStrats) {
+      final dir = _resolveStrategySignalSync(s);
+      if (dir == 'BUY' || dir == 'SELL') {
+        await _simulateStrategySignal(s, showDialogPopup: false, overrideSide: dir);
+        triggered++;
+      }
+    }
+    if (!mounted) return;
+    setState(() => _reloadStrategiesFromStorage());
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(triggered > 0
+            ? '🧪 Auto-tested $triggered signal-active strategies in Paper Trading! Check Daily P&L & Profit Ranking below.'
+            : 'All 18 strategies loaded & scanned. Market signals currently NEUTRAL — turn Paper Auto ON to auto-enter as soon as a signal triggers.'),
+        backgroundColor: triggered > 0 ? const Color(0xFFD97706) : const Color(0xFF047857),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 5),
+      ),
+    );
+  }
+
+  void _deployMarketplaceTemplate(MarketplaceTemplate t, {bool forceReal = false}) {
     final now = DateTime.now();
     if (_lastDeployTemplateId == t.id &&
         _lastDeployAt != null &&
@@ -5111,87 +5390,28 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     _lastDeployTemplateId = t.id;
     _lastDeployAt = now;
 
-    final int defaultQty = t.id == 'AUTO-201'
-        ? 200
-        : (t.id == 'AUTO-202'
-            ? 60
-            : (t.id == 'AUTO-203' ? 50 : (t.id == 'AUTO-204' ? 20 : 1)));
-    final String initialStatus = _autoExecuteArmed ? 'PAUSED' : 'RUNNING';
-    final engine = CopyTradingEngine()..syncWithStorage();
-    final brokers = engine.accounts
-        .where((a) => a.isActive)
-        .map((a) => '${a.broker} (${a.clientId} · ${a.multiplier}x)')
-        .toList();
-    final id = 'USR-${DateTime.now().millisecondsSinceEpoch % 100000}';
-    final created = DateFormat('yyyy-MM-dd').format(DateTime.now());
-    final model = AlgoStrategyModel(
-      id: id,
-      name: t.title,
-      instrument: t.instrument,
-      timeframe: t.timeframe,
-      strategyType: t.category,
-      indicatorRule: t.indicators,
-      qty: defaultQty,
-      exchange: _exchangeForSymbol(_strategyUnderlying(AlgoStrategyModel(
-        id: id,
-        name: t.title,
-        instrument: t.instrument,
-        timeframe: t.timeframe,
-        strategyType: t.category,
-        indicatorRule: t.indicators,
-        stopLossPct: t.maxDrawdown,
-        targetPct: t.targetRoi,
-        status: initialStatus,
-        deployedBrokers: const [],
-        todayPnl: 0,
-        signalsTriggered: 0,
-        winRate: t.winRate,
-        capitalRequired: t.capitalReq,
-        createdAt: created,
-      ))),
-      stopLossPct: t.maxDrawdown,
-      targetPct: t.targetRoi,
-      dailyTargetInr: 1500.0,
-      dailyMaxLossInr: 700.0,
-      status: initialStatus,
-      deployedBrokers: brokers.isNotEmpty ? brokers : const ['Connect Demat'],
-      todayPnl: 0.0,
-      signalsTriggered: 0,
-      winRate: t.winRate,
-      capitalRequired: t.capitalReq,
-      createdAt: created,
-    );
-
-    StrategyEngineService.saveStrategy(SavedAlgoStrategyRecord(
-      id: model.id,
-      name: model.name,
-      instrument: model.instrument,
-      timeframe: model.timeframe,
-      strategyType: model.strategyType,
-      indicatorRule: model.indicatorRule,
-      qty: model.qty,
-      exchange: model.exchange,
-      stopLossPct: model.stopLossPct,
-      targetPct: model.targetPct,
-      dailyTargetInr: model.dailyTargetInr,
-      dailyMaxLossInr: model.dailyMaxLossInr,
-      status: model.status,
-      winRate: model.winRate,
-      capitalRequired: model.capitalRequired,
-      createdAt: model.createdAt,
-    ));
+    final bool targetPaper = _isPaperView && !forceReal;
+    final String initialStatus = targetPaper
+        ? 'RUNNING'
+        : (StrategyEngineService.isAutoExecuteArmed(isPaper: false) ? 'PAUSED' : 'RUNNING');
+    final rec = _recordFromTemplate(t, status: initialStatus);
+    StrategyEngineService.saveStrategy(rec, isPaper: targetPaper);
 
     setState(() {
       _reloadStrategiesFromStorage();
-      _tabController.animateTo(0);
+      if (!forceReal) _tabController.animateTo(0);
     });
     _refreshLiveSignals();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          initialStatus == 'PAUSED'
-              ? 'Added "${t.title}" to Deployed Strategies (PAUSED because Auto-Execute is ON — check BUY/SELL signal & click Resume).'
-              : 'Added "${t.title}" to Deployed Strategies (No order placed). Check live BUY/SELL signal & execute or arm Auto-Execute.',
+          forceReal
+              ? '🚀 Deployed "${t.title}" to Real Auto Trading!'
+              : (targetPaper
+                  ? '🧪 Added "${t.title}" to Paper Trading Strategies!'
+                  : (initialStatus == 'PAUSED'
+                      ? 'Added "${t.title}" to Deployed Strategies (PAUSED because Auto-Execute is ON — check BUY/SELL signal & click Resume).'
+                      : 'Added "${t.title}" to Deployed Strategies (No order placed). Check live BUY/SELL signal & execute or arm Auto-Execute.')),
         ),
         backgroundColor: const Color(0xFF059669),
         behavior: SnackBarBehavior.floating,
@@ -5486,12 +5706,60 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                             ),
                           ),
                         ],
+                        if (_isPaperView) ...[
+                          const SizedBox(width: 8),
+                          Builder(builder: (_) {
+                            final alreadyReal = StrategyEngineService.isDeployedInReal(s.name, s.instrument);
+                            return ElevatedButton.icon(
+                              onPressed: alreadyReal
+                                  ? null
+                                  : () {
+                                      final rec = StrategyEngineService.loadSavedStrategies(isPaper: true)
+                                          .where((p) => p.id == s.id)
+                                          .firstOrNull;
+                                      _deployToRealTradingFromPaper(
+                                        rec ??
+                                            SavedAlgoStrategyRecord(
+                                              id: s.id,
+                                              name: s.name,
+                                              instrument: s.instrument,
+                                              timeframe: s.timeframe,
+                                              strategyType: s.strategyType,
+                                              indicatorRule: s.indicatorRule,
+                                              programCode: s.programCode,
+                                              qty: s.qty,
+                                              exchange: s.exchange,
+                                              stopLossPct: s.stopLossPct,
+                                              targetPct: s.targetPct,
+                                              dailyTargetInr: s.dailyTargetInr,
+                                              dailyMaxLossInr: s.dailyMaxLossInr,
+                                              status: 'RUNNING',
+                                              winRate: s.winRate,
+                                              capitalRequired: s.capitalRequired,
+                                              createdAt: s.createdAt,
+                                            ),
+                                      );
+                                    },
+                              icon: Icon(alreadyReal ? Icons.check_circle_rounded : Icons.rocket_launch_rounded, size: 15),
+                              label: Text(
+                                alreadyReal ? 'In Real Auto' : 'Deploy to Real',
+                                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                              ),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: alreadyReal ? const Color(0xFF94A3B8) : const Color(0xFF047857),
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                              ),
+                            );
+                          }),
+                        ],
                         const SizedBox(width: 10),
                         // Pause / Resume Toggle
                         OutlinedButton.icon(
                           onPressed: () {
                             final nextStatus = isRunning ? 'PAUSED' : 'RUNNING';
-                            StrategyEngineService.updateStrategyStatus(s.id, nextStatus);
+                            StrategyEngineService.updateStrategyStatus(s.id, nextStatus, isPaper: _isPaperView);
                             setState(() {
                               s.status = nextStatus;
                             });
@@ -5507,7 +5775,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                         const SizedBox(width: 8),
                         IconButton(
                           onPressed: () {
-                            StrategyEngineService.removeStrategy(s.id);
+                            StrategyEngineService.removeStrategy(s.id, isPaper: _isPaperView);
                             setState(() => _strategies.remove(s));
                           },
                           icon: const Icon(Icons.delete_outline_rounded, size: 18, color: Colors.redAccent),
@@ -5980,7 +6248,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                 winRate: bt.winRatePct,
                 capitalRequired: '₹${(spec.liveLtp * spec.lotSize).toStringAsFixed(0)}',
                 createdAt: created,
-              ));
+              ), isPaper: _isPaperView);
               setState(() {
                 _reloadStrategiesFromStorage();
                 _tabController.animateTo(0);
@@ -5988,7 +6256,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               Navigator.pop(ctx);
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
-                  content: Text('Saved "${spec.name}" to Deployed Strategies!'),
+                  content: Text(_isPaperView
+                      ? '🧪 Saved "${spec.name}" to Paper Strategies!'
+                      : 'Saved "${spec.name}" to Deployed Strategies!'),
                   backgroundColor: const Color(0xFF059669),
                 ),
               );
@@ -6015,7 +6285,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                 winRate: bt.winRatePct,
                 capitalRequired: '₹${(spec.liveLtp * spec.lotSize).toStringAsFixed(0)}',
                 createdAt: created,
-              ));
+              ), isPaper: _isPaperView);
               Navigator.pop(ctx);
               final execLtp = spec.liveLtp > 0
                   ? spec.liveLtp
@@ -6200,17 +6470,42 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     child: const Text('Configure', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
                   ),
                   const SizedBox(width: 6),
-                  ElevatedButton.icon(
-                    onPressed: () => _deployMarketplaceTemplate(t),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF059669),
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                  if (_isPaperView) ...[
+                    ElevatedButton.icon(
+                      onPressed: () => _deployMarketplaceTemplate(t),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFFD97706),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                      ),
+                      icon: const Icon(Icons.science_rounded, size: 13),
+                      label: const Text('Paper', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                     ),
-                    icon: const Icon(Icons.playlist_add_check_rounded, size: 14),
-                    label: Text('Deploy (${CopyTradingEngine().totalAccountsCount})', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                  ),
+                    const SizedBox(width: 6),
+                    ElevatedButton.icon(
+                      onPressed: () => _deployMarketplaceTemplate(t, forceReal: true),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF059669),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                      ),
+                      icon: const Icon(Icons.rocket_launch_rounded, size: 13),
+                      label: const Text('Real', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                    ),
+                  ] else
+                    ElevatedButton.icon(
+                      onPressed: () => _deployMarketplaceTemplate(t),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF059669),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                      ),
+                      icon: const Icon(Icons.playlist_add_check_rounded, size: 14),
+                      label: Text('Deploy (${CopyTradingEngine().totalAccountsCount})', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                    ),
                 ],
               ),
             ],
@@ -6231,6 +6526,474 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   }
 
 
+  // ── Tab (Paper Trading): Daily Profit & Loss + Strategy Profit Leaderboard ─
+
+  Widget _buildPaperDailyPnlAndLeaderboardTab() {
+    final dailyRows = StrategyEngineService.computePaperDailyPnlBreakdown();
+    final testedLeaderboard = StrategyEngineService.computePaperStrategyLeaderboard();
+    final testedNames = testedLeaderboard.map((e) => e.strategyName.trim().toLowerCase()).toSet();
+
+    // Include untested Marketplace templates below tested ones so user can inspect & test ALL strategies in one place
+    final List<({
+      String id,
+      String name,
+      String instrument,
+      double todayPnl,
+      double totalPnl,
+      int totalTrades,
+      int closedTrades,
+      int wins,
+      int losses,
+      double winRatePct,
+      bool isTested,
+      bool isInTrade,
+      bool isDeployedReal,
+      SavedAlgoStrategyRecord? paperRecord,
+      MarketplaceTemplate? template,
+    })> combined = [
+      for (final p in testedLeaderboard)
+        (
+          id: p.strategyId,
+          name: p.strategyName,
+          instrument: p.instrument,
+          todayPnl: p.todayPnl,
+          totalPnl: p.totalPnl,
+          totalTrades: p.totalTrades,
+          closedTrades: p.closedTrades,
+          wins: p.wins,
+          losses: p.losses,
+          winRatePct: p.winRatePct,
+          isTested: true,
+          isInTrade: p.isInTrade,
+          isDeployedReal: p.isDeployedInReal,
+          paperRecord: p.paperRecord,
+          template: _marketplaceTemplates
+              .where((t) => t.title.trim().toLowerCase() == p.strategyName.trim().toLowerCase())
+              .firstOrNull,
+        ),
+      for (final t in _marketplaceTemplates)
+        if (!testedNames.contains(t.title.trim().toLowerCase()))
+          (
+            id: 'PPR-${t.id}',
+            name: t.title,
+            instrument: t.instrument,
+            todayPnl: 0.0,
+            totalPnl: 0.0,
+            totalTrades: 0,
+            closedTrades: 0,
+            wins: 0,
+            losses: 0,
+            winRatePct: t.winRate,
+            isTested: false,
+            isInTrade: false,
+            isDeployedReal: StrategyEngineService.isDeployedInReal(t.title, t.instrument),
+            paperRecord: null,
+            template: t,
+          ),
+    ];
+
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Daily Profit & Loss + Strategy Profit Leaderboard',
+                      style: TextStyle(fontSize: 18.5, fontWeight: FontWeight.w800, color: Color(0xFF111827)),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      'Check day-by-day Paper Profit & Loss, compare all strategies ranked by highest profit, and deploy winning strategies straight to Real Auto Trading.',
+                      style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              Wrap(
+                spacing: 8,
+                children: [
+                  ElevatedButton.icon(
+                    onPressed: _isExecutingSimulation ? null : _runAllActiveSignalsInPaper,
+                    icon: const Icon(Icons.radar_rounded, size: 16),
+                    label: const Text('Scan & Test All Active Signals'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFFD97706),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                    ),
+                  ),
+                  ElevatedButton.icon(
+                    onPressed: _deployAllMarketplaceToPaper,
+                    icon: const Icon(Icons.playlist_add_check_rounded, size: 16),
+                    label: Text('Load All (${_marketplaceTemplates.length}) in Paper'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF047857),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+
+          // ── 1. Day-by-Day Daily Profit & Loss Table ──
+          Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.grey.shade200),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0F172A),
+                    borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(Icons.calendar_month_rounded, size: 16, color: Color(0xFF34D399)),
+                          SizedBox(width: 8),
+                          Text(
+                            'DAILY PROFIT & LOSS LEDGER (DAY-BY-DAY)',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Colors.white, letterSpacing: 0.4),
+                          ),
+                        ],
+                      ),
+                      if (dailyRows.isNotEmpty)
+                        OutlinedButton.icon(
+                          onPressed: () {
+                            StrategyEngineService.clearPaperOrders();
+                            _executionLogs.clear();
+                            setState(() => _reloadStrategiesFromStorage());
+                          },
+                          icon: const Icon(Icons.delete_sweep_rounded, size: 14),
+                          label: const Text('Reset History', style: TextStyle(fontSize: 11)),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFFCD34D),
+                            side: const BorderSide(color: Color(0xFFFCD34D)),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (dailyRows.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.all(22),
+                    child: Center(
+                      child: Text(
+                        'No Paper Trading history yet. Click "Load All (18) in Paper" or execute a Paper trade to track Daily Profit & Loss.',
+                        style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  )
+                else ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                    color: Colors.grey.shade50,
+                    child: const Row(
+                      children: [
+                        Expanded(flex: 2, child: Text('DATE (IST)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                        Expanded(flex: 1, child: Text('ORDERS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                        Expanded(flex: 2, child: Text('WINS / LOSSES', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                        Expanded(flex: 2, child: Text('REALIZED P&L', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                        Expanded(flex: 2, child: Text('OPEN M2M', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                        Expanded(flex: 2, child: Text('NET DAY P&L', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                        Expanded(flex: 3, child: Text('TOP STRATEGY OF DAY', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                      ],
+                    ),
+                  ),
+                  ListView.separated(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: dailyRows.length,
+                    separatorBuilder: (_, __) => Divider(height: 1, color: Colors.grey.shade200),
+                    itemBuilder: (_, idx) {
+                      final d = dailyRows[idx];
+                      final netCol = d.netPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626);
+                      final realCol = d.realizedPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626);
+                      final openCol = d.unrealizedPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626);
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              flex: 2,
+                              child: Row(
+                                children: [
+                                  Text(d.date, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+                                  if (d.date == StrategyEngineService.todayIstDate()) ...[
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                                      decoration: BoxDecoration(color: const Color(0xFFD1FAE5), borderRadius: BorderRadius.circular(4)),
+                                      child: const Text('TODAY', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900, color: Color(0xFF065F46))),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            Expanded(flex: 1, child: Text('${d.totalOrders}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600))),
+                            Expanded(
+                              flex: 2,
+                              child: Text(
+                                '${d.wins}W / ${d.losses}L (${d.winRatePct.toStringAsFixed(0)}%)',
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155)),
+                              ),
+                            ),
+                            Expanded(
+                              flex: 2,
+                              child: Text(
+                                '${d.realizedPnl >= 0 ? '+' : '-'}₹${d.realizedPnl.abs().toStringAsFixed(2)}',
+                                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: realCol),
+                              ),
+                            ),
+                            Expanded(
+                              flex: 2,
+                              child: Text(
+                                '${d.unrealizedPnl >= 0 ? '+' : '-'}₹${d.unrealizedPnl.abs().toStringAsFixed(2)}',
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: openCol),
+                              ),
+                            ),
+                            Expanded(
+                              flex: 2,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: d.netPnl >= 0 ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  '${d.netPnl >= 0 ? '+' : '-'}₹${d.netPnl.abs().toStringAsFixed(2)}',
+                                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w900, color: netCol),
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              flex: 3,
+                              child: Text(
+                                d.bestStrategy,
+                                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF1E293B)),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 22),
+
+          // ── 2. All Strategies Profit Comparison -> Deploy Winner to Real Trading ──
+          const Text(
+            'ALL STRATEGIES PROFITABILITY LEADERBOARD (CHECK PROFIT -> DEPLOY TO REAL TRADING)',
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: Color(0xFF047857), letterSpacing: 0.4),
+          ),
+          const SizedBox(height: 10),
+          Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.grey.shade200),
+            ),
+            child: Column(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade50,
+                    borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
+                    border: Border(bottom: BorderSide(color: Colors.grey.shade200)),
+                  ),
+                  child: const Row(
+                    children: [
+                      Expanded(flex: 1, child: Text('RANK', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                      Expanded(flex: 4, child: Text('STRATEGY & INSTRUMENT', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                      Expanded(flex: 2, child: Text('LIVE SIGNAL', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                      Expanded(flex: 2, child: Text('TRADES / WIN %', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                      Expanded(flex: 2, child: Text('TODAY PAPER P&L', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                      Expanded(flex: 2, child: Text('TOTAL PAPER PROFIT', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                      Expanded(flex: 3, child: Text('ACTIONS (TEST / REAL DEPLOY)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                    ],
+                  ),
+                ),
+                ListView.separated(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: combined.length,
+                  separatorBuilder: (_, __) => Divider(height: 1, color: Colors.grey.shade100),
+                  itemBuilder: (_, idx) {
+                    final row = combined[idx];
+                    final bool isTopWinner = idx == 0 && row.totalPnl > 0;
+                    final sigSnap = _liveSignals[StrategyEngineService.canonicalSymbol(row.instrument)];
+                    final sigDir = row.paperRecord != null
+                        ? (_strategySignals[row.paperRecord!.id] ?? sigSnap?.direction ?? 'NEUTRAL')
+                        : (sigSnap?.direction ?? 'NEUTRAL');
+                    final sigCol = sigDir == 'BUY'
+                        ? const Color(0xFF059669)
+                        : (sigDir == 'SELL' ? const Color(0xFFDC2626) : const Color(0xFF64748B));
+                    final totCol = row.totalPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626);
+                    final todCol = row.todayPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626);
+
+                    return Container(
+                      color: isTopWinner ? const Color(0xFFFEFCE8) : null,
+                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            flex: 1,
+                            child: Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: isTopWinner ? const Color(0xFFF59E0B) : const Color(0xFFF1F5F9),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    isTopWinner ? '#1 🏆' : '#${idx + 1}',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w900,
+                                      color: isTopWinner ? Colors.white : const Color(0xFF334155),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Expanded(
+                            flex: 4,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  row.name,
+                                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${row.instrument}${row.isInTrade ? " • OPEN TRADE" : (row.isTested ? " • Paper Active" : " • Not in Paper yet")}',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: row.isInTrade ? const Color(0xFF1D4ED8) : const Color(0xFF64748B),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Expanded(
+                            flex: 2,
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: sigCol.withOpacity(0.12),
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                child: Text(
+                                  sigDir,
+                                  style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: sigCol),
+                                ),
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            flex: 2,
+                            child: Text(
+                              row.closedTrades > 0
+                                  ? '${row.wins}W/${row.losses}L (${row.winRatePct.toStringAsFixed(0)}%)'
+                                  : '${row.totalTrades} open • ${row.winRatePct.toStringAsFixed(0)}% hist',
+                              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
+                            ),
+                          ),
+                          Expanded(
+                            flex: 2,
+                            child: Text(
+                              '${row.todayPnl >= 0 ? '+' : '-'}₹${row.todayPnl.abs().toStringAsFixed(0)}',
+                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: todCol),
+                            ),
+                          ),
+                          Expanded(
+                            flex: 2,
+                            child: Text(
+                              '${row.totalPnl >= 0 ? '+' : '-'}₹${row.totalPnl.abs().toStringAsFixed(0)}',
+                              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w900, color: totCol),
+                            ),
+                          ),
+                          Expanded(
+                            flex: 3,
+                            child: Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              children: [
+                                if (row.template != null && row.paperRecord == null)
+                                  OutlinedButton(
+                                    onPressed: () => _deployMarketplaceTemplate(row.template!),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: const Color(0xFFD97706),
+                                      side: const BorderSide(color: Color(0xFFFCD34D)),
+                                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                                      visualDensity: VisualDensity.compact,
+                                    ),
+                                    child: const Text('Add Paper', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+                                  ),
+                                ElevatedButton.icon(
+                                  onPressed: row.isDeployedReal
+                                      ? null
+                                      : () => _deployToRealTradingFromPaper(row.paperRecord, template: row.template),
+                                  icon: Icon(row.isDeployedReal ? Icons.check_circle_rounded : Icons.rocket_launch_rounded, size: 13),
+                                  label: Text(
+                                    row.isDeployedReal ? 'In Real Auto' : 'Deploy to Real',
+                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+                                  ),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: row.isDeployedReal ? const Color(0xFF94A3B8) : const Color(0xFF059669),
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   // ── Tab 3: Real-Time Automated Execution Feed ──────────────────────────────
 
   Widget _buildExecutionFeedTab() {
@@ -6245,27 +7008,49 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    'Real-Time Automated Execution Feed',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Color(0xFF111827)),
+                  Text(
+                    _isPaperView ? 'Paper Trading Execution Feed' : 'Real-Time Automated Execution Feed',
+                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Color(0xFF111827)),
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Live stream of signal detections, broker order dispatch, execution latencies, and fill confirmations.',
+                    _isPaperView
+                        ? 'Simulated Paper BUY/SELL entries & automated Target/SL exits with ₹0 real broker dispatch.'
+                        : 'Live stream of signal detections, broker order dispatch, execution latencies, and fill confirmations.',
                     style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
                   ),
                 ],
               ),
-              ElevatedButton.icon(
-                onPressed: () => setState(() {}),
-                icon: const Icon(Icons.refresh_rounded, size: 16),
-                label: const Text('Refresh Feed'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.grey.shade100,
-                  foregroundColor: Colors.grey.shade800,
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                ),
+              Row(
+                children: [
+                  if (_isPaperView && _executionLogs.isNotEmpty) ...[
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        StrategyEngineService.clearPaperOrders();
+                        _executionLogs.clear();
+                        setState(() => _reloadStrategiesFromStorage());
+                      },
+                      icon: const Icon(Icons.delete_sweep_rounded, size: 16),
+                      label: const Text('Clear Paper Feed'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFFB45309),
+                        side: const BorderSide(color: Color(0xFFFCD34D)),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  ElevatedButton.icon(
+                    onPressed: () => setState(() => _reloadStrategiesFromStorage()),
+                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                    label: const Text('Refresh Feed'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.grey.shade100,
+                      foregroundColor: Colors.grey.shade800,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -6301,74 +7086,92 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     ],
                   ),
                 ),
-                ListView.separated(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: _executionLogs.length,
-                  separatorBuilder: (_, __) => Divider(height: 1, color: Colors.grey.shade100),
-                  itemBuilder: (ctx, idx) {
-                    final log = _executionLogs[idx];
-                    final isBuy = log.action == 'BUY';
+                if (_executionLogs.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Center(
+                      child: Text(
+                        _isPaperView
+                            ? 'No Paper Trading executions yet. Execute a Paper strategy or desk trade to see live simulated fills here.'
+                            : 'No live executions recorded in this session yet.',
+                        style: const TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+                      ),
+                    ),
+                  )
+                else
+                  ListView.separated(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: _executionLogs.length,
+                    separatorBuilder: (_, __) => Divider(height: 1, color: Colors.grey.shade100),
+                    itemBuilder: (ctx, idx) {
+                      final log = _executionLogs[idx];
+                      final isBuy = log.action == 'BUY';
+                      final isExited = log.status.toUpperCase().contains('EXIT');
 
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-                      child: Row(
-                        children: [
-                          Expanded(flex: 2, child: Text(log.timestamp, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600))),
-                          Expanded(flex: 3, child: Text(log.strategyName, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700), overflow: TextOverflow.ellipsis)),
-                          Expanded(flex: 3, child: Text(log.instrument, style: TextStyle(fontSize: 12, color: Colors.grey.shade700))),
-                          Expanded(
-                            flex: 2,
-                            child: Row(
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: isBuy ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2),
-                                    borderRadius: BorderRadius.circular(4),
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                        child: Row(
+                          children: [
+                            Expanded(flex: 2, child: Text(log.timestamp, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600))),
+                            Expanded(flex: 3, child: Text(log.strategyName, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700), overflow: TextOverflow.ellipsis)),
+                            Expanded(flex: 3, child: Text(log.instrument, style: TextStyle(fontSize: 12, color: Colors.grey.shade700))),
+                            Expanded(
+                              flex: 2,
+                              child: Row(
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: isBuy ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(
+                                      log.action,
+                                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: isBuy ? const Color(0xFF059669) : const Color(0xFFDC2626)),
+                                    ),
                                   ),
-                                  child: Text(
-                                    log.action,
-                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: isBuy ? const Color(0xFF059669) : const Color(0xFFDC2626)),
+                                  const SizedBox(width: 6),
+                                  Text('${log.quantity} Qty', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                                ],
+                              ),
+                            ),
+                            Expanded(flex: 2, child: Text('₹${log.price.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700))),
+                            Expanded(flex: 2, child: Text(log.broker, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF059669)))),
+                            Expanded(
+                              flex: 2,
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.speed_rounded, size: 14, color: Color(0xFF059669)),
+                                  const SizedBox(width: 4),
+                                  Text('${log.latencyMs}ms', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF059669))),
+                                ],
+                              ),
+                            ),
+                            Expanded(flex: 2, child: Text(log.orderId, style: TextStyle(fontSize: 10.5, color: Colors.grey.shade600, fontFamily: 'monospace'), overflow: TextOverflow.ellipsis)),
+                            Expanded(
+                              flex: 2,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: isExited ? const Color(0xFFFEF3C7) : const Color(0xFFECFDF5),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  log.status,
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: isExited ? const Color(0xFFB45309) : const Color(0xFF059669),
                                   ),
                                 ),
-                                const SizedBox(width: 6),
-                                Text(' Qty', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                              ],
-                            ),
-                          ),
-                          Expanded(flex: 2, child: Text('₹', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700))),
-                          Expanded(flex: 2, child: Text(log.broker, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF059669)))),
-                          Expanded(
-                            flex: 2,
-                            child: Row(
-                              children: [
-                                const Icon(Icons.speed_rounded, size: 14, color: Color(0xFF059669)),
-                                const SizedBox(width: 4),
-                                Text('ms', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF059669))),
-                              ],
-                            ),
-                          ),
-                          Expanded(flex: 2, child: Text(log.orderId, style: TextStyle(fontSize: 10.5, color: Colors.grey.shade600, fontFamily: 'monospace'), overflow: TextOverflow.ellipsis)),
-                          Expanded(
-                            flex: 2,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFECFDF5),
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Text(
-                                log.status,
-                                style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF059669)),
                               ),
                             ),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
               ],
             ),
           ),

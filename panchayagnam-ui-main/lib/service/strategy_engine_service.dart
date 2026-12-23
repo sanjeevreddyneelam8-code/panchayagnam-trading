@@ -221,6 +221,68 @@ class SavedAlgoStrategyRecord {
       );
 }
 
+class DailyPaperPnlSummary {
+  final String date;
+  final int totalOrders;
+  final int closedTrades;
+  final int wins;
+  final int losses;
+  final double realizedPnl;
+  final double unrealizedPnl;
+  final String bestStrategy;
+
+  double get netPnl => realizedPnl + unrealizedPnl;
+  double get winRatePct => closedTrades > 0 ? (wins / closedTrades) * 100.0 : 0.0;
+
+  const DailyPaperPnlSummary({
+    required this.date,
+    required this.totalOrders,
+    required this.closedTrades,
+    required this.wins,
+    required this.losses,
+    required this.realizedPnl,
+    required this.unrealizedPnl,
+    required this.bestStrategy,
+  });
+}
+
+class PaperStrategyPerformance {
+  final String strategyId;
+  final String strategyName;
+  final String instrument;
+  final double todayPnl;
+  final double totalRealizedPnl;
+  final double openM2mPnl;
+  final int totalTrades;
+  final int closedTrades;
+  final int wins;
+  final int losses;
+  final String status;
+  final bool isInTrade;
+  final bool isDeployedInReal;
+  final SavedAlgoStrategyRecord? paperRecord;
+
+  double get totalPnl => totalRealizedPnl + openM2mPnl;
+  double get winRatePct => closedTrades > 0 ? (wins / closedTrades) * 100.0 : (paperRecord?.winRate ?? 0.0);
+
+  const PaperStrategyPerformance({
+    required this.strategyId,
+    required this.strategyName,
+    required this.instrument,
+    required this.todayPnl,
+    required this.totalRealizedPnl,
+    required this.openM2mPnl,
+    required this.totalTrades,
+    required this.closedTrades,
+    required this.wins,
+    required this.losses,
+    required this.status,
+    required this.isInTrade,
+    required this.isDeployedInReal,
+    this.paperRecord,
+  });
+}
+
 class StrategyEngineService {
   static final ValueNotifier<int> revision = ValueNotifier<int>(0);
   static final ValueNotifier<String?> lastAutoExitAlert = ValueNotifier<String?>(null);
@@ -243,9 +305,19 @@ class StrategyEngineService {
     return 'py_user_algo_strategies_v2_${uid > 0 ? uid : 0}';
   }
 
+  static String get _paperStrategiesKey {
+    final uid = CopyTradingEngine.currentPyUserId();
+    return 'py_user_paper_strategies_v1_${uid > 0 ? uid : 0}';
+  }
+
   static String get _armedKey {
     final uid = CopyTradingEngine.currentPyUserId();
     return 'py_auto_exec_armed_v2_${uid > 0 ? uid : 0}';
+  }
+
+  static String get _paperArmedKey {
+    final uid = CopyTradingEngine.currentPyUserId();
+    return 'py_paper_exec_armed_v1_${uid > 0 ? uid : 0}';
   }
 
   static String get _paperModeKey {
@@ -277,7 +349,7 @@ class StrategyEngineService {
 
   static void _writePaperOrders(List<Map<String, dynamic>> items) {
     try {
-      html.window.localStorage[_paperOrdersKey] = jsonEncode(items.take(150).toList());
+      html.window.localStorage[_paperOrdersKey] = jsonEncode(items.take(500).toList());
     } catch (_) {}
   }
 
@@ -296,6 +368,7 @@ class StrategyEngineService {
     final orders = loadPaperOrders();
     orders.insert(0, {
       'orderId': 'PAPER-${now.millisecondsSinceEpoch % 1000000}',
+      'date': todayIstDate(),
       'time': DateFormat('dd-MMM-yyyy HH:mm:ss').format(now),
       'displayTime': DateFormat('hh:mm:ss a').format(now),
       'sortTs': now.millisecondsSinceEpoch,
@@ -384,7 +457,7 @@ class StrategyEngineService {
       'openedAt': DateTime.now().toIso8601String(),
     });
     _writePaperPositions(items);
-    markStrategyInTrade(strategyId, symbol: symbol, side: side);
+    markStrategyInTrade(strategyId, symbol: symbol, side: side, isPaper: true);
     recordPaperOrder(
       strategyId: strategyId,
       strategyName: strategyName,
@@ -422,12 +495,12 @@ class StrategyEngineService {
         pnl: pnl,
       );
     }
-    markStrategyDoneToday(strategyId, reason: reason, pnl: pnl);
+    markStrategyDoneToday(strategyId, reason: reason, pnl: pnl, isPaper: true);
     _bumpRevision();
   }
 
   static void resetStrategyCycleForPaperRetest(String id) {
-    final existing = loadSavedStrategies();
+    final existing = loadSavedStrategies(isPaper: true);
     bool changed = false;
     for (int i = 0; i < existing.length; i++) {
       if (existing[i].id == id) {
@@ -444,7 +517,7 @@ class StrategyEngineService {
       }
     }
     if (changed) {
-      _writeStrategiesRaw(existing);
+      _writeStrategiesRaw(existing, isPaper: true);
     }
     final pList = loadPaperPositions()..removeWhere((p) => p['strategyId'] == id);
     _writePaperPositions(pList);
@@ -480,21 +553,22 @@ class StrategyEngineService {
     revision.value = revision.value + 1;
   }
 
-  static bool isAutoExecuteArmed() {
+  static bool isAutoExecuteArmed({bool isPaper = false}) {
     try {
-      return html.window.localStorage[_armedKey] == 'true';
+      return html.window.localStorage[isPaper ? _paperArmedKey : _armedKey] == 'true';
     } catch (_) {
       return false;
     }
   }
 
-  static void setAutoExecuteArmed(bool armed) {
+  static void setAutoExecuteArmed(bool armed, {bool isPaper = false}) {
     try {
+      final k = isPaper ? _paperArmedKey : _armedKey;
       if (armed) {
-        html.window.localStorage[_armedKey] = 'true';
+        html.window.localStorage[k] = 'true';
         ensurePnlMonitorRunning();
       } else {
-        html.window.localStorage[_armedKey] = 'false';
+        html.window.localStorage[k] = 'false';
       }
       _bumpRevision();
     } catch (_) {}
@@ -521,10 +595,11 @@ class StrategyEngineService {
     checkOpenStrategyTargetsAndManualCloses();
   }
 
-  static List<SavedAlgoStrategyRecord> loadSavedStrategies() {
+  static List<SavedAlgoStrategyRecord> loadSavedStrategies({bool isPaper = false}) {
     try {
-      String? raw = html.window.localStorage[_storageKey];
-      if (raw == null) {
+      final key = isPaper ? _paperStrategiesKey : _storageKey;
+      String? raw = html.window.localStorage[key];
+      if (raw == null && !isPaper) {
         final legacy = html.window.localStorage[_legacyStorageKey];
         if (legacy != null && legacy.isNotEmpty) {
           html.window.localStorage[_storageKey] = legacy;
@@ -533,7 +608,7 @@ class StrategyEngineService {
           return [];
         }
       }
-      if (raw.isEmpty) return [];
+      if (raw == null || raw.isEmpty) return [];
       final decoded = jsonDecode(raw);
       if (decoded is! List) return [];
       final seenKeys = <String>{};
@@ -549,7 +624,7 @@ class StrategyEngineService {
             return true;
           })
           .toList();
-      return normalizeStrategiesForToday(list, persist: true);
+      return normalizeStrategiesForToday(list, persist: true, isPaper: isPaper);
     } catch (_) {
       return [];
     }
@@ -558,6 +633,7 @@ class StrategyEngineService {
   static List<SavedAlgoStrategyRecord> normalizeStrategiesForToday(
     List<SavedAlgoStrategyRecord> list, {
     bool persist = false,
+    bool isPaper = false,
   }) {
     final today = todayIstDate();
     bool changed = false;
@@ -580,29 +656,77 @@ class StrategyEngineService {
       }
     }
     if (changed && persist) {
-      _writeStrategiesRaw(out);
+      _writeStrategiesRaw(out, isPaper: isPaper);
     }
     return out;
   }
 
-  static void _writeStrategiesRaw(List<SavedAlgoStrategyRecord> list) {
+  static void _writeStrategiesRaw(List<SavedAlgoStrategyRecord> list, {bool isPaper = false}) {
     try {
-      html.window.localStorage[_storageKey] = jsonEncode(list.map((e) => e.toJson()).toList());
+      html.window.localStorage[isPaper ? _paperStrategiesKey : _storageKey] =
+          jsonEncode(list.map((e) => e.toJson()).toList());
     } catch (_) {}
   }
 
-  static void saveStrategy(SavedAlgoStrategyRecord record) {
-    final existing = loadSavedStrategies()
+  static void saveStrategy(SavedAlgoStrategyRecord record, {bool isPaper = false}) {
+    final existing = loadSavedStrategies(isPaper: isPaper)
       ..removeWhere((s) => s.id == record.id || s.name.toLowerCase() == record.name.toLowerCase());
     existing.insert(0, record);
-    _writeStrategiesRaw(existing);
+    _writeStrategiesRaw(existing, isPaper: isPaper);
     ensurePnlMonitorRunning();
     _bumpRevision();
   }
 
-  static void updateStrategyStatus(String id, String status) {
+  static bool isDeployedInReal(String name, String instrument) {
+    final normName = name.trim().toLowerCase();
+    final canonInst = canonicalSymbol(instrument);
+    return loadSavedStrategies(isPaper: false).any((s) {
+      if (s.name.trim().toLowerCase() == normName) return true;
+      return normName.isNotEmpty && s.name.trim().toLowerCase() == normName && canonicalSymbol(s.instrument) == canonInst;
+    });
+  }
+
+  static SavedAlgoStrategyRecord deployPaperStrategyToReal(SavedAlgoStrategyRecord paperRecord) {
+    final existingReal = loadSavedStrategies(isPaper: false);
+    final normName = paperRecord.name.trim().toLowerCase();
+    final dup = existingReal.where((s) => s.name.trim().toLowerCase() == normName).firstOrNull;
+    if (dup != null) {
+      return dup;
+    }
+    final realId = 'REAL-${DateTime.now().millisecondsSinceEpoch % 100000}';
+    final realRecord = SavedAlgoStrategyRecord(
+      id: realId,
+      name: paperRecord.name,
+      instrument: paperRecord.instrument,
+      timeframe: paperRecord.timeframe,
+      strategyType: paperRecord.strategyType,
+      indicatorRule: paperRecord.indicatorRule,
+      programCode: paperRecord.programCode,
+      qty: paperRecord.qty,
+      exchange: paperRecord.exchange,
+      stopLossPct: paperRecord.stopLossPct,
+      targetPct: paperRecord.targetPct,
+      dailyTargetInr: paperRecord.dailyTargetInr,
+      dailyMaxLossInr: paperRecord.dailyMaxLossInr,
+      status: isAutoExecuteArmed(isPaper: false) ? 'PAUSED' : 'RUNNING',
+      lastTradeDate: '',
+      dailyCycleState: 'IDLE',
+      dailyExitReason: '',
+      activeSymbol: '',
+      entrySide: '',
+      entryAtIso: '',
+      realizedTodayPnl: 0.0,
+      winRate: paperRecord.winRate,
+      capitalRequired: paperRecord.capitalRequired,
+      createdAt: todayIstDate(),
+    );
+    saveStrategy(realRecord, isPaper: false);
+    return realRecord;
+  }
+
+  static void updateStrategyStatus(String id, String status, {bool isPaper = false}) {
     final normStatus = status.toUpperCase() == 'RUNNING' ? 'RUNNING' : 'PAUSED';
-    final existing = loadSavedStrategies();
+    final existing = loadSavedStrategies(isPaper: isPaper);
     bool changed = false;
     for (int i = 0; i < existing.length; i++) {
       if (existing[i].id == id) {
@@ -614,13 +738,13 @@ class StrategyEngineService {
       }
     }
     if (changed) {
-      _writeStrategiesRaw(existing);
+      _writeStrategiesRaw(existing, isPaper: isPaper);
       _bumpRevision();
     }
   }
 
-  static void updateDailyLimits(String id, double dailyTargetInr, double dailyMaxLossInr) {
-    final existing = loadSavedStrategies();
+  static void updateDailyLimits(String id, double dailyTargetInr, double dailyMaxLossInr, {bool isPaper = false}) {
+    final existing = loadSavedStrategies(isPaper: isPaper);
     bool changed = false;
     for (int i = 0; i < existing.length; i++) {
       if (existing[i].id == id) {
@@ -632,7 +756,7 @@ class StrategyEngineService {
       }
     }
     if (changed) {
-      _writeStrategiesRaw(existing);
+      _writeStrategiesRaw(existing, isPaper: isPaper);
       _bumpRevision();
     }
   }
@@ -640,9 +764,9 @@ class StrategyEngineService {
   static bool tryAcquireInFlight(String id) => _inFlightStrategyIds.add(id);
   static void releaseInFlight(String id) => _inFlightStrategyIds.remove(id);
 
-  static void markStrategyInTrade(String id, {required String symbol, required String side}) {
+  static void markStrategyInTrade(String id, {required String symbol, required String side, bool isPaper = false}) {
     final today = todayIstDate();
-    final existing = loadSavedStrategies();
+    final existing = loadSavedStrategies(isPaper: isPaper);
     bool changed = false;
     for (int i = 0; i < existing.length; i++) {
       if (existing[i].id == id) {
@@ -659,7 +783,7 @@ class StrategyEngineService {
       }
     }
     if (changed) {
-      _writeStrategiesRaw(existing);
+      _writeStrategiesRaw(existing, isPaper: isPaper);
       ensurePnlMonitorRunning();
       _bumpRevision();
     }
@@ -670,9 +794,10 @@ class StrategyEngineService {
     required String reason,
     double? pnl,
     bool alsoPause = false,
+    bool isPaper = false,
   }) {
     final today = todayIstDate();
-    final existing = loadSavedStrategies();
+    final existing = loadSavedStrategies(isPaper: isPaper);
     bool changed = false;
     for (int i = 0; i < existing.length; i++) {
       if (existing[i].id == id) {
@@ -688,16 +813,16 @@ class StrategyEngineService {
       }
     }
     if (changed) {
-      _writeStrategiesRaw(existing);
+      _writeStrategiesRaw(existing, isPaper: isPaper);
       _bumpRevision();
     }
   }
 
-  static void markSymbolClosedManuallyToday(String symbol, {String reason = 'MANUAL_SQUARE_OFF'}) {
+  static void markSymbolClosedManuallyToday(String symbol, {String reason = 'MANUAL_SQUARE_OFF', bool isPaper = false}) {
     final canon = canonicalSymbol(symbol);
     if (canon.isEmpty) return;
     final today = todayIstDate();
-    final existing = loadSavedStrategies();
+    final existing = loadSavedStrategies(isPaper: isPaper);
     bool changed = false;
     for (int i = 0; i < existing.length; i++) {
       final s = existing[i];
@@ -713,17 +838,17 @@ class StrategyEngineService {
       }
     }
     if (changed) {
-      _writeStrategiesRaw(existing);
+      _writeStrategiesRaw(existing, isPaper: isPaper);
       _bumpRevision();
     }
   }
 
-  static void pauseAllRunningStrategies({String reason = 'KILL_SWITCH'}) {
+  static void pauseAllRunningStrategies({String reason = 'KILL_SWITCH', bool isPaper = false}) {
     try {
-      html.window.localStorage[_armedKey] = 'false';
+      html.window.localStorage[isPaper ? _paperArmedKey : _armedKey] = 'false';
     } catch (_) {}
     final today = todayIstDate();
-    final existing = loadSavedStrategies();
+    final existing = loadSavedStrategies(isPaper: isPaper);
     bool changed = false;
     for (int i = 0; i < existing.length; i++) {
       final s = existing[i];
@@ -739,17 +864,21 @@ class StrategyEngineService {
       }
     }
     if (changed) {
-      _writeStrategiesRaw(existing);
+      _writeStrategiesRaw(existing, isPaper: isPaper);
     }
-    _writePaperPositions([]);
+    if (isPaper) {
+      _writePaperPositions([]);
+    }
     _bumpRevision();
   }
 
-  static void removeStrategy(String id) {
-    final existing = loadSavedStrategies()..removeWhere((s) => s.id == id);
-    _writeStrategiesRaw(existing);
-    final papers = loadPaperPositions()..removeWhere((p) => p['strategyId'] == id);
-    _writePaperPositions(papers);
+  static void removeStrategy(String id, {bool isPaper = false}) {
+    final existing = loadSavedStrategies(isPaper: isPaper)..removeWhere((s) => s.id == id);
+    _writeStrategiesRaw(existing, isPaper: isPaper);
+    if (isPaper) {
+      final papers = loadPaperPositions()..removeWhere((p) => p['strategyId'] == id);
+      _writePaperPositions(papers);
+    }
     _inFlightStrategyIds.remove(id);
     _bumpRevision();
   }
@@ -773,8 +902,9 @@ class StrategyEngineService {
   static Future<void> checkOpenStrategyTargetsAndManualCloses() async {
     if (_pnlMonitorBusy) return;
     final today = todayIstDate();
-    final strategies = loadSavedStrategies();
-    final inTrade = strategies
+    final liveStrategies = loadSavedStrategies(isPaper: false);
+    final paperStrategies = loadSavedStrategies(isPaper: true);
+    final inTrade = liveStrategies
         .where((s) => s.dailyCycleState == 'IN_TRADE' && s.lastTradeDate == today)
         .toList();
     final paperList = loadPaperPositions();
@@ -794,8 +924,8 @@ class StrategyEngineService {
         quoteSvc.setExtraWatchSymbols(watchSyms);
       }
 
-      final Map<String, SavedAlgoStrategyRecord> stratById = {
-        for (final s in strategies) s.id: s
+      final Map<String, SavedAlgoStrategyRecord> paperStratById = {
+        for (final s in paperStrategies) s.id: s
       };
       bool anyUpdated = false;
       bool paperChanged = false;
@@ -805,7 +935,7 @@ class StrategyEngineService {
       final List<({String id, String label, double pnl})> exitedPaperStrategies = [];
       for (final p in paperList) {
         final sid = (p['strategyId'] ?? '').toString();
-        final s = stratById[sid];
+        final s = paperStratById[sid];
         final targetCanon = canonicalSymbol((p['symbol'] ?? s?.activeSymbol ?? s?.instrument ?? '').toString());
         final q = quoteSvc.getQuote(targetCanon);
         final entryPx = (p['entryPrice'] as num?)?.toDouble() ?? 0.0;
@@ -856,11 +986,11 @@ class StrategyEngineService {
           p['pnl'] = paperPnl;
           paperChanged = true;
           if (s != null) {
-            final curList = loadSavedStrategies();
+            final curList = loadSavedStrategies(isPaper: true);
             for (int i = 0; i < curList.length; i++) {
               if (curList[i].id == s.id) curList[i] = curList[i].copyWith(realizedTodayPnl: paperPnl);
             }
-            _writeStrategiesRaw(curList);
+            _writeStrategiesRaw(curList, isPaper: true);
             anyUpdated = true;
           }
         }
@@ -870,13 +1000,11 @@ class StrategyEngineService {
         _writePaperPositions(remainingPaper);
       }
       for (final ex in exitedPaperStrategies) {
-        markStrategyDoneToday(ex.id, reason: ex.label, pnl: ex.pnl);
+        markStrategyDoneToday(ex.id, reason: ex.label, pnl: ex.pnl, isPaper: true);
       }
 
-      // 2) Evaluate ALL open Live Broker positions for IN_TRADE or matching RUNNING strategies
-      final Set<String> paperStratIds = paperList.map((p) => (p['strategyId'] ?? '').toString()).toSet();
-      final liveCandidates = strategies.where((s) {
-        if (paperStratIds.contains(s.id)) return false;
+      // 2) Evaluate ALL open Live Broker positions strictly for Live Auto-Trading strategies
+      final liveCandidates = liveStrategies.where((s) {
         if (s.dailyCycleState == 'IN_TRADE' && s.lastTradeDate == today) return true;
         return s.status == 'RUNNING' && s.dailyCycleState == 'IDLE';
       }).toList();
@@ -916,7 +1044,7 @@ class StrategyEngineService {
           // Only mark manually closed if cached legs were freshly synced after entry grace period
           if (_lastLiveLegsSyncAt != null &&
               (enteredAt == null || _lastLiveLegsSyncAt!.isAfter(enteredAt.add(const Duration(seconds: 12))))) {
-            markStrategyDoneToday(s.id, reason: 'MANUAL_CLOSE (Accepted)');
+            markStrategyDoneToday(s.id, reason: 'MANUAL_CLOSE (Accepted)', isPaper: false);
             anyUpdated = true;
           }
           continue;
@@ -926,7 +1054,7 @@ class StrategyEngineService {
         if (s.dailyCycleState == 'IDLE') {
           final firstNet = (matchingLegs.first['netQty'] as num?)?.toInt() ?? 0;
           if (firstNet != 0) {
-            markStrategyInTrade(s.id, symbol: targetCanon, side: firstNet > 0 ? 'BUY' : 'SELL');
+            markStrategyInTrade(s.id, symbol: targetCanon, side: firstNet > 0 ? 'BUY' : 'SELL', isPaper: false);
             anyUpdated = true;
           }
         }
@@ -949,13 +1077,13 @@ class StrategyEngineService {
         }
 
         if ((livePnl - s.realizedTodayPnl).abs() >= 0.05) {
-          final curList = loadSavedStrategies();
+          final curList = loadSavedStrategies(isPaper: false);
           for (int i = 0; i < curList.length; i++) {
             if (curList[i].id == s.id) {
               curList[i] = curList[i].copyWith(realizedTodayPnl: livePnl);
             }
           }
-          _writeStrategiesRaw(curList);
+          _writeStrategiesRaw(curList, isPaper: false);
           anyUpdated = true;
         }
 
@@ -970,7 +1098,7 @@ class StrategyEngineService {
               final label = targetHit
                   ? 'TARGET HIT (+₹${livePnl.toStringAsFixed(0)})'
                   : 'MAX LOSS SL HIT (-₹${livePnl.abs().toStringAsFixed(0)})';
-              markStrategyDoneToday(s.id, reason: label, pnl: livePnl);
+              markStrategyDoneToday(s.id, reason: label, pnl: livePnl, isPaper: false);
               lastAutoExitAlert.value = '⚡ ${s.name}: Auto Squared Off — $label across ${exitRes.$1} broker(s)!';
               anyUpdated = true;
             }
@@ -987,6 +1115,203 @@ class StrategyEngineService {
     } finally {
       _pnlMonitorBusy = false;
     }
+  }
+
+  static String _extractOrderIstDate(Map<String, dynamic> po) {
+    final explicit = (po['date'] ?? '').toString().trim();
+    if (explicit.length >= 10 && RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(explicit)) {
+      return explicit;
+    }
+    final rawTime = (po['time'] ?? '').toString().trim();
+    if (rawTime.isNotEmpty) {
+      try {
+        final parsed = DateFormat('dd-MMM-yyyy HH:mm:ss').parseStrict(rawTime);
+        return DateFormat('yyyy-MM-dd').format(parsed);
+      } catch (_) {}
+    }
+    final sortTs = (po['sortTs'] as num?)?.toInt();
+    if (sortTs != null && sortTs > 0) {
+      final ist = DateTime.fromMillisecondsSinceEpoch(sortTs).toUtc().add(const Duration(hours: 5, minutes: 30));
+      return DateFormat('yyyy-MM-dd').format(ist);
+    }
+    return todayIstDate();
+  }
+
+  static List<DailyPaperPnlSummary> computePaperDailyPnlBreakdown() {
+    final orders = loadPaperOrders();
+    final openPos = loadPaperPositions();
+    final today = todayIstDate();
+
+    final Map<String, List<Map<String, dynamic>>> ordersByDate = {};
+    for (final po in orders) {
+      final d = _extractOrderIstDate(po);
+      ordersByDate.putIfAbsent(d, () => []).add(po);
+    }
+    if (openPos.isNotEmpty) {
+      ordersByDate.putIfAbsent(today, () => []);
+    }
+
+    final quoteSvc = LiveMarketDataService();
+    double todayOpenM2m = 0.0;
+    for (final p in openPos) {
+      final canon = canonicalSymbol((p['symbol'] ?? '').toString());
+      final q = quoteSvc.getQuote(canon);
+      final entry = (p['entryPrice'] as num?)?.toDouble() ?? 0.0;
+      double ltp = (q != null && q.ltp > 0) ? q.ltp : ((p['ltp'] as num?)?.toDouble() ?? entry);
+      if (entry > 0 && ltp > 0 && (ltp / entry < 0.55 || ltp / entry > 1.8)) {
+        ltp = (p['ltp'] as num?)?.toDouble() ?? entry;
+      }
+      final qty = (p['qty'] as num?)?.toInt() ?? 1;
+      final isBuy = (p['side'] ?? 'BUY').toString().toUpperCase() == 'BUY';
+      todayOpenM2m += (ltp > 0 && entry > 0)
+          ? ((isBuy ? (ltp - entry) : (entry - ltp)) * qty)
+          : ((p['pnl'] as num?)?.toDouble() ?? 0.0);
+    }
+
+    final dates = ordersByDate.keys.toList()..sort((a, b) => b.compareTo(a));
+    final List<DailyPaperPnlSummary> out = [];
+    for (final d in dates) {
+      final dayOrders = ordersByDate[d] ?? const [];
+      int closedTrades = 0;
+      int wins = 0;
+      int losses = 0;
+      double realized = 0.0;
+      final Map<String, double> stratDayPnl = {};
+
+      for (final po in dayOrders) {
+        final st = (po['status'] ?? '').toString().toUpperCase();
+        final sName = (po['strategyName'] ?? po['symbol'] ?? 'Paper').toString();
+        final pnlVal = (po['pnl'] as num?)?.toDouble();
+        if (st.contains('EXIT') && pnlVal != null) {
+          closedTrades++;
+          realized += pnlVal;
+          if (pnlVal >= 0) {
+            wins++;
+          } else {
+            losses++;
+          }
+          stratDayPnl[sName] = (stratDayPnl[sName] ?? 0.0) + pnlVal;
+        }
+      }
+      String bestStrat = '—';
+      if (stratDayPnl.isNotEmpty) {
+        final bestEntry = stratDayPnl.entries.reduce((a, b) => a.value >= b.value ? a : b);
+        bestStrat = '${bestEntry.key} (${bestEntry.value >= 0 ? "+" : "-"}₹${bestEntry.value.abs().toStringAsFixed(0)})';
+      }
+      out.add(DailyPaperPnlSummary(
+        date: d,
+        totalOrders: dayOrders.length,
+        closedTrades: closedTrades,
+        wins: wins,
+        losses: losses,
+        realizedPnl: realized,
+        unrealizedPnl: d == today ? todayOpenM2m : 0.0,
+        bestStrategy: bestStrat,
+      ));
+    }
+    return out;
+  }
+
+  static List<PaperStrategyPerformance> computePaperStrategyLeaderboard() {
+    final paperStrats = loadSavedStrategies(isPaper: true);
+    final orders = loadPaperOrders();
+    final openPos = loadPaperPositions();
+    final today = todayIstDate();
+    final quoteSvc = LiveMarketDataService();
+
+    final Map<String, SavedAlgoStrategyRecord> stratById = {
+      for (final s in paperStrats) s.id: s,
+    };
+    final Map<String, ({double openPnl, bool inTrade, String sym, String name})> openById = {};
+    for (final p in openPos) {
+      final sid = (p['strategyId'] ?? '').toString();
+      final canon = canonicalSymbol((p['symbol'] ?? '').toString());
+      final q = quoteSvc.getQuote(canon);
+      final entry = (p['entryPrice'] as num?)?.toDouble() ?? 0.0;
+      double ltp = (q != null && q.ltp > 0) ? q.ltp : ((p['ltp'] as num?)?.toDouble() ?? entry);
+      if (entry > 0 && ltp > 0 && (ltp / entry < 0.55 || ltp / entry > 1.8)) {
+        ltp = (p['ltp'] as num?)?.toDouble() ?? entry;
+      }
+      final qty = (p['qty'] as num?)?.toInt() ?? 1;
+      final isBuy = (p['side'] ?? 'BUY').toString().toUpperCase() == 'BUY';
+      final pnl = (ltp > 0 && entry > 0)
+          ? ((isBuy ? (ltp - entry) : (entry - ltp)) * qty)
+          : ((p['pnl'] as num?)?.toDouble() ?? 0.0);
+      openById[sid] = (
+        openPnl: pnl,
+        inTrade: true,
+        sym: (p['symbol'] ?? canon).toString(),
+        name: (p['strategyName'] ?? sid).toString(),
+      );
+    }
+
+    final Map<String, List<Map<String, dynamic>>> ordersByStrat = {};
+    for (final po in orders) {
+      final sid = (po['strategyId'] ?? '').toString();
+      if (sid.isEmpty) continue;
+      ordersByStrat.putIfAbsent(sid, () => []).add(po);
+    }
+
+    final allIds = <String>{
+      ...stratById.keys,
+      ...openById.keys,
+      ...ordersByStrat.keys,
+    };
+
+    final List<PaperStrategyPerformance> out = [];
+    for (final sid in allIds) {
+      final s = stratById[sid];
+      final ordList = ordersByStrat[sid] ?? const [];
+      final open = openById[sid];
+      final name = s?.name ?? open?.name ?? (ordList.isNotEmpty ? (ordList.first['strategyName'] ?? sid).toString() : sid);
+      final inst = s?.instrument ?? open?.sym ?? (ordList.isNotEmpty ? (ordList.first['symbol'] ?? '').toString() : '');
+
+      int closedTrades = 0;
+      int wins = 0;
+      int losses = 0;
+      double totalRealized = 0.0;
+      double todayRealized = 0.0;
+      for (final po in ordList) {
+        final st = (po['status'] ?? '').toString().toUpperCase();
+        final pnlVal = (po['pnl'] as num?)?.toDouble();
+        if (st.contains('EXIT') && pnlVal != null) {
+          closedTrades++;
+          totalRealized += pnlVal;
+          if (_extractOrderIstDate(po) == today) {
+            todayRealized += pnlVal;
+          }
+          if (pnlVal >= 0) {
+            wins++;
+          } else {
+            losses++;
+          }
+        }
+      }
+      final openM2m = open?.openPnl ?? 0.0;
+      out.add(PaperStrategyPerformance(
+        strategyId: sid,
+        strategyName: name,
+        instrument: inst,
+        todayPnl: todayRealized + openM2m,
+        totalRealizedPnl: totalRealized,
+        openM2mPnl: openM2m,
+        totalTrades: ordList.where((o) => (o['status'] ?? '').toString().toUpperCase().contains('FILLED')).length,
+        closedTrades: closedTrades,
+        wins: wins,
+        losses: losses,
+        status: s?.status ?? 'TEST',
+        isInTrade: open?.inTrade ?? false,
+        isDeployedInReal: isDeployedInReal(name, inst),
+        paperRecord: s,
+      ));
+    }
+
+    out.sort((a, b) {
+      final cmp = b.totalPnl.compareTo(a.totalPnl);
+      if (cmp != 0) return cmp;
+      return b.winRatePct.compareTo(a.winRatePct);
+    });
+    return out;
   }
 
   static String _detectTimeframe(String text) {

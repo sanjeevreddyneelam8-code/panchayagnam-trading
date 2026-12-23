@@ -543,7 +543,7 @@ class _MainDashboardState extends State<MainDashboard> {
         ],
       ),
 
-      // 2. Auto Trading
+      // 2. Auto Trading (Live Broker Automated Trading Only)
       const _NavItem(
         icon: Icons.psychology_rounded,
         label: 'Auto Trading',
@@ -552,7 +552,6 @@ class _MainDashboardState extends State<MainDashboard> {
           _SubNavItem(icon: Icons.auto_awesome_rounded, label: 'Auto Strategies'),
           _SubNavItem(icon: Icons.history_toggle_off_rounded, label: 'Backtesting'),
           _SubNavItem(icon: Icons.psychology_alt_rounded, label: 'Strategy Builder'),
-          _SubNavItem(icon: Icons.shield_outlined, label: 'Paper Trading'),
         ],
       ),
 
@@ -634,6 +633,13 @@ class _MainDashboardState extends State<MainDashboard> {
         label: 'Recommendations',
         type: _NavItemType.normal,
       ),
+
+      // 9. Paper Trading (All Auto-Trading Features + Daily P&L + Profit Leaderboard)
+      const _NavItem(
+        icon: Icons.science_rounded,
+        label: 'Paper Trading',
+        type: _NavItemType.normal,
+      ),
     ];
   }
 
@@ -672,18 +678,16 @@ class _MainDashboardState extends State<MainDashboard> {
             return const TradeMarketStockGroView(initialTabIndex: 0);
         }
 
-      case 1: // 2. Auto Trading
+      case 1: // 2. Auto Trading (Real Live Trading Only)
         switch (subIdx) {
           case 0:
-            return const AlgoStrategiesView();
+            return const AlgoStrategiesView(paperTradingOnly: false);
           case 1:
             return const BacktestingView();
           case 2:
             return const StrategyBuilderHubView(); // Strategy Builder Hub
-          case 3:
-            return const PaperTradingView(); // Paper Trading
           default:
-            return const AlgoStrategiesView();
+            return const AlgoStrategiesView(paperTradingOnly: false);
         }
 
       case 2: // 3. Parent Children Trading (Direct to Master-Child Copy Trading Matrix)
@@ -832,8 +836,17 @@ class _MainDashboardState extends State<MainDashboard> {
       case 7: // 8. Recommendations (AI Daily Live Predictions)
         return const RecommendationsView();
 
+      case 8: // 9. Paper Trading (All Auto-Trading Features + Daily P&L + Profit Comparison)
+        return AlgoStrategiesView(
+          paperTradingOnly: true,
+          onNavigateToRealAutoTrading: () => setState(() {
+            _currentSelection = const _NavSelection(1, 0);
+            _bodyKey = UniqueKey();
+          }),
+        );
+
       default:
-        return const AlgoStrategiesView();
+        return const AlgoStrategiesView(paperTradingOnly: false);
     }
   }
 
@@ -1286,7 +1299,7 @@ class _MainDashboardState extends State<MainDashboard> {
                           },
                           onNavigateToVirtualPractice: () {
                             setState(() {
-                              _currentSelection = const _NavSelection(1, 3); // Paper Trading
+                              _currentSelection = const _NavSelection(8); // Paper Trading
                               _bodyKey = UniqueKey();
                             });
                           },
