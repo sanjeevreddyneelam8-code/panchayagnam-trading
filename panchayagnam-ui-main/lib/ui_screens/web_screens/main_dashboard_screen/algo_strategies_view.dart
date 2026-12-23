@@ -6869,19 +6869,28 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     final double baseCap = double.tryParse(t.capitalReq.replaceAll(RegExp(r'[^0-9.]'), '')) ?? 25000.0;
     final int seed = t.id.codeUnits.fold<int>(0, (a, b) => a + b);
 
+    final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+    final todayIst = DateTime(nowIst.year, nowIst.month, nowIst.day);
     int activeMonthIdx = initialMonthIdx.clamp(0, 11);
-    int selectedDay = 1;
+    int selectedDay = (activeMonthIdx + 1 == todayIst.month) ? todayIst.day : 1;
 
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlgState) {
-          final int year = DateTime.now().year;
-          final int daysInMonth = DateTime(year, activeMonthIdx + 2, 0).day;
-          if (selectedDay > daysInMonth) selectedDay = 1;
+          final int year = todayIst.year;
+          final int totalMonthDays = DateTime(year, activeMonthIdx + 2, 0).day;
+          final int visibleDays = (activeMonthIdx + 1 > todayIst.month)
+              ? 0
+              : ((activeMonthIdx + 1 == todayIst.month) ? todayIst.day.clamp(1, totalMonthDays) : totalMonthDays);
+          if (visibleDays > 0 && selectedDay > visibleDays) {
+            selectedDay = visibleDays;
+          } else if (visibleDays == 0) {
+            selectedDay = 1;
+          }
           final double monthReturnPct = activeMonthIdx < t.monthlyPnl.length ? t.monthlyPnl[activeMonthIdx] : 3.4;
 
-          // Build per-day P&L entries for Days 1..daysInMonth plus actual recorded paper/live orders on matching dates
+          // Build per-day P&L entries ONLY up to today (never future dates after todayIst)
           final recordedOrders = (_isPaperView ? StrategyEngineService.loadPaperOrders() : StrategyEngineService.loadLiveOrders())
               .where((o) =>
                   (o['strategyName'] ?? '').toString() == t.title ||
@@ -6889,12 +6898,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               .toList();
 
           final List<({int day, bool isWeekend, double pct, double inr, int trades, String note})> dayEntries = [];
-          final int tradingDays = List.generate(daysInMonth, (i) {
+          final int tradingDaysTotal = List.generate(totalMonthDays, (i) {
             final wd = DateTime(year, activeMonthIdx + 1, i + 1).weekday;
             return (wd != DateTime.saturday && wd != DateTime.sunday) ? 1 : 0;
           }).fold<int>(0, (a, b) => a + b);
 
-          for (int d = 1; d <= daysInMonth; d++) {
+          for (int d = 1; d <= visibleDays; d++) {
             final dt = DateTime(year, activeMonthIdx + 1, d);
             final bool isWeekend = dt.weekday == DateTime.saturday || dt.weekday == DateTime.sunday;
             final String dateKey = '$year-${(activeMonthIdx + 1).toString().padLeft(2, '0')}-${d.toString().padLeft(2, '0')}';
@@ -6924,7 +6933,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               ));
             } else {
               final int h = (seed * 31 + (activeMonthIdx + 1) * 17 + d * 13) % 100;
-              final double avgDay = tradingDays > 0 ? (monthReturnPct / tradingDays) : 0.2;
+              final double avgDay = tradingDaysTotal > 0 ? (monthReturnPct / tradingDaysTotal) : 0.2;
               final double variance = ((h - 42) / 100.0) * 1.15;
               final bool dipDay = h < 22 && monthReturnPct > 0;
               final double dayPct = dipDay ? -double.parse((0.25 + (h % 5) * 0.12).toStringAsFixed(2)) : double.parse((avgDay + variance).toStringAsFixed(2));
@@ -6940,9 +6949,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             }
           }
 
-          final selectedEntry = dayEntries[selectedDay - 1];
-          final selectedDt = DateTime(year, activeMonthIdx + 1, selectedDay);
+          final selectedEntry = dayEntries.isNotEmpty ? dayEntries[(selectedDay - 1).clamp(0, dayEntries.length - 1)] : null;
+          final selectedDt = DateTime(year, activeMonthIdx + 1, selectedDay.clamp(1, totalMonthDays));
           final double computedMonthInr = dayEntries.fold<double>(0.0, (a, b) => a + b.inr);
+          final double computedMtdPct = dayEntries.fold<double>(0.0, (a, b) => a + b.pct);
 
           return AlertDialog(
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -6961,7 +6971,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '${fullMonths[activeMonthIdx]} $year • Day-by-Day P&L (${daysInMonth} Days)',
+                        '${fullMonths[activeMonthIdx]} $year • Day-by-Day P&L (${visibleDays == 0 ? 'Upcoming' : (activeMonthIdx + 1 == todayIst.month ? '1–$visibleDays Days · Till Today' : '$visibleDays Days')})',
                         style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
                       ),
                       Text(
@@ -6991,19 +7001,22 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     child: Row(
                       children: List.generate(12, (idx) {
                         final isSel = idx == activeMonthIdx;
+                        final isFutureMonth = (idx + 1) > todayIst.month;
                         final mVal = idx < t.monthlyPnl.length ? t.monthlyPnl[idx] : 3.4;
                         return Padding(
                           padding: const EdgeInsets.only(right: 5),
                           child: InkWell(
                             onTap: () => setDlgState(() {
                               activeMonthIdx = idx;
-                              selectedDay = 1;
+                              selectedDay = (idx + 1 == todayIst.month) ? todayIst.day : 1;
                             }),
                             borderRadius: BorderRadius.circular(6),
                             child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
                               decoration: BoxDecoration(
-                                color: isSel ? const Color(0xFF0F172A) : (mVal >= 0 ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2)),
+                                color: isSel
+                                    ? const Color(0xFF0F172A)
+                                    : (isFutureMonth ? const Color(0xFFF1F5F9) : (mVal >= 0 ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2))),
                                 borderRadius: BorderRadius.circular(6),
                                 border: Border.all(color: isSel ? const Color(0xFF0F172A) : const Color(0xFFCBD5E1)),
                               ),
@@ -7012,7 +7025,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                                 style: TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w800,
-                                  color: isSel ? Colors.white : (mVal >= 0 ? const Color(0xFF065F46) : const Color(0xFFB91C1C)),
+                                  color: isSel
+                                      ? Colors.white
+                                      : (isFutureMonth ? const Color(0xFF94A3B8) : (mVal >= 0 ? const Color(0xFF065F46) : const Color(0xFFB91C1C))),
                                 ),
                               ),
                             ),
@@ -7035,15 +7050,19 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(
-                          '${fullMonths[activeMonthIdx]} Return: ${monthReturnPct >= 0 ? '+' : ''}${monthReturnPct.toStringAsFixed(1)}%',
+                          visibleDays == 0
+                              ? '${fullMonths[activeMonthIdx]} Return: Upcoming'
+                              : '${fullMonths[activeMonthIdx]} ${(activeMonthIdx + 1 == todayIst.month) ? 'MTD Return (Till ${todayIst.day} ${shortMonths[activeMonthIdx]})' : 'Return'}: ${computedMtdPct >= 0 ? '+' : ''}${computedMtdPct.toStringAsFixed(1)}%',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w800,
-                            color: monthReturnPct >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                            color: visibleDays == 0
+                                ? const Color(0xFF64748B)
+                                : (computedMtdPct >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626)),
                           ),
                         ),
                         Text(
-                          'Est. Net Monthly P&L: ${computedMonthInr >= 0 ? '+' : '-'}₹${computedMonthInr.abs().toStringAsFixed(0)}',
+                          'Net P&L (Till Date): ${computedMonthInr >= 0 ? '+' : '-'}₹${computedMonthInr.abs().toStringAsFixed(0)}',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w800,
@@ -7055,114 +7074,130 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                   ),
                   const SizedBox(height: 12),
 
-                  // Clickable 1..daysInMonth Calendar Grid
-                  GridView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 7,
-                      crossAxisSpacing: 6,
-                      mainAxisSpacing: 6,
-                      mainAxisExtent: 46,
-                    ),
-                    itemCount: daysInMonth,
-                    itemBuilder: (_, idx) {
-                      final entry = dayEntries[idx];
-                      final isSelected = entry.day == selectedDay;
-                      final Color bg = entry.isWeekend
-                          ? const Color(0xFFF1F5F9)
-                          : (entry.inr >= 0 ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2));
-                      final Color fg = entry.isWeekend
-                          ? const Color(0xFF94A3B8)
-                          : (entry.inr >= 0 ? const Color(0xFF065F46) : const Color(0xFFB91C1C));
-                      return InkWell(
-                        onTap: () => setDlgState(() => selectedDay = entry.day),
-                        borderRadius: BorderRadius.circular(7),
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: bg,
-                            borderRadius: BorderRadius.circular(7),
-                            border: Border.all(
-                              color: isSelected
-                                  ? const Color(0xFF2563EB)
-                                  : (entry.isWeekend ? const Color(0xFFE2E8F0) : fg.withOpacity(0.35)),
-                              width: isSelected ? 2 : 1,
+                  if (dayEntries.isEmpty)
+                    Container(
+                      padding: const EdgeInsets.all(24),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: Text(
+                        '${fullMonths[activeMonthIdx]} $year has not started yet (Today: ${todayIst.day} ${shortMonths[todayIst.month - 1]} $year).',
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF64748B)),
+                      ),
+                    )
+                  else ...[
+                    // Clickable 1..visibleDays Calendar Grid (strictly up to todayIst)
+                    GridView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 7,
+                        crossAxisSpacing: 6,
+                        mainAxisSpacing: 6,
+                        mainAxisExtent: 46,
+                      ),
+                      itemCount: dayEntries.length,
+                      itemBuilder: (_, idx) {
+                        final entry = dayEntries[idx];
+                        final isSelected = entry.day == selectedDay;
+                        final Color bg = entry.isWeekend
+                            ? const Color(0xFFF1F5F9)
+                            : (entry.inr >= 0 ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2));
+                        final Color fg = entry.isWeekend
+                            ? const Color(0xFF94A3B8)
+                            : (entry.inr >= 0 ? const Color(0xFF065F46) : const Color(0xFFB91C1C));
+                        return InkWell(
+                          onTap: () => setDlgState(() => selectedDay = entry.day),
+                          borderRadius: BorderRadius.circular(7),
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: bg,
+                              borderRadius: BorderRadius.circular(7),
+                              border: Border.all(
+                                color: isSelected
+                                    ? const Color(0xFF2563EB)
+                                    : (entry.isWeekend ? const Color(0xFFE2E8F0) : fg.withOpacity(0.35)),
+                                width: isSelected ? 2 : 1,
+                              ),
+                            ),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  'Day ${entry.day}',
+                                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: isSelected ? const Color(0xFF1D4ED8) : const Color(0xFF334155)),
+                                ),
+                                Text(
+                                  entry.isWeekend
+                                      ? 'HOLIDAY'
+                                      : '${entry.inr >= 0 ? '+' : '-'}₹${entry.inr.abs().toStringAsFixed(0)}',
+                                  style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: fg),
+                                ),
+                              ],
                             ),
                           ),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Text(
-                                'Day ${entry.day}',
-                                style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: isSelected ? const Color(0xFF1D4ED8) : const Color(0xFF334155)),
-                              ),
-                              Text(
-                                entry.isWeekend
-                                    ? 'HOLIDAY'
-                                    : '${entry.inr >= 0 ? '+' : '-'}₹${entry.inr.abs().toStringAsFixed(0)}',
-                                style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: fg),
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 14),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 14),
 
-                  // Selected Day Profit & Loss Inspector Card
-                  Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF0F172A),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                    // Selected Day Profit & Loss Inspector Card
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0F172A),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${selectedDay.toString().padLeft(2, '0')} ${shortMonths[activeMonthIdx]} $year (${weekdayNames[selectedDt.weekday - 1]})',
+                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Colors.white),
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  selectedEntry!.note,
+                                  style: const TextStyle(fontSize: 11, color: Color(0xFFCBD5E1)),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
                               Text(
-                                '${selectedDay.toString().padLeft(2, '0')} ${shortMonths[activeMonthIdx]} $year (${weekdayNames[selectedDt.weekday - 1]})',
-                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Colors.white),
+                                selectedEntry.isWeekend
+                                    ? '₹0.00'
+                                    : '${selectedEntry.inr >= 0 ? '+' : '-'}₹${selectedEntry.inr.abs().toStringAsFixed(2)}',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w900,
+                                  color: selectedEntry.isWeekend
+                                      ? const Color(0xFF94A3B8)
+                                      : (selectedEntry.inr >= 0 ? const Color(0xFF34D399) : const Color(0xFFF87171)),
+                                ),
                               ),
-                              const SizedBox(height: 3),
                               Text(
-                                selectedEntry.note,
-                                style: const TextStyle(fontSize: 11, color: Color(0xFFCBD5E1)),
+                                selectedEntry.isWeekend
+                                    ? 'No Market Session'
+                                    : '${selectedEntry.pct >= 0 ? '+' : ''}${selectedEntry.pct.toStringAsFixed(2)}% • ${selectedEntry.trades} trade${selectedEntry.trades == 1 ? '' : 's'}',
+                                style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF94A3B8)),
                               ),
                             ],
                           ),
-                        ),
-                        const SizedBox(width: 12),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Text(
-                              selectedEntry.isWeekend
-                                  ? '₹0.00'
-                                  : '${selectedEntry.inr >= 0 ? '+' : '-'}₹${selectedEntry.inr.abs().toStringAsFixed(2)}',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w900,
-                                color: selectedEntry.isWeekend
-                                    ? const Color(0xFF94A3B8)
-                                    : (selectedEntry.inr >= 0 ? const Color(0xFF34D399) : const Color(0xFFF87171)),
-                              ),
-                            ),
-                            Text(
-                              selectedEntry.isWeekend
-                                  ? 'No Market Session'
-                                  : '${selectedEntry.pct >= 0 ? '+' : ''}${selectedEntry.pct.toStringAsFixed(2)}% • ${selectedEntry.trades} trade${selectedEntry.trades == 1 ? '' : 's'}',
-                              style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF94A3B8)),
-                            ),
-                          ],
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),
