@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import '../../../reusable_widets/order_placement_ticket_dialog.dart';
 import '../../../service/copy_trading_engine.dart';
 import '../../../service/live_market_data_service.dart';
+import '../../../service/strategy_engine_service.dart';
 import '../../../service/theme_mode_service.dart';
 import 'main_dashboard_screen.dart';
 
@@ -43,7 +44,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
   late int _selectedCommodityIdx;
   String _selectedCategory = 'ALL'; // ALL | Energy | Bullion | Base Metals | Agri & Spices
   String _selectedExchange = 'MCX'; // MCX | NSE
-  String _selectedExpiry = 'Dec'; // Dec | Jan | Feb
+  String _selectedExpiry = ''; // Dynamically initialized per active commodity contract schedule
   String _optionTypeMode = 'CALL'; // CALL | PUT | BOTH
   final Map<String, List<Map<String, dynamic>>> _liveMcxOptionChains = {};
   final Map<String, String> _liveMcxOptionExpiries = {};
@@ -739,41 +740,136 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
     return val < 0 ? '-$formatted' : formatted;
   }
 
-  String _expiryFutDate([String? exp]) {
-    switch (exp ?? _selectedExpiry) {
-      case 'Jan':
-        return '20-Jan-27';
-      case 'Feb':
-        return '18-Feb-27';
-      default:
-        return '18-Dec-26';
+  static const List<String> _shortMonths = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+
+  DateTime _shiftToPrevWeekday(DateTime dt) {
+    var d = dt;
+    while (d.weekday == DateTime.saturday || d.weekday == DateTime.sunday) {
+      d = d.subtract(const Duration(days: 1));
     }
+    return d;
+  }
+
+  DateTime _subtractTradingDays(DateTime dt, int days) {
+    var d = dt;
+    int left = days;
+    while (left > 0) {
+      d = d.subtract(const Duration(days: 1));
+      if (d.weekday != DateTime.saturday && d.weekday != DateTime.sunday) {
+        left--;
+      }
+    }
+    return d;
+  }
+
+  String _fmtMcxDate(DateTime dt) {
+    final dd = dt.day.toString().padLeft(2, '0');
+    final mon = _shortMonths[dt.month - 1];
+    final yy = (dt.year % 100).toString().padLeft(2, '0');
+    return '$dd-$mon-$yy';
+  }
+
+  /// Computes the next 3 REAL upcoming MCX contract expiries per commodity schedule from current IST date.
+  List<({String code, String futDate, String optDate, double mult, String prevBench})> _getActiveExpiriesForSymbol([String? symbol]) {
+    final sym = (symbol ?? _commodities[_selectedCommodityIdx]['symbol'] as String).toUpperCase();
+    final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+    final today = DateTime(nowIst.year, nowIst.month, nowIst.day);
+
+    DateTime contractDateForMonth(int y, int m) {
+      if (sym.startsWith('CRUDEOIL')) {
+        // MCX Crude Oil & CrudeOil Mini expire on 19th (or preceding weekday)
+        return _shiftToPrevWeekday(DateTime(y, m, 19));
+      } else if (sym.contains('GAS')) {
+        // MCX Natural Gas & NatGas Mini expire ~2 trading days before month-end
+        final lastDay = DateTime(y, m + 1, 0);
+        return _subtractTradingDays(_shiftToPrevWeekday(lastDay), 2);
+      } else if (sym.startsWith('GOLD')) {
+        // MCX Gold / GoldM bi-monthly on 5th (preceding weekday)
+        return _shiftToPrevWeekday(DateTime(y, m, 5));
+      } else if (sym.startsWith('SILVER')) {
+        // MCX Silver / SilverM on 5th of Mar/May/Jul/Sep/Dec
+        return _shiftToPrevWeekday(DateTime(y, m, 5));
+      } else {
+        // Base Metals (Copper, Zinc, Nickel, Aluminium, Lead) & Agri: last weekday of month
+        return _shiftToPrevWeekday(DateTime(y, m + 1, 0));
+      }
+    }
+
+    bool isScheduledMonth(int m) {
+      if (sym.startsWith('GOLD')) return m % 2 == 0; // Feb, Apr, Jun, Aug, Oct, Dec
+      if (sym.startsWith('SILVER')) return const {3, 5, 7, 9, 12}.contains(m); // Mar, May, Jul, Sep, Dec
+      return true; // Monthly
+    }
+
+    final List<DateTime> upcoming = [];
+    DateTime? prevContract;
+    int offset = -2;
+    while (upcoming.length < 3 && offset < 24) {
+      final base = DateTime(today.year, today.month + offset, 1);
+      if (isScheduledMonth(base.month)) {
+        final futDt = contractDateForMonth(base.year, base.month);
+        if (!futDt.isBefore(today)) {
+          upcoming.add(futDt);
+        } else {
+          prevContract = futDt;
+        }
+      }
+      offset++;
+    }
+
+    final String prevBench = prevContract != null ? _shortMonths[prevContract.month - 1] : _shortMonths[(upcoming.first.month + 10) % 12];
+    final List<double> mults = const [1.0, 1.006, 1.012];
+    return List.generate(upcoming.length, (i) {
+      final dt = upcoming[i];
+      final optDt = _subtractTradingDays(dt, sym.contains('GOLD') || sym.contains('SILVER') ? 2 : 2);
+      return (
+        code: _shortMonths[dt.month - 1],
+        futDate: _fmtMcxDate(dt),
+        optDate: _fmtMcxDate(optDt),
+        mult: mults[i.clamp(0, 2)],
+        prevBench: prevBench,
+      );
+    });
+  }
+
+  String _effectiveExpiryCode([String? sym]) {
+    final months = _getActiveExpiriesForSymbol(sym);
+    if (_selectedExpiry.isNotEmpty && months.any((m) => m.code == _selectedExpiry)) {
+      return _selectedExpiry;
+    }
+    return months.first.code;
+  }
+
+  int _expirySlotIndex([String? exp, String? sym]) {
+    final months = _getActiveExpiriesForSymbol(sym);
+    final code = exp ?? _effectiveExpiryCode(sym);
+    final idx = months.indexWhere((m) => m.code == code);
+    return idx >= 0 ? idx : 0;
+  }
+
+  String _expiryFutDate([String? exp]) {
+    final months = _getActiveExpiriesForSymbol();
+    final idx = _expirySlotIndex(exp);
+    return months[idx].futDate;
   }
 
   String _expiryOptDate([String? exp]) {
-    final activeSym = _commodities[_selectedCommodityIdx]['symbol'] as String;
-    if (exp == null && (_selectedExpiry == 'Dec') && (_liveMcxOptionExpiries[activeSym]?.isNotEmpty ?? false)) {
+    final activeSym = (_commodities[_selectedCommodityIdx]['symbol'] as String).toUpperCase();
+    final months = _getActiveExpiriesForSymbol(activeSym);
+    final idx = _expirySlotIndex(exp, activeSym);
+    if (exp == null && idx == 0 && (_liveMcxOptionExpiries[activeSym]?.isNotEmpty ?? false)) {
       return _liveMcxOptionExpiries[activeSym]!;
     }
-    switch (exp ?? _selectedExpiry) {
-      case 'Jan':
-        return '18-Jan-27';
-      case 'Feb':
-        return '16-Feb-27';
-      default:
-        return '16-Dec-26';
-    }
+    return months[idx].optDate;
   }
 
   double _expiryMultiplier([String? exp]) {
-    switch (exp ?? _selectedExpiry) {
-      case 'Jan':
-        return 1.006;
-      case 'Feb':
-        return 1.012;
-      default:
-        return 1.0;
-    }
+    final months = _getActiveExpiriesForSymbol();
+    final idx = _expirySlotIndex(exp);
+    return months[idx].mult;
   }
 
   List<Map<String, dynamic>> _buildStrikesForCommodity(Map<String, dynamic> c) {
@@ -784,8 +880,9 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
     final atm = c['atm'] as int;
     final ivBase = (c['ivBase'] as num).toDouble();
     final presets = c['presetCalls'] as Map<int, double>;
+    final slotIdx = _expirySlotIndex(null, sym);
 
-    if (liveStrikes != null && liveStrikes.isNotEmpty && _selectedExpiry == 'Dec') {
+    if (liveStrikes != null && liveStrikes.isNotEmpty && slotIdx == 0) {
       final mapped = <Map<String, dynamic>>[];
       for (final item in liveStrikes) {
         final strikeNum = (item['strike'] as num?)?.toInt() ?? 0;
@@ -840,8 +937,8 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
       final strike = atm + (offset * step);
       final ceIntrinsic = math.max(0.0, spot - strike);
       final ceDistFactor = math.max(0.15, 1.0 - (offset.abs() * 0.14));
-      final baseTimeVal = spot * 0.026 * ceDistFactor * (_selectedExpiry == 'Jan' ? 1.18 : (_selectedExpiry == 'Feb' ? 1.34 : 1.0));
-      final cePreset = (_selectedExpiry == 'Dec' && _selectedExchange == 'MCX') ? presets[strike] : null;
+      final baseTimeVal = spot * 0.026 * ceDistFactor * (slotIdx == 1 ? 1.18 : (slotIdx == 2 ? 1.34 : 1.0));
+      final cePreset = (slotIdx == 0 && _selectedExchange == 'MCX') ? presets[strike] : null;
       final ceLtp = cePreset != null
           ? double.parse(cePreset.toStringAsFixed(2))
           : double.parse((ceIntrinsic + baseTimeVal).toStringAsFixed(2));
@@ -1485,8 +1582,8 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
               Text('Expiry', style: TextStyle(color: textMain, fontSize: 13.5, fontWeight: FontWeight.w800)),
               const SizedBox(width: 12),
               _segmentedToggle(
-                options: const ['Dec', 'Jan', 'Feb'],
-                selected: _selectedExpiry,
+                options: _getActiveExpiriesForSymbol(sym).map((m) => m.code).toList(),
+                selected: _effectiveExpiryCode(sym),
                 isDark: isDark,
                 onSelect: (v) => setState(() => _selectedExpiry = v),
               ),
@@ -1856,7 +1953,8 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
     required double marginPerLot,
     required String unit,
   }) {
-    final months = ['Dec', 'Jan', 'Feb'];
+    final months = _getActiveExpiriesForSymbol(sym);
+    final activeCode = _effectiveExpiryCode(sym);
     final tickValueTotal = tickPerPoint * _calcLots;
     final totalMargin = marginPerLot * _calcLots;
 
@@ -1870,17 +1968,19 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text('$sym Futures Term Curve', style: TextStyle(color: textMain, fontSize: 14.5, fontWeight: FontWeight.w900)),
-              const Text('Contango Spread', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 10.5, fontWeight: FontWeight.bold)),
+              const Text('Real MCX Expiries', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 10.5, fontWeight: FontWeight.bold)),
             ],
           ),
           const SizedBox(height: 10),
 
-          ...months.map((m) {
-            final price = baseSpot * _expiryMultiplier(m);
+          ...months.asMap().entries.map((entry) {
+            final idx = entry.key;
+            final m = entry.value;
+            final price = baseSpot * m.mult;
             final spread = price - baseSpot;
-            final isSel = m == _selectedExpiry;
+            final isSel = m.code == activeCode;
             return InkWell(
-              onTap: () => setState(() => _selectedExpiry = m),
+              onTap: () => setState(() => _selectedExpiry = m.code),
               borderRadius: BorderRadius.circular(8),
               child: Container(
                 margin: const EdgeInsets.only(bottom: 7),
@@ -1896,8 +1996,8 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('$m (${_expiryFutDate(m)})', style: TextStyle(color: textMain, fontSize: 12, fontWeight: FontWeight.w800)),
-                        Text(spread == 0 ? 'Front Month Benchmark' : '+₹${spread.toStringAsFixed(1)} vs Nov', style: TextStyle(color: textSub, fontSize: 10)),
+                        Text('${m.code} (${m.futDate})', style: TextStyle(color: textMain, fontSize: 12, fontWeight: FontWeight.w800)),
+                        Text(idx == 0 ? 'Front Month Benchmark' : '+₹${spread.toStringAsFixed(1)} vs ${m.code == months.first.code ? m.prevBench : months.first.code}', style: TextStyle(color: textSub, fontSize: 10)),
                       ],
                     ),
                     Text('₹${_formatIndianPrice(price)}', style: TextStyle(color: isSel ? const Color(0xFF38BDF8) : const Color(0xFF10B981), fontSize: 13, fontWeight: FontWeight.w900)),
@@ -1993,32 +2093,182 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
     final straddlePrem = ceLtp + peLtp;
     final spreadDebit = math.max(1.0, ceLtp - otmCeLtp);
 
+    final String activeExpDate = _expiryFutDate();
     final strategies = [
       {
+        'id': 'MCX-${sym}-STRD',
+        'sector': 'Options Income',
         'name': 'ATM Short Straddle',
         'legs': '$sym $atmStrike CE + PE',
-        'metric': 'Total Credit: ₹${straddlePrem.toStringAsFixed(1)} · BE ${(atmStrike - straddlePrem).round()}–${(atmStrike + straddlePrem).round()}',
+        'metric': 'Exp $activeExpDate · Credit: ₹${straddlePrem.toStringAsFixed(1)} · BE ${(atmStrike - straddlePrem).round()}–${(atmStrike + straddlePrem).round()}',
         'side': 'SELL',
         'price': straddlePrem,
+        'qty': lot,
+        'tgtPct': 2.0,
+        'slPct': 0.9,
+        'tgtInr': 1500.0,
+        'slInr': 700.0,
         'col': const Color(0xFFF59E0B),
       },
       {
+        'id': 'MCX-${sym}-SPRD',
+        'sector': 'Defined Risk',
         'name': 'Bull Call Spread',
         'legs': 'Buy $atmStrike CE / Sell ${otmRow['strike']} CE',
-        'metric': 'Net Debit: ₹${spreadDebit.toStringAsFixed(1)} · Defined Risk Setup',
+        'metric': 'Exp $activeExpDate · Debit: ₹${spreadDebit.toStringAsFixed(1)} · Strict ₹700 Max Loss',
         'side': 'BUY',
         'price': spreadDebit,
+        'qty': lot,
+        'tgtPct': 2.5,
+        'slPct': 1.0,
+        'tgtInr': 1500.0,
+        'slInr': 700.0,
         'col': const Color(0xFF10B981),
       },
       {
+        'id': 'MCX-${sym}-HDG',
+        'sector': 'Trend + Hedge',
         'name': 'Protected FUT + PE Hedge',
-        'legs': 'Long FUT + Buy $atmStrike PE',
-        'metric': 'Downside capped below $atmStrike · Hedge Cost ₹${peLtp.toStringAsFixed(1)}',
+        'legs': 'Long $sym FUT + Buy $atmStrike PE',
+        'metric': 'Exp $activeExpDate · Downside capped below $atmStrike · Cost ₹${peLtp.toStringAsFixed(1)}',
         'side': 'BUY',
         'price': spot,
+        'qty': lot,
+        'tgtPct': 2.0,
+        'slPct': 0.9,
+        'tgtInr': 1500.0,
+        'slInr': 700.0,
         'col': const Color(0xFF38BDF8),
       },
     ];
+
+    final List<Map<String, dynamic>> sectorAllStars = [
+      {
+        'sector': 'ENERGY',
+        'id': 'CMD-CRUDE01',
+        'name': 'Crude Oil Mini Smart Trend (10 Qty)',
+        'symbol': 'CRUDEOILM',
+        'legs': 'CRUDEOILM · EMA(9/21) + VWAP (${_getActiveExpiriesForSymbol('CRUDEOILM').first.futDate})',
+        'metric': 'Lot 10 · Target ₹1,500 (+2.0%) · Auto-Exit Max SL ₹700 (-0.9%)',
+        'side': 'BUY',
+        'price': 7558.0,
+        'qty': 10,
+        'tgtPct': 2.0,
+        'slPct': 0.9,
+        'tgtInr': 1500.0,
+        'slInr': 700.0,
+        'col': const Color(0xFFEA580C),
+      },
+      {
+        'sector': 'ENERGY',
+        'id': 'CMD-NG01',
+        'name': 'NatGas Mini Opening Range Breakout',
+        'symbol': 'NATGASMINI',
+        'legs': 'NATGASMINI · SuperTrend(10,2) + Vol (${_getActiveExpiriesForSymbol('NATGASMINI').first.futDate})',
+        'metric': 'Lot 250 · Target ₹1,500 (+2.0%) · Auto-Exit Max SL ₹700 (-0.9%)',
+        'side': 'BUY',
+        'price': 295.0,
+        'qty': 250,
+        'tgtPct': 2.0,
+        'slPct': 0.9,
+        'tgtInr': 1500.0,
+        'slInr': 700.0,
+        'col': const Color(0xFFD97706),
+      },
+      {
+        'sector': 'BULLION',
+        'id': 'CMD-AU01',
+        'name': 'Gold Mini London/NY Session VWAP',
+        'symbol': 'GOLDM',
+        'legs': 'GOLDM · EMA(20) + VWAP Pullback (${_getActiveExpiriesForSymbol('GOLDM').first.futDate})',
+        'metric': 'Lot 10 · Target ₹1,500 (+1.2%) · Auto-Exit Max SL ₹700 (-0.6%)',
+        'side': 'BUY',
+        'price': 76850.0,
+        'qty': 10,
+        'tgtPct': 1.2,
+        'slPct': 0.6,
+        'tgtInr': 1500.0,
+        'slInr': 700.0,
+        'col': const Color(0xFFCA8A04),
+      },
+      {
+        'sector': 'BULLION',
+        'id': 'CMD-AG01',
+        'name': 'Silver Mini Volatility Squeeze Rider',
+        'symbol': 'SILVERM',
+        'legs': 'SILVERM · Bollinger + RSI(14) (${_getActiveExpiriesForSymbol('SILVERM').first.futDate})',
+        'metric': 'Lot 5 · Target ₹1,500 (+1.5%) · Auto-Exit Max SL ₹700 (-0.7%)',
+        'side': 'BUY',
+        'price': 91200.0,
+        'qty': 5,
+        'tgtPct': 1.5,
+        'slPct': 0.7,
+        'tgtInr': 1500.0,
+        'slInr': 700.0,
+        'col': const Color(0xFF64748B),
+      },
+      {
+        'sector': 'BASE METALS',
+        'id': 'CMD-CU01',
+        'name': 'Copper LME-MCX Spread Trend',
+        'symbol': 'COPPER',
+        'legs': 'COPPER · ADX(14) + EMA(9/21) (${_getActiveExpiriesForSymbol('COPPER').first.futDate})',
+        'metric': 'Lot 1 · Target ₹1,500 (+1.4%) · Auto-Exit Max SL ₹700 (-0.65%)',
+        'side': 'BUY',
+        'price': 818.0,
+        'qty': 1,
+        'tgtPct': 1.4,
+        'slPct': 0.65,
+        'tgtInr': 1500.0,
+        'slInr': 700.0,
+        'col': const Color(0xFFB45309),
+      },
+      {
+        'sector': 'BASE METALS',
+        'id': 'CMD-ZN01',
+        'name': 'Zinc Mini Intraday Mean Reversion',
+        'symbol': 'ZINCMINI',
+        'legs': 'ZINCMINI · VWAP + RSI(14) (${_getActiveExpiriesForSymbol('ZINCMINI').first.futDate})',
+        'metric': 'Lot 1 · Target ₹1,500 (+1.5%) · Auto-Exit Max SL ₹700 (-0.7%)',
+        'side': 'BUY',
+        'price': 282.0,
+        'qty': 1,
+        'tgtPct': 1.5,
+        'slPct': 0.7,
+        'tgtInr': 1500.0,
+        'slInr': 700.0,
+        'col': const Color(0xFF0284C7),
+      },
+    ];
+
+    void saveAndNotifyPaper(Map<String, dynamic> st, String targetSym) {
+      final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+      final rec = SavedAlgoStrategyRecord(
+        id: 'PPR-${st['id']}',
+        name: st['name'] as String,
+        instrument: '$targetSym-FUT',
+        timeframe: '5m Intraday',
+        strategyType: 'MCX ${st['sector']}',
+        indicatorRule: '${st['legs']} • Strictly exits on Target ₹1,500 OR Max SL ₹700',
+        qty: (st['qty'] as int),
+        exchange: 'MCX',
+        stopLossPct: (st['slPct'] as num).toDouble(),
+        targetPct: (st['tgtPct'] as num).toDouble(),
+        dailyTargetInr: (st['tgtInr'] as num).toDouble(),
+        dailyMaxLossInr: (st['slInr'] as num).toDouble(),
+        status: 'RUNNING',
+        winRate: 74.5,
+        capitalRequired: '₹28,000 MIS',
+        createdAt: nowIst.toIso8601String(),
+      );
+      StrategyEngineService.saveStrategy(rec, isPaper: true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('🧪 Saved "${st['name']}" to Paper Trading with ₹1,500 Target / ₹700 SL auto-exit!'),
+          backgroundColor: const Color(0xFFD97706),
+        ),
+      );
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2026,8 +2276,8 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text('1-Click Institutional Commodity Strategies ($sym ATM $atmStrike)', style: TextStyle(color: textMain, fontSize: 15, fontWeight: FontWeight.w900)),
-            const Text('Auto-calculated from Live Options', style: TextStyle(color: Color(0xFF10B981), fontSize: 11, fontWeight: FontWeight.bold)),
+            Text('1-Click Institutional Commodity Strategies ($sym ATM $atmStrike · Exp $activeExpDate)', style: TextStyle(color: textMain, fontSize: 15, fontWeight: FontWeight.w900)),
+            const Text('Auto-Exit Protected (₹1,500 Tgt / ₹700 SL)', style: TextStyle(color: Color(0xFF10B981), fontSize: 11, fontWeight: FontWeight.bold)),
           ],
         ),
         const SizedBox(height: 10),
@@ -2053,24 +2303,39 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Text(st['name'] as String, style: TextStyle(color: col, fontSize: 12.5, fontWeight: FontWeight.w900)),
-                          InkWell(
-                            onTap: () {
-                              if (!CopyTradingEngine().hasConnectedAccount) {
-                                OrderPlacementTicketDialog.show(context, symbol: legs, side: side, ltp: price, lotSize: lot, category: 'COMMODITY');
-                                return;
-                              }
-                              final count = CopyTradingEngine().totalAccountsCount;
-                              CopyTradingEngine().replicateTrade(symbol: legs, side: side, baseQty: lot, price: price);
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text('⚡ Deployed ${st['name']} ($legs) across $count brokers!'), backgroundColor: const Color(0xFF059669)),
-                              );
-                            },
-                            borderRadius: BorderRadius.circular(5),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                              decoration: BoxDecoration(color: col, borderRadius: BorderRadius.circular(5)),
-                              child: const Text('Deploy ⚡', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900)),
-                            ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              InkWell(
+                                onTap: () => saveAndNotifyPaper(st, sym),
+                                borderRadius: BorderRadius.circular(5),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                  decoration: BoxDecoration(color: const Color(0xFFD97706), borderRadius: BorderRadius.circular(5)),
+                                  child: const Text('Paper 🧪', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900)),
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                              InkWell(
+                                onTap: () {
+                                  if (!CopyTradingEngine().hasConnectedAccount) {
+                                    OrderPlacementTicketDialog.show(context, symbol: legs, side: side, ltp: price, lotSize: lot, category: 'COMMODITY');
+                                    return;
+                                  }
+                                  final count = CopyTradingEngine().totalAccountsCount;
+                                  CopyTradingEngine().replicateTrade(symbol: legs, side: side, baseQty: lot, price: price);
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text('⚡ Deployed ${st['name']} ($legs) across $count brokers!'), backgroundColor: const Color(0xFF059669)),
+                                  );
+                                },
+                                borderRadius: BorderRadius.circular(5),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(color: col, borderRadius: BorderRadius.circular(5)),
+                                  child: const Text('Deploy ⚡', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900)),
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -2078,6 +2343,92 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                       Text(legs, style: TextStyle(color: textMain, fontSize: 12.5, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 2),
                       Text(st['metric'] as String, style: TextStyle(color: textSub, fontSize: 10.5)),
+                    ],
+                  ),
+                );
+              }).toList(),
+            );
+          },
+        ),
+        const SizedBox(height: 16),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text('Best MCX Strategies Across Energy, Bullion & Base Metals', style: TextStyle(color: textMain, fontSize: 14.5, fontWeight: FontWeight.w900)),
+            const Text('Real Monthly/Bi-Monthly Expiries · Strict Auto-Exit', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11, fontWeight: FontWeight.bold)),
+          ],
+        ),
+        const SizedBox(height: 10),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final cardW = constraints.maxWidth > 900 ? (constraints.maxWidth - 24) / 3 : constraints.maxWidth;
+            return Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: sectorAllStars.map((st) {
+                final col = st['col'] as Color;
+                final targetSym = st['symbol'] as String;
+                final legs = st['legs'] as String;
+                final price = st['price'] as double;
+                final side = st['side'] as String;
+                final qty = st['qty'] as int;
+                return Container(
+                  width: cardW,
+                  padding: const EdgeInsets.all(13),
+                  decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(12), border: Border.all(color: col.withOpacity(0.45))),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(color: col.withOpacity(0.14), borderRadius: BorderRadius.circular(4)),
+                            child: Text(st['sector'] as String, style: TextStyle(color: col, fontSize: 9.5, fontWeight: FontWeight.w900)),
+                          ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              InkWell(
+                                onTap: () => saveAndNotifyPaper(st, targetSym),
+                                borderRadius: BorderRadius.circular(5),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                  decoration: BoxDecoration(color: const Color(0xFFD97706), borderRadius: BorderRadius.circular(5)),
+                                  child: const Text('Paper 🧪', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900)),
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                              InkWell(
+                                onTap: () {
+                                  if (!CopyTradingEngine().hasConnectedAccount) {
+                                    OrderPlacementTicketDialog.show(context, symbol: targetSym, side: side, ltp: price, lotSize: qty, category: 'COMMODITY');
+                                    return;
+                                  }
+                                  final count = CopyTradingEngine().totalAccountsCount;
+                                  CopyTradingEngine().replicateTrade(symbol: targetSym, side: side, baseQty: qty, price: price);
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text('⚡ Deployed ${st['name']} ($targetSym × $qty) across $count brokers!'), backgroundColor: const Color(0xFF059669)),
+                                  );
+                                },
+                                borderRadius: BorderRadius.circular(5),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(color: col, borderRadius: BorderRadius.circular(5)),
+                                  child: const Text('Live ⚡', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900)),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(st['name'] as String, style: TextStyle(color: textMain, fontSize: 12.5, fontWeight: FontWeight.w900), maxLines: 1, overflow: TextOverflow.ellipsis),
+                      const SizedBox(height: 2),
+                      Text(legs, style: TextStyle(color: col, fontSize: 10.5, fontWeight: FontWeight.w700), maxLines: 1, overflow: TextOverflow.ellipsis),
+                      const SizedBox(height: 2),
+                      Text(st['metric'] as String, style: TextStyle(color: textSub, fontSize: 10), maxLines: 2, overflow: TextOverflow.ellipsis),
                     ],
                   ),
                 );
@@ -2376,7 +2727,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          '$sym ($_selectedExchange $_selectedExpiry) · Institutional Candlestick & EMA',
+                          '$sym ($_selectedExchange ${_effectiveExpiryCode(sym)}) · Institutional Candlestick & EMA',
                           style: TextStyle(color: isDark ? Colors.white : const Color(0xFF0F172A), fontSize: 16, fontWeight: FontWeight.w900),
                         ),
                       ),
@@ -2501,7 +2852,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        '$sym ($_selectedExchange · $_selectedExpiry) Commodity Option Chain',
+                        '$sym ($_selectedExchange · ${_effectiveExpiryCode(sym)}) Commodity Option Chain',
                         style: TextStyle(color: isDark ? Colors.white : const Color(0xFF0F172A), fontSize: 16, fontWeight: FontWeight.w900),
                         overflow: TextOverflow.ellipsis,
                       ),

@@ -4763,8 +4763,8 @@ class _MainDashboardState extends State<MainDashboard> {
               ),
             ),
           Positioned(
-            bottom: 24,
-            right: 24,
+            bottom: 4,
+            right: 10,
             child: _AutoTraderSupportFloatingButton(
               onTap: () => _showSupportDialog(context),
             ),
@@ -5904,17 +5904,17 @@ class _AutoTraderSupportFloatingButton extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(24),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
           decoration: BoxDecoration(
             gradient: const LinearGradient(
               colors: [Color(0xFF047857), Color(0xFF10B981)],
             ),
-            borderRadius: BorderRadius.circular(24),
+            borderRadius: BorderRadius.circular(20),
             boxShadow: [
               BoxShadow(
-                color: const Color(0xFF059669).withOpacity(0.45),
-                blurRadius: 16,
-                offset: const Offset(0, 4),
+                color: const Color(0xFF059669).withOpacity(0.4),
+                blurRadius: 12,
+                offset: const Offset(0, 3),
               ),
             ],
           ),
@@ -5922,21 +5922,21 @@ class _AutoTraderSupportFloatingButton extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Container(
-                width: 24,
-                height: 24,
+                width: 18,
+                height: 18,
                 decoration: const BoxDecoration(
                   color: Colors.white,
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(Icons.auto_awesome_rounded, size: 15, color: Color(0xFF047857)),
+                child: const Icon(Icons.auto_awesome_rounded, size: 12, color: Color(0xFF047857)),
               ),
-              const SizedBox(width: 9),
+              const SizedBox(width: 6),
               const Text(
                 'Copilot',
                 style: TextStyle(
                   color: Colors.white,
                   fontWeight: FontWeight.w800,
-                  fontSize: 13,
+                  fontSize: 11.5,
                   letterSpacing: 0.2,
                 ),
               ),

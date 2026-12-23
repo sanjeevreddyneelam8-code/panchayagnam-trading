@@ -197,27 +197,57 @@ class _LeftHeroPanelState extends State<_LeftHeroPanel>
 
   @override
   Widget build(BuildContext context) {
+    const List<({String sym, String seg, bool isBull})> heroSymbols = [
+      (sym: 'NIFTY 50', seg: 'INDEX', isBull: true),
+      (sym: 'BANKNIFTY', seg: 'INDEX', isBull: true),
+      (sym: 'SENSEX', seg: 'BSE', isBull: true),
+      (sym: 'CRUDEOILM', seg: 'MCX ENERGY', isBull: false),
+      (sym: 'NATGASMINI', seg: 'MCX ENERGY', isBull: true),
+      (sym: 'GOLDM', seg: 'MCX BULLION', isBull: true),
+      (sym: 'SILVERM', seg: 'MCX BULLION', isBull: true),
+      (sym: 'COPPER', seg: 'MCX METAL', isBull: true),
+      (sym: 'RELIANCE', seg: 'NSE EQ', isBull: true),
+      (sym: 'HDFCBANK', seg: 'NSE EQ', isBull: false),
+    ];
+
     return Stack(
+      fit: StackFit.expand,
       children: [
-        // Deep Trading Dark Teal-Navy Gradient + Glowing Bull vs Bear Backdrop (Image 2 Style)
-        Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                Color(0xFF031926),
-                Color(0xFF042F3D),
-                Color(0xFF064E3B),
-              ],
-              stops: [0.0, 0.52, 1.0],
+        // Full-Page Edge-to-Edge Bull vs Bear Background Artwork
+        Positioned.fill(
+          child: Image.asset(
+            'assets/images/bull_vs_bear.jpg',
+            fit: BoxFit.cover,
+            alignment: Alignment.center,
+          ),
+        ),
+
+        // Rich Semi-Transparent Teal-Navy Gradient Scrim so White Matter & Symbols Read Crisply Over Full-Bleed Bull & Bear
+        Positioned.fill(
+          child: Container(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  const Color(0xFF02161E).withOpacity(0.76),
+                  const Color(0xFF03232E).withOpacity(0.42),
+                  const Color(0xFF011319).withOpacity(0.84),
+                ],
+                stops: const [0.0, 0.48, 1.0],
+              ),
             ),
           ),
         ),
 
         // Subtle Grid texture overlay
         Positioned.fill(
-          child: CustomPaint(painter: _AutoTraderGridPainter()),
+          child: IgnorePointer(
+            child: Opacity(
+              opacity: 0.35,
+              child: CustomPaint(painter: _AutoTraderGridPainter()),
+            ),
+          ),
         ),
 
         // Animated glowing financial mountain line graph at bottom
@@ -225,7 +255,7 @@ class _LeftHeroPanelState extends State<_LeftHeroPanel>
           left: 0,
           right: 0,
           bottom: 0,
-          height: 150,
+          height: 120,
           child: AnimatedBuilder(
             animation: _waveCtrl,
             builder: (context, _) => CustomPaint(
@@ -234,50 +264,46 @@ class _LeftHeroPanelState extends State<_LeftHeroPanel>
           ),
         ),
 
-        // Foreground Content
+        // Foreground Copy & Trading Symbols Overlaid Across the Full-Page Bull & Bear Canvas
         LayoutBuilder(
           builder: (context, constraints) => SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 48, vertical: 32),
+            padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 28),
             child: ConstrainedBox(
               constraints: BoxConstraints(
-                minHeight: math.max(0.0, constraints.maxHeight - 64),
+                minHeight: math.max(0.0, constraints.maxHeight - 56),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  // Top Branding Pill / AutoTrader Badge
-                  Wrap(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF06B6D4).withOpacity(0.18),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: const Color(0xFF22D3EE).withOpacity(0.55)),
+                  // Top Branding Pill
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF021822).withOpacity(0.78),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFF22D3EE).withOpacity(0.6)),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.trending_up, color: Color(0xFF34D399), size: 16),
+                        SizedBox(width: 6),
+                        Text(
+                          'PANCHAYAGNAM INVESTMENTS · INSTITUTIONAL AUTO TRADING',
+                          style: TextStyle(
+                            color: Color(0xFFA5F3FC),
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.8,
+                          ),
                         ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.trending_up, color: Color(0xFF38BDF8), size: 16),
-                            SizedBox(width: 6),
-                            Text(
-                              'PANCHAYAGNAM INVESTMENTS · AUTO TRADING',
-                              style: TextStyle(
-                                color: Color(0xFFA5F3FC),
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 0.8,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 18),
 
-                  // Center Hero Typography + Featured Bull vs Bear Artwork + Feature Badges
+                  // Bottom-Center Matter & Live Symbols Strip Over Full Bull & Bear
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -285,31 +311,82 @@ class _LeftHeroPanelState extends State<_LeftHeroPanel>
                         'Multi-broker multi-client.\nAuto trading one live screen.',
                         style: TextStyle(
                           color: Colors.white,
-                          fontSize: 36,
-                          fontWeight: FontWeight.w800,
-                          height: 1.15,
-                          letterSpacing: -0.7,
+                          fontSize: 38,
+                          fontWeight: FontWeight.w900,
+                          height: 1.12,
+                          letterSpacing: -0.8,
+                          shadows: [
+                            Shadow(color: Colors.black87, blurRadius: 16, offset: Offset(0, 2)),
+                          ],
                         ),
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                       const Text(
-                        'Execute seamlessly across all connected Demats on one real-time screen.',
+                        'Execute seamlessly across all connected Demats on one real-time screen with auto Target & Stop-Loss protection.',
                         style: TextStyle(
-                          color: Color(0xFFBAE6FD),
+                          color: Color(0xFFE0F2FE),
                           fontSize: 14.5,
-                          fontWeight: FontWeight.w400,
+                          fontWeight: FontWeight.w500,
                           height: 1.4,
+                          shadows: [
+                            Shadow(color: Colors.black87, blurRadius: 10, offset: Offset(0, 1)),
+                          ],
                         ),
                       ),
-                      const SizedBox(height: 20),
-                      _buildInteractiveBullBearCard(),
                       const SizedBox(height: 18),
+
+                      // Active Trading Symbols Overlaid Directly on Bull vs Bear Canvas
                       Wrap(
-                        spacing: 12,
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: heroSymbols.map((item) {
+                          final accent = item.isBull ? const Color(0xFF34D399) : const Color(0xFFF87171);
+                          return Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF02161E).withOpacity(0.78),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: accent.withOpacity(0.55)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  item.isBull ? Icons.north_east_rounded : Icons.south_east_rounded,
+                                  size: 13,
+                                  color: accent,
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  item.sym,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  item.seg,
+                                  style: TextStyle(
+                                    color: accent,
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: 14),
+                      Wrap(
+                        spacing: 10,
                         runSpacing: 8,
                         children: [
                           _buildPill('• Multi-account monitoring'),
                           _buildPill('• Parent-Children Trading'),
+                          _buildPill('• Daily Auto-Exit Protection'),
                         ],
                       ),
                     ],
@@ -324,15 +401,15 @@ class _LeftHeroPanelState extends State<_LeftHeroPanel>
                       Text(
                         'Panchayagnam',
                         style: TextStyle(
-                          color: Colors.white.withOpacity(0.88),
+                          color: Colors.white.withOpacity(0.92),
                           fontSize: 13,
-                          fontWeight: FontWeight.w600,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                       Text(
                         '9390076827',
                         style: TextStyle(
-                          color: const Color(0xFF94A3B8).withOpacity(0.95),
+                          color: const Color(0xFFCBD5E1).withOpacity(0.95),
                           fontSize: 13,
                           fontWeight: FontWeight.w500,
                         ),
@@ -340,7 +417,7 @@ class _LeftHeroPanelState extends State<_LeftHeroPanel>
                       Text(
                         'support@panchayagnam.com',
                         style: TextStyle(
-                          color: const Color(0xFF94A3B8).withOpacity(0.95),
+                          color: const Color(0xFFCBD5E1).withOpacity(0.95),
                           fontSize: 13,
                           fontWeight: FontWeight.w500,
                         ),
@@ -353,42 +430,6 @@ class _LeftHeroPanelState extends State<_LeftHeroPanel>
           ),
         ),
       ],
-    );
-  }
-
-  Widget _buildInteractiveBullBearCard() {
-    // Full Bull vs Bear hero artwork (3:2 uncropped) with ultra-soft edge feathering and no box/bar
-    return SizedBox(
-      width: double.infinity,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxHeight: 270),
-        child: AspectRatio(
-          aspectRatio: 678 / 452,
-          child: ShaderMask(
-            shaderCallback: (bounds) => const LinearGradient(
-              begin: Alignment.centerLeft,
-              end: Alignment.centerRight,
-              colors: [Colors.transparent, Colors.white, Colors.white, Colors.transparent],
-              stops: [0.0, 0.05, 0.95, 1.0],
-            ).createShader(bounds),
-            blendMode: BlendMode.dstIn,
-            child: ShaderMask(
-              shaderCallback: (bounds) => const LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Colors.transparent, Colors.white, Colors.white, Colors.transparent],
-                stops: [0.0, 0.06, 0.94, 1.0],
-              ).createShader(bounds),
-              blendMode: BlendMode.dstIn,
-              child: Image.asset(
-                'assets/images/bull_vs_bear.jpg',
-                fit: BoxFit.contain,
-                alignment: Alignment.center,
-              ),
-            ),
-          ),
-        ),
-      ),
     );
   }
 

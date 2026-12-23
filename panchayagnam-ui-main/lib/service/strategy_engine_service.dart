@@ -760,9 +760,16 @@ class StrategyEngineService {
     final out = <SavedAlgoStrategyRecord>[];
     for (final rawS in list) {
       var s = rawS;
-      // Ensure MCX Crude Oil Mini uses 10 lot size and realistic per-trade % limits
-      if (s.instrument.toUpperCase().contains('CRUDEOILM') && s.qty == 20) {
-        s = s.copyWith(qty: 10);
+      // Ensure MCX Crude Oil Mini uses 10 lot size and tight 0.9% SL (~₹680-₹700) / 2.0% Target
+      if (s.instrument.toUpperCase().contains('CRUDEOILM') &&
+          (s.qty == 20 || s.stopLossPct > 1.0 || s.name.contains('₹1,500'))) {
+        s = s.copyWith(
+          qty: 10,
+          stopLossPct: 0.9,
+          targetPct: 2.0,
+          dailyTargetInr: 1500.0,
+          dailyMaxLossInr: 700.0,
+        );
         changed = true;
       }
       if (s.targetPct > 15.0 || s.targetPct <= 0.1 || s.stopLossPct <= 0.1 || s.stopLossPct > 10.0) {
@@ -1107,8 +1114,11 @@ class StrategyEngineService {
         final double paperPnlPct = paperNotional > 0 ? (paperPnl / paperNotional) * 100.0 : 0.0;
         final double tgtPct = (s != null && s.targetPct > 0 && s.targetPct <= 25.0) ? s.targetPct : 2.0;
         final double slPct = (s != null && s.stopLossPct > 0 && s.stopLossPct <= 25.0) ? s.stopLossPct : 1.0;
-        final bool targetHit = tgtPct > 0 && paperPnlPct >= tgtPct;
-        final bool slHit = slPct > 0 && paperPnlPct <= -slPct;
+        final double tgtInr = s?.dailyTargetInr ?? 1500.0;
+        final double slInr = s?.dailyMaxLossInr ?? 700.0;
+        // Whichever triggers first (% target/SL OR ₹700/₹1500 capital limit) auto-exits immediately
+        final bool targetHit = (tgtPct > 0 && paperPnlPct >= tgtPct) || (tgtInr > 0 && paperPnl >= tgtInr);
+        final bool slHit = (slPct > 0 && paperPnlPct <= -slPct) || (slInr > 0 && paperPnl <= -slInr);
         if (targetHit || slHit) {
           final label = targetHit
               ? 'Today Target Reached (+${paperPnlPct.toStringAsFixed(2)}% / +₹${paperPnl.toStringAsFixed(0)}) • Auto-Exited (Next day will work)'
@@ -1249,8 +1259,10 @@ class StrategyEngineService {
 
         final double tgtPct = (s.targetPct > 0 && s.targetPct <= 25.0) ? s.targetPct : 2.0;
         final double slPct = (s.stopLossPct > 0 && s.stopLossPct <= 25.0) ? s.stopLossPct : 1.0;
-        final bool targetHit = tgtPct > 0 && livePnlPct >= tgtPct;
-        final bool slHit = slPct > 0 && livePnlPct <= -slPct;
+        final double tgtInr = s.dailyTargetInr;
+        final double slInr = s.dailyMaxLossInr;
+        final bool targetHit = (tgtPct > 0 && livePnlPct >= tgtPct) || (tgtInr > 0 && livePnl >= tgtInr);
+        final bool slHit = (slPct > 0 && livePnlPct <= -slPct) || (slInr > 0 && livePnl <= -slInr);
         if ((targetHit || slHit) && !_inFlightExitStrategyIds.contains(s.id)) {
           _inFlightExitStrategyIds.add(s.id);
           try {
@@ -1316,6 +1328,71 @@ class StrategyEngineService {
       return DateFormat('yyyy-MM-dd').format(ist);
     }
     return todayIstDate();
+  }
+
+  static List<DailyPaperPnlSummary> computePeriodPnlBreakdown(
+    String periodMode, {
+    required bool isPaper,
+    List<Map<String, dynamic>> liveBrokerPositions = const [],
+  }) {
+    final daily = isPaper
+        ? computePaperDailyPnlBreakdown()
+        : computeLiveDailyPnlBreakdown(liveBrokerPositions);
+    if (periodMode == 'DAILY') return daily;
+
+    final Map<String, List<DailyPaperPnlSummary>> grouped = {};
+    for (final row in daily) {
+      final key = periodMode == 'YEARLY'
+          ? (row.date.length >= 4 ? row.date.substring(0, 4) : row.date)
+          : (row.date.length >= 7 ? row.date.substring(0, 7) : row.date);
+      grouped.putIfAbsent(key, () => []).add(row);
+    }
+
+    final keys = grouped.keys.toList()..sort((a, b) => b.compareTo(a));
+    final List<DailyPaperPnlSummary> out = [];
+    for (final k in keys) {
+      final rows = grouped[k]!;
+      int totalOrd = 0;
+      int closed = 0;
+      int wins = 0;
+      int losses = 0;
+      double realized = 0.0;
+      double unreal = 0.0;
+      String best = '—';
+      double bestAbs = -1e18;
+      for (final r in rows) {
+        totalOrd += r.totalOrders;
+        closed += r.closedTrades;
+        wins += r.wins;
+        losses += r.losses;
+        realized += r.realizedPnl;
+        unreal += r.unrealizedPnl;
+        if (r.bestStrategy != '—' && r.netPnl >= bestAbs) {
+          bestAbs = r.netPnl;
+          best = r.bestStrategy;
+        }
+      }
+      String label = k;
+      if (periodMode == 'MONTHLY' && k.length == 7) {
+        try {
+          final dt = DateFormat('yyyy-MM').parseStrict(k);
+          label = DateFormat('MMM yyyy').format(dt);
+        } catch (_) {}
+      } else if (periodMode == 'YEARLY') {
+        label = 'FY / Year $k';
+      }
+      out.add(DailyPaperPnlSummary(
+        date: label,
+        totalOrders: totalOrd,
+        closedTrades: closed,
+        wins: wins,
+        losses: losses,
+        realizedPnl: realized,
+        unrealizedPnl: unreal,
+        bestStrategy: best,
+      ));
+    }
+    return out;
   }
 
   static List<DailyPaperPnlSummary> computePaperDailyPnlBreakdown() {
