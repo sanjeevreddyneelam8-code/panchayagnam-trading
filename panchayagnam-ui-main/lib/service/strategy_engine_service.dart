@@ -482,6 +482,26 @@ class StrategyEngineService {
     _bumpRevision();
   }
 
+  static void resetAllPaperTradingData() {
+    _writePaperPositions([]);
+    _writeOrderList(_paperOrdersKey, []);
+    final paperStrats = loadSavedStrategies(isPaper: true);
+    final resetList = paperStrats
+        .map((s) => s.copyWith(
+              lastTradeDate: '',
+              dailyCycleState: 'IDLE',
+              dailyExitReason: '',
+              activeSymbol: '',
+              entrySide: '',
+              entryAtIso: '',
+              realizedTodayPnl: 0.0,
+            ))
+        .toList();
+    _writeStrategiesRaw(resetList, isPaper: true);
+    _inFlightStrategyIds.clear();
+    _bumpRevision();
+  }
+
   static void clearLiveOrders() {
     _writeOrderList(_liveOrdersKey, []);
     _bumpRevision();
@@ -546,6 +566,7 @@ class StrategyEngineService {
     });
     _writePaperPositions(items);
     markStrategyInTrade(strategyId, symbol: symbol, side: side, isPaper: true);
+    ensurePnlMonitorRunning();
     recordPaperOrder(
       strategyId: strategyId,
       strategyName: strategyName,
@@ -987,23 +1008,41 @@ class StrategyEngineService {
     }
   }
 
+  static bool _isLikelyMcxUsdGlitch(String canonSym, double curLtp, double refPrice) {
+    if (curLtp <= 0 || refPrice <= 0) return false;
+    final up = canonSym.toUpperCase();
+    final isMcx = up.startsWith('CRUDEOIL') ||
+        up.startsWith('GOLD') ||
+        up.startsWith('SILVER') ||
+        up.startsWith('NATURALGAS') ||
+        up.startsWith('COPPER') ||
+        up.startsWith('ZINC') ||
+        up.startsWith('ALUMINIUM') ||
+        up.startsWith('LEAD') ||
+        up.startsWith('NICKEL');
+    return isMcx && refPrice > 500 && curLtp < 250 && (curLtp / refPrice) < 0.15;
+  }
+
   static Future<void> checkOpenStrategyTargetsAndManualCloses() async {
     if (_pnlMonitorBusy) return;
     final today = todayIstDate();
     final liveStrategies = loadSavedStrategies(isPaper: false);
     final paperStrategies = loadSavedStrategies(isPaper: true);
-    final inTrade = liveStrategies
-        .where((s) => s.dailyCycleState == 'IN_TRADE' && s.lastTradeDate == today)
-        .toList();
+    final hasLiveToCheck = liveStrategies.any((s) =>
+        (s.dailyCycleState == 'IN_TRADE' && s.lastTradeDate == today) ||
+        (s.status == 'RUNNING' && s.dailyCycleState == 'IDLE'));
     final paperList = loadPaperPositions();
-    if (inTrade.isEmpty && paperList.isEmpty) return;
+    if (!hasLiveToCheck && paperList.isEmpty) return;
 
     _pnlMonitorBusy = true;
     try {
       final quoteSvc = LiveMarketDataService();
       final watchSyms = <String>{};
-      for (final s in inTrade) {
-        watchSyms.add(canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument));
+      for (final s in liveStrategies) {
+        if ((s.dailyCycleState == 'IN_TRADE' && s.lastTradeDate == today) ||
+            (s.status == 'RUNNING' && s.dailyCycleState == 'IDLE')) {
+          watchSyms.add(canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument));
+        }
       }
       for (final p in paperList) {
         watchSyms.add(canonicalSymbol((p['symbol'] ?? '').toString()));
@@ -1029,8 +1068,8 @@ class StrategyEngineService {
         final entryPx = (p['entryPrice'] as num?)?.toDouble() ?? 0.0;
         final prevLtp = (p['ltp'] as num?)?.toDouble() ?? entryPx;
         double curLtp = (q != null && q.ltp > 0) ? q.ltp : prevLtp;
-        // Sanity guard against accidental unit mismatch (e.g. USD vs INR commodity ticks >45% single-tick deviation)
-        if (entryPx > 0 && curLtp > 0 && (curLtp / entryPx < 0.55 || curLtp / entryPx > 1.8)) {
+        // Guard strictly against MCX USD-vs-INR unit mismatches; never block genuine Target/SL price moves
+        if (_isLikelyMcxUsdGlitch(targetCanon, curLtp, entryPx)) {
           curLtp = prevLtp;
         }
         final qty = (p['qty'] as num?)?.toInt() ?? 1;
@@ -1154,7 +1193,7 @@ class StrategyEngineService {
           final avgPrice = (leg['avgPrice'] as num).toDouble();
           final brokerLtp = (leg['ltp'] as num).toDouble();
           double useLtp = (q != null && q.ltp > 0) ? q.ltp : brokerLtp;
-          if (avgPrice > 0 && useLtp > 0 && (useLtp / avgPrice < 0.55 || useLtp / avgPrice > 1.8)) {
+          if (_isLikelyMcxUsdGlitch(targetCanon, useLtp, avgPrice)) {
             useLtp = brokerLtp > 0 ? brokerLtp : avgPrice;
           }
           if (useLtp > 0 && avgPrice > 0) {
