@@ -1677,6 +1677,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
     final ask = spot + math.max(0.5, spot * 0.00015);
     final rangePos = ((spot - low) / math.max(0.5, high - low)).clamp(0.06, 0.94);
     final accentCol = isUp ? const Color(0xFF10B981) : const Color(0xFFEF4444);
+    final bool isMobileCard = MediaQuery.sizeOf(context).width < 760;
 
     return Container(
       decoration: BoxDecoration(
@@ -1689,7 +1690,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.all(20),
+            padding: EdgeInsets.all(isMobileCard ? 12 : 20),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1702,31 +1703,41 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text('Future Chain', style: TextStyle(color: textMain, fontSize: 16, fontWeight: FontWeight.w900)),
-                        const SizedBox(width: 8),
+                        Text(
+                          'Future Chain',
+                          style: TextStyle(
+                            color: textMain,
+                            fontSize: isMobileCard ? 14.5 : 16,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                           decoration: BoxDecoration(color: const Color(0xFFF59E0B).withOpacity(0.15), borderRadius: BorderRadius.circular(5)),
-                          child: Text('$_selectedExchange · $unit', style: const TextStyle(color: Color(0xFFF59E0B), fontSize: 10, fontWeight: FontWeight.w900)),
+                          child: Text('$_selectedExchange · $unit', style: const TextStyle(color: Color(0xFFF59E0B), fontSize: 9.5, fontWeight: FontWeight.w900)),
                         ),
                       ],
                     ),
                     Wrap(
-                      spacing: 8,
+                      spacing: 6,
                       runSpacing: 4,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                           decoration: BoxDecoration(color: accentCol.withOpacity(0.14), borderRadius: BorderRadius.circular(5)),
-                          child: Text('SUPERTREND: BULLISH BUY', style: TextStyle(color: accentCol, fontSize: 9.5, fontWeight: FontWeight.w900)),
+                          child: Text(
+                            isMobileCard ? 'BULLISH BUY' : 'SUPERTREND: BULLISH BUY',
+                            style: TextStyle(color: accentCol, fontSize: 9.5, fontWeight: FontWeight.w900),
+                          ),
                         ),
-                        Text('Exp: ${_expiryFutDate()}', style: TextStyle(color: textSub, fontSize: 12, fontWeight: FontWeight.w700)),
+                        Text('Exp: ${_expiryFutDate()}', style: TextStyle(color: textSub, fontSize: isMobileCard ? 11 : 12, fontWeight: FontWeight.w700)),
                       ],
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
 
                 // Main Contract Row + Embedded Live Sparkline (Responsive on all phone widths)
                 LayoutBuilder(
@@ -1827,16 +1838,42 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
                             Expanded(
-                              child: Text(sym, style: TextStyle(color: textMain, fontSize: 20, fontWeight: FontWeight.w900), overflow: TextOverflow.ellipsis),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  sym,
+                                  maxLines: 1,
+                                  style: TextStyle(
+                                    color: textMain,
+                                    fontSize: 19,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                              ),
                             ),
                             const SizedBox(width: 8),
                             priceBox,
                           ],
                         ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Bid ₹${_formatIndianPrice(bid)} | Ask ₹${_formatIndianPrice(ask)} · OI: $oi · Vol: $vol',
-                          style: TextStyle(color: textSub, fontSize: 11.5),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 4,
+                          children: [
+                            Text(
+                              'Bid ₹${_formatIndianPrice(bid)}',
+                              style: TextStyle(color: textSub, fontSize: 11, fontWeight: FontWeight.w600),
+                            ),
+                            Text(
+                              'Ask ₹${_formatIndianPrice(ask)}',
+                              style: TextStyle(color: textSub, fontSize: 11, fontWeight: FontWeight.w600),
+                            ),
+                            Text(
+                              'OI: $oi · Vol: $vol',
+                              style: TextStyle(color: textSub, fontSize: 11, fontWeight: FontWeight.w600),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 10),
                         Row(
@@ -1893,67 +1930,152 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                       ),
                     ),
 
-                    // Action Buttons
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        ElevatedButton(
-                          onPressed: () {
-                            OrderPlacementTicketDialog.show(context, symbol: futContract, side: 'BUY', ltp: spot, lotSize: lot, category: 'COMMODITY');
-                          },
-                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10)),
-                          child: const Text('BUY FUT', style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w900)),
-                        ),
-                        ElevatedButton(
-                          onPressed: () {
-                            OrderPlacementTicketDialog.show(context, symbol: futContract, side: 'SELL', ltp: spot, lotSize: lot, category: 'COMMODITY');
-                          },
-                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFDC2626), padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10)),
-                          child: const Text('SELL FUT', style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w900)),
-                        ),
-                        AnimatedBuilder(
-                          animation: CopyTradingEngine(),
-                          builder: (context, _) {
-                            final count = CopyTradingEngine().totalAccountsCount;
-                            return OutlinedButton.icon(
-                              onPressed: () async {
-                                if (!CopyTradingEngine().hasConnectedAccount) {
-                                  OrderPlacementTicketDialog.show(context, symbol: futContract, side: 'BUY', ltp: spot, lotSize: lot, category: 'COMMODITY');
-                                  return;
-                                }
-                                final messenger = ScaffoldMessenger.of(context);
-                                final receipt = await CopyTradingEngine().replicateTrade(
-                                  symbol: futContract,
-                                  side: 'BUY',
-                                  baseQty: lot,
-                                  price: 0.0,
-                                  orderType: 'MARKET',
-                                  productType: 'CARRYFORWARD',
-                                  lotSize: lot,
-                                  exchange: 'MCX',
-                                );
-                                if (!mounted) return;
-                                final filled = receipt.totalAccountsFilled;
-                                final total = receipt.totalAccountsTargeted;
-                                final firstErr = receipt.legs.where((l) => l.status == 'REJECTED').map((l) => '${l.clientId}: ${l.message}').firstOrNull ?? '';
-                                messenger.showSnackBar(
-                                  SnackBar(
-                                    content: Text(filled > 0
-                                        ? '⚡ $futContract filled on $filled/$total brokers${firstErr.isNotEmpty ? ' ($firstErr)' : ''}'
-                                        : '❌ $futContract rejected ($firstErr)'),
-                                    backgroundColor: filled > 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                    // Action Buttons (Full width uniform 3-up row on mobile; untouched Wrap on desktop)
+                    isMobileCard
+                        ? Row(
+                            children: [
+                              Expanded(
+                                child: ElevatedButton(
+                                  onPressed: () {
+                                    OrderPlacementTicketDialog.show(context, symbol: futContract, side: 'BUY', ltp: spot, lotSize: lot, category: 'COMMODITY');
+                                  },
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF059669),
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
                                   ),
-                                );
-                              },
-                              icon: const Icon(Icons.flash_on_rounded, size: 14, color: Color(0xFF10B981)),
-                              label: Text('Copy ($count Brokers)', style: const TextStyle(color: Color(0xFF10B981), fontSize: 11, fontWeight: FontWeight.w800)),
-                              style: OutlinedButton.styleFrom(side: const BorderSide(color: Color(0xFF10B981)), padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10)),
-                            );
-                          },
-                        ),
-                      ],
-                    ),
+                                  child: const FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text('BUY FUT', style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w900)),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: ElevatedButton(
+                                  onPressed: () {
+                                    OrderPlacementTicketDialog.show(context, symbol: futContract, side: 'SELL', ltp: spot, lotSize: lot, category: 'COMMODITY');
+                                  },
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFFDC2626),
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+                                  ),
+                                  child: const FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text('SELL FUT', style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w900)),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: AnimatedBuilder(
+                                  animation: CopyTradingEngine(),
+                                  builder: (context, _) {
+                                    final count = CopyTradingEngine().totalAccountsCount;
+                                    return OutlinedButton.icon(
+                                      onPressed: () async {
+                                        if (!CopyTradingEngine().hasConnectedAccount) {
+                                          OrderPlacementTicketDialog.show(context, symbol: futContract, side: 'BUY', ltp: spot, lotSize: lot, category: 'COMMODITY');
+                                          return;
+                                        }
+                                        final messenger = ScaffoldMessenger.of(context);
+                                        final receipt = await CopyTradingEngine().replicateTrade(
+                                          symbol: futContract,
+                                          side: 'BUY',
+                                          baseQty: lot,
+                                          price: 0.0,
+                                          orderType: 'MARKET',
+                                          productType: 'CARRYFORWARD',
+                                          lotSize: lot,
+                                          exchange: 'MCX',
+                                        );
+                                        if (!mounted) return;
+                                        final filled = receipt.totalAccountsFilled;
+                                        final total = receipt.totalAccountsTargeted;
+                                        final firstErr = receipt.legs.where((l) => l.status == 'REJECTED').map((l) => '${l.clientId}: ${l.message}').firstOrNull ?? '';
+                                        messenger.showSnackBar(
+                                          SnackBar(
+                                            content: Text(filled > 0
+                                                ? '⚡ $futContract filled on $filled/$total brokers${firstErr.isNotEmpty ? ' ($firstErr)' : ''}'
+                                                : '❌ $futContract rejected ($firstErr)'),
+                                            backgroundColor: filled > 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                                          ),
+                                        );
+                                      },
+                                      icon: const Icon(Icons.flash_on_rounded, size: 13, color: Color(0xFF10B981)),
+                                      label: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: Text('Copy ($count)', style: const TextStyle(color: Color(0xFF10B981), fontSize: 11, fontWeight: FontWeight.w800)),
+                                      ),
+                                      style: OutlinedButton.styleFrom(
+                                        side: const BorderSide(color: Color(0xFF10B981)),
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                            ],
+                          )
+                        : Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              ElevatedButton(
+                                onPressed: () {
+                                  OrderPlacementTicketDialog.show(context, symbol: futContract, side: 'BUY', ltp: spot, lotSize: lot, category: 'COMMODITY');
+                                },
+                                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10)),
+                                child: const Text('BUY FUT', style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w900)),
+                              ),
+                              ElevatedButton(
+                                onPressed: () {
+                                  OrderPlacementTicketDialog.show(context, symbol: futContract, side: 'SELL', ltp: spot, lotSize: lot, category: 'COMMODITY');
+                                },
+                                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFDC2626), padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10)),
+                                child: const Text('SELL FUT', style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w900)),
+                              ),
+                              AnimatedBuilder(
+                                animation: CopyTradingEngine(),
+                                builder: (context, _) {
+                                  final count = CopyTradingEngine().totalAccountsCount;
+                                  return OutlinedButton.icon(
+                                    onPressed: () async {
+                                      if (!CopyTradingEngine().hasConnectedAccount) {
+                                        OrderPlacementTicketDialog.show(context, symbol: futContract, side: 'BUY', ltp: spot, lotSize: lot, category: 'COMMODITY');
+                                        return;
+                                      }
+                                      final messenger = ScaffoldMessenger.of(context);
+                                      final receipt = await CopyTradingEngine().replicateTrade(
+                                        symbol: futContract,
+                                        side: 'BUY',
+                                        baseQty: lot,
+                                        price: 0.0,
+                                        orderType: 'MARKET',
+                                        productType: 'CARRYFORWARD',
+                                        lotSize: lot,
+                                        exchange: 'MCX',
+                                      );
+                                      if (!mounted) return;
+                                      final filled = receipt.totalAccountsFilled;
+                                      final total = receipt.totalAccountsTargeted;
+                                      final firstErr = receipt.legs.where((l) => l.status == 'REJECTED').map((l) => '${l.clientId}: ${l.message}').firstOrNull ?? '';
+                                      messenger.showSnackBar(
+                                        SnackBar(
+                                          content: Text(filled > 0
+                                              ? '⚡ $futContract filled on $filled/$total brokers${firstErr.isNotEmpty ? ' ($firstErr)' : ''}'
+                                              : '❌ $futContract rejected ($firstErr)'),
+                                          backgroundColor: filled > 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                                        ),
+                                      );
+                                    },
+                                    icon: const Icon(Icons.flash_on_rounded, size: 14, color: Color(0xFF10B981)),
+                                    label: Text('Copy ($count Brokers)', style: const TextStyle(color: Color(0xFF10B981), fontSize: 11, fontWeight: FontWeight.w800)),
+                                    style: OutlinedButton.styleFrom(side: const BorderSide(color: Color(0xFF10B981)), padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10)),
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
                   ],
                 ),
               ],

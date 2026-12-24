@@ -96,11 +96,14 @@ class MyApp extends StatelessWidget {
             routerConfig: appRouter,
             builder: (ctx, child) {
               final mq = MediaQuery.of(ctx);
-              final maxScale = mq.size.width < 395 ? 0.94 : 1.05;
+              final w = mq.size.width;
+              final double maxScale = w < 375
+                  ? 0.88
+                  : (w < 410 ? 0.94 : (w < 760 ? 0.98 : 1.05));
               return MediaQuery(
                 data: mq.copyWith(
                   textScaler: mq.textScaler.clamp(
-                    minScaleFactor: 0.84,
+                    minScaleFactor: w < 760 ? 0.82 : 0.85,
                     maxScaleFactor: maxScale,
                   ),
                 ),

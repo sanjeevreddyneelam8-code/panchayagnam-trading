@@ -734,10 +734,13 @@ class _RecommendationsViewState extends State<RecommendationsView> {
                       ],
                     );
                   }
+                  final double halfW = (constraints.maxWidth - 8) / 2;
                   return Wrap(
-                    spacing: 10,
+                    spacing: 8,
                     runSpacing: 8,
-                    children: tabs,
+                    children: tabs
+                        .map((tab) => SizedBox(width: halfW, height: 64, child: tab))
+                        .toList(),
                   );
                 },
               ),
@@ -769,7 +772,7 @@ class _RecommendationsViewState extends State<RecommendationsView> {
                     ],
                   ),
                   SizedBox(
-                    width: 240,
+                    width: MediaQuery.sizeOf(context).width < 680 ? double.infinity : 240,
                     child: TextField(
                       onChanged: (v) => setState(() => _searchQuery = v),
                       style: TextStyle(fontSize: 12.5, color: textMain),
@@ -903,6 +906,7 @@ class _RecommendationsViewState extends State<RecommendationsView> {
 
   Widget _categoryTab(String code, String title, String subtitle, IconData icon, Color accent, bool isDark) {
     final sel = _selectedCategory == code;
+    final bool isNarrowPhone = MediaQuery.sizeOf(context).width < 680;
     return InkWell(
       borderRadius: BorderRadius.circular(11),
       onTap: () {
@@ -912,7 +916,10 @@ class _RecommendationsViewState extends State<RecommendationsView> {
       },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        padding: EdgeInsets.symmetric(
+          horizontal: isNarrowPhone ? 10 : 16,
+          vertical: isNarrowPhone ? 8 : 12,
+        ),
         decoration: BoxDecoration(
           color: sel ? accent : (isDark ? const Color(0xFF1F2937) : const Color(0xFFF8FAFC)),
           borderRadius: BorderRadius.circular(11),
@@ -931,42 +938,51 @@ class _RecommendationsViewState extends State<RecommendationsView> {
               : null,
         ),
         child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: isNarrowPhone ? MainAxisAlignment.start : MainAxisAlignment.center,
+          mainAxisSize: isNarrowPhone ? MainAxisSize.max : MainAxisSize.min,
           children: [
             Container(
-              padding: const EdgeInsets.all(6),
+              padding: EdgeInsets.all(isNarrowPhone ? 5 : 6),
               decoration: BoxDecoration(
                 color: sel ? Colors.white.withOpacity(0.22) : accent.withOpacity(0.14),
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: Icon(icon, size: 19, color: sel ? Colors.white : accent),
+              child: Icon(icon, size: isNarrowPhone ? 16 : 19, color: sel ? Colors.white : accent),
             ),
-            const SizedBox(width: 10),
-            Flexible(
+            SizedBox(width: isNarrowPhone ? 8 : 10),
+            Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 0.4,
-                      color: sel ? Colors.white : (isDark ? Colors.white : const Color(0xFF0F172A)),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: isNarrowPhone ? 13 : 14.5,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.3,
+                        color: sel ? Colors.white : (isDark ? Colors.white : const Color(0xFF0F172A)),
+                      ),
                     ),
-                    overflow: TextOverflow.ellipsis,
                   ),
                   const SizedBox(height: 1),
-                  Text(
-                    subtitle,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: sel ? Colors.white.withOpacity(0.92) : (isDark ? const Color(0xFFCBD5E1) : accent),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      subtitle,
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: isNarrowPhone ? 10 : 11,
+                        fontWeight: FontWeight.w700,
+                        color: sel ? Colors.white.withOpacity(0.92) : (isDark ? const Color(0xFFCBD5E1) : accent),
+                      ),
                     ),
-                    overflow: TextOverflow.ellipsis,
                   ),
                 ],
               ),

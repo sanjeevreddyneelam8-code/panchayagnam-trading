@@ -4187,6 +4187,169 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                         ),
                       ],
                     ),
+                    if (isMobileW)
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (_isPaperView) ...[
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: ElevatedButton.icon(
+                                    onPressed: _deployAllMarketplaceToPaper,
+                                    icon: const Icon(Icons.playlist_add_check_rounded, size: 15),
+                                    label: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text('Deploy All (${_marketplaceTemplates.length})', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                                    ),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: const Color(0xFF047857),
+                                      foregroundColor: Colors.white,
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: () {
+                                      StrategyEngineService.resetAllPaperTradingData();
+                                      _executionLogs.clear();
+                                      StrategyEngineService.setAutoExecuteArmed(false, isPaper: true);
+                                      setState(() {
+                                        _autoExecuteArmed = false;
+                                        _reloadStrategiesFromStorage();
+                                      });
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(
+                                          content: Text('🔄 Paper Trading reset to ₹0.00! Observe fresh trades, Targets, and Stop Losses cleanly.'),
+                                          backgroundColor: Color(0xFF047857),
+                                          behavior: SnackBarBehavior.floating,
+                                        ),
+                                      );
+                                    },
+                                    icon: const Icon(Icons.restart_alt_rounded, size: 15),
+                                    label: const FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text('Reset Paper', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: const Color(0xFFB45309),
+                                      side: const BorderSide(color: Color(0xFFF59E0B), width: 1.4),
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                          ],
+                          // Single aligned row on mobile so Square All sits cleanly beside Create Strategy
+                          Row(
+                            children: [
+                              Expanded(
+                                child: ElevatedButton.icon(
+                                  onPressed: _isExecutingSimulation ||
+                                          !_strategies.any((s) => s.status == 'RUNNING' && s.dailyCycleState == 'IDLE')
+                                      ? null
+                                      : () {
+                                          final firstReady = _strategies
+                                              .where((s) => s.status == 'RUNNING' && s.dailyCycleState == 'IDLE')
+                                              .firstOrNull;
+                                          if (firstReady != null) {
+                                            _simulateStrategySignal(firstReady);
+                                          }
+                                        },
+                                  icon: _isExecutingSimulation
+                                      ? const SizedBox(
+                                          width: 14,
+                                          height: 14,
+                                          child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                                        )
+                                      : Icon(_isPaperView ? Icons.science_rounded : Icons.bolt_rounded, size: 15),
+                                  label: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      _isExecutingSimulation ? 'Running...' : (_isPaperView ? 'Test Top' : 'Execute Top'),
+                                      maxLines: 1,
+                                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                                    ),
+                                  ),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: _isPaperView ? const Color(0xFFD97706) : const Color(0xFF059669),
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: ElevatedButton.icon(
+                                  onPressed: _showPanchayagnamCreateMegaMenu,
+                                  icon: const Icon(Icons.add_rounded, size: 15),
+                                  label: const FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text('Create Strategy', maxLines: 1, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+                                  ),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF059669),
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: ElevatedButton.icon(
+                                  onPressed: _isExecutingSimulation
+                                      ? null
+                                      : () async {
+                                          if (_isPaperView) {
+                                            await _exitAllWatchTrades();
+                                            return;
+                                          }
+                                          StrategyEngineService.pauseAllRunningStrategies(reason: 'KILL_SWITCH', isPaper: false);
+                                          final messenger = ScaffoldMessenger.of(context);
+                                          final res = await CopyTradingEngine().emergencySquareOffDetailed();
+                                          if (!mounted) return;
+                                          setState(() {
+                                            _autoExecuteArmed = false;
+                                            _reloadStrategiesFromStorage();
+                                          });
+                                          messenger.showSnackBar(
+                                            SnackBar(
+                                              content: Text('🚨 SQUARE ALL: ${res.squaredCount}/${res.targetedLegs} positions closed, ${res.cancelledOrdersCount} pending cancelled, all strategies PAUSED.'),
+                                              backgroundColor: const Color(0xFF991B1B),
+                                              behavior: SnackBarBehavior.floating,
+                                            ),
+                                          );
+                                        },
+                                  icon: const Icon(Icons.cancel_rounded, size: 15),
+                                  label: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      _isPaperView ? 'Exit All' : 'Square All',
+                                      maxLines: 1,
+                                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                                    ),
+                                  ),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFFDC2626),
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      )
+                    else
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
@@ -4199,7 +4362,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                             style: ElevatedButton.styleFrom(
                               backgroundColor: const Color(0xFF047857),
                               foregroundColor: Colors.white,
-                              padding: EdgeInsets.symmetric(horizontal: isMobileW ? 10 : 14, vertical: isMobileW ? 9 : 12),
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                             ),
                           ),
@@ -4225,7 +4388,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                             style: OutlinedButton.styleFrom(
                               foregroundColor: const Color(0xFFB45309),
                               side: const BorderSide(color: Color(0xFFF59E0B), width: 1.4),
-                              padding: EdgeInsets.symmetric(horizontal: isMobileW ? 10 : 14, vertical: isMobileW ? 9 : 12),
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                             ),
                           ),
@@ -4258,7 +4421,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                           style: ElevatedButton.styleFrom(
                             backgroundColor: _isPaperView ? const Color(0xFFD97706) : const Color(0xFF059669),
                             foregroundColor: Colors.white,
-                            padding: EdgeInsets.symmetric(horizontal: isMobileW ? 10 : 16, vertical: isMobileW ? 9 : 12),
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                           ),
                         ),
@@ -4269,7 +4432,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                           style: ElevatedButton.styleFrom(
                             backgroundColor: const Color(0xFF059669),
                             foregroundColor: Colors.white,
-                            padding: EdgeInsets.symmetric(horizontal: isMobileW ? 10 : 16, vertical: isMobileW ? 9 : 12),
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                           ),
                         ),
@@ -4448,10 +4611,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                   child: const Text('NOTICE', style: TextStyle(color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.w800)),
                 ),
                 const SizedBox(width: 8),
-                const Expanded(
+                Expanded(
                   child: Text(
-                    'Multi-Broker Algo Execution Active across 35+ Brokers.',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF022C22)),
+                    isMobileW
+                        ? '35+ Brokers Algo Active'
+                        : 'Multi-Broker Algo Execution Active across 35+ Brokers.',
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF022C22)),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -5573,61 +5738,78 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         ? '${(effTgtPct - pnlPct).clamp(0.0, effTgtPct).toStringAsFixed(2)}% left to Target +${effTgtPct.toStringAsFixed(2)}% (${(tgtProgress * 100).round()}%)'
         : '${(effSlPct - pnlPct.abs()).clamp(0.0, effSlPct).toStringAsFixed(2)}% buffer left before -${effSlPct.toStringAsFixed(2)}% Stop Loss';
 
+    final bool isMobileCard = MediaQuery.sizeOf(context).width < 760;
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(12),
+      padding: EdgeInsets.all(isMobileCard ? 10 : 12),
       decoration: BoxDecoration(
         color: const Color(0xFF1E293B),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: isProf ? const Color(0xFF065F46) : const Color(0xFF7F1D1D)),
       ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-            decoration: BoxDecoration(
-              color: isPaper ? const Color(0xFFD97706) : const Color(0xFF2563EB),
-              borderRadius: BorderRadius.circular(5),
-            ),
-            child: Text(isPaper ? 'PAPER' : 'LIVE', style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: Colors.white)),
-          ),
-          const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-            decoration: BoxDecoration(
-              color: side == 'BUY' ? const Color(0xFF059669) : const Color(0xFFDC2626),
-              borderRadius: BorderRadius.circular(5),
-            ),
-            child: Text('$side $qty', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Colors.white)),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            flex: 3,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('$symbol • $title', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Colors.white), overflow: TextOverflow.ellipsis),
-                const SizedBox(height: 2),
-                Text('Entry ₹${entryPrice.toStringAsFixed(2)} → Live LTP ₹${ltp.toStringAsFixed(2)}', style: const TextStyle(fontSize: 11, color: Color(0xFFCBD5E1))),
-              ],
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            flex: 3,
-            child: Column(
+      child: isMobileCard
+          ? Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: isPaper ? const Color(0xFFD97706) : const Color(0xFF2563EB),
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Text(isPaper ? 'PAPER' : 'LIVE', style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w900, color: Colors.white)),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: side == 'BUY' ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Text('$side $qty', style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: Colors.white)),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '$symbol • $title',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Colors.white),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    ElevatedButton.icon(
+                      onPressed: _exitingWatchTrade ? null : onExit,
+                      icon: const Icon(Icons.logout_rounded, size: 13),
+                      label: const Text('Exit', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFFDC2626),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
+                    Flexible(
+                      child: Text(
+                        'Entry ₹${entryPrice.toStringAsFixed(2)} → LTP ₹${ltp.toStringAsFixed(2)}',
+                        style: const TextStyle(fontSize: 11, color: Color(0xFFCBD5E1)),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
                     Text(
                       '${pnlPct >= 0 ? "+" : "-"}${pnlPct.abs().toStringAsFixed(2)}% (${isProf ? '+' : '-'}₹${pnl.abs().toStringAsFixed(2)})',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: isProf ? const Color(0xFF34D399) : const Color(0xFFF87171)),
-                    ),
-                    Text(
-                      isProf ? 'TGT +${effTgtPct.toStringAsFixed(2)}%' : 'SL -${effSlPct.toStringAsFixed(2)}%',
-                      style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF94A3B8)),
+                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: isProf ? const Color(0xFF34D399) : const Color(0xFFF87171)),
                     ),
                   ],
                 ),
@@ -5636,30 +5818,94 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                   borderRadius: BorderRadius.circular(4),
                   child: LinearProgressIndicator(
                     value: progressVal,
-                    minHeight: 7,
+                    minHeight: 6,
                     backgroundColor: const Color(0xFF334155),
                     valueColor: AlwaysStoppedAnimation<Color>(isProf ? const Color(0xFF10B981) : const Color(0xFFEF4444)),
                   ),
                 ),
                 const SizedBox(height: 4),
-                Text(distanceText, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: isProf ? const Color(0xFF6EE7B7) : const Color(0xFFFCA5A5))),
+                Text(distanceText, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: isProf ? const Color(0xFF6EE7B7) : const Color(0xFFFCA5A5))),
+              ],
+            )
+          : Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: isPaper ? const Color(0xFFD97706) : const Color(0xFF2563EB),
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                  child: Text(isPaper ? 'PAPER' : 'LIVE', style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: Colors.white)),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: side == 'BUY' ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                  child: Text('$side $qty', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Colors.white)),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 3,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('$symbol • $title', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Colors.white), overflow: TextOverflow.ellipsis),
+                      const SizedBox(height: 2),
+                      Text('Entry ₹${entryPrice.toStringAsFixed(2)} → Live LTP ₹${ltp.toStringAsFixed(2)}', style: const TextStyle(fontSize: 11, color: Color(0xFFCBD5E1))),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  flex: 3,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            '${pnlPct >= 0 ? "+" : "-"}${pnlPct.abs().toStringAsFixed(2)}% (${isProf ? '+' : '-'}₹${pnl.abs().toStringAsFixed(2)})',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: isProf ? const Color(0xFF34D399) : const Color(0xFFF87171)),
+                          ),
+                          Text(
+                            isProf ? 'TGT +${effTgtPct.toStringAsFixed(2)}%' : 'SL -${effSlPct.toStringAsFixed(2)}%',
+                            style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF94A3B8)),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 5),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: LinearProgressIndicator(
+                          value: progressVal,
+                          minHeight: 7,
+                          backgroundColor: const Color(0xFF334155),
+                          valueColor: AlwaysStoppedAnimation<Color>(isProf ? const Color(0xFF10B981) : const Color(0xFFEF4444)),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(distanceText, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: isProf ? const Color(0xFF6EE7B7) : const Color(0xFFFCA5A5))),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                ElevatedButton.icon(
+                  onPressed: _exitingWatchTrade ? null : onExit,
+                  icon: const Icon(Icons.logout_rounded, size: 15),
+                  label: const Text('Exit Now', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFDC2626),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                ),
               ],
             ),
-          ),
-          const SizedBox(width: 12),
-          ElevatedButton.icon(
-            onPressed: _exitingWatchTrade ? null : onExit,
-            icon: const Icon(Icons.logout_rounded, size: 15),
-            label: const Text('Exit Now', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFDC2626),
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-            ),
-          ),
-        ],
-      ),
     );
   }
 
@@ -5910,9 +6156,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Card Header
+          // Card Header (responsive Wrap on mobile so long status labels never overflow)
           Container(
-            padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
             decoration: BoxDecoration(
               color: Colors.grey.shade50,
               borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
@@ -5920,38 +6166,50 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             ),
             child: Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: statusBg,
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
+                Expanded(
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Container(
-                        width: 8,
-                        height: 8,
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                         decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: statusFg,
+                          color: statusBg,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: statusFg,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                statusLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: statusFg,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      const SizedBox(width: 6),
-                      Text(
-                        statusLabel,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: statusFg,
-                        ),
-                      ),
+                      Text(s.id, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.grey.shade600)),
                     ],
                   ),
                 ),
-                const SizedBox(width: 12),
-                Text(s.id, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.grey.shade600)),
-                const Spacer(),
+                const SizedBox(width: 8),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
@@ -5967,115 +6225,120 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             ),
           ),
 
-          // Card Body
-          Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+          // Card Body (stacks cleanly on mobile < 760px, untouched side-by-side on desktop)
+          Builder(
+            builder: (context) {
+              final bool isMobileCard = MediaQuery.sizeOf(context).width < 760;
+              final leftDetails = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    s.name,
+                    style: TextStyle(fontSize: isMobileCard ? 15 : 16, fontWeight: FontWeight.w800, color: const Color(0xFF111827)),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    s.indicatorRule,
+                    style: TextStyle(fontSize: 12.5, color: Colors.grey.shade700, height: 1.3),
+                  ),
+                  Builder(builder: (_) {
+                    final snap = _liveSignals[_strategyUnderlying(s)];
+                    final sigDir = _resolveStrategySignalSync(s);
+                    final px = _strategySignalPrices[s.id] ?? snap?.ltp ?? 0.0;
+                    final isBuy = sigDir == 'BUY';
+                    final isSell = sigDir == 'SELL';
+                    final bg = isBuy
+                        ? const Color(0xFFD1FAE5)
+                        : (isSell ? const Color(0xFFFEE2E2) : const Color(0xFFF1F5F9));
+                    final fg = isBuy
+                        ? const Color(0xFF065F46)
+                        : (isSell ? const Color(0xFF991B1B) : const Color(0xFF475569));
+                    final pxText = px > 0 ? ' @ ₹${px.toStringAsFixed(2)}' : '';
+                    final sumText = snap != null ? ' • ${snap.summary}' : '';
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(6)),
+                        child: Text(
+                          'SIGNAL: $sigDir$pxText$sumText',
+                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: fg),
+                        ),
+                      ),
+                    );
+                  }),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      const Text('Deployed on:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF6B7280))),
+                      ...s.deployedBrokers.map((b) {
+                        return Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEFF6FF),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: const Color(0xFFBFDBFE)),
+                          ),
+                          child: Text(
+                            b,
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF047857)),
+                          ),
+                        );
+                      }),
+                    ],
+                  ),
+                ],
+              );
+              final statsBox = Container(
+                width: isMobileCard ? double.infinity : null,
+                padding: EdgeInsets.symmetric(horizontal: isMobileCard ? 12 : 16, vertical: 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF9FAFB),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Colors.grey.shade200),
+                ),
+                child: Column(
+                  crossAxisAlignment: isMobileCard ? CrossAxisAlignment.start : CrossAxisAlignment.end,
                   children: [
-                    Expanded(
-                      flex: 4,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            s.name,
-                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Color(0xFF111827)),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            s.indicatorRule,
-                            style: TextStyle(fontSize: 12.5, color: Colors.grey.shade700, height: 1.3),
-                          ),
-                          Builder(builder: (_) {
-                            final snap = _liveSignals[_strategyUnderlying(s)];
-                            final sigDir = _resolveStrategySignalSync(s);
-                            final px = _strategySignalPrices[s.id] ?? snap?.ltp ?? 0.0;
-                            final isBuy = sigDir == 'BUY';
-                            final isSell = sigDir == 'SELL';
-                            final bg = isBuy
-                                ? const Color(0xFFD1FAE5)
-                                : (isSell ? const Color(0xFFFEE2E2) : const Color(0xFFF1F5F9));
-                            final fg = isBuy
-                                ? const Color(0xFF065F46)
-                                : (isSell ? const Color(0xFF991B1B) : const Color(0xFF475569));
-                            final pxText = px > 0 ? ' @ ₹${px.toStringAsFixed(2)}' : '';
-                            final sumText = snap != null ? ' • ${snap.summary}' : '';
-                            return Padding(
-                              padding: const EdgeInsets.only(top: 6),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                                decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(6)),
-                                child: Text(
-                                  'SIGNAL: $sigDir$pxText$sumText',
-                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: fg),
-                                ),
-                              ),
-                            );
-                          }),
-                          const SizedBox(height: 12),
-                          // Deployed Broker Badges
-                          Row(
-                            children: [
-                              const Text('Deployed on:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF6B7280))),
-                              const SizedBox(width: 8),
-                              Wrap(
-                                spacing: 6,
-                                children: s.deployedBrokers.map((b) {
-                                  return Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFEFF6FF),
-                                      borderRadius: BorderRadius.circular(6),
-                                      border: Border.all(color: const Color(0xFFBFDBFE)),
-                                    ),
-                                    child: Text(
-                                      b,
-                                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF047857)),
-                                    ),
-                                  );
-                                }).toList(),
-                              ),
-                            ],
-                          ),
-                        ],
+                    const Text('TODAY P&L', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF6B7280))),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${s.todayPnl >= 0 ? '+' : '-'}₹${NumberFormat('#,##,##0.00').format(s.todayPnl.abs())}',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: s.todayPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
                       ),
                     ),
-                    const SizedBox(width: 24),
-                    // Stats Column
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF9FAFB),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: Colors.grey.shade200),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          const Text('TODAY P&L', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF6B7280))),
-                          const SizedBox(height: 2),
-                          Text(
-                            '${s.todayPnl >= 0 ? '+' : '-'}₹${NumberFormat('#,##,##0.00').format(s.todayPnl.abs())}',
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w800,
-                              color: s.todayPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            'Target +${s.targetPct.toStringAsFixed(1)}% · Max SL -${s.stopLossPct.toStringAsFixed(1)}%',
-                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.grey.shade600),
-                          ),
-                        ],
-                      ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Target +${s.targetPct.toStringAsFixed(1)}% · Max SL -${s.stopLossPct.toStringAsFixed(1)}%',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.grey.shade600),
                     ),
                   ],
                 ),
+              );
+              return Padding(
+                padding: EdgeInsets.all(isMobileCard ? 14 : 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (isMobileCard) ...[
+                      leftDetails,
+                      const SizedBox(height: 12),
+                      statsBox,
+                    ] else
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(flex: 4, child: leftDetails),
+                          const SizedBox(width: 24),
+                          statsBox,
+                        ],
+                      ),
                 if (isDoneToday) ...[
                   const SizedBox(height: 12),
                   Container(
@@ -6126,8 +6389,11 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     targetPct: s.targetPct,
                     stopLossPct: s.stopLossPct,
                   );
-                  return Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  return Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 12,
+                    runSpacing: 10,
                     children: [
                       Wrap(
                         spacing: 10,
@@ -6183,9 +6449,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                           ),
                         ],
                       ),
-                    Row(
-                      children: [
-                        // Live Strategy Signal Execute / Test Button (strictly single-direction)
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          // Live Strategy Signal Execute / Test Button (strictly single-direction)
                         Builder(builder: (_) {
                           final sigDir = _resolveStrategySignalSync(s);
                           final bool isBuy = sigDir == 'BUY';
@@ -6323,6 +6592,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                 }),
               ],
             ),
+          );
+            },
           ),
         ],
       ),
