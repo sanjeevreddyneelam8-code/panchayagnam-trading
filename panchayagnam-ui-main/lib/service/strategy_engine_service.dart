@@ -80,6 +80,7 @@ class SavedAlgoStrategyRecord {
   final String indicatorRule;
   final String programCode;
   final int qty;
+  final int lotMultiplier; // Client-selected scale: 1x, 2x, 3x, 5x, etc.
   final String exchange;
   final double stopLossPct;
   final double targetPct;
@@ -106,11 +107,12 @@ class SavedAlgoStrategyRecord {
     required this.indicatorRule,
     this.programCode = '',
     this.qty = 1,
+    this.lotMultiplier = 1,
     this.exchange = 'NSE',
-    required this.stopLossPct,
-    required this.targetPct,
-    this.dailyTargetInr = 1500.0,
-    this.dailyMaxLossInr = 700.0,
+    this.stopLossPct = 1.0,
+    this.targetPct = 2.0,
+    this.dailyTargetInr = 0.0,
+    this.dailyMaxLossInr = 0.0,
     required this.status,
     this.lastTradeDate = '',
     this.dailyCycleState = 'IDLE',
@@ -128,6 +130,7 @@ class SavedAlgoStrategyRecord {
     String? status,
     String? programCode,
     int? qty,
+    int? lotMultiplier,
     String? exchange,
     double? stopLossPct,
     double? targetPct,
@@ -150,6 +153,7 @@ class SavedAlgoStrategyRecord {
         indicatorRule: indicatorRule,
         programCode: programCode ?? this.programCode,
         qty: qty ?? this.qty,
+        lotMultiplier: lotMultiplier ?? this.lotMultiplier,
         exchange: exchange ?? this.exchange,
         stopLossPct: stopLossPct ?? this.stopLossPct,
         targetPct: targetPct ?? this.targetPct,
@@ -177,6 +181,7 @@ class SavedAlgoStrategyRecord {
         'indicatorRule': indicatorRule,
         'programCode': programCode,
         'qty': qty,
+        'lotMultiplier': lotMultiplier,
         'exchange': exchange,
         'stopLossPct': stopLossPct,
         'targetPct': targetPct,
@@ -204,11 +209,12 @@ class SavedAlgoStrategyRecord {
         indicatorRule: (j['indicatorRule'] ?? '').toString(),
         programCode: (j['programCode'] ?? '').toString(),
         qty: (j['qty'] as num?)?.toInt() ?? 1,
+        lotMultiplier: ((j['lotMultiplier'] as num?)?.toInt() ?? 1).clamp(1, 25),
         exchange: (j['exchange'] ?? 'NSE').toString(),
         stopLossPct: (j['stopLossPct'] as num?)?.toDouble() ?? 1.0,
         targetPct: (j['targetPct'] as num?)?.toDouble() ?? 2.0,
-        dailyTargetInr: (j['dailyTargetInr'] as num?)?.toDouble() ?? 1500.0,
-        dailyMaxLossInr: (j['dailyMaxLossInr'] as num?)?.toDouble() ?? 700.0,
+        dailyTargetInr: (j['dailyTargetInr'] as num?)?.toDouble() ?? 0.0,
+        dailyMaxLossInr: (j['dailyMaxLossInr'] as num?)?.toDouble() ?? 0.0,
         status: ((j['status'] ?? 'PAUSED').toString().toUpperCase() == 'RUNNING') ? 'RUNNING' : 'PAUSED',
         lastTradeDate: (j['lastTradeDate'] ?? '').toString(),
         dailyCycleState: (j['dailyCycleState'] ?? 'IDLE').toString(),
@@ -750,6 +756,68 @@ class StrategyEngineService {
     }
   }
 
+  /// Extracts the first investment capital figure from strings like '₹35,000–₹50,000 MIS' -> 35000.0.
+  static double parseInvestmentCapital(String capitalReq) {
+    final m = RegExp(r'[0-9][0-9,]*(?:\.[0-9]+)?').firstMatch(capitalReq);
+    if (m == null) return 25000.0;
+    final parsed = double.tryParse((m.group(0) ?? '').replaceAll(',', ''));
+    return (parsed != null && parsed > 0) ? parsed : 25000.0;
+  }
+
+  /// Computes scaled investment capital, 2% Target (₹), and 1% Stop Loss (₹).
+  static ({double capital, double targetInr, double slInr}) capitalTargets(
+    String capitalReq, {
+    int multiplier = 1,
+    double targetPct = 2.0,
+    double stopLossPct = 1.0,
+  }) {
+    final int safeMult = multiplier.clamp(1, 25);
+    final double baseCap = parseInvestmentCapital(capitalReq);
+    final double cap = baseCap * safeMult;
+    final double tgtPct = targetPct > 0 ? targetPct : 2.0;
+    final double slPct = stopLossPct > 0 ? stopLossPct : 1.0;
+    return (
+      capital: cap,
+      targetInr: double.parse((cap * (tgtPct / 100.0)).toStringAsFixed(2)),
+      slInr: double.parse((cap * (slPct / 100.0)).toStringAsFixed(2)),
+    );
+  }
+
+  /// Updates a deployed strategy's client interest multiplier (1x, 2x, 3x, 5x...) and scales qty + 2%/1% ₹ caps.
+  static void updateStrategyMultiplier(String strategyId, int newMultiplier, {bool isPaper = false}) {
+    final int safeMult = newMultiplier.clamp(1, 25);
+    final list = loadSavedStrategies(isPaper: isPaper);
+    bool updated = false;
+    for (int i = 0; i < list.length; i++) {
+      final s = list[i];
+      if (s.id == strategyId) {
+        final int oldMult = s.lotMultiplier > 0 ? s.lotMultiplier : 1;
+        final int baseQty = math.max(1, (s.qty / oldMult).round());
+        final int scaledQty = baseQty * safeMult;
+        final double tgtPct = s.targetPct > 0 ? s.targetPct : 2.0;
+        final double slPct = s.stopLossPct > 0 ? s.stopLossPct : 1.0;
+        final caps = capitalTargets(
+          s.capitalRequired,
+          multiplier: safeMult,
+          targetPct: tgtPct,
+          stopLossPct: slPct,
+        );
+        list[i] = s.copyWith(
+          qty: scaledQty,
+          lotMultiplier: safeMult,
+          dailyTargetInr: caps.targetInr,
+          dailyMaxLossInr: caps.slInr,
+        );
+        updated = true;
+        break;
+      }
+    }
+    if (updated) {
+      _writeStrategiesRaw(list, isPaper: isPaper);
+      _bumpRevision();
+    }
+  }
+
   static List<SavedAlgoStrategyRecord> normalizeStrategiesForToday(
     List<SavedAlgoStrategyRecord> list, {
     bool persist = false,
@@ -760,22 +828,28 @@ class StrategyEngineService {
     final out = <SavedAlgoStrategyRecord>[];
     for (final rawS in list) {
       var s = rawS;
-      // Ensure MCX Crude Oil Mini uses 10 lot size and tight 0.9% SL (~₹680-₹700) / 2.0% Target
-      if (s.instrument.toUpperCase().contains('CRUDEOILM') &&
-          (s.qty == 20 || s.stopLossPct > 1.0 || s.name.contains('₹1,500'))) {
-        s = s.copyWith(
-          qty: 10,
-          stopLossPct: 0.9,
-          targetPct: 2.0,
-          dailyTargetInr: 1500.0,
-          dailyMaxLossInr: 700.0,
-        );
+      final int mult = s.lotMultiplier > 0 ? s.lotMultiplier : 1;
+      // Enforce 10 mini lot base for CRUDEOILM if still on legacy 20 qty
+      if (s.instrument.toUpperCase().contains('CRUDEOILM') && s.qty == 20 && mult == 1) {
+        s = s.copyWith(qty: 10);
         changed = true;
       }
-      if (s.targetPct > 15.0 || s.targetPct <= 0.1 || s.stopLossPct <= 0.1 || s.stopLossPct > 10.0) {
+      // Enforce institutional 2.0% Target & 1.0% Stop Loss based on Investment Capital across ALL strategies
+      final caps = capitalTargets(
+        s.capitalRequired,
+        multiplier: mult,
+        targetPct: 2.0,
+        stopLossPct: 1.0,
+      );
+      if (s.targetPct != 2.0 ||
+          s.stopLossPct != 1.0 ||
+          (s.dailyTargetInr - caps.targetInr).abs() > 1.0 ||
+          (s.dailyMaxLossInr - caps.slInr).abs() > 1.0) {
         s = s.copyWith(
-          targetPct: (s.targetPct > 15.0 || s.targetPct <= 0.1) ? 2.0 : s.targetPct,
-          stopLossPct: (s.stopLossPct <= 0.1 || s.stopLossPct > 10.0) ? 1.0 : s.stopLossPct,
+          targetPct: 2.0,
+          stopLossPct: 1.0,
+          dailyTargetInr: caps.targetInr,
+          dailyMaxLossInr: caps.slInr,
         );
         changed = true;
       }
@@ -843,6 +917,7 @@ class StrategyEngineService {
       indicatorRule: paperRecord.indicatorRule,
       programCode: paperRecord.programCode,
       qty: paperRecord.qty,
+      lotMultiplier: paperRecord.lotMultiplier,
       exchange: paperRecord.exchange,
       stopLossPct: paperRecord.stopLossPct,
       targetPct: paperRecord.targetPct,
@@ -1114,15 +1189,21 @@ class StrategyEngineService {
         final double paperPnlPct = paperNotional > 0 ? (paperPnl / paperNotional) * 100.0 : 0.0;
         final double tgtPct = (s != null && s.targetPct > 0 && s.targetPct <= 25.0) ? s.targetPct : 2.0;
         final double slPct = (s != null && s.stopLossPct > 0 && s.stopLossPct <= 25.0) ? s.stopLossPct : 1.0;
-        final double tgtInr = s?.dailyTargetInr ?? 1500.0;
-        final double slInr = s?.dailyMaxLossInr ?? 700.0;
-        // Whichever triggers first (% target/SL OR ₹700/₹1500 capital limit) auto-exits immediately
-        final bool targetHit = (tgtPct > 0 && paperPnlPct >= tgtPct) || (tgtInr > 0 && paperPnl >= tgtInr);
-        final bool slHit = (slPct > 0 && paperPnlPct <= -slPct) || (slInr > 0 && paperPnl <= -slInr);
+        final double invCap = s != null
+            ? (parseInvestmentCapital(s.capitalRequired) * math.max(1, s.lotMultiplier))
+            : paperNotional;
+        final double effCap = invCap > 0 ? invCap : paperNotional;
+        final double tgtInr = (s != null && s.dailyTargetInr > 0) ? s.dailyTargetInr : (effCap * (tgtPct / 100.0));
+        final double slInr = (s != null && s.dailyMaxLossInr > 0) ? s.dailyMaxLossInr : (effCap * (slPct / 100.0));
+        final double capBasisPct = effCap > 0 ? (paperPnl / effCap) * 100.0 : paperPnlPct;
+        final double monitorPct = capBasisPct.abs() >= paperPnlPct.abs() ? capBasisPct : paperPnlPct;
+        // Whichever triggers first (% of investment capital/notional OR exact 2%/1% ₹ limit) auto-exits immediately
+        final bool targetHit = (tgtPct > 0 && (paperPnlPct >= tgtPct || capBasisPct >= tgtPct)) || (tgtInr > 0 && paperPnl >= tgtInr);
+        final bool slHit = (slPct > 0 && (paperPnlPct <= -slPct || capBasisPct <= -slPct)) || (slInr > 0 && paperPnl <= -slInr);
         if (targetHit || slHit) {
           final label = targetHit
-              ? 'Today Target Reached (+${paperPnlPct.toStringAsFixed(2)}% / +₹${paperPnl.toStringAsFixed(0)}) • Auto-Exited (Next day will work)'
-              : 'Today Stop Loss Reached (-${paperPnlPct.abs().toStringAsFixed(2)}% / -₹${paperPnl.abs().toStringAsFixed(0)}) • Auto-Exited (Next day will work)';
+              ? 'Today Target Reached (+${monitorPct.toStringAsFixed(2)}% / +₹${paperPnl.toStringAsFixed(0)}) • Auto-Exited (Next day will work)'
+              : 'Today Stop Loss Reached (-${monitorPct.abs().toStringAsFixed(2)}% / -₹${paperPnl.abs().toStringAsFixed(0)}) • Auto-Exited (Next day will work)';
           final exitSide = isBuy ? 'SELL' : 'BUY';
           recordPaperOrder(
             strategyId: sid,
@@ -1259,10 +1340,13 @@ class StrategyEngineService {
 
         final double tgtPct = (s.targetPct > 0 && s.targetPct <= 25.0) ? s.targetPct : 2.0;
         final double slPct = (s.stopLossPct > 0 && s.stopLossPct <= 25.0) ? s.stopLossPct : 1.0;
-        final double tgtInr = s.dailyTargetInr;
-        final double slInr = s.dailyMaxLossInr;
-        final bool targetHit = (tgtPct > 0 && livePnlPct >= tgtPct) || (tgtInr > 0 && livePnl >= tgtInr);
-        final bool slHit = (slPct > 0 && livePnlPct <= -slPct) || (slInr > 0 && livePnl <= -slInr);
+        final double invCap = parseInvestmentCapital(s.capitalRequired) * math.max(1, s.lotMultiplier);
+        final double effCap = invCap > 0 ? invCap : liveNotional;
+        final double tgtInr = s.dailyTargetInr > 0 ? s.dailyTargetInr : (effCap * (tgtPct / 100.0));
+        final double slInr = s.dailyMaxLossInr > 0 ? s.dailyMaxLossInr : (effCap * (slPct / 100.0));
+        final double capBasisPct = effCap > 0 ? (livePnl / effCap) * 100.0 : livePnlPct;
+        final bool targetHit = (tgtPct > 0 && (livePnlPct >= tgtPct || capBasisPct >= tgtPct)) || (tgtInr > 0 && livePnl >= tgtInr);
+        final bool slHit = (slPct > 0 && (livePnlPct <= -slPct || capBasisPct <= -slPct)) || (slInr > 0 && livePnl <= -slInr);
         if ((targetHit || slHit) && !_inFlightExitStrategyIds.contains(s.id)) {
           _inFlightExitStrategyIds.add(s.id);
           try {

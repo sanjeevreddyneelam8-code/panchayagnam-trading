@@ -39,6 +39,7 @@ class AlgoStrategyModel {
   final String indicatorRule;
   final String programCode;
   final int qty;
+  final int lotMultiplier;
   final String exchange;
   double stopLossPct;
   double targetPct;
@@ -66,11 +67,12 @@ class AlgoStrategyModel {
     required this.indicatorRule,
     this.programCode = '',
     this.qty = 1,
+    this.lotMultiplier = 1,
     this.exchange = 'NSE',
-    required this.stopLossPct,
-    required this.targetPct,
-    this.dailyTargetInr = 1500.0,
-    this.dailyMaxLossInr = 700.0,
+    this.stopLossPct = 1.0,
+    this.targetPct = 2.0,
+    this.dailyTargetInr = 0.0,
+    this.dailyMaxLossInr = 0.0,
     required this.status,
     this.lastTradeDate = '',
     this.dailyCycleState = 'IDLE',
@@ -207,6 +209,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   double _terminalPrice = 0.0;
   String _activeFilter = 'ALL';
   String _pnlLedgerPeriod = 'DAILY'; // 'DAILY' | 'MONTHLY' | 'YEARLY'
+  final Map<String, int> _templateMultipliers = {}; // Client 1x, 2x, 3x, 5x choice per strategy template
   bool _isPaperMode = false;
   bool get _isPaperView => widget.paperTradingOnly;
   bool get _effectivePaperMode => widget.paperTradingOnly;
@@ -227,395 +230,409 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   final List<MarketplaceTemplate> _marketplaceTemplates = [
     MarketplaceTemplate(
       id: 'AUTO-201',
-      title: 'NIFTYBEES 15m Pullback + Trend Rider (1.8% Target · 0.9% Max SL)',
+      title: 'NIFTYBEES 15m Pullback + Trend Rider (2.0% Target · 1.0% SL)',
       category: 'Disciplined ETF Trend · Intraday MIS',
-      description: '1 entry per trading day on NIFTYBEES-EQ: Buy EMA(9) > EMA(21) above EMA(50) & RSI 50-72. Auto-exits at +1.8% target or -0.9% stop loss and waits for tomorrow.',
+      description: '1 entry per trading day on NIFTYBEES-EQ: Buy EMA(9) > EMA(21) above EMA(50) & RSI 50-72. Auto-exits at +2.0% target or -1.0% stop loss on investment capital.',
       instrument: 'NIFTYBEES-EQ',
       timeframe: '15m / Intraday',
-      indicators: 'EMA(9/21/50) + RSI(14) • 1.8% Target / 0.9% SL',
+      indicators: 'EMA(9/21/50) + RSI(14) • 2.0% Target / 1.0% SL',
       winRate: 64.0,
-      maxDrawdown: 0.9,
-      targetRoi: 1.8,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
       cagr1y: 48.6,
       capitalReq: '₹11,000 MIS',
       risk: 'LOW',
       sharpeRatio: 2.35,
       calmarRatio: 3.10,
-      tags: ['DAILY 1-TRADE', 'NIFTYBEES', '1.8% TARGET', '0.9% SL'],
+      tags: ['DAILY 1-TRADE', 'NIFTYBEES', '2.0% TARGET', '1.0% SL'],
       monthlyPnl: [4.2, 3.8, 1.5, 5.1, 3.9, 2.8, 4.6, 2.1, 5.4, 3.7, 4.1, 4.8],
     ),
     MarketplaceTemplate(
       id: 'AUTO-202',
-      title: 'HDFCBANK 15m Supertrend + EMA20 (1.5% Target · 0.75% Max SL)',
+      title: 'HDFCBANK 15m Supertrend + EMA20 (2.0% Target · 1.0% SL)',
       category: 'Large-Cap Momentum · Intraday MIS',
-      description: '1 entry per trading day on HDFCBANK-EQ: Supertrend(10, 2.5) + Close >= EMA(20) + RSI < 70. Auto-exits at +1.5% target or -0.75% stop loss and waits for tomorrow.',
+      description: '1 entry per trading day on HDFCBANK-EQ: Supertrend(10, 2.5) + Close >= EMA(20) + RSI < 70. Auto-exits at +2.0% target or -1.0% stop loss on investment capital.',
       instrument: 'HDFCBANK-EQ',
       timeframe: '15m / Intraday',
-      indicators: 'Supertrend(10, 2.5) + EMA(20) • 1.5% Target / 0.75% SL',
+      indicators: 'Supertrend(10, 2.5) + EMA(20) • 2.0% Target / 1.0% SL',
       winRate: 62.5,
-      maxDrawdown: 0.75,
-      targetRoi: 1.5,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
       cagr1y: 44.2,
       capitalReq: '₹12,000 MIS',
       risk: 'LOW',
       sharpeRatio: 2.18,
       calmarRatio: 2.95,
-      tags: ['DAILY 1-TRADE', 'HDFCBANK', '1.5% TARGET', '0.75% SL'],
+      tags: ['DAILY 1-TRADE', 'HDFCBANK', '2.0% TARGET', '1.0% SL'],
       monthlyPnl: [3.6, 2.9, -0.4, 4.4, 3.5, 2.2, 4.9, 1.8, 4.2, 3.1, 3.8, 4.0],
     ),
     MarketplaceTemplate(
       id: 'AUTO-203',
-      title: 'RELIANCE 5m Bollinger + RSI Reversal (1.6% Target · 0.8% Max SL)',
+      title: 'RELIANCE 5m Bollinger + RSI Reversal (2.0% Target · 1.0% SL)',
       category: 'Mean-Reversion Range · Intraday MIS',
-      description: '1 entry per trading day on RELIANCE-EQ: Bollinger Bands(20,2) + RSI(14) reversal. Auto-exits at +1.6% target or -0.8% stop loss and waits for tomorrow.',
+      description: '1 entry per trading day on RELIANCE-EQ: Bollinger Bands(20,2) + RSI(14) reversal. Auto-exits at +2.0% target or -1.0% stop loss on investment capital.',
       instrument: 'RELIANCE-EQ',
       timeframe: '5m / Intraday',
-      indicators: 'BB(20,2) + RSI(14) • 1.6% Target / 0.8% SL',
+      indicators: 'BB(20,2) + RSI(14) • 2.0% Target / 1.0% SL',
       winRate: 66.0,
-      maxDrawdown: 0.8,
-      targetRoi: 1.6,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
       cagr1y: 51.8,
       capitalReq: '₹12,500 MIS',
       risk: 'LOW-MEDIUM',
       sharpeRatio: 2.42,
       calmarRatio: 3.25,
-      tags: ['DAILY 1-TRADE', 'RELIANCE', '1.6% TARGET', '0.8% SL'],
+      tags: ['DAILY 1-TRADE', 'RELIANCE', '2.0% TARGET', '1.0% SL'],
       monthlyPnl: [4.8, 3.4, 2.1, 5.2, 4.0, -0.6, 5.7, 3.1, 4.9, 3.8, 4.4, 5.0],
     ),
     MarketplaceTemplate(
       id: 'PY-9340139',
       title: 'Panchayagnam Alpha • NIFTY Supertrend & Short Strangle',
       category: 'Panchayagnam Pro • Trend + Theta',
-      description: 'Directional + neutral hybrid for NIFTY 50: uses Supertrend(10,3) & VWAP trend alignment with 20Δ OTM Short Strangle, 25% per-leg SL & 03:15 PM auto square-off.',
+      description: 'Directional + neutral hybrid for NIFTY 50: Supertrend(10,3) & VWAP with 20Δ Strangle. Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
       instrument: 'NIFTY50-OPT',
       timeframe: '5m / Intraday',
-      indicators: 'Supertrend(10,3) + VWAP + 20Δ Short Strangle (25% SL)',
+      indicators: 'Supertrend(10,3) + VWAP • 2.0% Target / 1.0% SL',
       winRate: 76.4,
-      maxDrawdown: 3.8,
-      targetRoi: 58.4,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 58.4,
       capitalReq: '₹1,65,000',
       risk: 'LOW-MEDIUM',
       sharpeRatio: 2.82,
       calmarRatio: 4.10,
-      tags: ['PANCHAYAGNAM PRO', 'NIFTY 50', 'STRANGLE', 'INTRADAY'],
+      tags: ['PANCHAYAGNAM PRO', 'NIFTY 50', '2.0% TARGET', '1.0% SL'],
       monthlyPnl: [6.4, 4.9, -0.8, 7.8, 5.2, 4.5, 8.9, -1.2, 9.4, 5.6, 6.2, 7.1],
     ),
     MarketplaceTemplate(
       id: 'PY-9339171',
       title: 'Panchayagnam Quant • BANKNIFTY Iron Fly Re-Entry Hedge',
       category: 'Panchayagnam Pro • Defined Risk',
-      description: 'At 09:20 AM sells ATM BANKNIFTY Straddle hedged with 300pt OTM wings; shifts tested leg to cost-SL with max 2 re-entries for smooth equity curve.',
+      description: '09:20 AM ATM BANKNIFTY hedged Iron Fly. Auto-exits strictly at +2.0% Target or -1.0% Stop Loss on investment capital.',
       instrument: 'BANKNIFTY-OPT',
       timeframe: '1m / Intraday',
-      indicators: '09:20 ATM Short Iron Fly + Cost Trail + Wing Hedge',
+      indicators: '09:20 ATM Short Iron Fly • 2.0% Target / 1.0% SL',
       winRate: 80.2,
-      maxDrawdown: 2.6,
-      targetRoi: 49.8,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 49.8,
       capitalReq: '₹1,90,000',
       risk: 'LOW',
       sharpeRatio: 3.05,
       calmarRatio: 4.45,
-      tags: ['PANCHAYAGNAM PRO', 'BANKNIFTY', 'IRON FLY', 'HEDGED'],
+      tags: ['PANCHAYAGNAM PRO', 'BANKNIFTY', 'IRON FLY', '2.0% TARGET'],
       monthlyPnl: [5.1, 4.4, 3.2, 6.5, 4.8, 3.9, 6.9, -0.5, 7.4, 4.7, 5.8, 6.1],
     ),
     MarketplaceTemplate(
       id: 'PY-9614150',
       title: 'Panchayagnam Pulse • SENSEX & NIFTY Gamma ORB Scalper',
       category: 'Panchayagnam Pro • Momentum Option Buy',
-      description: 'Captures sharp expiry breakouts using 15m Opening Range Breakout (ORB) + RSI(14) > 62 + 2.5x Volume Surge with tight 15% premium trailing stop.',
+      description: 'Captures expiry breakouts via 15m ORB + RSI(14) > 62 + Volume Surge. Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
       instrument: 'SENSEX-OPT',
       timeframe: '3m / Expiry Gamma',
-      indicators: '15m ORB High/Low + RSI(14) > 62 + 2.5x Volume Surge',
+      indicators: '15m ORB + RSI(14) + Vol Surge • 2.0% Target / 1.0% SL',
       winRate: 69.8,
-      maxDrawdown: 4.9,
-      targetRoi: 71.2,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 71.2,
       capitalReq: '₹65,000',
       risk: 'MEDIUM',
       sharpeRatio: 2.64,
       calmarRatio: 3.85,
-      tags: ['PANCHAYAGNAM PRO', 'SENSEX', 'GAMMA BUY', 'ORB'],
+      tags: ['PANCHAYAGNAM PRO', 'SENSEX', '2.0% TARGET', '1.0% SL'],
       monthlyPnl: [8.2, 6.1, -2.4, 9.5, 7.4, -1.5, 11.2, 4.8, 10.6, 5.9, 8.1, 9.2],
     ),
     MarketplaceTemplate(
       id: 'PY-9614146',
       title: 'Panchayagnam Commodity • MCX CrudeOil & Gold Algo Hedger',
       category: 'Panchayagnam Pro • MCX Commodities',
-      description: 'Multi-session MCX commodity trend-catcher tracking CrudeOil & Gold futures via EMA(9/21) + Supertrend(10,3) with ATR(14) volatility trailing stop.',
+      description: 'MCX commodity trend-catcher via EMA(9/21) + Supertrend(10,3). Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
       instrument: 'CRUDEOIL-FUT',
       timeframe: '15m / MCX',
-      indicators: 'EMA(9/21) + Supertrend(10,3) + ATR(14) Trailing Stop',
+      indicators: 'EMA(9/21) + Supertrend(10,3) • 2.0% Target / 1.0% SL',
       winRate: 72.5,
-      maxDrawdown: 4.1,
-      targetRoi: 61.5,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 61.5,
       capitalReq: '₹1,25,000',
       risk: 'MEDIUM',
       sharpeRatio: 2.74,
       calmarRatio: 3.92,
-      tags: ['PANCHAYAGNAM PRO', 'MCX', 'CRUDEOIL', 'COMMODITIES'],
+      tags: ['PANCHAYAGNAM PRO', 'MCX', 'CRUDEOIL', '2.0% TARGET'],
       monthlyPnl: [5.9, 6.8, -1.6, 7.1, 5.4, 6.2, 8.5, -0.9, 7.9, 6.4, 7.3, 6.9],
     ),
     MarketplaceTemplate(
       id: 'TMP-001',
       title: '9:20 AM Bank Nifty Short Straddle',
       category: 'Delta Neutral Options Selling',
-      description: 'Panchayagnam\'s flagship algorithmic intraday strategy. Sells ATM CE and PE simultaneously at 09:20 AM with mechanical 25% stop loss per leg.',
+      description: 'Flagship intraday straddle: Sells ATM CE and PE at 09:20 AM with strict +2.0% Target and -1.0% Stop Loss on investment capital.',
       instrument: 'BANKNIFTY-OPT',
       timeframe: '1m Intraday',
-      indicators: 'Delta Neutral 0.50 ATM Straddle, Trailing SL',
+      indicators: '0.50 ATM Straddle • 2.0% Target / 1.0% SL',
       winRate: 74.2,
-      maxDrawdown: 4.8,
-      targetRoi: 46.5,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 46.5,
       capitalReq: '₹1,80,000',
       risk: 'LOW-MEDIUM',
-      tags: ['OPTIONS SELLING', 'DELTA NEUTRAL', 'INTRADAY', 'HIGH WIN RATE'],
+      tags: ['OPTIONS SELLING', 'DELTA NEUTRAL', '2.0% TARGET', '1.0% SL'],
     ),
     MarketplaceTemplate(
       id: 'TMP-002',
       title: 'Nifty 15m Momentum Breakout',
       category: 'Index Trend Following',
-      description: 'Quantman proven breakout engine. Combines Supertrend (10,3) flip with Volume-Weighted Average Price (VWAP) confirmation on 15m candles.',
+      description: 'Combines Supertrend(10,3) flip with VWAP confirmation on 15m candles. Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
       instrument: 'NIFTY50-INDEX',
       timeframe: '15m Intraday',
-      indicators: 'Supertrend(10,3) + VWAP + 20 EMA',
+      indicators: 'Supertrend(10,3) + VWAP • 2.0% Target / 1.0% SL',
       winRate: 68.5,
-      maxDrawdown: 5.6,
-      targetRoi: 52.0,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 52.0,
       capitalReq: '₹1,20,000',
       risk: 'MEDIUM',
-      tags: ['INDEX', 'FUTURES / ITM', 'TREND FOLLOWING', 'SUPER TREND'],
+      tags: ['INDEX', 'TREND FOLLOWING', '2.0% TARGET', '1.0% SL'],
     ),
     MarketplaceTemplate(
       id: 'TMP-003',
       title: 'EMA 9/21 Dynamic Trend Scalper',
       category: 'Equity Momentum Scalping',
-      description: 'Ultra-fast dual exponential moving average crossover scalper for high-liquidity stocks (RELIANCE, HDFCBANK, INFY) with trailing profit locks.',
+      description: 'Dual EMA crossover scalper for liquid equities (RELIANCE, HDFCBANK, INFY) with +2.0% Target and -1.0% Stop Loss on investment capital.',
       instrument: 'RELIANCE-EQ',
       timeframe: '5m Scalp',
-      indicators: 'EMA(9) x EMA(21) Cross + RSI(14) > 55',
+      indicators: 'EMA(9/21) + RSI(14) > 55 • 2.0% Target / 1.0% SL',
       winRate: 71.0,
-      maxDrawdown: 3.9,
-      targetRoi: 38.4,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 38.4,
       capitalReq: '₹50,000',
       risk: 'LOW',
-      tags: ['EQUITY', 'SCALPING', 'EMA CROSSOVER', 'STOCKS'],
+      tags: ['EQUITY', 'SCALPING', '2.0% TARGET', '1.0% SL'],
     ),
     MarketplaceTemplate(
       id: 'TMP-004',
       title: 'Weekly Nifty Iron Condor',
       category: 'Positional Range Bound',
-      description: 'Harvests weekly option time decay (Theta) while completely capping downside and upside risk with defined wing hedges.',
+      description: 'Harvests weekly option Theta decay with defined wing hedges. Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
       instrument: 'NIFTY50-OPT',
       timeframe: 'Positional',
-      indicators: 'Short 20Δ OTM Strangle + Long 10Δ Wings Hedge',
+      indicators: 'Short 20Δ Strangle + 10Δ Wings • 2.0% Target / 1.0% SL',
       winRate: 81.5,
-      maxDrawdown: 2.9,
-      targetRoi: 34.0,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 34.0,
       capitalReq: '₹2,20,000',
       risk: 'VERY LOW',
-      tags: ['OPTIONS', 'HEDGED', 'THETA HARVESTER', 'POSITIONAL'],
+      tags: ['OPTIONS', 'HEDGED', '2.0% TARGET', '1.0% SL'],
     ),
     MarketplaceTemplate(
       id: 'TMP-005',
       title: 'Bank Nifty Hero-Zero Option Buyer',
       category: 'Gamma Surge Option Buying',
-      description: 'AlgoBulls inspired momentum option buyer. Triggers on rapid RSI 65 breakouts paired with 300% volume surges during afternoon expiry sessions.',
+      description: 'Momentum option buyer on RSI > 65 + 3x volume spike. Protected by +2.0% Target and -1.0% Stop Loss on investment capital.',
       instrument: 'BANKNIFTY-OPT',
       timeframe: '3m Momentum',
-      indicators: 'RSI(14) > 65 + 3x Vol Spike + MACD Bullish',
+      indicators: 'RSI(14) > 65 + 3x Vol + MACD • 2.0% Target / 1.0% SL',
       winRate: 58.0,
-      maxDrawdown: 7.4,
-      targetRoi: 78.5,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 78.5,
       capitalReq: '₹40,000',
       risk: 'HIGH',
-      tags: ['OPTION BUYING', 'HIGH ROI', 'GAMMA SCALP', 'HERO ZERO'],
+      tags: ['OPTION BUYING', 'GAMMA SCALP', '2.0% TARGET', '1.0% SL'],
     ),
     MarketplaceTemplate(
       id: 'TMP-006',
       title: 'VWAP Heavyweight Reversion Scalper',
       category: 'Mean Reversion Equity',
-      description: 'Mean reversion algorithm capturing 0.8% - 1.5% intraday swings on Nifty 50 constituents when price stretches 2 standard deviations away from VWAP.',
+      description: 'Mean reversion algorithm on Nifty 50 stocks at VWAP ± 2σ. Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
       instrument: 'HDFCBANK-EQ',
       timeframe: '5m Reversion',
-      indicators: 'VWAP Bands 2σ + RSI Oversold / Overbought',
+      indicators: 'VWAP Bands 2σ + RSI • 2.0% Target / 1.0% SL',
       winRate: 76.8,
-      maxDrawdown: 3.2,
-      targetRoi: 36.2,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 36.2,
       capitalReq: '₹75,000',
       risk: 'LOW',
-      tags: ['VWAP', 'MEAN REVERSION', 'NIFTY 50', 'STOCKS'],
+      tags: ['VWAP', 'MEAN REVERSION', '2.0% TARGET', '1.0% SL'],
     ),
     MarketplaceTemplate(
       id: 'TMP-007',
       title: '15m Opening Range Breakout (ORB Sniper)',
       category: 'Intraday Momentum Breakout',
-      description: 'Marks the first 15-minute market candle high/low (09:15 - 09:30 AM) and fires instant breakout orders with Volume > 1.8x average confirmation.',
+      description: '09:15–09:30 ORB breakout engine with Volume > 1.8x confirmation. Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
       instrument: 'SBIN-EQ',
       timeframe: '15m ORB',
-      indicators: '15m Range High/Low Break + VWAP Filter',
+      indicators: '15m ORB + VWAP Filter • 2.0% Target / 1.0% SL',
       winRate: 72.4,
-      maxDrawdown: 4.1,
-      targetRoi: 48.0,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 48.0,
       capitalReq: '₹60,000',
       risk: 'MEDIUM',
-      tags: ['ORB', 'OPENING RANGE', 'INTRADAY', 'BREAKOUT'],
+      tags: ['ORB', 'INTRADAY', '2.0% TARGET', '1.0% SL'],
     ),
     MarketplaceTemplate(
       id: 'TMP-008',
       title: 'MCX Crude Oil & Gold Breakout',
       category: 'Commodity Trend Momentum',
-      description: 'Tracks live MCX Crude Oil & Gold INR quotes across global evening sessions, entering on EMA 9/21 crossover with ATR trailing stop.',
+      description: 'Tracks live MCX Crude Oil & Gold quotes on EMA 9/21 crossover. Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
       instrument: 'CRUDEOIL-FUT',
       timeframe: '15m MCX',
-      indicators: 'EMA(9/21) + ATR(14) Trailing Stop',
+      indicators: 'EMA(9/21) + ATR(14) • 2.0% Target / 1.0% SL',
       winRate: 69.2,
-      maxDrawdown: 5.2,
-      targetRoi: 54.0,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 54.0,
       capitalReq: '₹1,10,000',
       risk: 'MEDIUM',
-      tags: ['MCX', 'CRUDEOIL', 'GOLD', 'COMMODITIES'],
+      tags: ['MCX', 'CRUDEOIL', '2.0% TARGET', '1.0% SL'],
     ),
     MarketplaceTemplate(
       id: 'TMP-009',
       title: 'MACD + ADX(14) Institutional Trend',
       category: 'Multi-Timeframe Trend Catcher',
-      description: 'Avoids sideways whipsaws by entering trades only when ADX(14) > 25 confirms strong directional momentum alongside MACD histogram flip.',
+      description: 'Enters when ADX(14) > 25 aligns with MACD flip. Strictly auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
       instrument: 'INFY-EQ',
       timeframe: '15m Trend',
-      indicators: 'ADX(14) > 25 + MACD(12,26,9) Crossover',
+      indicators: 'ADX(14) > 25 + MACD • 2.0% Target / 1.0% SL',
       winRate: 73.5,
-      maxDrawdown: 3.6,
-      targetRoi: 44.5,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 44.5,
       capitalReq: '₹80,000',
       risk: 'LOW-MEDIUM',
-      tags: ['ADX', 'MACD', 'NO CHOP', 'BLUECHIP'],
+      tags: ['ADX', 'MACD', '2.0% TARGET', '1.0% SL'],
     ),
     MarketplaceTemplate(
       id: 'TMP-010',
       title: 'Inside Bar Volatility Squeeze Breakout',
       category: 'Price Action Volatility Expansion',
-      description: 'Detects multi-candle Bollinger squeeze / Inside Bar compression on Nifty & Bank Nifty before explosive directional moves.',
+      description: 'Detects Bollinger squeeze / Inside Bar compression. Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
       instrument: 'TCS-EQ',
       timeframe: '5m Squeeze',
-      indicators: 'Inside Bar + Bollinger Bandwidth Compression',
+      indicators: 'Inside Bar + BB Squeeze • 2.0% Target / 1.0% SL',
       winRate: 67.8,
-      maxDrawdown: 4.4,
-      targetRoi: 49.0,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 49.0,
       capitalReq: '₹90,000',
       risk: 'MEDIUM',
-      tags: ['PRICE ACTION', 'INSIDE BAR', 'SQUEEZE', 'INTRADAY'],
+      tags: ['INSIDE BAR', 'SQUEEZE', '2.0% TARGET', '1.0% SL'],
     ),
     MarketplaceTemplate(
       id: 'AUTO-204',
-      title: 'MCX Crude Oil Mini (Lot 10 · 2.0% Target · 0.9% Max SL)',
+      title: 'MCX Crude Oil Mini (Lot 10 · 2.0% Target · 1.0% SL)',
       category: 'MCX Energy · 1 Mini Lot (10 Qty)',
-      description: '1 entry per trading day on CRUDEOILM-FUT (Lot Size 10): EMA(9/21) + VWAP + RSI alignment. Auto-exits at +2.0% target or -0.9% (₹700 cap) stop loss and waits for tomorrow.',
+      description: '1 entry per trading day on CRUDEOILM-FUT (Lot Size 10): EMA(9/21) + VWAP + RSI. Auto-exits at +2.0% target or -1.0% stop loss on investment capital.',
       instrument: 'CRUDEOILM-FUT',
       timeframe: '5m / MCX',
-      indicators: 'EMA(9/21) + VWAP + RSI(14) • Lot Size 10 • 2.0% Target / 0.9% SL',
+      indicators: 'EMA(9/21) + VWAP + RSI(14) • Lot Size 10 • 2.0% Target / 1.0% SL',
       winRate: 68.5,
-      maxDrawdown: 0.9,
+      maxDrawdown: 1.0,
       targetRoi: 2.0,
       cagr1y: 58.4,
       capitalReq: '₹25,000–₹35,000 MIS',
       risk: 'LOW-MEDIUM',
       sharpeRatio: 2.54,
       calmarRatio: 3.35,
-      tags: ['MCX ENERGY', 'CRUDEOILM LOT 10', 'DAILY 1-TRADE', '2.0% TARGET'],
+      tags: ['MCX ENERGY', 'CRUDEOILM LOT 10', '2.0% TARGET', '1.0% SL'],
       monthlyPnl: [5.1, 4.2, -1.0, 6.3, 4.8, 3.2, 5.9, 2.7, 6.1, 4.4, 5.2, 5.8],
     ),
     MarketplaceTemplate(
       id: 'CMD-NG01',
-      title: 'MCX Natural Gas Mini ORB + Supertrend (2.2% Target · 1.0% SL)',
+      title: 'MCX Natural Gas Mini ORB + Supertrend (2.0% Target · 1.0% SL)',
       category: 'MCX Energy · NatGas Mini',
-      description: 'Captures evening Henry Hub + MCX NATGASMINI session breakouts using 15m ORB + Supertrend(10,3). Strictly 1 trade/day with +2.2% Target & -1.0% Stop Loss.',
+      description: 'Captures evening Henry Hub + MCX NATGASMINI breakouts using 15m ORB + Supertrend(10,3). Auto-exits at +2.0% Target & -1.0% Stop Loss on investment capital.',
       instrument: 'NATGASMINI-FUT',
       timeframe: '5m / MCX Energy',
-      indicators: '15m ORB + Supertrend(10,3) + VWAP • 2.2% Target / 1.0% SL',
+      indicators: '15m ORB + Supertrend(10,3) + VWAP • 2.0% Target / 1.0% SL',
       winRate: 67.2,
       maxDrawdown: 1.0,
-      targetRoi: 2.2,
+      targetRoi: 2.0,
       cagr1y: 62.0,
       capitalReq: '₹18,000–₹28,000 MIS',
       risk: 'MEDIUM',
       sharpeRatio: 2.48,
       calmarRatio: 3.40,
-      tags: ['MCX ENERGY', 'NATGASMINI', 'ORB', '2.2% TARGET'],
+      tags: ['MCX ENERGY', 'NATGASMINI', '2.0% TARGET', '1.0% SL'],
       monthlyPnl: [6.2, 4.5, -1.4, 7.1, 5.3, 3.8, 6.9, 2.2, 7.4, 4.9, 6.0, 6.4],
     ),
     MarketplaceTemplate(
       id: 'CMD-AU01',
-      title: 'MCX Gold Mini Trend + VWAP Rider (1.5% Target · 0.75% Max SL)',
+      title: 'MCX Gold Mini Trend + VWAP Rider (2.0% Target · 1.0% SL)',
       category: 'MCX Bullion · Gold Mini',
-      description: '1 entry per trading day on GOLDM-FUT tracking COMEX Gold & USD/INR: EMA(9/21) above VWAP + RSI 50–70. Auto-exits at +1.5% Target or -0.75% Stop Loss.',
+      description: '1 entry per trading day on GOLDM-FUT tracking COMEX Gold: EMA(9/21) above VWAP + RSI 50–70. Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
       instrument: 'GOLDM-FUT',
       timeframe: '15m / MCX Bullion',
-      indicators: 'EMA(9/21) + VWAP + RSI(14) • 1.5% Target / 0.75% SL',
+      indicators: 'EMA(9/21) + VWAP + RSI(14) • 2.0% Target / 1.0% SL',
       winRate: 74.0,
-      maxDrawdown: 0.75,
-      targetRoi: 1.5,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
       cagr1y: 49.5,
       capitalReq: '₹48,000–₹65,000 MIS',
       risk: 'LOW',
       sharpeRatio: 2.86,
       calmarRatio: 3.90,
-      tags: ['MCX BULLION', 'GOLDM', 'SAFE TREND', '1.5% TARGET'],
+      tags: ['MCX BULLION', 'GOLDM', '2.0% TARGET', '1.0% SL'],
       monthlyPnl: [4.1, 3.6, 1.8, 4.9, 4.3, 2.5, 5.2, 3.0, 5.6, 4.0, 4.7, 5.1],
     ),
     MarketplaceTemplate(
       id: 'CMD-AG01',
-      title: 'MCX Silver Mini Momentum Squeeze (2.0% Target · 0.9% Max SL)',
+      title: 'MCX Silver Mini Momentum Squeeze (2.0% Target · 1.0% SL)',
       category: 'MCX Bullion · Silver Mini',
-      description: 'Tracks SILVERM-FUT volatility expansion with Bollinger Squeeze + MACD histogram flip. Auto-exits at +2.0% Target or -0.9% Stop Loss (1 trade/day).',
+      description: 'Tracks SILVERM-FUT volatility expansion with Bollinger Squeeze + MACD histogram flip. Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
       instrument: 'SILVERM-FUT',
       timeframe: '15m / MCX Bullion',
-      indicators: 'Bollinger Squeeze + MACD(12,26,9) • 2.0% Target / 0.9% SL',
+      indicators: 'Bollinger Squeeze + MACD(12,26,9) • 2.0% Target / 1.0% SL',
       winRate: 69.5,
-      maxDrawdown: 0.9,
+      maxDrawdown: 1.0,
       targetRoi: 2.0,
       cagr1y: 55.2,
       capitalReq: '₹35,000–₹50,000 MIS',
       risk: 'LOW-MEDIUM',
       sharpeRatio: 2.61,
       calmarRatio: 3.45,
-      tags: ['MCX BULLION', 'SILVERM', 'SQUEEZE', '2.0% TARGET'],
+      tags: ['MCX BULLION', 'SILVERM', '2.0% TARGET', '1.0% SL'],
       monthlyPnl: [5.4, 3.9, -0.7, 6.1, 4.6, 3.4, 6.5, 2.3, 5.9, 4.2, 5.1, 5.7],
     ),
     MarketplaceTemplate(
       id: 'CMD-CU01',
-      title: 'MCX Copper ADX + Supertrend Sniper (1.8% Target · 0.9% Max SL)',
+      title: 'MCX Copper ADX + Supertrend Sniper (2.0% Target · 1.0% SL)',
       category: 'MCX Base Metals · Copper',
-      description: 'Follows LME & MCX COPPER industrial demand breakouts when ADX(14) > 22 aligns with Supertrend(10,2.5). Auto-exits at +1.8% Target or -0.9% Stop Loss.',
+      description: 'Follows LME & MCX COPPER demand breakouts when ADX(14) > 22 aligns with Supertrend(10,2.5). Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
       instrument: 'COPPER-FUT',
       timeframe: '15m / MCX Base Metals',
-      indicators: 'Supertrend(10,2.5) + ADX(14) > 22 • 1.8% Target / 0.9% SL',
+      indicators: 'Supertrend(10,2.5) + ADX(14) > 22 • 2.0% Target / 1.0% SL',
       winRate: 71.2,
-      maxDrawdown: 0.9,
-      targetRoi: 1.8,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
       cagr1y: 52.8,
       capitalReq: '₹42,000–₹58,000 MIS',
       risk: 'LOW-MEDIUM',
       sharpeRatio: 2.58,
       calmarRatio: 3.55,
-      tags: ['MCX BASE METALS', 'COPPER', 'ADX TREND', '1.8% TARGET'],
+      tags: ['MCX BASE METALS', 'COPPER', '2.0% TARGET', '1.0% SL'],
       monthlyPnl: [4.6, 4.1, 1.2, 5.5, 4.2, -0.5, 5.8, 2.9, 5.4, 3.9, 4.8, 5.2],
     ),
     MarketplaceTemplate(
       id: 'CMD-ZN01',
-      title: 'MCX Zinc Mini Mean-Reversion + VWAP (1.6% Target · 0.8% SL)',
+      title: 'MCX Zinc Mini Mean-Reversion + VWAP (2.0% Target · 1.0% SL)',
       category: 'MCX Base Metals · Zinc Mini',
-      description: 'Captures MCX ZINCMINI intraday base-metal reversals at VWAP ± 2σ with RSI confirmation. Auto-exits at +1.6% Target or -0.8% Stop Loss (1 entry/day).',
+      description: 'Captures MCX ZINCMINI intraday base-metal reversals at VWAP ± 2σ with RSI confirmation. Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
       instrument: 'ZINCMINI-FUT',
       timeframe: '5m / MCX Base Metals',
-      indicators: 'VWAP Bands + RSI(14) • 1.6% Target / 0.8% SL',
+      indicators: 'VWAP Bands + RSI(14) • 2.0% Target / 1.0% SL',
       winRate: 70.4,
-      maxDrawdown: 0.8,
-      targetRoi: 1.6,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
       cagr1y: 47.4,
       capitalReq: '₹22,000–₹32,000 MIS',
       risk: 'LOW',
       sharpeRatio: 2.45,
       calmarRatio: 3.30,
-      tags: ['MCX BASE METALS', 'ZINCMINI', 'VWAP REVERSION', '1.6% TARGET'],
+      tags: ['MCX BASE METALS', 'ZINCMINI', '2.0% TARGET', '1.0% SL'],
       monthlyPnl: [3.9, 3.4, 0.8, 4.8, 3.9, 2.1, 5.1, 1.9, 4.7, 3.5, 4.3, 4.6],
     ),
   ];
@@ -680,6 +697,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             indicatorRule: s.indicatorRule,
             programCode: s.programCode,
             qty: s.qty,
+            lotMultiplier: s.lotMultiplier,
             exchange: s.exchange,
             stopLossPct: s.stopLossPct,
             targetPct: s.targetPct,
@@ -1966,7 +1984,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         .map((a) => '${a.broker} (${a.clientId})')
         .toList();
     String execMode = _isPaperMode ? 'PAPER' : 'BROKER';
-    int multiplier = 1;
+    int multiplier = _templateMultipliers[template.id] ?? 1;
     final allBrokerOptions = connected.isNotEmpty
         ? connected
         : [
@@ -2152,10 +2170,11 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                             DropdownButtonFormField<int>(
                               value: multiplier,
                               items: const [
-                                DropdownMenuItem(value: 1, child: Text('1x Multiplier (Base Lots)')),
-                                DropdownMenuItem(value: 2, child: Text('2x Multiplier (Double Lots)')),
-                                DropdownMenuItem(value: 5, child: Text('5x Multiplier (HNI)')),
-                                DropdownMenuItem(value: 10, child: Text('10x Multiplier (Institutional)')),
+                                DropdownMenuItem(value: 1, child: Text('1x (Base Capital)')),
+                                DropdownMenuItem(value: 2, child: Text('2x (Double Lots)')),
+                                DropdownMenuItem(value: 3, child: Text('3x (Triple Lots)')),
+                                DropdownMenuItem(value: 5, child: Text('5x (HNI)')),
+                                DropdownMenuItem(value: 10, child: Text('10x (Institutional)')),
                               ],
                               onChanged: (v) => setDlgState(() => multiplier = v!),
                               decoration: InputDecoration(
@@ -2168,25 +2187,33 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                       ),
                       const SizedBox(width: 14),
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text('CAPITAL ALLOCATION', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280))),
-                            const SizedBox(height: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                              decoration: BoxDecoration(
-                                color: Colors.grey.shade100,
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: Colors.grey.shade300),
+                        child: Builder(builder: (_) {
+                          final caps = StrategyEngineService.capitalTargets(
+                            template.capitalReq,
+                            multiplier: multiplier,
+                            targetPct: 2.0,
+                            stopLossPct: 1.0,
+                          );
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('SCALED CAPITAL · +2% / -1%', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280))),
+                              const SizedBox(height: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                decoration: BoxDecoration(
+                                  color: Colors.grey.shade100,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: Colors.grey.shade300),
+                                ),
+                                child: Text(
+                                  '₹${NumberFormat('#,##,##0').format(caps.capital.round())} • +₹${caps.targetInr.round()} / -₹${caps.slInr.round()}',
+                                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: Color(0xFF111827)),
+                                ),
                               ),
-                              child: Text(
-                                template.capitalReq,
-                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Color(0xFF111827)),
-                              ),
-                            ),
-                          ],
-                        ),
+                            ],
+                          );
+                        }),
                       ),
                     ],
                   ),
@@ -2206,7 +2233,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            'Deploying across ${selectedBrokers.length} broker accounts with ${multiplier}x lot multiplier in ${execMode == 'PAPER' ? 'Paper Simulation' : 'Paper-Protected Live'} mode.',
+                            'Deploying across ${selectedBrokers.length} broker accounts at ${multiplier}x scale with +2.0% Target & -1.0% Stop Loss based on investment capital.',
                             style: const TextStyle(fontSize: 11.5, color: Color(0xFF064E3B), height: 1.3),
                           ),
                         ),
@@ -2224,14 +2251,23 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             ),
             ElevatedButton.icon(
               onPressed: () {
-                final int defaultQty = _defaultQtyForTemplate(template);
+                final int defaultQty = _defaultQtyForTemplate(template) * multiplier;
                 final symExch = template.instrument.toUpperCase().contains('CRUDEOIL') ||
                         template.instrument.toUpperCase().contains('GOLD') ||
-                        template.instrument.toUpperCase().contains('SILVER')
+                        template.instrument.toUpperCase().contains('SILVER') ||
+                        template.instrument.toUpperCase().contains('GAS') ||
+                        template.instrument.toUpperCase().contains('COPPER') ||
+                        template.instrument.toUpperCase().contains('ZINC')
                     ? 'MCX'
                     : 'NSE';
-                final double tgtPct = (template.targetRoi > 0 && template.targetRoi <= 15.0) ? template.targetRoi : 2.0;
-                final double slPct = (template.maxDrawdown > 0 && template.maxDrawdown <= 10.0) ? template.maxDrawdown : 1.0;
+                const double tgtPct = 2.0;
+                const double slPct = 1.0;
+                final caps = StrategyEngineService.capitalTargets(
+                  template.capitalReq,
+                  multiplier: multiplier,
+                  targetPct: tgtPct,
+                  stopLossPct: slPct,
+                );
                 final initialStatus = _autoExecuteArmed ? 'PAUSED' : 'RUNNING';
                 final newStrat = AlgoStrategyModel(
                   id: 'USR-${DateTime.now().millisecondsSinceEpoch % 100000}',
@@ -2241,11 +2277,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                   strategyType: template.category,
                   indicatorRule: template.indicators,
                   qty: defaultQty,
+                  lotMultiplier: multiplier,
                   exchange: symExch,
                   stopLossPct: slPct,
                   targetPct: tgtPct,
-                  dailyTargetInr: 1500.0,
-                  dailyMaxLossInr: 700.0,
+                  dailyTargetInr: caps.targetInr,
+                  dailyMaxLossInr: caps.slInr,
                   status: initialStatus,
                   deployedBrokers: selectedBrokers.map((b) => '${b.split(' ')[0]} (${multiplier}x)').toList(),
                   todayPnl: 0.0,
@@ -2263,6 +2300,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                   strategyType: newStrat.strategyType,
                   indicatorRule: newStrat.indicatorRule,
                   qty: newStrat.qty,
+                  lotMultiplier: multiplier,
                   exchange: newStrat.exchange,
                   stopLossPct: newStrat.stopLossPct,
                   targetPct: newStrat.targetPct,
@@ -5332,6 +5370,15 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             final double slPct = (matched != null && matched.stopLossPct > 0 && matched.stopLossPct <= 25.0)
                 ? matched.stopLossPct
                 : 1.0;
+            final double capScaled = matched != null
+                ? (StrategyEngineService.parseInvestmentCapital(matched.capitalRequired) * math.max(1, matched.lotMultiplier))
+                : (avg * totalQty.abs());
+            final double tgtInr = (matched != null && matched.dailyTargetInr > 0)
+                ? matched.dailyTargetInr
+                : (capScaled > 0 ? capScaled * (tgtPct / 100.0) : 0.0);
+            final double slInr = (matched != null && matched.dailyMaxLossInr > 0)
+                ? matched.dailyMaxLossInr
+                : (capScaled > 0 ? capScaled * (slPct / 100.0) : 0.0);
             return _buildWatchTradeRow(
               isPaper: false,
               title: matched?.name ?? sym,
@@ -5343,6 +5390,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               pnl: pnl,
               targetPct: tgtPct,
               stopLossPct: slPct,
+              maxLossInrCap: slInr,
+              targetInrCap: tgtInr,
               onExit: () => _exitLiveBrokerPositionGroup(g),
             );
           }),
@@ -5366,6 +5415,15 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             final double slPct = (matched != null && matched.stopLossPct > 0 && matched.stopLossPct <= 25.0)
                 ? matched.stopLossPct
                 : 1.0;
+            final double capScaled = matched != null
+                ? (StrategyEngineService.parseInvestmentCapital(matched.capitalRequired) * math.max(1, matched.lotMultiplier))
+                : (entry * qty);
+            final double tgtInr = (matched != null && matched.dailyTargetInr > 0)
+                ? matched.dailyTargetInr
+                : (capScaled > 0 ? capScaled * (tgtPct / 100.0) : 0.0);
+            final double slInr = (matched != null && matched.dailyMaxLossInr > 0)
+                ? matched.dailyMaxLossInr
+                : (capScaled > 0 ? capScaled * (slPct / 100.0) : 0.0);
             return _buildWatchTradeRow(
               isPaper: true,
               title: sName,
@@ -5377,6 +5435,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               pnl: pnl,
               targetPct: tgtPct,
               stopLossPct: slPct,
+              maxLossInrCap: slInr,
+              targetInrCap: tgtInr,
               onExit: () {
                 StrategyEngineService.closePaperPosition(sid, reason: 'MANUAL_WATCH_EXIT', overridePnl: pnl);
                 setState(() => _reloadStrategiesFromStorage());
@@ -5515,13 +5575,20 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               ? 50
               : (t.id == 'AUTO-204' ? 10 : (t.id == 'CMD-NG01' ? 250 : 1))));
 
-  SavedAlgoStrategyRecord _recordFromTemplate(MarketplaceTemplate t, {required String status}) {
+  SavedAlgoStrategyRecord _recordFromTemplate(MarketplaceTemplate t, {required String status, int multiplier = 1}) {
+    final int safeMult = multiplier.clamp(1, 25);
     final id = _isPaperView
         ? 'PPR-${t.id}'
         : 'USR-${DateTime.now().millisecondsSinceEpoch % 100000}';
     final created = DateFormat('yyyy-MM-dd').format(DateTime.now());
-    final double slPct = (t.maxDrawdown > 0 && t.maxDrawdown <= 10.0) ? t.maxDrawdown : 1.0;
-    final double tgtPct = (t.targetRoi > 0 && t.targetRoi <= 15.0) ? t.targetRoi : 2.0;
+    const double slPct = 1.0;
+    const double tgtPct = 2.0;
+    final caps = StrategyEngineService.capitalTargets(
+      t.capitalReq,
+      multiplier: safeMult,
+      targetPct: tgtPct,
+      stopLossPct: slPct,
+    );
     final tmpModel = AlgoStrategyModel(
       id: id,
       name: t.title,
@@ -5546,12 +5613,13 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       timeframe: t.timeframe,
       strategyType: t.category,
       indicatorRule: t.indicators,
-      qty: _defaultQtyForTemplate(t),
+      qty: _defaultQtyForTemplate(t) * safeMult,
+      lotMultiplier: safeMult,
       exchange: _exchangeForSymbol(_strategyUnderlying(tmpModel)),
       stopLossPct: slPct,
       targetPct: tgtPct,
-      dailyTargetInr: 1500.0,
-      dailyMaxLossInr: 700.0,
+      dailyTargetInr: caps.targetInr,
+      dailyMaxLossInr: caps.slInr,
       status: status,
       winRate: t.winRate,
       capitalRequired: t.capitalReq,
@@ -5636,7 +5704,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     );
   }
 
-  void _deployMarketplaceTemplate(MarketplaceTemplate t, {bool forceReal = false}) {
+  void _deployMarketplaceTemplate(MarketplaceTemplate t, {bool forceReal = false, int? multiplier}) {
     final now = DateTime.now();
     if (_lastDeployTemplateId == t.id &&
         _lastDeployAt != null &&
@@ -5646,11 +5714,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     _lastDeployTemplateId = t.id;
     _lastDeployAt = now;
 
+    final int useMult = (multiplier ?? _templateMultipliers[t.id] ?? 1).clamp(1, 25);
     final bool targetPaper = _isPaperView && !forceReal;
     final String initialStatus = targetPaper
         ? 'RUNNING'
         : (StrategyEngineService.isAutoExecuteArmed(isPaper: false) ? 'PAUSED' : 'RUNNING');
-    final rec = _recordFromTemplate(t, status: initialStatus);
+    final rec = _recordFromTemplate(t, status: initialStatus, multiplier: useMult);
     StrategyEngineService.saveStrategy(rec, isPaper: targetPaper);
 
     setState(() {
@@ -5922,26 +5991,71 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                 const Divider(height: 1),
                 const SizedBox(height: 14),
 
-                // Card Actions
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Wrap(
-                      spacing: 12,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text('Target Exit: +${s.targetPct.toStringAsFixed(1)}%', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF059669))),
-                        Text('Stop Loss Exit: -${s.stopLossPct.toStringAsFixed(1)}%', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFFDC2626))),
-                        Text('Lot / Qty: ${s.qty}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.grey.shade700)),
-                        TextButton.icon(
-                          onPressed: () => _showEditPercentLimitsDialog(s),
-                          icon: const Icon(Icons.tune_rounded, size: 14),
-                          label: const Text('Edit % Target/SL', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
-                          style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                        ),
-                      ],
-                    ),
+                // Card Actions + Client Interest Multiplier (1x / 2x / 3x / 5x)
+                Builder(builder: (_) {
+                  final caps = StrategyEngineService.capitalTargets(
+                    s.capitalRequired,
+                    multiplier: s.lotMultiplier,
+                    targetPct: s.targetPct,
+                    stopLossPct: s.stopLossPct,
+                  );
+                  return Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text('Target +${s.targetPct.toStringAsFixed(1)}% (+₹${caps.targetInr.round()})', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF059669))),
+                          Text('SL -${s.stopLossPct.toStringAsFixed(1)}% (-₹${caps.slInr.round()})', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFFDC2626))),
+                          Text('Cap ₹${NumberFormat('#,##,##0').format(caps.capital.round())} • Qty ${s.qty} (${s.lotMultiplier}x)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.grey.shade700)),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF1F5F9),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: const Color(0xFFCBD5E1)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [1, 2, 3, 5].map((m) {
+                                final isSel = s.lotMultiplier == m;
+                                return InkWell(
+                                  onTap: s.dailyCycleState == 'IN_TRADE'
+                                      ? null
+                                      : () {
+                                          StrategyEngineService.updateStrategyMultiplier(s.id, m, isPaper: _isPaperView);
+                                          setState(() => _reloadStrategiesFromStorage());
+                                        },
+                                  borderRadius: BorderRadius.circular(4),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: isSel ? const Color(0xFF059669) : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(
+                                      '${m}x',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: isSel ? Colors.white : const Color(0xFF475569),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                          ),
+                          TextButton.icon(
+                            onPressed: () => _showEditPercentLimitsDialog(s),
+                            icon: const Icon(Icons.tune_rounded, size: 14),
+                            label: const Text('Edit % Target/SL', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                            style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                          ),
+                        ],
+                      ),
                     Row(
                       children: [
                         // Live Strategy Signal Execute / Test Button (strictly single-direction)
@@ -6078,7 +6192,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                       ],
                     ),
                   ],
-                ),
+                );
+                }),
               ],
             ),
           ),
@@ -6311,7 +6426,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               crossAxisCount: crossCount,
               crossAxisSpacing: 14,
               mainAxisSpacing: 14,
-              mainAxisExtent: 345,
+              mainAxisExtent: 382,
             ),
             itemCount: _marketplaceTemplates.length,
             itemBuilder: (ctx, idx) {
@@ -6794,53 +6909,111 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           }),
           const Spacer(),
 
-          // 1-Click Deployment
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text('Cap: ${t.capitalReq}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF64748B))),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  OutlinedButton(
-                    onPressed: () => _showDeployModal(t),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFF0F172A),
-                      side: const BorderSide(color: Color(0xFFCBD5E1)),
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+          // Client Interest Lot/Capital Multiplier (1x / 2x / 3x / 5x) + 2% Target / 1% SL
+          Builder(builder: (_) {
+            final int selMult = _templateMultipliers[t.id] ?? 1;
+            final caps = StrategyEngineService.capitalTargets(
+              t.capitalReq,
+              multiplier: selMult,
+              targetPct: 2.0,
+              stopLossPct: 1.0,
+            );
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text('SCALE:', style: TextStyle(fontSize: 8.8, fontWeight: FontWeight.w800, color: Color(0xFF64748B))),
+                        const SizedBox(width: 5),
+                        for (final m in [1, 2, 3, 5])
+                          Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: InkWell(
+                              onTap: () => setState(() => _templateMultipliers[t.id] = m),
+                              borderRadius: BorderRadius.circular(4),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: selMult == m ? const Color(0xFF059669) : const Color(0xFFF1F5F9),
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(color: selMult == m ? const Color(0xFF059669) : const Color(0xFFCBD5E1)),
+                                ),
+                                child: Text(
+                                  '${m}x',
+                                  style: TextStyle(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: selMult == m ? Colors.white : const Color(0xFF334155),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
-                    child: const Text('Configure', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
-                  ),
-                  const SizedBox(width: 6),
-                  if (_isPaperView)
-                    ElevatedButton.icon(
-                      onPressed: () => _deployMarketplaceTemplate(t),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFD97706),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                      ),
-                      icon: const Icon(Icons.science_rounded, size: 14),
-                      label: const Text('Deploy Paper', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                    )
-                  else
-                    ElevatedButton.icon(
-                      onPressed: () => _deployMarketplaceTemplate(t),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF059669),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                      ),
-                      icon: const Icon(Icons.playlist_add_check_rounded, size: 14),
-                      label: Text('Deploy (${CopyTradingEngine().totalAccountsCount})', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                    Text(
+                      'Tgt 2% (+₹${caps.targetInr.round()}) · SL 1% (-₹${caps.slInr.round()})',
+                      style: const TextStyle(fontSize: 9.2, fontWeight: FontWeight.w800, color: Color(0xFF059669)),
                     ),
-                ],
-              ),
-            ],
-          ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Cap: ₹${NumberFormat('#,##,##0').format(caps.capital.round())} (${selMult}x)',
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF64748B)),
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        OutlinedButton(
+                          onPressed: () => _showDeployModal(t),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFF0F172A),
+                            side: const BorderSide(color: Color(0xFFCBD5E1)),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                          ),
+                          child: const Text('Configure', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                        ),
+                        const SizedBox(width: 6),
+                        if (_isPaperView)
+                          ElevatedButton.icon(
+                            onPressed: () => _deployMarketplaceTemplate(t, multiplier: selMult),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFFD97706),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                            ),
+                            icon: const Icon(Icons.science_rounded, size: 14),
+                            label: const Text('Deploy Paper', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                          )
+                        else
+                          ElevatedButton.icon(
+                            onPressed: () => _deployMarketplaceTemplate(t, multiplier: selMult),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF059669),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                            ),
+                            icon: const Icon(Icons.playlist_add_check_rounded, size: 14),
+                            label: Text('Deploy (${CopyTradingEngine().totalAccountsCount})', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            );
+          }),
         ],
       ),
     );
@@ -6866,13 +7039,14 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
     ];
     const List<String> weekdayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    final double baseCap = double.tryParse(t.capitalReq.replaceAll(RegExp(r'[^0-9.]'), '')) ?? 25000.0;
+    final double baseCap = StrategyEngineService.parseInvestmentCapital(t.capitalReq);
     final int seed = t.id.codeUnits.fold<int>(0, (a, b) => a + b);
 
     final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
     final todayIst = DateTime(nowIst.year, nowIst.month, nowIst.day);
     int activeMonthIdx = initialMonthIdx.clamp(0, 11);
     int selectedDay = (activeMonthIdx + 1 == todayIst.month) ? todayIst.day : 1;
+    int activeMult = (_templateMultipliers[t.id] ?? 1).clamp(1, 25);
 
     showDialog(
       context: context,
@@ -6888,9 +7062,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           } else if (visibleDays == 0) {
             selectedDay = 1;
           }
-          final double monthReturnPct = activeMonthIdx < t.monthlyPnl.length ? t.monthlyPnl[activeMonthIdx] : 3.4;
+          final double scaledCap = baseCap * activeMult;
+          final double target2Inr = double.parse((scaledCap * 0.02).toStringAsFixed(2));
+          final double sl1Inr = double.parse((scaledCap * 0.01).toStringAsFixed(2));
+          final double monthTemplatePct = activeMonthIdx < t.monthlyPnl.length ? t.monthlyPnl[activeMonthIdx] : 3.4;
 
-          // Build per-day P&L entries ONLY up to today (never future dates after todayIst)
+          // Strictly generate +2.0% Profit OR -1.0% Loss per trading day based on Investment Capital (or actual recorded order P&L if traded)
           final recordedOrders = (_isPaperView ? StrategyEngineService.loadPaperOrders() : StrategyEngineService.loadLiveOrders())
               .where((o) =>
                   (o['strategyName'] ?? '').toString() == t.title ||
@@ -6898,10 +7075,6 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               .toList();
 
           final List<({int day, bool isWeekend, double pct, double inr, int trades, String note})> dayEntries = [];
-          final int tradingDaysTotal = List.generate(totalMonthDays, (i) {
-            final wd = DateTime(year, activeMonthIdx + 1, i + 1).weekday;
-            return (wd != DateTime.saturday && wd != DateTime.sunday) ? 1 : 0;
-          }).fold<int>(0, (a, b) => a + b);
 
           for (int d = 1; d <= visibleDays; d++) {
             final dt = DateTime(year, activeMonthIdx + 1, d);
@@ -6913,7 +7086,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             }).toList();
             if (dayRecorded.isNotEmpty) {
               final double realInr = dayRecorded.fold<double>(0.0, (a, b) => a + ((b['pnl'] as num?)?.toDouble() ?? 0.0));
-              final double realPct = baseCap > 0 ? (realInr / baseCap) * 100.0 : 0.0;
+              final double realPct = scaledCap > 0 ? (realInr / scaledCap) * 100.0 : 0.0;
               dayEntries.add((
                 day: d,
                 isWeekend: isWeekend,
@@ -6932,19 +7105,23 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                 note: 'Market Holiday (Weekend)',
               ));
             } else {
+              // Strictly +2.0% profit OR -1.0% loss based on investment capital
               final int h = (seed * 31 + (activeMonthIdx + 1) * 17 + d * 13) % 100;
-              final double avgDay = tradingDaysTotal > 0 ? (monthReturnPct / tradingDaysTotal) : 0.2;
-              final double variance = ((h - 42) / 100.0) * 1.15;
-              final bool dipDay = h < 22 && monthReturnPct > 0;
-              final double dayPct = dipDay ? -double.parse((0.25 + (h % 5) * 0.12).toStringAsFixed(2)) : double.parse((avgDay + variance).toStringAsFixed(2));
-              final double dayInr = double.parse(((baseCap * dayPct) / 100.0).toStringAsFixed(2));
+              final int winCutoff = monthTemplatePct < 0
+                  ? 25
+                  : t.winRate.round().clamp(55, 82);
+              final bool isWin = h < winCutoff;
+              final double dayPct = isWin ? 2.0 : -1.0;
+              final double dayInr = isWin ? target2Inr : -sl1Inr;
               dayEntries.add((
                 day: d,
                 isWeekend: false,
                 pct: dayPct,
                 inr: dayInr,
-                trades: 1 + (h % 2),
-                note: dayPct >= 0 ? 'Target / Trailing profit captured' : 'Protected SL hit — flat for rest of day',
+                trades: 1,
+                note: isWin
+                    ? '+2.0% Target Reached on Investment Capital • Done for Day'
+                    : '-1.0% Stop Loss Exit on Investment Capital • Done for Day',
               ));
             }
           }
@@ -6953,6 +7130,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           final selectedDt = DateTime(year, activeMonthIdx + 1, selectedDay.clamp(1, totalMonthDays));
           final double computedMonthInr = dayEntries.fold<double>(0.0, (a, b) => a + b.inr);
           final double computedMtdPct = dayEntries.fold<double>(0.0, (a, b) => a + b.pct);
+          final int winDays = dayEntries.where((e) => !e.isWeekend && e.pct > 0).length;
+          final int lossDays = dayEntries.where((e) => !e.isWeekend && e.pct < 0).length;
 
           return AlertDialog(
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -6971,11 +7150,11 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '${fullMonths[activeMonthIdx]} $year • Day-by-Day P&L (${visibleDays == 0 ? 'Upcoming' : (activeMonthIdx + 1 == todayIst.month ? '1–$visibleDays Days · Till Today' : '$visibleDays Days')})',
+                        '${fullMonths[activeMonthIdx]} $year • Daily (+2% / -1%) & Monthly P&L',
                         style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
                       ),
                       Text(
-                        '${t.title} (${t.instrument}) • Cap ${t.capitalReq}',
+                        '${t.title} • Invest Cap ₹${NumberFormat('#,##,##0').format(scaledCap.round())} (${activeMult}x)',
                         style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -6990,55 +7169,61 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               ],
             ),
             content: SizedBox(
-              width: 560,
+              width: 580,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Month switcher pills Jan..Dec
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: List.generate(12, (idx) {
-                        final isSel = idx == activeMonthIdx;
-                        final isFutureMonth = (idx + 1) > todayIst.month;
-                        final mVal = idx < t.monthlyPnl.length ? t.monthlyPnl[idx] : 3.4;
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 5),
-                          child: InkWell(
-                            onTap: () => setDlgState(() {
-                              activeMonthIdx = idx;
-                              selectedDay = (idx + 1 == todayIst.month) ? todayIst.day : 1;
-                            }),
-                            borderRadius: BorderRadius.circular(6),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                              decoration: BoxDecoration(
-                                color: isSel
-                                    ? const Color(0xFF0F172A)
-                                    : (isFutureMonth ? const Color(0xFFF1F5F9) : (mVal >= 0 ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2))),
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(color: isSel ? const Color(0xFF0F172A) : const Color(0xFFCBD5E1)),
-                              ),
-                              child: Text(
-                                shortMonths[idx],
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                  color: isSel
-                                      ? Colors.white
-                                      : (isFutureMonth ? const Color(0xFF94A3B8) : (mVal >= 0 ? const Color(0xFF065F46) : const Color(0xFFB91C1C))),
+                  // Month switcher pills Jan..Dec + Multiplier toggle (1x / 2x / 3x / 5x)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: List.generate(12, (idx) {
+                              final isSel = idx == activeMonthIdx;
+                              final isFutureMonth = (idx + 1) > todayIst.month;
+                              final mVal = idx < t.monthlyPnl.length ? t.monthlyPnl[idx] : 3.4;
+                              return Padding(
+                                padding: const EdgeInsets.only(right: 5),
+                                child: InkWell(
+                                  onTap: () => setDlgState(() {
+                                    activeMonthIdx = idx;
+                                    selectedDay = (idx + 1 == todayIst.month) ? todayIst.day : 1;
+                                  }),
+                                  borderRadius: BorderRadius.circular(6),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                                    decoration: BoxDecoration(
+                                      color: isSel
+                                          ? const Color(0xFF059669)
+                                          : (isFutureMonth ? const Color(0xFFF1F5F9) : (mVal >= 0 ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2))),
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(color: isSel ? const Color(0xFF059669) : const Color(0xFFCBD5E1)),
+                                    ),
+                                    child: Text(
+                                      shortMonths[idx],
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: isSel
+                                            ? Colors.white
+                                            : (isFutureMonth ? const Color(0xFF94A3B8) : (mVal >= 0 ? const Color(0xFF065F46) : const Color(0xFFB91C1C))),
+                                      ),
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            ),
+                              );
+                            }),
                           ),
-                        );
-                      }),
-                    ),
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
 
-                  // Month summary bar
+                  // Client Interest Scale + Capital + 2%/1% Rule Header
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     decoration: BoxDecoration(
@@ -7049,25 +7234,38 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(
-                          visibleDays == 0
-                              ? '${fullMonths[activeMonthIdx]} Return: Upcoming'
-                              : '${fullMonths[activeMonthIdx]} ${(activeMonthIdx + 1 == todayIst.month) ? 'MTD Return (Till ${todayIst.day} ${shortMonths[activeMonthIdx]})' : 'Return'}: ${computedMtdPct >= 0 ? '+' : ''}${computedMtdPct.toStringAsFixed(1)}%',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
-                            color: visibleDays == 0
-                                ? const Color(0xFF64748B)
-                                : (computedMtdPct >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626)),
-                          ),
+                        Row(
+                          children: [
+                            const Text('Scale:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569))),
+                            const SizedBox(width: 6),
+                            for (final m in [1, 2, 3, 5])
+                              Padding(
+                                padding: const EdgeInsets.only(right: 4),
+                                child: InkWell(
+                                  onTap: () => setDlgState(() {
+                                    activeMult = m;
+                                    _templateMultipliers[t.id] = m;
+                                  }),
+                                  borderRadius: BorderRadius.circular(4),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: activeMult == m ? const Color(0xFF059669) : Colors.white,
+                                      borderRadius: BorderRadius.circular(4),
+                                      border: Border.all(color: activeMult == m ? const Color(0xFF059669) : const Color(0xFFCBD5E1)),
+                                    ),
+                                    child: Text(
+                                      '${m}x',
+                                      style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: activeMult == m ? Colors.white : const Color(0xFF334155)),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                         Text(
-                          'Net P&L (Till Date): ${computedMonthInr >= 0 ? '+' : '-'}₹${computedMonthInr.abs().toStringAsFixed(0)}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
-                            color: computedMonthInr >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
-                          ),
+                          'Daily Rule: +2% (+₹${target2Inr.round()}) / -1% (-₹${sl1Inr.round()})',
+                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Color(0xFF059669)),
                         ),
                       ],
                     ),
@@ -7089,7 +7287,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                       ),
                     )
                   else ...[
-                    // Clickable 1..visibleDays Calendar Grid (strictly up to todayIst)
+                    // Clickable 1..visibleDays Calendar Grid (strictly +2% or -1% up to todayIst)
                     GridView.builder(
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),
@@ -7097,7 +7295,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                         crossAxisCount: 7,
                         crossAxisSpacing: 6,
                         mainAxisSpacing: 6,
-                        mainAxisExtent: 46,
+                        mainAxisExtent: 48,
                       ),
                       itemCount: dayEntries.length,
                       itemBuilder: (_, idx) {
@@ -7118,7 +7316,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                               borderRadius: BorderRadius.circular(7),
                               border: Border.all(
                                 color: isSelected
-                                    ? const Color(0xFF2563EB)
+                                    ? const Color(0xFF059669)
                                     : (entry.isWeekend ? const Color(0xFFE2E8F0) : fg.withOpacity(0.35)),
                                 width: isSelected ? 2 : 1,
                               ),
@@ -7128,12 +7326,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                               children: [
                                 Text(
                                   'Day ${entry.day}',
-                                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: isSelected ? const Color(0xFF1D4ED8) : const Color(0xFF334155)),
+                                  style: TextStyle(fontSize: 9.8, fontWeight: FontWeight.w800, color: isSelected ? const Color(0xFF047857) : const Color(0xFF334155)),
                                 ),
                                 Text(
                                   entry.isWeekend
                                       ? 'HOLIDAY'
-                                      : '${entry.inr >= 0 ? '+' : '-'}₹${entry.inr.abs().toStringAsFixed(0)}',
+                                      : '${entry.inr >= 0 ? '+' : '-'}₹${NumberFormat('#,##,##0').format(entry.inr.abs().round())}',
                                   style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: fg),
                                 ),
                               ],
@@ -7144,7 +7342,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     ),
                     const SizedBox(height: 14),
 
-                    // Selected Day Profit & Loss Inspector Card
+                    // Bottom Dark Block: Monthly Profit & Loss Summary (based on Investment Capital + Daily +2%/-1% rule)
                     Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
@@ -7159,13 +7357,18 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  '${selectedDay.toString().padLeft(2, '0')} ${shortMonths[activeMonthIdx]} $year (${weekdayNames[selectedDt.weekday - 1]})',
+                                  '${fullMonths[activeMonthIdx]} $year • Monthly P&L (${activeMonthIdx + 1 == todayIst.month ? 'Till Day $visibleDays' : '$visibleDays Days'})',
                                   style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Colors.white),
                                 ),
                                 const SizedBox(height: 3),
                                 Text(
-                                  selectedEntry!.note,
+                                  '$winDays Profit Days (+2%) · $lossDays SL Days (-1%) • Capital ₹${NumberFormat('#,##,##0').format(scaledCap.round())} (${activeMult}x)',
                                   style: const TextStyle(fontSize: 11, color: Color(0xFFCBD5E1)),
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  'Selected: ${selectedDay.toString().padLeft(2, '0')} ${shortMonths[activeMonthIdx]} (${weekdayNames[selectedDt.weekday - 1]}) -> ${selectedEntry!.isWeekend ? 'Holiday ₹0' : '${selectedEntry.pct >= 0 ? '+' : ''}${selectedEntry.pct.toStringAsFixed(0)}% (${selectedEntry.inr >= 0 ? '+' : '-'}₹${NumberFormat('#,##,##0').format(selectedEntry.inr.abs().round())})'}',
+                                  style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFFA7F3D0)),
                                 ),
                               ],
                             ),
@@ -7175,22 +7378,16 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                             crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
                               Text(
-                                selectedEntry.isWeekend
-                                    ? '₹0.00'
-                                    : '${selectedEntry.inr >= 0 ? '+' : '-'}₹${selectedEntry.inr.abs().toStringAsFixed(2)}',
+                                '${computedMonthInr >= 0 ? '+' : '-'}₹${NumberFormat('#,##,##0').format(computedMonthInr.abs().round())}',
                                 style: TextStyle(
-                                  fontSize: 16,
+                                  fontSize: 18,
                                   fontWeight: FontWeight.w900,
-                                  color: selectedEntry.isWeekend
-                                      ? const Color(0xFF94A3B8)
-                                      : (selectedEntry.inr >= 0 ? const Color(0xFF34D399) : const Color(0xFFF87171)),
+                                  color: computedMonthInr >= 0 ? const Color(0xFF34D399) : const Color(0xFFF87171),
                                 ),
                               ),
                               Text(
-                                selectedEntry.isWeekend
-                                    ? 'No Market Session'
-                                    : '${selectedEntry.pct >= 0 ? '+' : ''}${selectedEntry.pct.toStringAsFixed(2)}% • ${selectedEntry.trades} trade${selectedEntry.trades == 1 ? '' : 's'}',
-                                style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF94A3B8)),
+                                'Monthly ROI: ${computedMtdPct >= 0 ? '+' : ''}${computedMtdPct.toStringAsFixed(1)}%',
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF94A3B8)),
                               ),
                             ],
                           ),

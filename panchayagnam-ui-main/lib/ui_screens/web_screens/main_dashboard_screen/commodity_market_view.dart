@@ -52,6 +52,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
   String _strikeFilter = '';
   String _commodityFilter = '';
   int _calcLots = 1;
+  final Map<String, int> _commodityMultipliers = {}; // Client 1x, 2x, 3x, 5x choice per strategy
 
   late List<Map<String, dynamic>> _commodities;
 
@@ -2094,20 +2095,17 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
     final spreadDebit = math.max(1.0, ceLtp - otmCeLtp);
 
     final String activeExpDate = _expiryFutDate();
+    final double activeCap1x = ((_commodities[_selectedCommodityIdx]['margin'] as num?)?.toDouble() ?? 35000.0);
     final strategies = [
       {
         'id': 'MCX-${sym}-STRD',
         'sector': 'Options Income',
         'name': 'ATM Short Straddle',
         'legs': '$sym $atmStrike CE + PE',
-        'metric': 'Exp $activeExpDate · Credit: ₹${straddlePrem.toStringAsFixed(1)} · BE ${(atmStrike - straddlePrem).round()}–${(atmStrike + straddlePrem).round()}',
         'side': 'SELL',
         'price': straddlePrem,
         'qty': lot,
-        'tgtPct': 2.0,
-        'slPct': 0.9,
-        'tgtInr': 1500.0,
-        'slInr': 700.0,
+        'cap': activeCap1x,
         'col': const Color(0xFFF59E0B),
       },
       {
@@ -2115,14 +2113,10 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
         'sector': 'Defined Risk',
         'name': 'Bull Call Spread',
         'legs': 'Buy $atmStrike CE / Sell ${otmRow['strike']} CE',
-        'metric': 'Exp $activeExpDate · Debit: ₹${spreadDebit.toStringAsFixed(1)} · Strict ₹700 Max Loss',
         'side': 'BUY',
         'price': spreadDebit,
         'qty': lot,
-        'tgtPct': 2.5,
-        'slPct': 1.0,
-        'tgtInr': 1500.0,
-        'slInr': 700.0,
+        'cap': activeCap1x,
         'col': const Color(0xFF10B981),
       },
       {
@@ -2130,14 +2124,10 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
         'sector': 'Trend + Hedge',
         'name': 'Protected FUT + PE Hedge',
         'legs': 'Long $sym FUT + Buy $atmStrike PE',
-        'metric': 'Exp $activeExpDate · Downside capped below $atmStrike · Cost ₹${peLtp.toStringAsFixed(1)}',
         'side': 'BUY',
         'price': spot,
         'qty': lot,
-        'tgtPct': 2.0,
-        'slPct': 0.9,
-        'tgtInr': 1500.0,
-        'slInr': 700.0,
+        'cap': activeCap1x,
         'col': const Color(0xFF38BDF8),
       },
     ];
@@ -2149,14 +2139,10 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
         'name': 'Crude Oil Mini Smart Trend (10 Qty)',
         'symbol': 'CRUDEOILM',
         'legs': 'CRUDEOILM · EMA(9/21) + VWAP (${_getActiveExpiriesForSymbol('CRUDEOILM').first.futDate})',
-        'metric': 'Lot 10 · Target ₹1,500 (+2.0%) · Auto-Exit Max SL ₹700 (-0.9%)',
         'side': 'BUY',
         'price': 7558.0,
         'qty': 10,
-        'tgtPct': 2.0,
-        'slPct': 0.9,
-        'tgtInr': 1500.0,
-        'slInr': 700.0,
+        'cap': 25000.0,
         'col': const Color(0xFFEA580C),
       },
       {
@@ -2165,14 +2151,10 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
         'name': 'NatGas Mini Opening Range Breakout',
         'symbol': 'NATGASMINI',
         'legs': 'NATGASMINI · SuperTrend(10,2) + Vol (${_getActiveExpiriesForSymbol('NATGASMINI').first.futDate})',
-        'metric': 'Lot 250 · Target ₹1,500 (+2.0%) · Auto-Exit Max SL ₹700 (-0.9%)',
         'side': 'BUY',
         'price': 295.0,
         'qty': 250,
-        'tgtPct': 2.0,
-        'slPct': 0.9,
-        'tgtInr': 1500.0,
-        'slInr': 700.0,
+        'cap': 18000.0,
         'col': const Color(0xFFD97706),
       },
       {
@@ -2181,14 +2163,10 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
         'name': 'Gold Mini London/NY Session VWAP',
         'symbol': 'GOLDM',
         'legs': 'GOLDM · EMA(20) + VWAP Pullback (${_getActiveExpiriesForSymbol('GOLDM').first.futDate})',
-        'metric': 'Lot 10 · Target ₹1,500 (+1.2%) · Auto-Exit Max SL ₹700 (-0.6%)',
         'side': 'BUY',
         'price': 76850.0,
         'qty': 10,
-        'tgtPct': 1.2,
-        'slPct': 0.6,
-        'tgtInr': 1500.0,
-        'slInr': 700.0,
+        'cap': 48000.0,
         'col': const Color(0xFFCA8A04),
       },
       {
@@ -2197,14 +2175,10 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
         'name': 'Silver Mini Volatility Squeeze Rider',
         'symbol': 'SILVERM',
         'legs': 'SILVERM · Bollinger + RSI(14) (${_getActiveExpiriesForSymbol('SILVERM').first.futDate})',
-        'metric': 'Lot 5 · Target ₹1,500 (+1.5%) · Auto-Exit Max SL ₹700 (-0.7%)',
         'side': 'BUY',
         'price': 91200.0,
         'qty': 5,
-        'tgtPct': 1.5,
-        'slPct': 0.7,
-        'tgtInr': 1500.0,
-        'slInr': 700.0,
+        'cap': 35000.0,
         'col': const Color(0xFF64748B),
       },
       {
@@ -2213,14 +2187,10 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
         'name': 'Copper LME-MCX Spread Trend',
         'symbol': 'COPPER',
         'legs': 'COPPER · ADX(14) + EMA(9/21) (${_getActiveExpiriesForSymbol('COPPER').first.futDate})',
-        'metric': 'Lot 1 · Target ₹1,500 (+1.4%) · Auto-Exit Max SL ₹700 (-0.65%)',
         'side': 'BUY',
         'price': 818.0,
         'qty': 1,
-        'tgtPct': 1.4,
-        'slPct': 0.65,
-        'tgtInr': 1500.0,
-        'slInr': 700.0,
+        'cap': 42000.0,
         'col': const Color(0xFFB45309),
       },
       {
@@ -2229,42 +2199,44 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
         'name': 'Zinc Mini Intraday Mean Reversion',
         'symbol': 'ZINCMINI',
         'legs': 'ZINCMINI · VWAP + RSI(14) (${_getActiveExpiriesForSymbol('ZINCMINI').first.futDate})',
-        'metric': 'Lot 1 · Target ₹1,500 (+1.5%) · Auto-Exit Max SL ₹700 (-0.7%)',
         'side': 'BUY',
         'price': 282.0,
         'qty': 1,
-        'tgtPct': 1.5,
-        'slPct': 0.7,
-        'tgtInr': 1500.0,
-        'slInr': 700.0,
+        'cap': 22000.0,
         'col': const Color(0xFF0284C7),
       },
     ];
 
-    void saveAndNotifyPaper(Map<String, dynamic> st, String targetSym) {
+    void saveAndNotifyPaper(Map<String, dynamic> st, String targetSym, int mult) {
       final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+      final double baseCap = (st['cap'] as num?)?.toDouble() ?? 35000.0;
+      final double capScaled = baseCap * mult;
+      final double tgtInr = double.parse((capScaled * 0.02).toStringAsFixed(0));
+      final double slInr = double.parse((capScaled * 0.01).toStringAsFixed(0));
+      final int baseQty = st['qty'] as int;
       final rec = SavedAlgoStrategyRecord(
         id: 'PPR-${st['id']}',
         name: st['name'] as String,
         instrument: '$targetSym-FUT',
         timeframe: '5m Intraday',
         strategyType: 'MCX ${st['sector']}',
-        indicatorRule: '${st['legs']} • Strictly exits on Target ₹1,500 OR Max SL ₹700',
-        qty: (st['qty'] as int),
+        indicatorRule: '${st['legs']} (${mult}x) • Target +2.0% (+₹$tgtInr) / SL -1.0% (-₹$slInr)',
+        qty: baseQty * mult,
+        lotMultiplier: mult,
         exchange: 'MCX',
-        stopLossPct: (st['slPct'] as num).toDouble(),
-        targetPct: (st['tgtPct'] as num).toDouble(),
-        dailyTargetInr: (st['tgtInr'] as num).toDouble(),
-        dailyMaxLossInr: (st['slInr'] as num).toDouble(),
+        stopLossPct: 1.0,
+        targetPct: 2.0,
+        dailyTargetInr: tgtInr,
+        dailyMaxLossInr: slInr,
         status: 'RUNNING',
         winRate: 74.5,
-        capitalRequired: '₹28,000 MIS',
+        capitalRequired: '₹${NumberFormat('#,##,##0').format(baseCap.round())} MIS',
         createdAt: nowIst.toIso8601String(),
       );
       StrategyEngineService.saveStrategy(rec, isPaper: true);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('🧪 Saved "${st['name']}" to Paper Trading with ₹1,500 Target / ₹700 SL auto-exit!'),
+          content: Text('🧪 Saved "${st['name']}" (${mult}x) to Paper Trading with +2% Target (+₹${tgtInr.round()}) / -1% SL (-₹${slInr.round()})!'),
           backgroundColor: const Color(0xFFD97706),
         ),
       );
@@ -2277,7 +2249,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text('1-Click Institutional Commodity Strategies ($sym ATM $atmStrike · Exp $activeExpDate)', style: TextStyle(color: textMain, fontSize: 15, fontWeight: FontWeight.w900)),
-            const Text('Auto-Exit Protected (₹1,500 Tgt / ₹700 SL)', style: TextStyle(color: Color(0xFF10B981), fontSize: 11, fontWeight: FontWeight.bold)),
+            const Text('Capital Protected (+2.0% Target / -1.0% SL)', style: TextStyle(color: Color(0xFF10B981), fontSize: 11, fontWeight: FontWeight.bold)),
           ],
         ),
         const SizedBox(height: 10),
@@ -2288,10 +2260,17 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
               spacing: 12,
               runSpacing: 12,
               children: strategies.map((st) {
+                final sid = st['id'] as String;
+                final mult = _commodityMultipliers[sid] ?? 1;
                 final col = st['col'] as Color;
                 final legs = st['legs'] as String;
                 final price = st['price'] as double;
                 final side = st['side'] as String;
+                final baseCap = (st['cap'] as num).toDouble();
+                final scaledCap = baseCap * mult;
+                final tgtInr = (scaledCap * 0.02).round();
+                final slInr = (scaledCap * 0.01).round();
+                final qtyScaled = lot * mult;
                 return Container(
                   width: cardW,
                   padding: const EdgeInsets.all(14),
@@ -2307,7 +2286,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               InkWell(
-                                onTap: () => saveAndNotifyPaper(st, sym),
+                                onTap: () => saveAndNotifyPaper(st, sym, mult),
                                 borderRadius: BorderRadius.circular(5),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
@@ -2319,13 +2298,13 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                               InkWell(
                                 onTap: () {
                                   if (!CopyTradingEngine().hasConnectedAccount) {
-                                    OrderPlacementTicketDialog.show(context, symbol: legs, side: side, ltp: price, lotSize: lot, category: 'COMMODITY');
+                                    OrderPlacementTicketDialog.show(context, symbol: legs, side: side, ltp: price, lotSize: qtyScaled, category: 'COMMODITY');
                                     return;
                                   }
                                   final count = CopyTradingEngine().totalAccountsCount;
-                                  CopyTradingEngine().replicateTrade(symbol: legs, side: side, baseQty: lot, price: price);
+                                  CopyTradingEngine().replicateTrade(symbol: legs, side: side, baseQty: qtyScaled, price: price);
                                   ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('⚡ Deployed ${st['name']} ($legs) across $count brokers!'), backgroundColor: const Color(0xFF059669)),
+                                    SnackBar(content: Text('⚡ Deployed ${st['name']} (${mult}x · $legs) across $count brokers!'), backgroundColor: const Color(0xFF059669)),
                                   );
                                 },
                                 borderRadius: BorderRadius.circular(5),
@@ -2341,8 +2320,30 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                       ),
                       const SizedBox(height: 5),
                       Text(legs, style: TextStyle(color: textMain, fontSize: 12.5, fontWeight: FontWeight.bold)),
-                      const SizedBox(height: 2),
-                      Text(st['metric'] as String, style: TextStyle(color: textSub, fontSize: 10.5)),
+                      const SizedBox(height: 3),
+                      Text('Cap ₹${NumberFormat('#,##,##0').format(scaledCap.round())} · Tgt 2% (+₹$tgtInr) · SL 1% (-₹$slInr)', style: TextStyle(color: textSub, fontSize: 10.5)),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [1, 2, 3, 5].map((m) {
+                          final isSel = m == mult;
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: InkWell(
+                              onTap: () => setState(() => _commodityMultipliers[sid] = m),
+                              borderRadius: BorderRadius.circular(4),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: isSel ? const Color(0xFF059669) : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9)),
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(color: isSel ? const Color(0xFF059669) : borderCol),
+                                ),
+                                child: Text('${m}x', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: isSel ? Colors.white : textSub)),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
                     ],
                   ),
                 );
@@ -2355,7 +2356,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text('Best MCX Strategies Across Energy, Bullion & Base Metals', style: TextStyle(color: textMain, fontSize: 14.5, fontWeight: FontWeight.w900)),
-            const Text('Real Monthly/Bi-Monthly Expiries · Strict Auto-Exit', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11, fontWeight: FontWeight.bold)),
+            const Text('Real Monthly/Bi-Monthly Expiries · 2% Target / 1% SL', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11, fontWeight: FontWeight.bold)),
           ],
         ),
         const SizedBox(height: 10),
@@ -2366,12 +2367,18 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
               spacing: 12,
               runSpacing: 12,
               children: sectorAllStars.map((st) {
+                final sid = st['id'] as String;
+                final mult = _commodityMultipliers[sid] ?? 1;
                 final col = st['col'] as Color;
                 final targetSym = st['symbol'] as String;
                 final legs = st['legs'] as String;
                 final price = st['price'] as double;
                 final side = st['side'] as String;
-                final qty = st['qty'] as int;
+                final baseQty = st['qty'] as int;
+                final qtyScaled = baseQty * mult;
+                final scaledCap = ((st['cap'] as num).toDouble()) * mult;
+                final tgtInr = (scaledCap * 0.02).round();
+                final slInr = (scaledCap * 0.01).round();
                 return Container(
                   width: cardW,
                   padding: const EdgeInsets.all(13),
@@ -2391,7 +2398,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               InkWell(
-                                onTap: () => saveAndNotifyPaper(st, targetSym),
+                                onTap: () => saveAndNotifyPaper(st, targetSym, mult),
                                 borderRadius: BorderRadius.circular(5),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
@@ -2403,13 +2410,13 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                               InkWell(
                                 onTap: () {
                                   if (!CopyTradingEngine().hasConnectedAccount) {
-                                    OrderPlacementTicketDialog.show(context, symbol: targetSym, side: side, ltp: price, lotSize: qty, category: 'COMMODITY');
+                                    OrderPlacementTicketDialog.show(context, symbol: targetSym, side: side, ltp: price, lotSize: qtyScaled, category: 'COMMODITY');
                                     return;
                                   }
                                   final count = CopyTradingEngine().totalAccountsCount;
-                                  CopyTradingEngine().replicateTrade(symbol: targetSym, side: side, baseQty: qty, price: price);
+                                  CopyTradingEngine().replicateTrade(symbol: targetSym, side: side, baseQty: qtyScaled, price: price);
                                   ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('⚡ Deployed ${st['name']} ($targetSym × $qty) across $count brokers!'), backgroundColor: const Color(0xFF059669)),
+                                    SnackBar(content: Text('⚡ Deployed ${st['name']} ($targetSym × $qtyScaled · ${mult}x) across $count brokers!'), backgroundColor: const Color(0xFF059669)),
                                   );
                                 },
                                 borderRadius: BorderRadius.circular(5),
@@ -2428,7 +2435,29 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                       const SizedBox(height: 2),
                       Text(legs, style: TextStyle(color: col, fontSize: 10.5, fontWeight: FontWeight.w700), maxLines: 1, overflow: TextOverflow.ellipsis),
                       const SizedBox(height: 2),
-                      Text(st['metric'] as String, style: TextStyle(color: textSub, fontSize: 10), maxLines: 2, overflow: TextOverflow.ellipsis),
+                      Text('Qty $qtyScaled · Cap ₹${NumberFormat('#,##,##0').format(scaledCap.round())} · Tgt +2% (₹$tgtInr) / SL -1% (₹$slInr)', style: TextStyle(color: textSub, fontSize: 10), maxLines: 2, overflow: TextOverflow.ellipsis),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [1, 2, 3, 5].map((m) {
+                          final isSel = m == mult;
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: InkWell(
+                              onTap: () => setState(() => _commodityMultipliers[sid] = m),
+                              borderRadius: BorderRadius.circular(4),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: isSel ? const Color(0xFF059669) : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9)),
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(color: isSel ? const Color(0xFF059669) : borderCol),
+                                ),
+                                child: Text('${m}x', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: isSel ? Colors.white : textSub)),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
                     ],
                   ),
                 );

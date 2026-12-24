@@ -200,16 +200,22 @@ class _LeftHeroPanelState extends State<_LeftHeroPanel>
     return Stack(
       fit: StackFit.expand,
       children: [
-        // Full-Page Edge-to-Edge Bull vs Bear Background Artwork
+        // Full-Page Edge-to-Edge Bull vs Bear Background Artwork tinted in Panchayagnam Emerald Green
         Positioned.fill(
-          child: Image.asset(
-            'assets/images/bull_vs_bear.jpg',
-            fit: BoxFit.cover,
-            alignment: Alignment.center,
+          child: ColorFiltered(
+            colorFilter: const ColorFilter.mode(
+              Color(0xFF059669),
+              BlendMode.color,
+            ),
+            child: Image.asset(
+              'assets/images/bull_vs_bear.jpg',
+              fit: BoxFit.cover,
+              alignment: Alignment.center,
+            ),
           ),
         ),
 
-        // Subtle top & bottom gradient scrim so center Bull & Bear stays vivid while text remains readable
+        // Subtle emerald-green top & bottom gradient scrim so center Bull & Bear stays vivid while text reads crisply
         Positioned.fill(
           child: Container(
             decoration: BoxDecoration(
@@ -217,9 +223,9 @@ class _LeftHeroPanelState extends State<_LeftHeroPanel>
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [
-                  const Color(0xFF02161E).withOpacity(0.68),
-                  const Color(0xFF02161E).withOpacity(0.12),
-                  const Color(0xFF011319).withOpacity(0.72),
+                  const Color(0xFF022C22).withOpacity(0.72),
+                  const Color(0xFF064E3B).withOpacity(0.18),
+                  const Color(0xFF022C22).withOpacity(0.76),
                 ],
                 stops: const [0.0, 0.50, 1.0],
               ),
@@ -241,7 +247,7 @@ class _LeftHeroPanelState extends State<_LeftHeroPanel>
           ),
         ),
 
-        // Foreground Original Matter Cleanly Framed Around the Full-Page Bull & Bear
+        // Foreground Original Matter Cleanly Framed Around the Full-Page Green Bull & Bear
         LayoutBuilder(
           builder: (context, constraints) => SingleChildScrollView(
             padding: const EdgeInsets.symmetric(horizontal: 48, vertical: 32),
@@ -260,19 +266,19 @@ class _LeftHeroPanelState extends State<_LeftHeroPanel>
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF06B6D4).withOpacity(0.18),
+                          color: const Color(0xFF059669).withOpacity(0.24),
                           borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: const Color(0xFF22D3EE).withOpacity(0.55)),
+                          border: Border.all(color: const Color(0xFF34D399).withOpacity(0.65)),
                         ),
                         child: const Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.trending_up, color: Color(0xFF38BDF8), size: 16),
+                            Icon(Icons.trending_up, color: Color(0xFF34D399), size: 16),
                             SizedBox(width: 6),
                             Text(
                               'PANCHAYAGNAM INVESTMENTS · AUTO TRADING',
                               style: TextStyle(
-                                color: Color(0xFFA5F3FC),
+                                color: Color(0xFFA7F3D0),
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
                                 letterSpacing: 0.8,
@@ -299,7 +305,7 @@ class _LeftHeroPanelState extends State<_LeftHeroPanel>
                       const Text(
                         'Execute seamlessly across all connected Demats on one real-time screen.',
                         style: TextStyle(
-                          color: Color(0xFFE0F2FE),
+                          color: Color(0xFFD1FAE5),
                           fontSize: 14.5,
                           fontWeight: FontWeight.w500,
                           height: 1.4,
