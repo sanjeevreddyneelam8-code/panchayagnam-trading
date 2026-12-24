@@ -1112,7 +1112,10 @@ class _MainDashboardState extends State<MainDashboard> {
               color: Colors.transparent,
               child: InkWell(
                 borderRadius: BorderRadius.circular(8),
-                onTap: () => _scaffoldKey.currentState?.openDrawer(),
+                onTap: () {
+                  _syncIframePointerInterception(true);
+                  _scaffoldKey.currentState?.openDrawer();
+                },
                 child: const Padding(
                   padding: EdgeInsets.all(6),
                   child: Icon(Icons.menu_rounded, color: Colors.white, size: 22),
@@ -1126,7 +1129,9 @@ class _MainDashboardState extends State<MainDashboard> {
             cursor: SystemMouseCursors.click,
             child: GestureDetector(
               onTap: () {
+                _syncIframePointerInterception(false);
                 setState(() {
+                  _openGroupFlyoutIndex = null;
                   _currentSelection = const _NavSelection(0, 0);
                   _bodyKey = UniqueKey();
                 });
@@ -4677,6 +4682,7 @@ class _MainDashboardState extends State<MainDashboard> {
         key: _scaffoldKey,
         backgroundColor: bgColor,
         drawer: isMobile ? _buildMobileDrawer(context) : null,
+        onDrawerChanged: (isOpened) => _syncIframePointerInterception(isOpened),
         bottomNavigationBar: isMobile ? _buildMobileBottomNavBar(isDark) : null,
         body: Stack(
           children: [
@@ -4838,6 +4844,36 @@ class _MainDashboardState extends State<MainDashboard> {
                 ],
               ),
             ),
+            Container(
+              decoration: const BoxDecoration(
+                color: Color(0xFF064E3B),
+                border: Border(bottom: BorderSide(color: Color(0xFF065F46))),
+              ),
+              child: ListTile(
+                dense: true,
+                leading: Icon(
+                  Icons.radar_rounded,
+                  color: _currentSelection.topIndex == 0 && _currentSelection.subIndex == 0
+                      ? const Color(0xFF34D399)
+                      : Colors.white,
+                  size: 20,
+                ),
+                title: const Text(
+                  'Market Overview (Home)',
+                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 13.5),
+                ),
+                trailing: const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white60, size: 14),
+                onTap: () {
+                  _syncIframePointerInterception(false);
+                  Navigator.of(context).pop();
+                  setState(() {
+                    _currentSelection = const _NavSelection(0, 0);
+                    _openGroupFlyoutIndex = null;
+                    _bodyKey = UniqueKey();
+                  });
+                },
+              ),
+            ),
             Expanded(
               child: ListView.builder(
                 itemCount: items.length,
@@ -4849,16 +4885,18 @@ class _MainDashboardState extends State<MainDashboard> {
                       leading: Icon(item.icon, color: isSelectedGroup ? const Color(0xFF10B981) : Colors.white70, size: 20),
                       title: Text(item.label, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 13.5)),
                       onTap: () {
+                        _syncIframePointerInterception(false);
                         Navigator.of(context).pop();
                         setState(() {
                           _currentSelection = _NavSelection(groupIdx, 0);
+                          _openGroupFlyoutIndex = null;
                           _bodyKey = UniqueKey();
                         });
                       },
                     );
                   }
                   return ExpansionTile(
-                    initiallyExpanded: isSelectedGroup,
+                    initiallyExpanded: groupIdx == 0 || isSelectedGroup,
                     iconColor: const Color(0xFF10B981),
                     collapsedIconColor: Colors.white54,
                     leading: Icon(item.icon, color: isSelectedGroup ? const Color(0xFF10B981) : Colors.white70, size: 20),
@@ -4879,6 +4917,7 @@ class _MainDashboardState extends State<MainDashboard> {
                           ),
                         ),
                         onTap: () {
+                          _syncIframePointerInterception(false);
                           Navigator.of(context).pop();
                           setState(() {
                             _currentSelection = _NavSelection(groupIdx, subIdx);
@@ -4947,9 +4986,11 @@ class _MainDashboardState extends State<MainDashboard> {
           unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w500),
           onTap: (idx) {
             if (idx == 4) {
+              _syncIframePointerInterception(true);
               _scaffoldKey.currentState?.openDrawer();
               return;
             }
+            _syncIframePointerInterception(false);
             final target = switch (idx) {
               0 => const _NavSelection(0, 0),
               1 => const _NavSelection(1, 0),

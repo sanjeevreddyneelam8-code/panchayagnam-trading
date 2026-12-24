@@ -1115,12 +1115,16 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
     final heroEntry = (heroCall['entry'] as num).toDouble();
     final heroPct = ((heroLtp - heroEntry) / heroEntry) * 100;
 
+    final isMobile = MediaQuery.of(context).size.width < 760;
     return ListView(
-      padding: const EdgeInsets.all(20),
+      padding: EdgeInsets.fromLTRB(isMobile ? 14 : 20, isMobile ? 14 : 20, isMobile ? 14 : 20, isMobile ? 84 : 20),
       children: [
         // 0. Live Benchmark Index Sparkline Cards
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 4,
           children: [
             Text('Live NSE/BSE Indices & Sparklines', style: TextStyle(color: textMain, fontSize: 16, fontWeight: FontWeight.w900)),
             const Text('Click any Index for All Types (Options, Futures, ETFs) & Buy', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11, fontWeight: FontWeight.bold)),
@@ -1212,8 +1216,11 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
         const SizedBox(height: 22),
 
         // 1. Institutional Trading Floor Pillars
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 6,
           children: [
             Text('Institutional Trading Floor Pillars', style: TextStyle(color: textMain, fontSize: 16.5, fontWeight: FontWeight.w900, letterSpacing: -0.2)),
             Container(
@@ -1554,10 +1561,14 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
             children: [
               Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   Text('Sector Performance Heatmap', style: TextStyle(color: textMain, fontSize: 15, fontWeight: FontWeight.w900)),
                   const SizedBox(width: 8),
@@ -1572,38 +1583,44 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
             ],
           ),
           const SizedBox(height: 14),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: liveSectors.map((sec) {
-              final isUp = sec['isUp'] as bool;
-              final col = isUp ? const Color(0xFF10B981) : const Color(0xFFEF4444);
-              final leader = sec['leader'] as String;
-              final ltp = (sec['ltp'] as num).toDouble();
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final double cardW = constraints.maxWidth < 560
+                  ? (constraints.maxWidth - 10) / 2
+                  : 175.0;
+              return Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: liveSectors.map((sec) {
+                  final isUp = sec['isUp'] as bool;
+                  final col = isUp ? const Color(0xFF10B981) : const Color(0xFFEF4444);
+                  final leader = sec['leader'] as String;
+                  final ltp = (sec['ltp'] as num).toDouble();
 
-              return InkWell(
-                onTap: () {
-                  OrderPlacementTicketDialog.show(context, symbol: leader, side: isUp ? 'BUY' : 'SELL', ltp: ltp, lotSize: 1, category: 'EQUITY');
-                },
-                borderRadius: BorderRadius.circular(10),
-                child: Container(
-                  width: 175,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: col.withOpacity(isDark ? 0.12 : 0.08),
+                  return InkWell(
+                    onTap: () {
+                      OrderPlacementTicketDialog.show(context, symbol: leader, side: isUp ? 'BUY' : 'SELL', ltp: ltp, lotSize: 1, category: 'EQUITY');
+                    },
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: col.withOpacity(0.35)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(sec['name'] as String, style: TextStyle(color: textMain, fontSize: 12.5, fontWeight: FontWeight.w900)),
-                          Text(sec['chg'] as String, style: TextStyle(color: col, fontSize: 12, fontWeight: FontWeight.w900)),
-                        ],
+                    child: Container(
+                      width: cardW,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: col.withOpacity(isDark ? 0.12 : 0.08),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: col.withOpacity(0.35)),
                       ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Flexible(child: Text(sec['name'] as String, style: TextStyle(color: textMain, fontSize: 12.5, fontWeight: FontWeight.w900), overflow: TextOverflow.ellipsis)),
+                              const SizedBox(width: 4),
+                              Text(sec['chg'] as String, style: TextStyle(color: col, fontSize: 12, fontWeight: FontWeight.w900)),
+                            ],
+                          ),
                       const SizedBox(height: 6),
                       ClipRRect(
                         borderRadius: BorderRadius.circular(4),
@@ -1621,10 +1638,12 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
                       ),
                       Text(sec['ad'] as String, style: TextStyle(color: col, fontSize: 9.5, fontWeight: FontWeight.bold)),
                     ],
-                  ),
-                ),
+                      ),
+                    ),
+                  );
+                }).toList(),
               );
-            }).toList(),
+            },
           ),
         ],
       ),
@@ -1715,8 +1734,11 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 6,
             children: [
               Text('Smart Money & Strike OI Wall', style: TextStyle(color: textMain, fontSize: 15, fontWeight: FontWeight.w900)),
               Row(
@@ -1745,29 +1767,50 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
           const SizedBox(height: 12),
 
           // Live Money Flow & Breadth Split
-          Row(
-            children: [
-              _miniFlowPill(
-                'Smart Money Flow',
-                '${bullishPct.toStringAsFixed(1)}% ${bullishPct >= 50 ? 'Long' : 'Short'}',
-                bullishPct >= 50 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
-                isDark,
-              ),
-              const SizedBox(width: 8),
-              _miniFlowPill(
-                'NSE Breadth',
-                '$advCount Adv / $decCount Dec',
-                advCount >= decCount ? const Color(0xFF10B981) : const Color(0xFFEF4444),
-                isDark,
-              ),
-              const SizedBox(width: 8),
-              _miniFlowPill(
-                'NIFTY PCR (OI)',
-                parsedStrikes.isNotEmpty ? livePcr.toStringAsFixed(2) : (niftySpot > 0 ? 'ATM $atmStrike' : '--'),
-                livePcr >= 1.0 ? const Color(0xFF10B981) : const Color(0xFF38BDF8),
-                isDark,
-              ),
-            ],
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final pills = [
+                _miniFlowPill(
+                  'Smart Money Flow',
+                  '${bullishPct.toStringAsFixed(1)}% ${bullishPct >= 50 ? 'Long' : 'Short'}',
+                  bullishPct >= 50 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                  isDark,
+                ),
+                _miniFlowPill(
+                  'NSE Breadth',
+                  '$advCount Adv / $decCount Dec',
+                  advCount >= decCount ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                  isDark,
+                ),
+                _miniFlowPill(
+                  'NIFTY PCR (OI)',
+                  parsedStrikes.isNotEmpty ? livePcr.toStringAsFixed(2) : (niftySpot > 0 ? 'ATM $atmStrike' : '--'),
+                  livePcr >= 1.0 ? const Color(0xFF10B981) : const Color(0xFF38BDF8),
+                  isDark,
+                ),
+              ];
+              if (constraints.maxWidth >= 520) {
+                return Row(
+                  children: [
+                    Expanded(child: pills[0]),
+                    const SizedBox(width: 8),
+                    Expanded(child: pills[1]),
+                    const SizedBox(width: 8),
+                    Expanded(child: pills[2]),
+                  ],
+                );
+              }
+              final halfW = (constraints.maxWidth - 8) / 2;
+              return Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  SizedBox(width: halfW, child: pills[0]),
+                  SizedBox(width: halfW, child: pills[1]),
+                  SizedBox(width: constraints.maxWidth, child: pills[2]),
+                ],
+              );
+            },
           ),
           const SizedBox(height: 14),
 
@@ -1892,22 +1935,20 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
   }
 
   Widget _miniFlowPill(String label, String val, Color col, bool isDark) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: col.withOpacity(0.35)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(label, style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 9.5, fontWeight: FontWeight.w700), overflow: TextOverflow.ellipsis),
-            const SizedBox(height: 2),
-            Text(val, style: TextStyle(color: col, fontSize: 11, fontWeight: FontWeight.w900), overflow: TextOverflow.ellipsis),
-          ],
-        ),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: col.withOpacity(0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 10, fontWeight: FontWeight.w700), overflow: TextOverflow.ellipsis),
+          const SizedBox(height: 2),
+          Text(val, style: TextStyle(color: col, fontSize: 12, fontWeight: FontWeight.w900), overflow: TextOverflow.ellipsis),
+        ],
       ),
     );
   }

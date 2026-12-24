@@ -4901,12 +4901,232 @@ class _ChartsViewState extends State<ChartsView> {
         _importedScripts.where((s) => s.enabled).length +
         _activeMarketplaceScripts.where((s) => s.enabled).length;
 
+    final bool isMobile = MediaQuery.of(context).size.width < 760;
+
+    final symbolPickerBtn = InkWell(
+      onTap: _openIndianStockSearchDialog,
+      borderRadius: BorderRadius.circular(6),
+      child: Container(
+        padding: EdgeInsets.symmetric(horizontal: isMobile ? 8 : 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: const Color(0xFFE0E3EB)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.search_rounded, size: 15, color: Color(0xFF131722)),
+            const SizedBox(width: 5),
+            Flexible(
+              child: Text(
+                _selectedInstrument.name,
+                style: TextStyle(fontSize: isMobile ? 12 : 13, fontWeight: FontWeight.w900, color: const Color(0xFF131722)),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 4),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+              decoration: BoxDecoration(
+                color: _selectedInstrument.instrumentType == 'INDEX' ? const Color(0xFFE0E7FF) : const Color(0xFFECFDF5),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                _selectedInstrument.exchange,
+                style: TextStyle(
+                  fontSize: 9,
+                  fontWeight: FontWeight.w800,
+                  color: _selectedInstrument.instrumentType == 'INDEX' ? const Color(0xFF3730A3) : const Color(0xFF047857),
+                ),
+              ),
+            ),
+            const SizedBox(width: 2),
+            const Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: Color(0xFF64748B)),
+          ],
+        ),
+      ),
+    );
+
+    final timeframeButtons = <Widget>[
+      for (final tf in const ['1m', '5m', '15m', '1h', '1D'])
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 1.5),
+          child: InkWell(
+            onTap: () {
+              if (_timeframe == tf) return;
+              setState(() => _timeframe = tf);
+              _loadCandlesForSelected();
+            },
+            borderRadius: BorderRadius.circular(5),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+              decoration: BoxDecoration(
+                color: _timeframe == tf ? const Color(0xFFEEF2FF) : Colors.transparent,
+                borderRadius: BorderRadius.circular(5),
+              ),
+              child: Text(
+                tf == '1D' ? 'D' : tf,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: _timeframe == tf ? const Color(0xFF2962FF) : const Color(0xFF131722),
+                ),
+              ),
+            ),
+          ),
+        ),
+    ];
+
+    final styleBtn = InkWell(
+      onTap: _openChartStyleDialog,
+      borderRadius: BorderRadius.circular(6),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.candlestick_chart_outlined, size: 17, color: Color(0xFF131722)),
+            const SizedBox(width: 4),
+            Text(_chartType, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF131722))),
+            const Icon(Icons.arrow_drop_down_rounded, size: 16, color: Color(0xFF64748B)),
+          ],
+        ),
+      ),
+    );
+
+    final indicatorsBtn = InkWell(
+      onTap: _openIndicatorsDialog,
+      borderRadius: BorderRadius.circular(6),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+        decoration: BoxDecoration(
+          color: activeIndicatorCount > 0 ? const Color(0xFFEEF2FF) : Colors.transparent,
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.functions_rounded, size: 16, color: activeIndicatorCount > 0 ? const Color(0xFF2962FF) : const Color(0xFF131722)),
+            const SizedBox(width: 4),
+            Text(
+              activeIndicatorCount > 0 ? 'Indicators ($activeIndicatorCount)' : 'Indicators',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: activeIndicatorCount > 0 ? const Color(0xFF2962FF) : const Color(0xFF131722),
+              ),
+            ),
+            const Icon(Icons.arrow_drop_down_rounded, size: 16, color: Color(0xFF64748B)),
+          ],
+        ),
+      ),
+    );
+
+    final buyBtn = SizedBox(
+      height: 28,
+      child: ElevatedButton(
+        onPressed: () => _executeQuickTrade('BUY'),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: const Color(0xFF2962FF),
+          foregroundColor: Colors.white,
+          elevation: 0,
+          padding: EdgeInsets.symmetric(horizontal: isMobile ? 9 : 11),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+        ),
+        child: const Text('BUY', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11)),
+      ),
+    );
+
+    final sellBtn = SizedBox(
+      height: 28,
+      child: ElevatedButton(
+        onPressed: () => _executeQuickTrade('SELL'),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: const Color(0xFFF23645),
+          foregroundColor: Colors.white,
+          elevation: 0,
+          padding: EdgeInsets.symmetric(horizontal: isMobile ? 9 : 11),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+        ),
+        child: const Text('SELL', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11)),
+      ),
+    );
+
     return Scaffold(
       backgroundColor: Colors.white,
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // ── TradingView-Style Single Clean Top Toolbar ─────────────────
+          if (isMobile) ...[
+            // ── Mobile Chart Row 1: Symbol + Live LTP + BUY / SELL Always Visible ──
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                border: Border(bottom: BorderSide(color: Color(0xFFE0E3EB))),
+              ),
+              child: Row(
+                children: [
+                  Flexible(child: symbolPickerBtn),
+                  const SizedBox(width: 8),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('₹${_currentLtp.toStringAsFixed(2)}', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w900, color: changeColor)),
+                      Text('${isPos ? '+' : ''}${_dayChangePct.toStringAsFixed(2)}%', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: changeColor)),
+                    ],
+                  ),
+                  const SizedBox(width: 8),
+                  buyBtn,
+                  const SizedBox(width: 4),
+                  sellBtn,
+                ],
+              ),
+            ),
+            // ── Mobile Chart Row 2: Timeframes + Style + Indicators + Chart Controls ──
+            Container(
+              height: 38,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              decoration: const BoxDecoration(
+                color: Color(0xFFF8FAFC),
+                border: Border(bottom: BorderSide(color: Color(0xFFE0E3EB))),
+              ),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    ...timeframeButtons,
+                    Container(width: 1, height: 18, color: const Color(0xFFE0E3EB), margin: const EdgeInsets.symmetric(horizontal: 5)),
+                    styleBtn,
+                    Container(width: 1, height: 18, color: const Color(0xFFE0E3EB), margin: const EdgeInsets.symmetric(horizontal: 4)),
+                    indicatorsBtn,
+                    if (_chartEngineMode == 0)
+                      IconButton(
+                        icon: Icon(_tvDarkTheme ? Icons.light_mode_rounded : Icons.dark_mode_rounded, size: 17, color: const Color(0xFF475569)),
+                        tooltip: _tvDarkTheme ? 'Light Chart Theme' : 'Dark Chart Theme',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => setState(() => _tvDarkTheme = !_tvDarkTheme),
+                      ),
+                    IconButton(
+                      icon: const Icon(Icons.fullscreen_rounded, size: 18, color: Color(0xFF475569)),
+                      tooltip: 'Full Screen Chart',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: _openFullScreenChartDialog,
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.refresh_rounded, size: 17, color: Color(0xFF475569)),
+                      tooltip: 'Refresh Candlesticks',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: _isLoading ? null : _loadCandlesForSelected,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ] else
+          // ── TradingView-Style Single Clean Top Toolbar (Desktop) ────────
           Container(
             height: 44,
             padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -4918,45 +5138,7 @@ class _ChartsViewState extends State<ChartsView> {
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
-                  // Clickable Symbol Picker (Modal dialog blocks iframe click bleed cleanly)
-                  InkWell(
-                    onTap: _openIndianStockSearchDialog,
-                    borderRadius: BorderRadius.circular(6),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: const Color(0xFFE0E3EB)),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.search_rounded, size: 15, color: Color(0xFF131722)),
-                          const SizedBox(width: 6),
-                          Text(_selectedInstrument.name, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: Color(0xFF131722))),
-                          const SizedBox(width: 5),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                            decoration: BoxDecoration(
-                              color: _selectedInstrument.instrumentType == 'INDEX' ? const Color(0xFFE0E7FF) : const Color(0xFFECFDF5),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              _selectedInstrument.exchange,
-                              style: TextStyle(
-                                fontSize: 9,
-                                fontWeight: FontWeight.w800,
-                                color: _selectedInstrument.instrumentType == 'INDEX' ? const Color(0xFF3730A3) : const Color(0xFF047857),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          const Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: Color(0xFF64748B)),
-                        ],
-                      ),
-                    ),
-                  ),
+                  symbolPickerBtn,
                   const SizedBox(width: 4),
                   IconButton(
                     icon: const Icon(Icons.add_circle_outline_rounded, size: 18, color: Color(0xFF475569)),
@@ -4967,85 +5149,15 @@ class _ChartsViewState extends State<ChartsView> {
 
                   Container(width: 1, height: 22, color: const Color(0xFFE0E3EB), margin: const EdgeInsets.symmetric(horizontal: 6)),
 
-                  // Timeframe Buttons (1m 5m 15m 1h D)
-                  for (final tf in const ['1m', '5m', '15m', '1h', '1D'])
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 1.5),
-                      child: InkWell(
-                        onTap: () {
-                          if (_timeframe == tf) return;
-                          setState(() => _timeframe = tf);
-                          _loadCandlesForSelected();
-                        },
-                        borderRadius: BorderRadius.circular(5),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                          decoration: BoxDecoration(
-                            color: _timeframe == tf ? const Color(0xFFEEF2FF) : Colors.transparent,
-                            borderRadius: BorderRadius.circular(5),
-                          ),
-                          child: Text(
-                            tf == '1D' ? 'D' : tf,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w800,
-                              color: _timeframe == tf ? const Color(0xFF2962FF) : const Color(0xFF131722),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                  ...timeframeButtons,
 
                   Container(width: 1, height: 22, color: const Color(0xFFE0E3EB), margin: const EdgeInsets.symmetric(horizontal: 6)),
 
-                  // Candle Style Button (Modal blocks iframe bleed cleanly)
-                  InkWell(
-                    onTap: _openChartStyleDialog,
-                    borderRadius: BorderRadius.circular(6),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.candlestick_chart_outlined, size: 17, color: Color(0xFF131722)),
-                          const SizedBox(width: 4),
-                          Text(_chartType, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF131722))),
-                          const Icon(Icons.arrow_drop_down_rounded, size: 16, color: Color(0xFF64748B)),
-                        ],
-                      ),
-                    ),
-                  ),
+                  styleBtn,
 
                   Container(width: 1, height: 22, color: const Color(0xFFE0E3EB), margin: const EdgeInsets.symmetric(horizontal: 4)),
 
-                  // TradingView-Style Indicators Button ("fx Indicators")
-                  InkWell(
-                    onTap: _openIndicatorsDialog,
-                    borderRadius: BorderRadius.circular(6),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: activeIndicatorCount > 0 ? const Color(0xFFEEF2FF) : Colors.transparent,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.functions_rounded, size: 16, color: activeIndicatorCount > 0 ? const Color(0xFF2962FF) : const Color(0xFF131722)),
-                          const SizedBox(width: 4),
-                          Text(
-                            activeIndicatorCount > 0 ? 'Indicators ($activeIndicatorCount)' : 'Indicators',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                              color: activeIndicatorCount > 0 ? const Color(0xFF2962FF) : const Color(0xFF131722),
-                            ),
-                          ),
-                          const Icon(Icons.arrow_drop_down_rounded, size: 16, color: Color(0xFF64748B)),
-                        ],
-                      ),
-                    ),
-                  ),
+                  indicatorsBtn,
 
                   Container(width: 1, height: 22, color: const Color(0xFFE0E3EB), margin: const EdgeInsets.symmetric(horizontal: 6)),
 
@@ -5062,36 +5174,9 @@ class _ChartsViewState extends State<ChartsView> {
 
                   const SizedBox(width: 12),
 
-                  // Quick Trade BUY / SELL
-                  SizedBox(
-                    height: 28,
-                    child: ElevatedButton(
-                      onPressed: () => _executeQuickTrade('BUY'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF2962FF),
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        padding: const EdgeInsets.symmetric(horizontal: 11),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
-                      ),
-                      child: const Text('BUY', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11)),
-                    ),
-                  ),
+                  buyBtn,
                   const SizedBox(width: 5),
-                  SizedBox(
-                    height: 28,
-                    child: ElevatedButton(
-                      onPressed: () => _executeQuickTrade('SELL'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFF23645),
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        padding: const EdgeInsets.symmetric(horizontal: 11),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
-                      ),
-                      child: const Text('SELL', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11)),
-                    ),
-                  ),
+                  sellBtn,
 
                   const SizedBox(width: 6),
 
