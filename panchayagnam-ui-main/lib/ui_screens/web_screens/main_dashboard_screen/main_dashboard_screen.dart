@@ -4903,66 +4903,6 @@ class _MainDashboardState extends State<MainDashboard> {
                 ],
               ),
             ),
-            Container(
-              decoration: const BoxDecoration(
-                color: Color(0xFF064E3B),
-                border: Border(bottom: BorderSide(color: Color(0xFF065F46))),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ListTile(
-                    dense: true,
-                    leading: Icon(
-                      Icons.radar_rounded,
-                      color: _currentSelection.topIndex == 0 && _currentSelection.subIndex == 0
-                          ? const Color(0xFF34D399)
-                          : Colors.white,
-                      size: 20,
-                    ),
-                    title: const Text(
-                      'Market Overview (Home)',
-                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 13.5),
-                    ),
-                    trailing: const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white60, size: 14),
-                    onTap: () {
-                      _syncIframePointerInterception(false);
-                      _scaffoldKey.currentState?.closeDrawer();
-                      setState(() {
-                        _currentSelection = const _NavSelection(0, 0);
-                        _openGroupFlyoutIndex = null;
-                        _bodyKey = UniqueKey();
-                      });
-                    },
-                  ),
-                  const Divider(height: 1, color: Color(0xFF065F46)),
-                  ListTile(
-                    dense: true,
-                    leading: Icon(
-                      Icons.hub_rounded,
-                      color: _currentSelection.topIndex == 2
-                          ? const Color(0xFF34D399)
-                          : Colors.white,
-                      size: 20,
-                    ),
-                    title: const Text(
-                      'Parent & Children (Copy Trading)',
-                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 13.5),
-                    ),
-                    trailing: const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white60, size: 14),
-                    onTap: () {
-                      _syncIframePointerInterception(false);
-                      _scaffoldKey.currentState?.closeDrawer();
-                      setState(() {
-                        _currentSelection = const _NavSelection(2, 0);
-                        _openGroupFlyoutIndex = null;
-                        _bodyKey = UniqueKey();
-                      });
-                    },
-                  ),
-                ],
-              ),
-            ),
             Expanded(
               child: ListView.builder(
                 itemCount: items.length,

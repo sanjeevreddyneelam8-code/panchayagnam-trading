@@ -94,6 +94,15 @@ class MyApp extends StatelessWidget {
               ),
             ),
             routerConfig: appRouter,
+            builder: (ctx, child) {
+              final mq = MediaQuery.of(ctx);
+              return MediaQuery(
+                data: mq.copyWith(
+                  textScaler: mq.textScaler.clamp(minScaleFactor: 0.85, maxScaleFactor: 1.08),
+                ),
+                child: child ?? const SizedBox.shrink(),
+              );
+            },
           );
         },
       ),

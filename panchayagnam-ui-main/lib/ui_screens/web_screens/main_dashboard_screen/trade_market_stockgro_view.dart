@@ -17,6 +17,45 @@ import '../../../service/theme_mode_service.dart';
 /// - Price Ladder Progress Trackers (SL -> Entry -> Live LTP -> Target 1 -> Target 2)
 /// - Multi-mode Movers (Gainers, Volume Shockers, Losers, 52W Breakouts) with live sparklines
 /// - Interactive Virtual Practice Composer (₹10,00,000 Paper Capital) with live MTM P&L
+class _StickyStockGroTabBarDelegate extends SliverPersistentHeaderDelegate {
+  final Color color;
+  final Color borderColor;
+  final TabBar tabBar;
+
+  const _StickyStockGroTabBarDelegate({
+    required this.color,
+    required this.borderColor,
+    required this.tabBar,
+  });
+
+  @override
+  double get minExtent => tabBar.preferredSize.height + 9;
+
+  @override
+  double get maxExtent => tabBar.preferredSize.height + 9;
+
+  @override
+  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
+    return Container(
+      color: color,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            child: tabBar,
+          ),
+          Divider(height: 1, color: borderColor),
+        ],
+      ),
+    );
+  }
+
+  @override
+  bool shouldRebuild(covariant _StickyStockGroTabBarDelegate oldDelegate) =>
+      color != oldDelegate.color || borderColor != oldDelegate.borderColor || tabBar != oldDelegate.tabBar;
+}
+
 class TradeMarketStockGroView extends StatefulWidget {
   final int initialTabIndex;
   const TradeMarketStockGroView({super.key, this.initialTabIndex = 0});
@@ -793,59 +832,65 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
         final textMain = isDark ? Colors.white : const Color(0xFF0F172A);
         final textSub = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
 
+        final tabBar = TabBar(
+          controller: _tabController,
+          isScrollable: true,
+          tabAlignment: TabAlignment.start,
+          labelColor: const Color(0xFF10B981),
+          unselectedLabelColor: textSub,
+          indicatorColor: const Color(0xFF10B981),
+          indicatorWeight: 3,
+          labelStyle: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13),
+          tabs: const [
+            Tab(icon: Icon(Icons.dashboard_customize_rounded, size: 17), text: 'Market Overview & Radar'),
+            Tab(icon: Icon(Icons.local_fire_department_rounded, size: 17), text: 'Alpha Trade Ideas (SEBI)'),
+            Tab(icon: Icon(Icons.query_stats_rounded, size: 17), text: 'Market Movers & Shockers'),
+            Tab(icon: Icon(Icons.manage_search_rounded, size: 17), text: 'Quant Scanners (Breakouts)'),
+            Tab(icon: Icon(Icons.smart_toy_rounded, size: 17), text: 'Panchayagnam AI Copilot'),
+            Tab(icon: Icon(Icons.emoji_events_rounded, size: 17), text: 'Alpha Leagues & Star Traders'),
+            Tab(icon: Icon(Icons.account_balance_wallet_rounded, size: 17), text: 'Virtual Practice (₹10L)'),
+          ],
+        );
+
         return Scaffold(
           backgroundColor: bg,
-          body: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // 1. Institutional Top Header (Dynamic 35-Broker Count)
-              _buildInstitutionalHeader(isDark, borderCol),
+          body: NestedScrollView(
+            headerSliverBuilder: (context, innerBoxIsScrolled) => [
+              SliverToBoxAdapter(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // 1. Institutional Top Header (Dynamic 35-Broker Count)
+                    _buildInstitutionalHeader(isDark, borderCol),
 
-              // 2. Real-Time Telemetry Bar (Breadth, FII/DII, PCR, VIX, Clock)
-              _buildMarketTelemetryStrip(isDark, borderCol),
-
-              // 3. Navigation Tab Bar
-              Container(
-                color: isDark ? const Color(0xFF0F172A) : Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-                child: TabBar(
-                  controller: _tabController,
-                  isScrollable: true,
-                  tabAlignment: TabAlignment.start,
-                  labelColor: const Color(0xFF10B981),
-                  unselectedLabelColor: textSub,
-                  indicatorColor: const Color(0xFF10B981),
-                  indicatorWeight: 3,
-                  labelStyle: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13),
-                  tabs: const [
-                    Tab(icon: Icon(Icons.dashboard_customize_rounded, size: 17), text: 'Market Overview & Radar'),
-                    Tab(icon: Icon(Icons.local_fire_department_rounded, size: 17), text: 'Alpha Trade Ideas (SEBI)'),
-                    Tab(icon: Icon(Icons.query_stats_rounded, size: 17), text: 'Market Movers & Shockers'),
-                    Tab(icon: Icon(Icons.manage_search_rounded, size: 17), text: 'Quant Scanners (Breakouts)'),
-                    Tab(icon: Icon(Icons.smart_toy_rounded, size: 17), text: 'Panchayagnam AI Copilot'),
-                    Tab(icon: Icon(Icons.emoji_events_rounded, size: 17), text: 'Alpha Leagues & Star Traders'),
-                    Tab(icon: Icon(Icons.account_balance_wallet_rounded, size: 17), text: 'Virtual Practice (₹10L)'),
+                    // 2. Real-Time Telemetry Bar (Breadth, FII/DII, PCR, VIX, Clock)
+                    _buildMarketTelemetryStrip(isDark, borderCol),
                   ],
                 ),
               ),
-              Divider(height: 1, color: borderCol),
-
-              // 4. Expanded Tab Body (smooth single-scroll inside every tab!)
-              Expanded(
-                child: TabBarView(
-                  controller: _tabController,
-                  children: [
-                    _buildMarketOverviewTab(isDark, cardBg, borderCol, textMain, textSub),
-                    _buildTradeIdeasTab(isDark, cardBg, borderCol, textMain, textSub),
-                    _buildMarketMoversTab(isDark, cardBg, borderCol, textMain, textSub),
-                    _buildQuantScannersTab(isDark, cardBg, borderCol, textMain, textSub),
-                    _buildAICopilotTab(isDark, cardBg, borderCol, textMain, textSub),
-                    _buildLeaguesAndTradersTab(isDark, cardBg, borderCol, textMain, textSub),
-                    _buildVirtualPracticeTab(isDark, cardBg, borderCol, textMain, textSub),
-                  ],
+              // 3. Pinned Navigation Tab Bar (full-page scrolling!)
+              SliverPersistentHeader(
+                pinned: true,
+                delegate: _StickyStockGroTabBarDelegate(
+                  color: isDark ? const Color(0xFF0F172A) : Colors.white,
+                  borderColor: borderCol,
+                  tabBar: tabBar,
                 ),
               ),
             ],
+            // 4. Full-Page Scrollable Tab Body
+            body: TabBarView(
+              controller: _tabController,
+              children: [
+                _buildMarketOverviewTab(isDark, cardBg, borderCol, textMain, textSub),
+                _buildTradeIdeasTab(isDark, cardBg, borderCol, textMain, textSub),
+                _buildMarketMoversTab(isDark, cardBg, borderCol, textMain, textSub),
+                _buildQuantScannersTab(isDark, cardBg, borderCol, textMain, textSub),
+                _buildAICopilotTab(isDark, cardBg, borderCol, textMain, textSub),
+                _buildLeaguesAndTradersTab(isDark, cardBg, borderCol, textMain, textSub),
+                _buildVirtualPracticeTab(isDark, cardBg, borderCol, textMain, textSub),
+              ],
+            ),
           ),
         );
       },

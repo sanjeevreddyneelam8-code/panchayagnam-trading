@@ -1020,6 +1020,8 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
         final textMain = isDark ? Colors.white : const Color(0xFF0F172A);
         final textSub = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
 
+        final isMobileW = MediaQuery.sizeOf(context).width < 760;
+
         return Scaffold(
           backgroundColor: bg,
           body: SingleChildScrollView(
@@ -1037,7 +1039,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
 
                 // 4. Main Derivatives Workspace
                 Padding(
-                  padding: const EdgeInsets.all(20),
+                  padding: EdgeInsets.fromLTRB(isMobileW ? 12 : 20, isMobileW ? 12 : 20, isMobileW ? 12 : 20, isMobileW ? 84 : 20),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -1145,72 +1147,83 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
   }
 
   Widget _buildTopHeader(bool isDark, Color borderCol) {
+    final screenW = MediaQuery.sizeOf(context).width;
+    final isMobileW = screenW < 700;
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+      padding: EdgeInsets.symmetric(horizontal: isMobileW ? 12 : 24, vertical: 14),
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF0B132B) : const Color(0xFF1E293B),
         border: Border(bottom: BorderSide(color: borderCol)),
       ),
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 16,
-        runSpacing: 10,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 16,
+            runSpacing: 12,
             children: [
-              Container(
-                padding: const EdgeInsets.all(9),
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(colors: [Color(0xFFD97706), Color(0xFFF59E0B)]),
-                  borderRadius: BorderRadius.circular(10),
-                  boxShadow: [BoxShadow(color: const Color(0xFFF59E0B).withOpacity(0.32), blurRadius: 10, offset: const Offset(0, 3))],
-                ),
-                child: const Icon(Icons.oil_barrel_rounded, color: Colors.white, size: 22),
-              ),
-              const SizedBox(width: 14),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Row(
-                    children: [
-                      const Text(
-                        'COMMODITY DERIVATIVES FLOOR',
-                        style: TextStyle(color: Colors.white, fontSize: 17.5, fontWeight: FontWeight.w900, letterSpacing: 0.4),
-                      ),
-                      const SizedBox(width: 10),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF10B981).withOpacity(0.18),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: const Color(0xFF10B981).withOpacity(0.5)),
-                        ),
-                        child: const Text(
-                          'MCX & NSE LIVE',
-                          style: TextStyle(color: Color(0xFF10B981), fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 0.4),
-                        ),
-                      ),
-                    ],
+                  Container(
+                    padding: const EdgeInsets.all(9),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(colors: [Color(0xFFD97706), Color(0xFFF59E0B)]),
+                      borderRadius: BorderRadius.circular(10),
+                      boxShadow: [BoxShadow(color: const Color(0xFFF59E0B).withOpacity(0.32), blurRadius: 10, offset: const Offset(0, 3))],
+                    ),
+                    child: const Icon(Icons.oil_barrel_rounded, color: Colors.white, size: 22),
                   ),
-                  const SizedBox(height: 3),
-                  Text(
-                    'Future Chain, Options Watchlist (ITM/ATM/OTM Greeks), Straddle Builder & Multi-Broker Replication',
-                    style: TextStyle(color: Colors.white.withOpacity(0.74), fontSize: 11.5),
+                  const SizedBox(width: 12),
+                  Flexible(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              'COMMODITY DERIVATIVES FLOOR',
+                              style: TextStyle(color: Colors.white, fontSize: isMobileW ? 14.5 : 17.5, fontWeight: FontWeight.w900, letterSpacing: 0.4),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF10B981).withOpacity(0.18),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: const Color(0xFF10B981).withOpacity(0.5)),
+                              ),
+                              child: const Text(
+                                'MCX & NSE LIVE',
+                                style: TextStyle(color: Color(0xFF10B981), fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 0.4),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          'Future Chain, Options Watchlist (ITM/ATM/OTM Greeks), Straddle Builder & Multi-Broker Replication',
+                          style: TextStyle(color: Colors.white.withOpacity(0.74), fontSize: isMobileW ? 10.5 : 11.5),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
-            ],
-          ),
 
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                width: 245,
-                height: 36,
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SizedBox(
+                    width: isMobileW ? math.min(260.0, screenW - 28) : 245,
+                    height: 36,
                 child: TextField(
                   controller: _searchCtrl,
                   style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
@@ -1284,6 +1297,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                         border: Border.all(color: (hasAcc ? const Color(0xFF38BDF8) : const Color(0xFFF59E0B)).withOpacity(0.35)),
                       ),
                       child: Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(hasAcc ? Icons.sync_rounded : Icons.account_balance_wallet_outlined, color: hasAcc ? const Color(0xFF38BDF8) : const Color(0xFFF59E0B), size: 14),
                           const SizedBox(width: 6),
@@ -1301,6 +1315,8 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
               ),
             ],
           ),
+        ],
+      ),
         ],
       ),
     );
@@ -1677,77 +1693,73 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 6,
                   children: [
-                    Text('Future Chain', style: TextStyle(color: textMain, fontSize: 16, fontWeight: FontWeight.w900)),
-                    const SizedBox(width: 10),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                      decoration: BoxDecoration(color: const Color(0xFFF59E0B).withOpacity(0.15), borderRadius: BorderRadius.circular(5)),
-                      child: Text('$_selectedExchange · $unit', style: const TextStyle(color: Color(0xFFF59E0B), fontSize: 10, fontWeight: FontWeight.w900)),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('Future Chain', style: TextStyle(color: textMain, fontSize: 16, fontWeight: FontWeight.w900)),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(color: const Color(0xFFF59E0B).withOpacity(0.15), borderRadius: BorderRadius.circular(5)),
+                          child: Text('$_selectedExchange · $unit', style: const TextStyle(color: Color(0xFFF59E0B), fontSize: 10, fontWeight: FontWeight.w900)),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                      decoration: BoxDecoration(color: accentCol.withOpacity(0.14), borderRadius: BorderRadius.circular(5)),
-                      child: Text('SUPERTREND: BULLISH BUY', style: TextStyle(color: accentCol, fontSize: 9.5, fontWeight: FontWeight.w900)),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(color: accentCol.withOpacity(0.14), borderRadius: BorderRadius.circular(5)),
+                          child: Text('SUPERTREND: BULLISH BUY', style: TextStyle(color: accentCol, fontSize: 9.5, fontWeight: FontWeight.w900)),
+                        ),
+                        Text('Exp: ${_expiryFutDate()}', style: TextStyle(color: textSub, fontSize: 12, fontWeight: FontWeight.w700)),
+                      ],
                     ),
-                    const Spacer(),
-                    Text('Exp: ${_expiryFutDate()}', style: TextStyle(color: textSub, fontSize: 12, fontWeight: FontWeight.w700)),
                   ],
                 ),
                 const SizedBox(height: 14),
 
-                // Main Contract Row + Embedded Live Sparkline
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(
+                // Main Contract Row + Embedded Live Sparkline (Responsive on all phone widths)
+                LayoutBuilder(
+                  builder: (context, cardConstraints) {
+                    final rangeBar = ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 260),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(sym, style: TextStyle(color: textMain, fontSize: 21, fontWeight: FontWeight.w900)),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Bid ₹${_formatIndianPrice(bid)}  |  Ask ₹${_formatIndianPrice(ask)}  ·  OI: $oi · Vol: $vol',
-                            style: TextStyle(color: textSub, fontSize: 12),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Flexible(child: Text('Day Low ₹${_formatIndianPrice(low)}', style: TextStyle(color: textSub, fontSize: 10.5, fontWeight: FontWeight.w700), overflow: TextOverflow.ellipsis)),
+                              const SizedBox(width: 6),
+                              Flexible(child: Text('High ₹${_formatIndianPrice(high)}', style: TextStyle(color: textSub, fontSize: 10.5, fontWeight: FontWeight.w700), overflow: TextOverflow.ellipsis)),
+                            ],
                           ),
-                          const SizedBox(height: 10),
-
-                          // Day Range Bar
-                          SizedBox(
-                            width: 260,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text('Day Low ₹${_formatIndianPrice(low)}', style: TextStyle(color: textSub, fontSize: 10.5, fontWeight: FontWeight.w700)),
-                                    Text('High ₹${_formatIndianPrice(high)}', style: TextStyle(color: textSub, fontSize: 10.5, fontWeight: FontWeight.w700)),
-                                  ],
-                                ),
-                                const SizedBox(height: 4),
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(4),
-                                  child: LinearProgressIndicator(
-                                    value: rangePos,
-                                    minHeight: 5.5,
-                                    backgroundColor: Colors.grey.withOpacity(0.2),
-                                    valueColor: AlwaysStoppedAnimation<Color>(accentCol),
-                                  ),
-                                ),
-                              ],
+                          const SizedBox(height: 4),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(4),
+                            child: LinearProgressIndicator(
+                              value: rangePos,
+                              minHeight: 5.5,
+                              backgroundColor: Colors.grey.withOpacity(0.2),
+                              valueColor: AlwaysStoppedAnimation<Color>(accentCol),
                             ),
                           ),
                         ],
                       ),
-                    ),
-
-                    // Embedded Intraday Live Sparkline
-                    Container(
-                      width: 115,
-                      height: 52,
+                    );
+                    final sparkBox = Container(
+                      width: cardConstraints.maxWidth < 540 ? 96 : 115,
+                      height: 50,
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                       decoration: BoxDecoration(
                         color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
@@ -1757,13 +1769,10 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                       child: CustomPaint(
                         painter: _CommoditySparklinePainter(points: spark, color: accentCol),
                       ),
-                    ),
-                    const SizedBox(width: 14),
-
-                    // Flashing Price & Change
-                    AnimatedContainer(
+                    );
+                    final priceBox = AnimatedContainer(
                       duration: const Duration(milliseconds: 220),
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                       decoration: BoxDecoration(
                         color: flash == 1
                             ? const Color(0xFF10B981).withOpacity(0.14)
@@ -1775,17 +1784,71 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                         children: [
                           Text(
                             '₹${_formatIndianPrice(spot)} ${isUp ? '▲' : '▼'}',
-                            style: TextStyle(color: accentCol, fontSize: 22, fontWeight: FontWeight.w900),
+                            style: TextStyle(color: accentCol, fontSize: cardConstraints.maxWidth < 540 ? 18 : 22, fontWeight: FontWeight.w900),
                           ),
                           const SizedBox(height: 2),
                           Text(
                             '${isUp ? '+' : ''}₹${diff.toStringAsFixed(2)} (${isUp ? '+' : ''}${chgPct.toStringAsFixed(2)}%)',
-                            style: TextStyle(color: accentCol, fontSize: 12, fontWeight: FontWeight.w700),
+                            style: TextStyle(color: accentCol, fontSize: 11.5, fontWeight: FontWeight.w700),
                           ),
                         ],
                       ),
-                    ),
-                  ],
+                    );
+                    if (cardConstraints.maxWidth >= 560) {
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(sym, style: TextStyle(color: textMain, fontSize: 21, fontWeight: FontWeight.w900)),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Bid ₹${_formatIndianPrice(bid)}  |  Ask ₹${_formatIndianPrice(ask)}  ·  OI: $oi · Vol: $vol',
+                                  style: TextStyle(color: textSub, fontSize: 12),
+                                ),
+                                const SizedBox(height: 10),
+                                rangeBar,
+                              ],
+                            ),
+                          ),
+                          sparkBox,
+                          const SizedBox(width: 14),
+                          priceBox,
+                        ],
+                      );
+                    }
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(
+                              child: Text(sym, style: TextStyle(color: textMain, fontSize: 20, fontWeight: FontWeight.w900), overflow: TextOverflow.ellipsis),
+                            ),
+                            const SizedBox(width: 8),
+                            priceBox,
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Bid ₹${_formatIndianPrice(bid)} | Ask ₹${_formatIndianPrice(ask)} · OI: $oi · Vol: $vol',
+                          style: TextStyle(color: textSub, fontSize: 11.5),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(child: rangeBar),
+                            const SizedBox(width: 10),
+                            sparkBox,
+                          ],
+                        ),
+                      ],
+                    );
+                  },
                 ),
 
                 const SizedBox(height: 16),
@@ -1798,8 +1861,8 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                   runSpacing: 12,
                   children: [
                     // Orderflow Bid/Ask Pressure Meter
-                    SizedBox(
-                      width: 260,
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 260),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -2245,8 +2308,11 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 4,
           children: [
             Text('1-Click Institutional Commodity Strategies ($sym ATM $atmStrike · Exp $activeExpDate)', style: TextStyle(color: textMain, fontSize: 15, fontWeight: FontWeight.w900)),
             const Text('Capital Protected (+2.0% Target / -1.0% SL)', style: TextStyle(color: Color(0xFF10B981), fontSize: 11, fontWeight: FontWeight.bold)),
@@ -2352,8 +2418,11 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
           },
         ),
         const SizedBox(height: 16),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 4,
           children: [
             Text('Best MCX Strategies Across Energy, Bullion & Base Metals', style: TextStyle(color: textMain, fontSize: 14.5, fontWeight: FontWeight.w900)),
             const Text('Real Monthly/Bi-Monthly Expiries · 2% Target / 1% SL', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11, fontWeight: FontWeight.bold)),
@@ -2588,54 +2657,51 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: moneyness == 'ATM' ? const Color(0xFFF59E0B).withOpacity(0.55) : borderCol),
       ),
-      child: Row(
-        children: [
-          Expanded(
-            flex: 3,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text(sym, style: TextStyle(color: textMain, fontSize: 14, fontWeight: FontWeight.w900)),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(color: mBg, borderRadius: BorderRadius.circular(4)),
-                      child: Text(moneyness, style: TextStyle(color: mFg, fontSize: 10, fontWeight: FontWeight.w900)),
-                    ),
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(color: (isCall ? const Color(0xFF10B981) : const Color(0xFFEF4444)).withOpacity(0.14), borderRadius: BorderRadius.circular(4)),
-                      child: Text(optType, style: TextStyle(color: isCall ? const Color(0xFF10B981) : const Color(0xFFEF4444), fontSize: 10, fontWeight: FontWeight.w900)),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '${_expiryOptDate()}  $strike $optType   ·   OI: $oi  ·  Vol: $vol  ·  IV: $iv  ·  Δ $delta',
-                  style: TextStyle(color: textSub, fontSize: 11.5, fontWeight: FontWeight.w500),
-                ),
-                const SizedBox(height: 5),
-                SizedBox(
-                  width: 180,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(3),
-                    child: LinearProgressIndicator(
-                      value: oiNorm,
-                      minHeight: 3.5,
-                      backgroundColor: Colors.grey.withOpacity(0.18),
-                      valueColor: AlwaysStoppedAnimation<Color>(isCall ? const Color(0xFF10B981) : const Color(0xFFEF4444)),
-                    ),
+      child: LayoutBuilder(
+        builder: (context, rowConstraints) {
+          final infoCol = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(sym, style: TextStyle(color: textMain, fontSize: 14, fontWeight: FontWeight.w900)),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(color: mBg, borderRadius: BorderRadius.circular(4)),
+                    child: Text(moneyness, style: TextStyle(color: mFg, fontSize: 10, fontWeight: FontWeight.w900)),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(color: (isCall ? const Color(0xFF10B981) : const Color(0xFFEF4444)).withOpacity(0.14), borderRadius: BorderRadius.circular(4)),
+                    child: Text(optType, style: TextStyle(color: isCall ? const Color(0xFF10B981) : const Color(0xFFEF4444), fontSize: 10, fontWeight: FontWeight.w900)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${_expiryOptDate()}  $strike $optType   ·   OI: $oi  ·  Vol: $vol  ·  IV: $iv  ·  Δ $delta',
+                style: TextStyle(color: textSub, fontSize: 11.5, fontWeight: FontWeight.w500),
+              ),
+              const SizedBox(height: 5),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 180),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(3),
+                  child: LinearProgressIndicator(
+                    value: oiNorm,
+                    minHeight: 3.5,
+                    backgroundColor: Colors.grey.withOpacity(0.18),
+                    valueColor: AlwaysStoppedAnimation<Color>(isCall ? const Color(0xFF10B981) : const Color(0xFFEF4444)),
                   ),
                 ),
-              ],
-            ),
-          ),
-
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
+              ),
+            ],
+          );
+          final priceCol = Column(
+            crossAxisAlignment: rowConstraints.maxWidth >= 560 ? CrossAxisAlignment.end : CrossAxisAlignment.start,
             children: [
               Text(
                 '₹${_formatIndianPrice(ltp)} ${isUp ? '▲' : '▼'}',
@@ -2647,10 +2713,8 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                 style: TextStyle(color: isUp ? const Color(0xFF10B981) : const Color(0xFFEF4444), fontSize: 11, fontWeight: FontWeight.w700),
               ),
             ],
-          ),
-          const SizedBox(width: 16),
-
-          InkWell(
+          );
+          final buyBtn = InkWell(
             onTap: () {
               OrderPlacementTicketDialog.show(context, symbol: fullContract, token: optionToken.isNotEmpty ? optionToken : null, side: 'BUY', ltp: ltp, lotSize: effectiveLot, category: 'COMMODITY');
             },
@@ -2662,9 +2726,8 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
               alignment: Alignment.center,
               child: const Text('B', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12)),
             ),
-          ),
-          const SizedBox(width: 6),
-          InkWell(
+          );
+          final sellBtn = InkWell(
             onTap: () {
               OrderPlacementTicketDialog.show(context, symbol: fullContract, token: optionToken.isNotEmpty ? optionToken : null, side: 'SELL', ltp: ltp, lotSize: effectiveLot, category: 'COMMODITY');
             },
@@ -2676,9 +2739,8 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
               alignment: Alignment.center,
               child: const Text('S', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12)),
             ),
-          ),
-          const SizedBox(width: 6),
-          Tooltip(
+          );
+          final copyBtn = Tooltip(
             message: 'Replicate across all ${CopyTradingEngine().totalAccountsCount} connected brokers',
             child: InkWell(
               onTap: () async {
@@ -2725,8 +2787,45 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                 child: const Icon(Icons.bolt_rounded, color: Color(0xFF38BDF8), size: 16),
               ),
             ),
-          ),
-        ],
+          );
+          if (rowConstraints.maxWidth >= 560) {
+            return Row(
+              children: [
+                Expanded(flex: 3, child: infoCol),
+                priceCol,
+                const SizedBox(width: 16),
+                buyBtn,
+                const SizedBox(width: 6),
+                sellBtn,
+                const SizedBox(width: 6),
+                copyBtn,
+              ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              infoCol,
+              const SizedBox(height: 10),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  priceCol,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      buyBtn,
+                      const SizedBox(width: 6),
+                      sellBtn,
+                      const SizedBox(width: 6),
+                      copyBtn,
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
       ),
     );
   }

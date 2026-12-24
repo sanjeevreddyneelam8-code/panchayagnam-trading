@@ -164,6 +164,24 @@ List<GroupMember> _buildGroupMembers(Map<String, dynamic> group) {
 // ═══════════════════════════════════════════════════════════════════════════════
 //  ROOT TAB
 // ═══════════════════════════════════════════════════════════════════════════════
+class _StickyCopyTabBarDelegate extends SliverPersistentHeaderDelegate {
+  final Widget child;
+  final double height;
+  const _StickyCopyTabBarDelegate({required this.child, required this.height});
+
+  @override
+  double get minExtent => height;
+  @override
+  double get maxExtent => height;
+
+  @override
+  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) => child;
+
+  @override
+  bool shouldRebuild(covariant _StickyCopyTabBarDelegate oldDelegate) =>
+      child != oldDelegate.child || height != oldDelegate.height;
+}
+
 class GroupOrdersTab extends StatefulWidget {
   final int initialHierarchyIndex;
   const GroupOrdersTab({super.key, this.initialHierarchyIndex = 1});
@@ -439,310 +457,316 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
 
         final isMobileW = MediaQuery.of(context).size.width < 760;
 
-        return Container(
-          color: const Color(0xFFF9FAFB),
+        final copyTabBar = TabBar(
+          controller: _tabCtrl,
+          isScrollable: isMobileW,
+          tabAlignment: isMobileW ? TabAlignment.start : TabAlignment.fill,
+          labelColor: const Color(0xFF059669),
+          unselectedLabelColor: const Color(0xFF6B7280),
+          indicatorColor: const Color(0xFF059669),
+          indicatorWeight: 3,
+          labelStyle: TextStyle(fontWeight: FontWeight.w700, fontSize: isMobileW ? 12.5 : 13.5),
+          unselectedLabelStyle: TextStyle(fontWeight: FontWeight.w500, fontSize: isMobileW ? 12.5 : 13.5),
+          tabs: [
+            Tab(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.hub_rounded, size: 17),
+                  const SizedBox(width: 8),
+                  AnimatedBuilder(
+                    animation: CopyTradingEngine(),
+                    builder: (context, _) {
+                      final count = CopyTradingEngine().totalAccountsCount;
+                      return Text('Copy Trading Matrix ($count)');
+                    },
+                  ),
+                ],
+              ),
+            ),
+            Tab(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.group_work_rounded, size: 17),
+                  const SizedBox(width: 8),
+                  Text('Copy Pools & Strategy Lab (${active.length})'),
+                ],
+              ),
+            ),
+            const Tab(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.history_rounded, size: 17),
+                  SizedBox(width: 8),
+                  Text('Replication History & Audit'),
+                ],
+              ),
+            ),
+          ],
+        );
+
+        final bannerWidget = Container(
+          padding: EdgeInsets.fromLTRB(isMobileW ? 14 : 28, isMobileW ? 12 : 20, isMobileW ? 14 : 28, isMobileW ? 12 : 16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            border: Border(bottom: BorderSide(color: Colors.grey.shade200)),
+          ),
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // ── Modern Command Center Telemetry Banner ──
-              Container(
-                padding: EdgeInsets.fromLTRB(isMobileW ? 14 : 28, isMobileW ? 12 : 20, isMobileW ? 14 : 28, isMobileW ? 12 : 16),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  border: Border(bottom: BorderSide(color: Colors.grey.shade200)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      alignment: WrapAlignment.spaceBetween,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 12,
-                      runSpacing: 10,
-                      children: [
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              padding: EdgeInsets.all(isMobileW ? 8 : 10),
-                              decoration: BoxDecoration(
-                                gradient: const LinearGradient(
-                                  colors: [Color(0xFF047857), Color(0xFF022C22)],
-                                ),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Icon(Icons.people_alt_rounded, color: Colors.white, size: isMobileW ? 20 : 24),
-                            ),
-                            const SizedBox(width: 12),
-                            Flexible(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Wrap(
-                                    spacing: 8,
-                                    runSpacing: 4,
-                                    crossAxisAlignment: WrapCrossAlignment.center,
-                                    children: [
-                                      Text(
-                                        'Parent & Children Copy Trading',
-                                        style: TextStyle(fontSize: isMobileW ? 16.5 : 20, fontWeight: FontWeight.w800, color: const Color(0xFF111827)),
-                                      ),
-                                      const Chip(
-                                        label: Text('eToro Multi-Broker Mode', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF047857))),
-                                        backgroundColor: Color(0xFFF5F3FF),
-                                        visualDensity: VisualDensity.compact,
-                                        padding: EdgeInsets.zero,
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    'Real-time multi-account replication mirroring Master trades simultaneously across 8 connected broker accounts.',
-                                    style: TextStyle(fontSize: isMobileW ? 11.5 : 12.5, color: Colors.grey.shade600),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                runSpacing: 10,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        padding: EdgeInsets.all(isMobileW ? 8 : 10),
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            colors: [Color(0xFF047857), Color(0xFF022C22)],
+                          ),
+                          borderRadius: BorderRadius.circular(12),
                         ),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
+                        child: Icon(Icons.people_alt_rounded, color: Colors.white, size: isMobileW ? 20 : 24),
+                      ),
+                      const SizedBox(width: 12),
+                      Flexible(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            ElevatedButton.icon(
-                              onPressed: () => _openAddBrokerAccountDialog(context),
-                              icon: const Icon(Icons.add_rounded, size: 16),
-                              label: const Text('Add Demat', style: TextStyle(fontSize: 12)),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF1D4ED8),
-                                foregroundColor: Colors.white,
-                                padding: EdgeInsets.symmetric(horizontal: isMobileW ? 10 : 16, vertical: isMobileW ? 9 : 12),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                              ),
-                            ),
-                            ElevatedButton.icon(
-                              onPressed: _isTestingSignal ? null : () => _simulateMasterCopySignal(groups),
-                              icon: _isTestingSignal
-                                  ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                                  : const Icon(Icons.flash_on_rounded, size: 16),
-                              label: Text(_isTestingSignal ? 'Mirroring...' : '⚡ Test Copy Trade', style: const TextStyle(fontSize: 12)),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF059669),
-                                foregroundColor: Colors.white,
-                                padding: EdgeInsets.symmetric(horizontal: isMobileW ? 10 : 16, vertical: isMobileW ? 9 : 12),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                              ),
-                            ),
-                            ElevatedButton.icon(
-                              onPressed: _openAddGroupDialog,
-                              icon: const Icon(Icons.playlist_add_rounded, size: 16),
-                              label: const Text('New Copy Pool', style: TextStyle(fontSize: 12)),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF475569),
-                                foregroundColor: Colors.white,
-                                padding: EdgeInsets.symmetric(horizontal: isMobileW ? 10 : 16, vertical: isMobileW ? 9 : 12),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Modern Telemetry Strip (2-up grid on mobile so labels are never vertical)
-                    AnimatedBuilder(
-                      animation: CopyTradingEngine(),
-                      builder: (context, _) {
-                        final engine = CopyTradingEngine();
-                        final master = engine.masterAccount;
-                        final hasMaster = engine.hasConnectedAccount && master.clientId.isNotEmpty && master.broker != 'NONE';
-                        final val = hasMaster ? '${master.name} (${master.broker} ${master.clientId})' : 'NO MASTER DEMAT';
-                        final sub = hasMaster ? 'Master Live & Broadcasting 🟢' : 'Connect Demat to activate copy trading';
-                        final pooled = engine.pooledCapital;
-                        final pooledStr = pooled > 0 ? NumberFormat.currency(locale: 'en_IN', symbol: '₹').format(pooled) : '₹0.00';
-                        final count = engine.totalAccountsCount;
-                        final followers = engine.childAccounts.length;
-                        final active = engine.activeChildAccounts.length;
-
-                        return LayoutBuilder(
-                          builder: (context, constraints) {
-                            final maxW = constraints.maxWidth;
-                            if (maxW >= 820) {
-                              return Row(
-                                children: [
-                                  Expanded(
-                                    child: _buildTopStatCard(
-                                      label: 'MASTER DEMAT ACCOUNT',
-                                      value: val,
-                                      subtext: sub,
-                                      color: hasMaster ? const Color(0xFF059669) : const Color(0xFFD97706),
-                                      icon: Icons.shield_rounded,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: _buildTopStatCard(
-                                      label: 'POOLED LIQUID CAPITAL',
-                                      value: pooledStr,
-                                      subtext: count > 0 ? 'Pooled across $count Broker Demats' : 'No accounts synced',
-                                      color: const Color(0xFF059669),
-                                      icon: Icons.account_balance_wallet_rounded,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: _buildTopStatCard(
-                                      label: 'CONNECTED FOLLOWER DEMATS',
-                                      value: '$active / $followers Accounts Active',
-                                      subtext: followers > 0 ? 'Mirroring Master trades' : 'Click Master Accounts to link childs',
-                                      color: const Color(0xFF059669),
-                                      icon: Icons.hub_rounded,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: _buildTopStatCard(
-                                      label: 'REPLICATION LATENCY',
-                                      value: '11ms Ultra-Low Latency',
-                                      subtext: '100% Replication Rate',
-                                      color: const Color(0xFFD97706),
-                                      icon: Icons.speed_rounded,
-                                    ),
-                                  ),
-                                ],
-                              );
-                            }
-                            final halfW = (maxW - 8) / 2;
-                            return Wrap(
+                            Wrap(
                               spacing: 8,
-                              runSpacing: 8,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
-                                SizedBox(
-                                  width: halfW,
-                                  child: _buildTopStatCard(
-                                    label: 'MASTER DEMAT',
-                                    value: val,
-                                    subtext: hasMaster ? 'Broadcasting 🟢' : 'Tap to connect',
-                                    color: hasMaster ? const Color(0xFF059669) : const Color(0xFFD97706),
-                                    icon: Icons.shield_rounded,
-                                  ),
+                                Text(
+                                  'Parent & Children Copy Trading',
+                                  style: TextStyle(fontSize: isMobileW ? 16.5 : 20, fontWeight: FontWeight.w800, color: const Color(0xFF111827)),
                                 ),
-                                SizedBox(
-                                  width: halfW,
-                                  child: _buildTopStatCard(
-                                    label: 'POOLED CAPITAL',
-                                    value: pooledStr,
-                                    subtext: '$count Broker Demats',
-                                    color: const Color(0xFF059669),
-                                    icon: Icons.account_balance_wallet_rounded,
-                                  ),
-                                ),
-                                SizedBox(
-                                  width: halfW,
-                                  child: _buildTopStatCard(
-                                    label: 'FOLLOWER DEMATS',
-                                    value: '$active / $followers Active',
-                                    subtext: followers > 0 ? 'Mirroring Master' : 'Link childs below',
-                                    color: const Color(0xFF059669),
-                                    icon: Icons.hub_rounded,
-                                  ),
-                                ),
-                                SizedBox(
-                                  width: halfW,
-                                  child: _buildTopStatCard(
-                                    label: 'COPY LATENCY',
-                                    value: '11ms Ultra-Low',
-                                    subtext: '100% Synced',
-                                    color: const Color(0xFFD97706),
-                                    icon: Icons.speed_rounded,
-                                  ),
+                                const Chip(
+                                  label: Text('eToro Multi-Broker Mode', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF047857))),
+                                  backgroundColor: Color(0xFFF5F3FF),
+                                  visualDensity: VisualDensity.compact,
+                                  padding: EdgeInsets.zero,
                                 ),
                               ],
-                            );
-                          },
-                        );
-                      },
-                    ),
-                  ],
-                ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              'Real-time multi-account replication mirroring Master trades simultaneously across 8 connected broker accounts.',
+                              style: TextStyle(fontSize: isMobileW ? 11.5 : 12.5, color: Colors.grey.shade600),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      ElevatedButton.icon(
+                        onPressed: () => _openAddBrokerAccountDialog(context),
+                        icon: const Icon(Icons.add_rounded, size: 16),
+                        label: const Text('Add Demat', style: TextStyle(fontSize: 12)),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF1D4ED8),
+                          foregroundColor: Colors.white,
+                          padding: EdgeInsets.symmetric(horizontal: isMobileW ? 10 : 16, vertical: isMobileW ? 9 : 12),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                      ),
+                      ElevatedButton.icon(
+                        onPressed: _isTestingSignal ? null : () => _simulateMasterCopySignal(groups),
+                        icon: _isTestingSignal
+                            ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                            : const Icon(Icons.flash_on_rounded, size: 16),
+                        label: Text(_isTestingSignal ? 'Mirroring...' : '⚡ Test Copy Trade', style: const TextStyle(fontSize: 12)),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF059669),
+                          foregroundColor: Colors.white,
+                          padding: EdgeInsets.symmetric(horizontal: isMobileW ? 10 : 16, vertical: isMobileW ? 9 : 12),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                      ),
+                      ElevatedButton.icon(
+                        onPressed: _openAddGroupDialog,
+                        icon: const Icon(Icons.playlist_add_rounded, size: 16),
+                        label: const Text('New Copy Pool', style: TextStyle(fontSize: 12)),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF475569),
+                          foregroundColor: Colors.white,
+                          padding: EdgeInsets.symmetric(horizontal: isMobileW ? 10 : 16, vertical: isMobileW ? 9 : 12),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ),
+              const SizedBox(height: 12),
 
-              // ── Modern TabBar (Scrollable on mobile so tabs never overlap) ──
-              Container(
-                width: double.infinity,
-                color: Colors.white,
-                padding: EdgeInsets.symmetric(horizontal: isMobileW ? 8 : 24),
-                child: TabBar(
-                  controller: _tabCtrl,
-                  isScrollable: isMobileW,
-                  tabAlignment: isMobileW ? TabAlignment.start : TabAlignment.fill,
-                  labelColor: const Color(0xFF059669),
-                  unselectedLabelColor: const Color(0xFF6B7280),
-                  indicatorColor: const Color(0xFF059669),
-                  indicatorWeight: 3,
-                  labelStyle: TextStyle(fontWeight: FontWeight.w700, fontSize: isMobileW ? 12.5 : 13.5),
-                  unselectedLabelStyle: TextStyle(fontWeight: FontWeight.w500, fontSize: isMobileW ? 12.5 : 13.5),
-                  tabs: [
-                    Tab(
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
+              // Modern Telemetry Strip (2-up grid on mobile so labels are never vertical)
+              AnimatedBuilder(
+                animation: CopyTradingEngine(),
+                builder: (context, _) {
+                  final engine = CopyTradingEngine();
+                  final master = engine.masterAccount;
+                  final hasMaster = engine.hasConnectedAccount && master.clientId.isNotEmpty && master.broker != 'NONE';
+                  final val = hasMaster ? '${master.name} (${master.broker} ${master.clientId})' : 'NO MASTER DEMAT';
+                  final sub = hasMaster ? 'Master Live & Broadcasting 🟢' : 'Connect Demat to activate copy trading';
+                  final pooled = engine.pooledCapital;
+                  final pooledStr = pooled > 0 ? NumberFormat.currency(locale: 'en_IN', symbol: '₹').format(pooled) : '₹0.00';
+                  final count = engine.totalAccountsCount;
+                  final followers = engine.childAccounts.length;
+                  final active = engine.activeChildAccounts.length;
+
+                  return LayoutBuilder(
+                    builder: (context, constraints) {
+                      final maxW = constraints.maxWidth;
+                      if (maxW >= 820) {
+                        return Row(
+                          children: [
+                            Expanded(
+                              child: _buildTopStatCard(
+                                label: 'MASTER DEMAT ACCOUNT',
+                                value: val,
+                                subtext: sub,
+                                color: hasMaster ? const Color(0xFF059669) : const Color(0xFFD97706),
+                                icon: Icons.shield_rounded,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: _buildTopStatCard(
+                                label: 'POOLED LIQUID CAPITAL',
+                                value: pooledStr,
+                                subtext: count > 0 ? 'Pooled across $count Broker Demats' : 'No accounts synced',
+                                color: const Color(0xFF059669),
+                                icon: Icons.account_balance_wallet_rounded,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: _buildTopStatCard(
+                                label: 'CONNECTED FOLLOWER DEMATS',
+                                value: '$active / $followers Accounts Active',
+                                subtext: followers > 0 ? 'Mirroring Master trades' : 'Click Master Accounts to link childs',
+                                color: const Color(0xFF059669),
+                                icon: Icons.hub_rounded,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: _buildTopStatCard(
+                                label: 'REPLICATION LATENCY',
+                                value: '11ms Ultra-Low Latency',
+                                subtext: '100% Replication Rate',
+                                color: const Color(0xFFD97706),
+                                icon: Icons.speed_rounded,
+                              ),
+                            ),
+                          ],
+                        );
+                      }
+                      final halfW = (maxW - 8) / 2;
+                      return Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
                         children: [
-                          const Icon(Icons.hub_rounded, size: 17),
-                          const SizedBox(width: 8),
-                          AnimatedBuilder(
-                            animation: CopyTradingEngine(),
-                            builder: (context, _) {
-                              final count = CopyTradingEngine().totalAccountsCount;
-                              return Text('Copy Trading Matrix ($count)');
-                            },
+                          SizedBox(
+                            width: halfW,
+                            child: _buildTopStatCard(
+                              label: 'MASTER DEMAT',
+                              value: val,
+                              subtext: hasMaster ? 'Broadcasting 🟢' : 'Tap to connect',
+                              color: hasMaster ? const Color(0xFF059669) : const Color(0xFFD97706),
+                              icon: Icons.shield_rounded,
+                            ),
+                          ),
+                          SizedBox(
+                            width: halfW,
+                            child: _buildTopStatCard(
+                              label: 'POOLED CAPITAL',
+                              value: pooledStr,
+                              subtext: '$count Broker Demats',
+                              color: const Color(0xFF059669),
+                              icon: Icons.account_balance_wallet_rounded,
+                            ),
+                          ),
+                          SizedBox(
+                            width: halfW,
+                            child: _buildTopStatCard(
+                              label: 'FOLLOWER DEMATS',
+                              value: '$active / $followers Active',
+                              subtext: followers > 0 ? 'Mirroring Master' : 'Link childs below',
+                              color: const Color(0xFF059669),
+                              icon: Icons.hub_rounded,
+                            ),
+                          ),
+                          SizedBox(
+                            width: halfW,
+                            child: _buildTopStatCard(
+                              label: 'COPY LATENCY',
+                              value: '11ms Ultra-Low',
+                              subtext: '100% Synced',
+                              color: const Color(0xFFD97706),
+                              icon: Icons.speed_rounded,
+                            ),
                           ),
                         ],
-                      ),
-                    ),
-                    Tab(
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.group_work_rounded, size: 17),
-                          const SizedBox(width: 8),
-                          Text('Copy Pools & Strategy Lab (${active.length})'),
-                        ],
-                      ),
-                    ),
-                    const Tab(
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.history_rounded, size: 17),
-                          SizedBox(width: 8),
-                          Text('Replication History & Audit'),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+                      );
+                    },
+                  );
+                },
               ),
+            ],
+          ),
+        );
 
-              // ── TabBarView ──
-              Expanded(
-                child: TabBarView(
-                  controller: _tabCtrl,
-                  children: [
-                    _buildFollowerAccountsTab(groups),
-                    SingleChildScrollView(
-                      padding: EdgeInsets.fromLTRB(isMobileW ? 12 : 28, isMobileW ? 12 : 20, isMobileW ? 12 : 28, isMobileW ? 76 : 32),
-                      child: Column(
-                        children: [_buildGroupsCard(ctx, groups, state, isLoading)],
-                      ),
+        return Container(
+          color: const Color(0xFFF9FAFB),
+          child: NestedScrollView(
+            headerSliverBuilder: (context, innerBoxIsScrolled) => [
+              SliverToBoxAdapter(child: bannerWidget),
+              SliverPersistentHeader(
+                pinned: true,
+                delegate: _StickyCopyTabBarDelegate(
+                  height: copyTabBar.preferredSize.height + 1,
+                  child: Container(
+                    width: double.infinity,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      border: Border(bottom: BorderSide(color: Colors.grey.shade200)),
                     ),
-                    BlocProvider.value(
-                      value: context.read<GroupPositionsBloc>(),
-                      child: _HistoryTab(groups: groups, pyId: _pyId),
-                    ),
-                  ],
+                    padding: EdgeInsets.symmetric(horizontal: isMobileW ? 8 : 24),
+                    child: copyTabBar,
+                  ),
                 ),
               ),
             ],
+            body: TabBarView(
+              controller: _tabCtrl,
+              children: [
+                _buildFollowerAccountsTab(groups),
+                SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(isMobileW ? 12 : 28, isMobileW ? 12 : 20, isMobileW ? 12 : 28, isMobileW ? 76 : 32),
+                  child: Column(
+                    children: [_buildGroupsCard(ctx, groups, state, isLoading)],
+                  ),
+                ),
+                BlocProvider.value(
+                  value: context.read<GroupPositionsBloc>(),
+                  child: _HistoryTab(groups: groups, pyId: _pyId),
+                ),
+              ],
+            ),
           ),
         );
       },
