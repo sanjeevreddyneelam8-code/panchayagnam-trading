@@ -640,6 +640,8 @@ class _TabBar extends StatelessWidget {
       ),
       child: TabBar(
         controller: controller,
+        isScrollable: MediaQuery.of(context).size.width < 760,
+        tabAlignment: MediaQuery.of(context).size.width < 760 ? TabAlignment.start : TabAlignment.fill,
         indicator: BoxDecoration(
           gradient: const LinearGradient(
             colors: [Color(0xFF059669), Color(0xFF064E3B)],

@@ -231,6 +231,8 @@ class _AnimatedAppBarState extends State<_AnimatedAppBar>
               // Tab Bar
               TabBar(
                 controller: widget.tabController,
+                isScrollable: MediaQuery.of(context).size.width < 760,
+                tabAlignment: MediaQuery.of(context).size.width < 760 ? TabAlignment.start : TabAlignment.fill,
                 tabs: widget.navItems.asMap().entries.map((entry) {
                   final i = entry.key;
                   final item = entry.value;

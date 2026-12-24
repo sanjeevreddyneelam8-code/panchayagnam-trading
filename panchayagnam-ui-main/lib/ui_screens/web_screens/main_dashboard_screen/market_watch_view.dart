@@ -922,16 +922,23 @@ class _MarketWatchViewState extends State<MarketWatchView> {
                       ),
                     ],
                   ),
-                  child: Column(
-                    children: [
-                      // Table Header
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                        decoration: BoxDecoration(
-                          color: isDark ? const Color(0xFF162032) : const Color(0xFFF8FAFC),
-                          borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
-                          border: Border(bottom: BorderSide(color: borderCol)),
-                        ),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final tableW = constraints.maxWidth < 820 ? 820.0 : constraints.maxWidth;
+                      return SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: SizedBox(
+                          width: tableW,
+                          child: Column(
+                            children: [
+                              // Table Header
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                                decoration: BoxDecoration(
+                                  color: isDark ? const Color(0xFF162032) : const Color(0xFFF8FAFC),
+                                  borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
+                                  border: Border(bottom: BorderSide(color: borderCol)),
+                                ),
                         child: Row(
                           children: [
                             Expanded(flex: 3, child: Text('INSTRUMENT', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: textSub))),
@@ -1192,7 +1199,11 @@ class _MarketWatchViewState extends State<MarketWatchView> {
                           );
                         },
                       ),
-                    ],
+                            ],
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ),
               ],

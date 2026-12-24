@@ -445,16 +445,23 @@ class _OrdersViewState extends State<OrdersView> {
                   BoxShadow(color: Colors.black.withOpacity(0.02), blurRadius: 8, offset: const Offset(0, 2)),
                 ],
               ),
-              child: Column(
-                children: [
-                  // Table Header
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                    decoration: const BoxDecoration(
-                      color: Color(0xFFF8FAFC),
-                      borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
-                      border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
-                    ),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final tableW = constraints.maxWidth < 820 ? 820.0 : constraints.maxWidth;
+                  return SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: SizedBox(
+                      width: tableW,
+                      child: Column(
+                        children: [
+                          // Table Header
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFF8FAFC),
+                              borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+                              border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
+                            ),
                     child: const Row(
                       children: [
                         Expanded(flex: 2, child: Text('TIME / REF', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF64748B)))),
@@ -622,12 +629,16 @@ class _OrdersViewState extends State<OrdersView> {
                                 ),
                               ),
                             ],
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-                ],
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
               ),
             ),
           ],
@@ -1520,16 +1531,23 @@ class _PositionsViewState extends State<PositionsView> {
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(color: const Color(0xFFE2E8F0)),
                 ),
-                child: Column(
-                  children: [
-                    // Table Header
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-                      decoration: const BoxDecoration(
-                        color: Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
-                        border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
-                      ),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final tableW = constraints.maxWidth < 800 ? 800.0 : constraints.maxWidth;
+                    return SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: SizedBox(
+                        width: tableW,
+                        child: Column(
+                          children: [
+                            // Table Header
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                              decoration: const BoxDecoration(
+                                color: Color(0xFFF8FAFC),
+                                borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
+                                border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
+                              ),
                       child: const Row(
                         children: [
                           Expanded(flex: 3, child: Text('CONTRACT / PRODUCT', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF64748B)))),
@@ -1821,7 +1839,11 @@ class _PositionsViewState extends State<PositionsView> {
                         );
                       },
                     ),
-                  ],
+                          ],
+                        ),
+                      ),
+                    );
+                  },
                 ),
               ),
           ],
@@ -2379,16 +2401,23 @@ class _HoldingsViewState extends State<HoldingsView> {
             borderRadius: BorderRadius.circular(10),
             border: Border.all(color: const Color(0xFFE2E8F0)),
           ),
-          child: Column(
-            children: [
-              // Header
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                decoration: const BoxDecoration(
-                  color: Color(0xFFF8FAFC),
-                  borderRadius: BorderRadius.only(topLeft: Radius.circular(10), topRight: Radius.circular(10)),
-                  border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
-                ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final tableW = constraints.maxWidth < 900 ? 900.0 : constraints.maxWidth;
+              return SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SizedBox(
+                  width: tableW,
+                  child: Column(
+                    children: [
+                      // Header
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.only(topLeft: Radius.circular(10), topRight: Radius.circular(10)),
+                          border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
+                        ),
                 child: const Row(
                   children: [
                     Expanded(flex: 3, child: Text('CLIENT / DEMAT ID', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
@@ -2665,7 +2694,11 @@ class _HoldingsViewState extends State<HoldingsView> {
                     );
                   },
                 ),
-            ],
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
         ),
       ],
@@ -2795,16 +2828,23 @@ class _HoldingsViewState extends State<HoldingsView> {
             borderRadius: BorderRadius.circular(10),
             border: Border.all(color: const Color(0xFFE2E8F0)),
           ),
-          child: Column(
-            children: [
-              // Table Header
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-                decoration: const BoxDecoration(
-                  color: Color(0xFFF8FAFC),
-                  borderRadius: BorderRadius.only(topLeft: Radius.circular(10), topRight: Radius.circular(10)),
-                  border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
-                ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final tableW = constraints.maxWidth < 860 ? 860.0 : constraints.maxWidth;
+              return SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SizedBox(
+                  width: tableW,
+                  child: Column(
+                    children: [
+                      // Table Header
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.only(topLeft: Radius.circular(10), topRight: Radius.circular(10)),
+                          border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
+                        ),
                 child: const Row(
                   children: [
                     Expanded(flex: 3, child: Text('INSTRUMENT & ISIN', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
@@ -3000,7 +3040,11 @@ class _HoldingsViewState extends State<HoldingsView> {
                   );
                 },
               ),
-            ],
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
         ),
       ],
@@ -4631,6 +4675,8 @@ class _ReportsViewState extends State<ReportsView> with SingleTickerProviderStat
               ),
               child: TabBar(
                 controller: _tabController,
+                isScrollable: MediaQuery.of(context).size.width < 760,
+                tabAlignment: MediaQuery.of(context).size.width < 760 ? TabAlignment.start : TabAlignment.fill,
                 indicatorColor: const Color(0xFF059669),
                 labelColor: const Color(0xFF059669),
                 unselectedLabelColor: const Color(0xFF64748B),
@@ -4669,15 +4715,23 @@ class _ReportsViewState extends State<ReportsView> with SingleTickerProviderStat
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: const Color(0xFFE2E8F0)),
       ),
-      child: Column(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-            decoration: const BoxDecoration(
-              color: Color(0xFFF8FAFC),
-              borderRadius: BorderRadius.only(topLeft: Radius.circular(10), topRight: Radius.circular(10)),
-              border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
-            ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final tableW = constraints.maxWidth < 920 ? 920.0 : constraints.maxWidth;
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(
+              width: tableW,
+              height: constraints.maxHeight,
+              child: Column(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                    decoration: const BoxDecoration(
+                      color: Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.only(topLeft: Radius.circular(10), topRight: Radius.circular(10)),
+                      border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
+                    ),
             child: const Row(
               children: [
                 Expanded(flex: 3, child: Text('DATE & TIME', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
@@ -4744,7 +4798,11 @@ class _ReportsViewState extends State<ReportsView> with SingleTickerProviderStat
               },
             ),
           ),
-        ],
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -5254,6 +5312,8 @@ class _SettingsViewState extends State<SettingsView> with SingleTickerProviderSt
               ),
               child: TabBar(
                 controller: _tabController,
+                isScrollable: MediaQuery.of(context).size.width < 760,
+                tabAlignment: MediaQuery.of(context).size.width < 760 ? TabAlignment.start : TabAlignment.fill,
                 indicatorColor: const Color(0xFF059669),
                 labelColor: const Color(0xFF059669),
                 unselectedLabelColor: const Color(0xFF64748B),

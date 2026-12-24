@@ -2890,99 +2890,117 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-                  decoration: BoxDecoration(color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(8)),
-                  child: const Row(
-                    children: [
-                      Expanded(flex: 2, child: Text('CALL OI BAR', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900))),
-                      Expanded(child: Text('IV / Δ', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900))),
-                      Expanded(child: Text('CALL LTP', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: Color(0xFF10B981)))),
-                      Expanded(child: Text('STRIKE', textAlign: TextAlign.center, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900))),
-                      Expanded(child: Text('PUT LTP', textAlign: TextAlign.right, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: Color(0xFFEF4444)))),
-                      Expanded(child: Text('IV / Δ', textAlign: TextAlign.right, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900))),
-                      Expanded(flex: 2, child: Text('PUT OI BAR', textAlign: TextAlign.right, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900))),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 8),
                 Expanded(
-                  child: ListView.separated(
-                    itemCount: strikes.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1),
-                    itemBuilder: (_, idx) {
-                      final r = strikes[idx];
-                      final strike = r['strike'] as int;
-                      final ceLtp = r['ceLtp'] as double;
-                      final peLtp = r['peLtp'] as double;
-                      final ceOiNorm = r['ceOiNorm'] as double;
-                      final peOiNorm = r['peOiNorm'] as double;
-                      final isAtm = r['ceMoneyness'] == 'ATM';
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final tableW = constraints.maxWidth < 740 ? 740.0 : constraints.maxWidth;
+                      return SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: SizedBox(
+                          width: tableW,
+                          height: constraints.maxHeight,
+                          child: Column(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                                decoration: BoxDecoration(color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(8)),
+                                child: const Row(
+                                  children: [
+                                    Expanded(flex: 2, child: Text('CALL OI BAR', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900))),
+                                    Expanded(child: Text('IV / Δ', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900))),
+                                    Expanded(child: Text('CALL LTP', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: Color(0xFF10B981)))),
+                                    Expanded(child: Text('STRIKE', textAlign: TextAlign.center, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900))),
+                                    Expanded(child: Text('PUT LTP', textAlign: TextAlign.right, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: Color(0xFFEF4444)))),
+                                    Expanded(child: Text('IV / Δ', textAlign: TextAlign.right, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900))),
+                                    Expanded(flex: 2, child: Text('PUT OI BAR', textAlign: TextAlign.right, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900))),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Expanded(
+                                child: ListView.separated(
+                                  itemCount: strikes.length,
+                                  separatorBuilder: (_, __) => const Divider(height: 1),
+                                  itemBuilder: (_, idx) {
+                                    final r = strikes[idx];
+                                    final strike = r['strike'] as int;
+                                    final ceLtp = r['ceLtp'] as double;
+                                    final peLtp = r['peLtp'] as double;
+                                    final ceOiNorm = r['ceOiNorm'] as double;
+                                    final peOiNorm = r['peOiNorm'] as double;
+                                    final isAtm = r['ceMoneyness'] == 'ATM';
 
-                      return Container(
-                        color: isAtm ? const Color(0xFFF59E0B).withOpacity(0.12) : Colors.transparent,
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              flex: 2,
-                              child: Row(
-                                children: [
-                                  SizedBox(width: 44, child: Text('${r['ceOi']}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-                                  Expanded(
-                                    child: FractionallySizedBox(
-                                      alignment: Alignment.centerLeft,
-                                      widthFactor: ceOiNorm,
-                                      child: Container(height: 7, decoration: BoxDecoration(color: const Color(0xFF10B981).withOpacity(0.65), borderRadius: BorderRadius.circular(3))),
-                                    ),
-                                  ),
-                                ],
+                                    return Container(
+                                      color: isAtm ? const Color(0xFFF59E0B).withOpacity(0.12) : Colors.transparent,
+                                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                      child: Row(
+                                        children: [
+                                          Expanded(
+                                            flex: 2,
+                                            child: Row(
+                                              children: [
+                                                SizedBox(width: 44, child: Text('${r['ceOi']}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+                                                Expanded(
+                                                  child: FractionallySizedBox(
+                                                    alignment: Alignment.centerLeft,
+                                                    widthFactor: ceOiNorm,
+                                                    child: Container(height: 7, decoration: BoxDecoration(color: const Color(0xFF10B981).withOpacity(0.65), borderRadius: BorderRadius.circular(3))),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          Expanded(child: Text('${r['ceIv']} / ${r['ceDelta']}', style: const TextStyle(fontSize: 10.5, color: Color(0xFF94A3B8)))),
+                                          Expanded(
+                                            child: InkWell(
+                                              onTap: () {
+                                                Navigator.pop(ctx);
+                                                OrderPlacementTicketDialog.show(context, symbol: '$sym $strike CE', side: 'BUY', ltp: ceLtp, lotSize: lot, category: 'COMMODITY');
+                                              },
+                                              child: Text('₹$ceLtp', style: const TextStyle(color: Color(0xFF10B981), fontWeight: FontWeight.bold, fontSize: 12.5)),
+                                            ),
+                                          ),
+                                          Expanded(
+                                            child: Text(
+                                              isAtm ? '$strike ATM' : '$strike',
+                                              textAlign: TextAlign.center,
+                                              style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5, color: isAtm ? const Color(0xFFF59E0B) : null),
+                                            ),
+                                          ),
+                                          Expanded(
+                                            child: InkWell(
+                                              onTap: () {
+                                                Navigator.pop(ctx);
+                                                OrderPlacementTicketDialog.show(context, symbol: '$sym $strike PE', side: 'BUY', ltp: peLtp, lotSize: lot, category: 'COMMODITY');
+                                              },
+                                              child: Text('₹$peLtp', textAlign: TextAlign.right, style: const TextStyle(color: Color(0xFFEF4444), fontWeight: FontWeight.bold, fontSize: 12.5)),
+                                            ),
+                                          ),
+                                          Expanded(child: Text('${r['peIv']} / ${r['peDelta']}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 10.5, color: Color(0xFF94A3B8)))),
+                                          Expanded(
+                                            flex: 2,
+                                            child: Row(
+                                              children: [
+                                                Expanded(
+                                                  child: FractionallySizedBox(
+                                                    alignment: Alignment.centerRight,
+                                                    widthFactor: peOiNorm,
+                                                    child: Container(height: 7, decoration: BoxDecoration(color: const Color(0xFFEF4444).withOpacity(0.65), borderRadius: BorderRadius.circular(3))),
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 6),
+                                                SizedBox(width: 44, child: Text('${r['peOi']}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  },
+                                ),
                               ),
-                            ),
-                            Expanded(child: Text('${r['ceIv']} / ${r['ceDelta']}', style: const TextStyle(fontSize: 10.5, color: Color(0xFF94A3B8)))),
-                            Expanded(
-                              child: InkWell(
-                                onTap: () {
-                                  Navigator.pop(ctx);
-                                  OrderPlacementTicketDialog.show(context, symbol: '$sym $strike CE', side: 'BUY', ltp: ceLtp, lotSize: lot, category: 'COMMODITY');
-                                },
-                                child: Text('₹$ceLtp', style: const TextStyle(color: Color(0xFF10B981), fontWeight: FontWeight.bold, fontSize: 12.5)),
-                              ),
-                            ),
-                            Expanded(
-                              child: Text(
-                                isAtm ? '$strike ATM' : '$strike',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5, color: isAtm ? const Color(0xFFF59E0B) : null),
-                              ),
-                            ),
-                            Expanded(
-                              child: InkWell(
-                                onTap: () {
-                                  Navigator.pop(ctx);
-                                  OrderPlacementTicketDialog.show(context, symbol: '$sym $strike PE', side: 'BUY', ltp: peLtp, lotSize: lot, category: 'COMMODITY');
-                                },
-                                child: Text('₹$peLtp', textAlign: TextAlign.right, style: const TextStyle(color: Color(0xFFEF4444), fontWeight: FontWeight.bold, fontSize: 12.5)),
-                              ),
-                            ),
-                            Expanded(child: Text('${r['peIv']} / ${r['peDelta']}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 10.5, color: Color(0xFF94A3B8)))),
-                            Expanded(
-                              flex: 2,
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: FractionallySizedBox(
-                                      alignment: Alignment.centerRight,
-                                      widthFactor: peOiNorm,
-                                      child: Container(height: 7, decoration: BoxDecoration(color: const Color(0xFFEF4444).withOpacity(0.65), borderRadius: BorderRadius.circular(3))),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  SizedBox(width: 44, child: Text('${r['peOi']}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-                                ],
-                              ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       );
                     },

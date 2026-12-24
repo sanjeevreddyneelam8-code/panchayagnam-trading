@@ -2234,11 +2234,18 @@ class _DashboardTabState extends State<DashboardTab> {
               borderRadius: BorderRadius.circular(8),
               border: Border.all(color: const Color(0xFFE2E8F0)),
             ),
-            child: Column(
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  color: const Color(0xFFF8FAFC),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final tableW = constraints.maxWidth < 740 ? 740.0 : constraints.maxWidth;
+                return SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: SizedBox(
+                    width: tableW,
+                    child: Column(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                          color: const Color(0xFFF8FAFC),
                   child: const Row(
                     children: [
                       Expanded(flex: 3, child: Text('INSTRUMENT', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF64748B)))),
@@ -2299,7 +2306,11 @@ class _DashboardTabState extends State<DashboardTab> {
                     );
                   },
                 ),
-              ],
+                      ],
+                    ),
+                  ),
+                );
+              },
             ),
           ),
           ],
@@ -2381,11 +2392,18 @@ class _DashboardTabState extends State<DashboardTab> {
               borderRadius: BorderRadius.circular(8),
               border: Border.all(color: const Color(0xFFE2E8F0)),
             ),
-            child: Column(
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  color: const Color(0xFFF8FAFC),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final tableW = constraints.maxWidth < 740 ? 740.0 : constraints.maxWidth;
+                return SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: SizedBox(
+                    width: tableW,
+                    child: Column(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                          color: const Color(0xFFF8FAFC),
                   child: const Row(
                     children: [
                       Expanded(flex: 3, child: Text('HOLDING / SCRIP', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF64748B)))),
@@ -2452,7 +2470,11 @@ class _DashboardTabState extends State<DashboardTab> {
                     );
                   },
                 ),
-              ],
+                      ],
+                    ),
+                  ),
+                );
+              },
             ),
           ),
         ],

@@ -437,98 +437,109 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
             state is TradeGroupLoading || state is TradeGroupOperationLoading;
         final active = groups.where((g) => g['isActive'] == true).toList();
 
+        final isMobileW = MediaQuery.of(context).size.width < 760;
+
         return Container(
           color: const Color(0xFFF9FAFB),
           child: Column(
             children: [
               // ── Modern Command Center Telemetry Banner ──
               Container(
-                padding: const EdgeInsets.fromLTRB(28, 20, 28, 16),
+                padding: EdgeInsets.fromLTRB(isMobileW ? 14 : 28, isMobileW ? 12 : 20, isMobileW ? 14 : 28, isMobileW ? 12 : 16),
                 decoration: BoxDecoration(
                   color: Colors.white,
                   border: Border(bottom: BorderSide(color: Colors.grey.shade200)),
                 ),
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 12,
+                      runSpacing: 10,
                       children: [
                         Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
                             Container(
-                              padding: const EdgeInsets.all(10),
+                              padding: EdgeInsets.all(isMobileW ? 8 : 10),
                               decoration: BoxDecoration(
                                 gradient: const LinearGradient(
                                   colors: [Color(0xFF047857), Color(0xFF022C22)],
                                 ),
                                 borderRadius: BorderRadius.circular(12),
                               ),
-                              child: const Icon(Icons.people_alt_rounded, color: Colors.white, size: 24),
+                              child: Icon(Icons.people_alt_rounded, color: Colors.white, size: isMobileW ? 20 : 24),
                             ),
-                            const SizedBox(width: 14),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Row(
-                                  children: [
-                                    Text(
-                                      'Copy Trading Command Center',
-                                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Color(0xFF111827)),
-                                    ),
-                                    SizedBox(width: 8),
-                                    Chip(
-                                      label: Text('eToro Multi-Broker Mode', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF047857))),
-                                      backgroundColor: Color(0xFFF5F3FF),
-                                      visualDensity: VisualDensity.compact,
-                                      padding: EdgeInsets.zero,
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  'Real-time multi-account replication mirroring Master trades simultaneously across 8 connected broker accounts.',
-                                  style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
-                                ),
-                              ],
+                            const SizedBox(width: 12),
+                            Flexible(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 4,
+                                    crossAxisAlignment: WrapCrossAlignment.center,
+                                    children: [
+                                      Text(
+                                        'Copy Trading Command Center',
+                                        style: TextStyle(fontSize: isMobileW ? 16.5 : 20, fontWeight: FontWeight.w800, color: const Color(0xFF111827)),
+                                      ),
+                                      const Chip(
+                                        label: Text('eToro Multi-Broker Mode', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF047857))),
+                                        backgroundColor: Color(0xFFF5F3FF),
+                                        visualDensity: VisualDensity.compact,
+                                        padding: EdgeInsets.zero,
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    'Real-time multi-account replication mirroring Master trades simultaneously across 8 connected broker accounts.',
+                                    style: TextStyle(fontSize: isMobileW ? 11.5 : 12.5, color: Colors.grey.shade600),
+                                  ),
+                                ],
+                              ),
                             ),
                           ],
                         ),
-                        Row(
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
                           children: [
                             ElevatedButton.icon(
                               onPressed: () => _openAddBrokerAccountDialog(context),
-                              icon: const Icon(Icons.add_rounded, size: 18),
-                              label: const Text('Add Demat Account'),
+                              icon: const Icon(Icons.add_rounded, size: 16),
+                              label: const Text('Add Demat', style: TextStyle(fontSize: 12)),
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: const Color(0xFF1D4ED8),
                                 foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                                padding: EdgeInsets.symmetric(horizontal: isMobileW ? 10 : 16, vertical: isMobileW ? 9 : 12),
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                               ),
                             ),
-                            const SizedBox(width: 10),
                             ElevatedButton.icon(
                               onPressed: _isTestingSignal ? null : () => _simulateMasterCopySignal(groups),
                               icon: _isTestingSignal
-                                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                                  : const Icon(Icons.flash_on_rounded, size: 18),
-                              label: Text(_isTestingSignal ? 'Mirroring...' : '⚡ Test Copy Trade'),
+                                  ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                                  : const Icon(Icons.flash_on_rounded, size: 16),
+                              label: Text(_isTestingSignal ? 'Mirroring...' : '⚡ Test Copy Trade', style: const TextStyle(fontSize: 12)),
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: const Color(0xFF059669),
                                 foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                                padding: EdgeInsets.symmetric(horizontal: isMobileW ? 10 : 16, vertical: isMobileW ? 9 : 12),
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                               ),
                             ),
-                            const SizedBox(width: 10),
                             ElevatedButton.icon(
                               onPressed: _openAddGroupDialog,
-                              icon: const Icon(Icons.playlist_add_rounded, size: 18),
-                              label: const Text('New Copy Pool'),
+                              icon: const Icon(Icons.playlist_add_rounded, size: 16),
+                              label: const Text('New Copy Pool', style: TextStyle(fontSize: 12)),
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: const Color(0xFF475569),
                                 foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                                padding: EdgeInsets.symmetric(horizontal: isMobileW ? 10 : 16, vertical: isMobileW ? 9 : 12),
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                               ),
                             ),
@@ -536,9 +547,9 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                         ),
                       ],
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 12),
 
-                    // Modern Telemetry Strip (Dynamically connected to CopyTradingEngine)
+                    // Modern Telemetry Strip (2-up grid on mobile so labels are never vertical)
                     AnimatedBuilder(
                       animation: CopyTradingEngine(),
                       builder: (context, _) {
@@ -553,40 +564,102 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                         final followers = engine.childAccounts.length;
                         final active = engine.activeChildAccounts.length;
 
-                        return Row(
-                          children: [
-                            _buildTopStatCard(
-                              label: 'MASTER DEMAT ACCOUNT',
-                              value: val,
-                              subtext: sub,
-                              color: hasMaster ? const Color(0xFF059669) : const Color(0xFFD97706),
-                              icon: Icons.shield_rounded,
-                            ),
-                            const SizedBox(width: 12),
-                            _buildTopStatCard(
-                              label: 'POOLED LIQUID CAPITAL',
-                              value: pooledStr,
-                              subtext: count > 0 ? 'Pooled across $count Broker Demats' : 'No accounts synced',
-                              color: const Color(0xFF059669),
-                              icon: Icons.account_balance_wallet_rounded,
-                            ),
-                            const SizedBox(width: 12),
-                            _buildTopStatCard(
-                              label: 'CONNECTED FOLLOWER DEMATS',
-                              value: '$active / $followers Accounts Active',
-                              subtext: followers > 0 ? 'Mirroring Master trades' : 'Click Master Accounts to link childs',
-                              color: const Color(0xFF059669),
-                              icon: Icons.hub_rounded,
-                            ),
-                            const SizedBox(width: 12),
-                            _buildTopStatCard(
-                              label: 'REPLICATION LATENCY',
-                              value: '11ms Ultra-Low Latency',
-                              subtext: '100% Replication Rate',
-                              color: const Color(0xFFD97706),
-                              icon: Icons.speed_rounded,
-                            ),
-                          ],
+                        return LayoutBuilder(
+                          builder: (context, constraints) {
+                            final maxW = constraints.maxWidth;
+                            if (maxW >= 820) {
+                              return Row(
+                                children: [
+                                  Expanded(
+                                    child: _buildTopStatCard(
+                                      label: 'MASTER DEMAT ACCOUNT',
+                                      value: val,
+                                      subtext: sub,
+                                      color: hasMaster ? const Color(0xFF059669) : const Color(0xFFD97706),
+                                      icon: Icons.shield_rounded,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: _buildTopStatCard(
+                                      label: 'POOLED LIQUID CAPITAL',
+                                      value: pooledStr,
+                                      subtext: count > 0 ? 'Pooled across $count Broker Demats' : 'No accounts synced',
+                                      color: const Color(0xFF059669),
+                                      icon: Icons.account_balance_wallet_rounded,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: _buildTopStatCard(
+                                      label: 'CONNECTED FOLLOWER DEMATS',
+                                      value: '$active / $followers Accounts Active',
+                                      subtext: followers > 0 ? 'Mirroring Master trades' : 'Click Master Accounts to link childs',
+                                      color: const Color(0xFF059669),
+                                      icon: Icons.hub_rounded,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: _buildTopStatCard(
+                                      label: 'REPLICATION LATENCY',
+                                      value: '11ms Ultra-Low Latency',
+                                      subtext: '100% Replication Rate',
+                                      color: const Color(0xFFD97706),
+                                      icon: Icons.speed_rounded,
+                                    ),
+                                  ),
+                                ],
+                              );
+                            }
+                            final halfW = (maxW - 8) / 2;
+                            return Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                SizedBox(
+                                  width: halfW,
+                                  child: _buildTopStatCard(
+                                    label: 'MASTER DEMAT',
+                                    value: val,
+                                    subtext: hasMaster ? 'Broadcasting 🟢' : 'Tap to connect',
+                                    color: hasMaster ? const Color(0xFF059669) : const Color(0xFFD97706),
+                                    icon: Icons.shield_rounded,
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: halfW,
+                                  child: _buildTopStatCard(
+                                    label: 'POOLED CAPITAL',
+                                    value: pooledStr,
+                                    subtext: '$count Broker Demats',
+                                    color: const Color(0xFF059669),
+                                    icon: Icons.account_balance_wallet_rounded,
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: halfW,
+                                  child: _buildTopStatCard(
+                                    label: 'FOLLOWER DEMATS',
+                                    value: '$active / $followers Active',
+                                    subtext: followers > 0 ? 'Mirroring Master' : 'Link childs below',
+                                    color: const Color(0xFF059669),
+                                    icon: Icons.hub_rounded,
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: halfW,
+                                  child: _buildTopStatCard(
+                                    label: 'COPY LATENCY',
+                                    value: '11ms Ultra-Low',
+                                    subtext: '100% Synced',
+                                    color: const Color(0xFFD97706),
+                                    icon: Icons.speed_rounded,
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
                         );
                       },
                     ),
@@ -594,18 +667,21 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                 ),
               ),
 
-              // ── Modern TabBar ──
+              // ── Modern TabBar (Scrollable on mobile so tabs never overlap) ──
               Container(
+                width: double.infinity,
                 color: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 24),
+                padding: EdgeInsets.symmetric(horizontal: isMobileW ? 8 : 24),
                 child: TabBar(
                   controller: _tabCtrl,
+                  isScrollable: isMobileW,
+                  tabAlignment: isMobileW ? TabAlignment.start : TabAlignment.fill,
                   labelColor: const Color(0xFF059669),
                   unselectedLabelColor: const Color(0xFF6B7280),
                   indicatorColor: const Color(0xFF059669),
                   indicatorWeight: 3,
-                  labelStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-                  unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w500, fontSize: 13.5),
+                  labelStyle: TextStyle(fontWeight: FontWeight.w700, fontSize: isMobileW ? 12.5 : 13.5),
+                  unselectedLabelStyle: TextStyle(fontWeight: FontWeight.w500, fontSize: isMobileW ? 12.5 : 13.5),
                   tabs: [
                     Tab(
                       child: Row(
@@ -680,38 +756,36 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
     required Color color,
     required IconData icon,
   }) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          color: const Color(0xFFF9FAFB),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: Colors.grey.shade200),
-        ),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: color.withOpacity(0.12),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Icon(icon, color: color, size: 20),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF9FAFB),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.grey.shade200),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(7),
+            decoration: BoxDecoration(
+              color: color.withOpacity(0.12),
+              borderRadius: BorderRadius.circular(8),
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(label, style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: Color(0xFF6B7280), letterSpacing: 0.5)),
-                  const SizedBox(height: 2),
-                  Text(value, style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: color), overflow: TextOverflow.ellipsis),
-                  Text(subtext, style: TextStyle(fontSize: 10.5, color: Colors.grey.shade500), overflow: TextOverflow.ellipsis),
-                ],
-              ),
+            child: Icon(icon, color: color, size: 18),
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: Color(0xFF6B7280), letterSpacing: 0.4)),
+                const SizedBox(height: 2),
+                Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: color)),
+                Text(subtext, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10, color: Colors.grey.shade500)),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -3304,27 +3378,34 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
         final children = engine.childAccounts;
         final isGlobalActive = engine.isCopyTradingActive;
 
+        final isMobileW = MediaQuery.of(context).size.width < 760;
+
         return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(28, 24, 28, 32),
+          padding: EdgeInsets.fromLTRB(isMobileW ? 14 : 28, isMobileW ? 14 : 24, isMobileW ? 14 : 28, isMobileW ? 76 : 32),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               // 1. Header with Controls & Action Buttons
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.start,
+                spacing: 12,
+                runSpacing: 12,
                 children: [
-                  Expanded(
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: isMobileW ? double.infinity : 640),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            const Text(
+                            Text(
                               'Parent–Child Copy Trading Matrix',
-                              style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: Color(0xFF111827)),
+                              style: TextStyle(fontSize: isMobileW ? 16.5 : 19, fontWeight: FontWeight.w900, color: const Color(0xFF111827)),
                             ),
-                            const SizedBox(width: 10),
                             InkWell(
                               onTap: () {
                                 engine.toggleGlobalCopyTrading(!isGlobalActive);
@@ -3363,44 +3444,44 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                             ),
                           ],
                         ),
-                        const SizedBox(height: 4),
+                        const SizedBox(height: 5),
                         Text(
                           'Whenever a BUY or SELL order is placed on the Parent account (manually or via Algo), it automatically mirrors to all active Child accounts in parallel (<150ms).',
-                          style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
+                          style: TextStyle(fontSize: isMobileW ? 12 : 12.5, color: Colors.grey.shade600),
                         ),
                       ],
                     ),
                   ),
 
                   // Action Buttons: Add Broker, Test Order & Square-Off
-                  Row(
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
                     children: [
                       ElevatedButton.icon(
                         onPressed: () => _openAddBrokerAccountDialog(context),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFF1D4ED8),
                           foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                           elevation: 1,
                         ),
                         icon: const Icon(Icons.add_rounded, size: 16),
-                        label: const Text('Add Broker Demat', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold)),
+                        label: const Text('Add Broker Demat', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                       ),
-                      const SizedBox(width: 8),
                       ElevatedButton.icon(
                         onPressed: () => _openQuickCopyTestDialog(context, side: 'BUY'),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFF059669),
                           foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                           elevation: 1,
                         ),
                         icon: const Icon(Icons.flash_on_rounded, size: 16),
-                        label: const Text('Test Copy Trade', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold)),
+                        label: const Text('Test Copy Trade', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                       ),
-                      const SizedBox(width: 10),
                       OutlinedButton.icon(
                         onPressed: () async {
                           final count = await engine.emergencySquareOffAll();
@@ -3417,11 +3498,11 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                         style: OutlinedButton.styleFrom(
                           foregroundColor: const Color(0xFFDC2626),
                           side: const BorderSide(color: Color(0xFFF87171)),
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                         ),
                         icon: const Icon(Icons.warning_amber_rounded, size: 16),
-                        label: const Text('Square-Off All', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold)),
+                        label: const Text('Square-Off All', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                       ),
                     ],
                   ),
@@ -3458,90 +3539,101 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                         BoxShadow(color: Colors.black.withOpacity(0.02), blurRadius: 6, offset: const Offset(0, 2)),
                       ],
                     ),
-                    child: Row(
+                    child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 12,
+                      runSpacing: 10,
                       children: [
-                        Icon(
-                          isOwner
-                              ? Icons.workspace_premium_rounded
-                              : (isExpired ? Icons.lock_clock_rounded : Icons.account_balance_wallet_rounded),
-                          color: isOwner
-                              ? const Color(0xFFD97706)
-                              : (isExpired ? const Color(0xFFDC2626) : const Color(0xFF059669)),
-                          size: 22,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              isOwner
+                                  ? Icons.workspace_premium_rounded
+                                  : (isExpired ? Icons.lock_clock_rounded : Icons.account_balance_wallet_rounded),
+                              color: isOwner
+                                  ? const Color(0xFFD97706)
+                                  : (isExpired ? const Color(0xFFDC2626) : const Color(0xFF059669)),
+                              size: 22,
+                            ),
+                            const SizedBox(width: 10),
+                            Flexible(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 4,
+                                    crossAxisAlignment: WrapCrossAlignment.center,
+                                    children: [
+                                      Text(
+                                        isOwner
+                                            ? '👑 OWNER PRIVILEGE (BHASKAR S)'
+                                            : (isLegacy
+                                                ? 'PANCHAYAGNAM CLIENT WALLET RULE'
+                                                : (isExpired
+                                                    ? 'SUBSCRIPTION EXPIRED — ACCOUNTS PAUSED / RESTRICTED'
+                                                    : (isTrial ? 'PANCHAYAGNAM 5-DAY FREE TRIAL' : 'PANCHAYAGNAM 30-DAY PRO PLAN'))),
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w900,
+                                          color: isOwner
+                                              ? const Color(0xFF92400E)
+                                              : (isExpired ? const Color(0xFF991B1B) : const Color(0xFF166534)),
+                                          letterSpacing: 0.5,
+                                        ),
+                                      ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                        decoration: BoxDecoration(
+                                          color: isOwner
+                                              ? const Color(0xFFFEF3C7)
+                                              : (isExpired ? const Color(0xFFFEE2E2) : const Color(0xFFDCFCE7)),
+                                          borderRadius: BorderRadius.circular(4),
+                                        ),
+                                        child: Text(
+                                          isOwner
+                                              ? 'UNLIMITED DEMATS (FREE)'
+                                              : (isLegacy
+                                                  ? '₹500 / DEMAT / MONTH'
+                                                  : (isExpired
+                                                      ? 'RENEW TO UNLOCK'
+                                                      : (isTrial ? '$dematCount / 2 FREE DEMATS (NO PAYMENT)' : '30-DAY BILLING • ₹500/SLOT'))),
+                                          style: TextStyle(
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: isOwner
+                                                ? const Color(0xFFB45309)
+                                                : (isExpired ? const Color(0xFFB91C1C) : const Color(0xFF15803D)),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 3),
                                   Text(
                                     isOwner
-                                        ? '👑 OWNER PRIVILEGE (BHASKAR S)'
+                                        ? 'Owner account active: You are allowed to add unlimited Demat accounts without adding money to your wallet.'
                                         : (isLegacy
-                                            ? 'PANCHAYAGNAM CLIENT WALLET RULE'
+                                            ? 'Wallet Balance: ₹${balance.toStringAsFixed(2)} • Available Demat Slots: $availableSlots • First add amount on wallet then only Demat accounts can be connected.'
                                             : (isExpired
-                                                ? 'SUBSCRIPTION EXPIRED — ACCOUNTS PAUSED / RESTRICTED'
-                                                : (isTrial ? 'PANCHAYAGNAM 5-DAY FREE TRIAL' : 'PANCHAYAGNAM 30-DAY PRO PLAN'))),
+                                                ? (subInfo?.notificationMessage ?? 'Please renew your subscription to reactivate Demat accounts & resume trading.')
+                                                : (isTrial
+                                                    ? 'Free Trial Day ${subInfo?.cycleDay ?? 1}/5 (${subInfo?.daysRemaining ?? 4}d left) • Max 2 Demat accounts included with zero payment required.'
+                                                    : 'Active 30-Day Pro (${subInfo?.daysRemaining ?? 30}d left) • Wallet: ₹${balance.toStringAsFixed(2)} • Extra Slots: $availableSlots'))),
                                     style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w900,
-                                      color: isOwner
-                                          ? const Color(0xFF92400E)
-                                          : (isExpired ? const Color(0xFF991B1B) : const Color(0xFF166534)),
-                                      letterSpacing: 0.5,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                                    decoration: BoxDecoration(
-                                      color: isOwner
-                                          ? const Color(0xFFFEF3C7)
-                                          : (isExpired ? const Color(0xFFFEE2E2) : const Color(0xFFDCFCE7)),
-                                      borderRadius: BorderRadius.circular(4),
-                                    ),
-                                    child: Text(
-                                      isOwner
-                                          ? 'UNLIMITED DEMATS (FREE)'
-                                          : (isLegacy
-                                              ? '₹500 / DEMAT / MONTH'
-                                              : (isExpired
-                                                  ? 'RENEW TO UNLOCK'
-                                                  : (isTrial ? '$dematCount / 2 FREE DEMATS (NO PAYMENT)' : '30-DAY BILLING • ₹500/SLOT'))),
-                                      style: TextStyle(
-                                        fontSize: 9.5,
-                                        fontWeight: FontWeight.w800,
-                                        color: isOwner
-                                            ? const Color(0xFFB45309)
-                                            : (isExpired ? const Color(0xFFB91C1C) : const Color(0xFF15803D)),
-                                      ),
+                                      fontSize: 12,
+                                      color: isOwner ? const Color(0xFF78350F) : const Color(0xFF15803D),
+                                      fontWeight: FontWeight.w500,
                                     ),
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 3),
-                              Text(
-                                isOwner
-                                    ? 'Owner account active: You are allowed to add unlimited Demat accounts without adding money to your wallet.'
-                                    : (isLegacy
-                                        ? 'Wallet Balance: ₹${balance.toStringAsFixed(2)} • Available Demat Slots: $availableSlots • First add amount on wallet then only Demat accounts can be connected.'
-                                        : (isExpired
-                                            ? (subInfo?.notificationMessage ?? 'Please renew your subscription to reactivate Demat accounts & resume trading.')
-                                            : (isTrial
-                                                ? 'Free Trial Day ${subInfo?.cycleDay ?? 1}/5 (${subInfo?.daysRemaining ?? 4}d left) • Max 2 Demat accounts included with zero payment required.'
-                                                : 'Active 30-Day Pro (${subInfo?.daysRemaining ?? 30}d left) • Wallet: ₹${balance.toStringAsFixed(2)} • Extra Slots: $availableSlots'))),
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: isOwner ? const Color(0xFF78350F) : const Color(0xFF15803D),
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: 12),
                         ElevatedButton.icon(
                           onPressed: () {
                             WalletRechargeDialog.show(
@@ -3568,7 +3660,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
 
               // 2. DESIGNATED PARENT / MASTER ACCOUNT BANNER
               Container(
-                padding: const EdgeInsets.all(20),
+                padding: EdgeInsets.all(isMobileW ? 14 : 20),
                 decoration: BoxDecoration(
                   gradient: const LinearGradient(
                     colors: [Color(0xFF064E3B), Color(0xFF059669)],
@@ -3580,163 +3672,172 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                     BoxShadow(color: const Color(0xFF059669).withOpacity(0.3), blurRadius: 16, offset: const Offset(0, 6)),
                   ],
                 ),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.18),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: const Icon(Icons.stars_rounded, color: Colors.white, size: 30),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          padding: EdgeInsets.all(isMobileW ? 9 : 12),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withOpacity(0.18),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Icon(Icons.stars_rounded, color: Colors.white, size: isMobileW ? 24 : 30),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFFEF3C7),
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: const Text(
-                                  'PARENT / MASTER LEADER',
-                                  style: TextStyle(color: Color(0xFF92400E), fontSize: 10.5, fontWeight: FontWeight.w900, letterSpacing: 0.5),
-                                ),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFFEF3C7),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: const Text(
+                                      'PARENT / MASTER LEADER',
+                                      style: TextStyle(color: Color(0xFF92400E), fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 0.5),
+                                    ),
+                                  ),
+                                  Text(
+                                    '${master.broker} • ${master.name}',
+                                    style: TextStyle(color: Colors.white, fontSize: isMobileW ? 14.5 : 16, fontWeight: FontWeight.w800),
+                                  ),
+                                ],
                               ),
-                              const SizedBox(width: 8),
+                              const SizedBox(height: 5),
                               Text(
-                                '${master.broker} • ${master.name}',
-                                style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800),
+                                'Client ID: ${master.clientId} • Liquid Margin: ${NumberFormat.currency(locale: 'en_IN', symbol: '₹').format(master.balance)} • Status: ${master.status}',
+                                style: TextStyle(color: Colors.white.withOpacity(0.85), fontSize: 12),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                'Any BUY / SELL executed on this account automatically cascades to the ${engine.activeFollowersCount} follower children below.',
+                                style: TextStyle(color: Colors.white.withOpacity(0.70), fontSize: 11),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Client ID: ${master.clientId} • Liquid Margin: ${NumberFormat.currency(locale: 'en_IN', symbol: '₹').format(master.balance)} • Status: ${master.status}',
-                            style: TextStyle(color: Colors.white.withOpacity(0.85), fontSize: 12),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Any BUY / SELL executed on this account automatically cascades to the ${engine.activeFollowersCount} follower children below.',
-                            style: TextStyle(color: Colors.white.withOpacity(0.70), fontSize: 11),
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    // Action: + Add Child
-                    ElevatedButton.icon(
-                      onPressed: () => _openAddBrokerAccountDialog(context),
-                      icon: const Icon(Icons.person_add_alt_1_rounded, size: 15),
-                      label: const Text('+ Add Child', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF10B981),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                        elevation: 2,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-
-                    // Action: Master Trades & Audit Dialog
-                    if (_canonicalBrokerType(master.broker) == 'PROFITMART' ||
-                        _canonicalBrokerType(master.broker) == 'ZERODHA' ||
-                        _canonicalBrokerType(master.broker) == 'UPSTOX' ||
-                        _canonicalBrokerType(master.broker) == 'FLATTRADE') ...[
-                      ElevatedButton.icon(
-                        onPressed: () => _launchBrokerOAuthConnect(master.broker, master.clientId),
-                        icon: const Icon(Icons.open_in_new_rounded, size: 14),
-                        label: const Text('OAuth Login', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF7C3AED),
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                          elevation: 2,
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                    ElevatedButton.icon(
-                      onPressed: () => _openMasterAccountDetailDialog(context, master, engine),
-                      icon: const Icon(Icons.query_stats_rounded, size: 15),
-                      label: const Text('Master Trades', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.white.withOpacity(0.20),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          side: const BorderSide(color: Colors.white38),
-                        ),
-                        elevation: 0,
-                      ),
+                      ],
                     ),
-                    const SizedBox(width: 8),
-
-                    // Change Master Dropdown
-                    PopupMenuButton<String>(
-                      tooltip: 'Change Master Account',
-                      color: Colors.white,
-                      elevation: 8,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      onSelected: (clientId) {
-                        engine.setMasterAccount(clientId);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text('Master account switched to Client ID: $clientId'),
-                            backgroundColor: const Color(0xFF059669),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        ElevatedButton.icon(
+                          onPressed: () => _openAddBrokerAccountDialog(context),
+                          icon: const Icon(Icons.person_add_alt_1_rounded, size: 15),
+                          label: const Text('+ Add Child', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF10B981),
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            elevation: 2,
                           ),
-                        );
-                      },
-                      itemBuilder: (ctx) {
-                        return engine.accounts.map((acc) {
-                          return PopupMenuItem<String>(
-                            value: acc.clientId,
-                            child: Row(
-                              children: [
-                                Text('${acc.broker} - ${acc.name}', style: TextStyle(fontWeight: acc.isMaster ? FontWeight.bold : FontWeight.normal, fontSize: 12.5)),
-                                if (acc.isMaster) ...[
-                                  const SizedBox(width: 6),
-                                  const Icon(Icons.check, size: 16, color: Color(0xFF059669)),
-                                ],
+                        ),
+                        if (_canonicalBrokerType(master.broker) == 'PROFITMART' ||
+                            _canonicalBrokerType(master.broker) == 'ZERODHA' ||
+                            _canonicalBrokerType(master.broker) == 'UPSTOX' ||
+                            _canonicalBrokerType(master.broker) == 'FLATTRADE')
+                          ElevatedButton.icon(
+                            onPressed: () => _launchBrokerOAuthConnect(master.broker, master.clientId),
+                            icon: const Icon(Icons.open_in_new_rounded, size: 14),
+                            label: const Text('OAuth Login', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF7C3AED),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                              elevation: 2,
+                            ),
+                          ),
+                        ElevatedButton.icon(
+                          onPressed: () => _openMasterAccountDetailDialog(context, master, engine),
+                          icon: const Icon(Icons.query_stats_rounded, size: 15),
+                          label: const Text('Master Trades', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.white.withOpacity(0.20),
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8),
+                              side: const BorderSide(color: Colors.white38),
+                            ),
+                            elevation: 0,
+                          ),
+                        ),
+                        PopupMenuButton<String>(
+                          tooltip: 'Change Master Account',
+                          color: Colors.white,
+                          elevation: 8,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          onSelected: (clientId) {
+                            engine.setMasterAccount(clientId);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Master account switched to Client ID: $clientId'),
+                                backgroundColor: const Color(0xFF059669),
+                              ),
+                            );
+                          },
+                          itemBuilder: (ctx) {
+                            return engine.accounts.map((acc) {
+                              return PopupMenuItem<String>(
+                                value: acc.clientId,
+                                child: Row(
+                                  children: [
+                                    Text('${acc.broker} - ${acc.name}', style: TextStyle(fontWeight: acc.isMaster ? FontWeight.bold : FontWeight.normal, fontSize: 12.5)),
+                                    if (acc.isMaster) ...[
+                                      const SizedBox(width: 6),
+                                      const Icon(Icons.check, size: 16, color: Color(0xFF059669)),
+                                    ],
+                                  ],
+                                ),
+                              );
+                            }).toList();
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(8),
+                              boxShadow: [
+                                BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 4),
                               ],
                             ),
-                          );
-                        }).toList();
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(8),
-                          boxShadow: [
-                            BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 4),
-                          ],
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.swap_horiz_rounded, size: 16, color: Color(0xFF047857)),
+                                SizedBox(width: 6),
+                                Text('Change Master', style: TextStyle(color: Color(0xFF047857), fontWeight: FontWeight.w800, fontSize: 12)),
+                              ],
+                            ),
+                          ),
                         ),
-                        child: const Row(
-                          children: [
-                            Icon(Icons.swap_horiz_rounded, size: 16, color: Color(0xFF047857)),
-                            SizedBox(width: 6),
-                            Text('Change Master', style: TextStyle(color: Color(0xFF047857), fontWeight: FontWeight.w800, fontSize: 12)),
-                          ],
-                        ),
-                      ),
+                      ],
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 20),
 
               // 3. CHILD FOLLOWER ACCOUNTS SECTION
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                spacing: 8,
+                runSpacing: 4,
                 children: [
                   Text(
                     'Connected Child Accounts (${children.length})',
@@ -3802,11 +3903,11 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                 GridView.builder(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 2,
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: isMobileW ? 1 : 2,
                     crossAxisSpacing: 16,
-                    mainAxisSpacing: 16,
-                    childAspectRatio: 1.62,
+                    mainAxisSpacing: 14,
+                    mainAxisExtent: isMobileW ? 215 : 230,
                   ),
                   itemCount: children.length,
                   itemBuilder: (ctx, idx) {

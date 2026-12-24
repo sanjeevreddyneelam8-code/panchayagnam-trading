@@ -269,15 +269,22 @@ class _BasketOrdersViewState extends State<BasketOrdersView> {
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: borderCol),
                   ),
-                  child: Column(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                        decoration: BoxDecoration(
-                          color: isDark ? const Color(0xFF0B171A) : Colors.grey.shade50,
-                          borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
-                          border: Border(bottom: BorderSide(color: borderCol)),
-                        ),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final tableW = constraints.maxWidth < 680 ? 680.0 : constraints.maxWidth;
+                      return SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: SizedBox(
+                          width: tableW,
+                          child: Column(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                                decoration: BoxDecoration(
+                                  color: isDark ? const Color(0xFF0B171A) : Colors.grey.shade50,
+                                  borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
+                                  border: Border(bottom: BorderSide(color: borderCol)),
+                                ),
                         child: Row(
                           children: [
                             Expanded(flex: 3, child: Text('SYMBOL', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: textSub))),
@@ -372,7 +379,11 @@ class _BasketOrdersViewState extends State<BasketOrdersView> {
                           ],
                         ),
                       ),
-                    ],
+                            ],
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ),
               ],
