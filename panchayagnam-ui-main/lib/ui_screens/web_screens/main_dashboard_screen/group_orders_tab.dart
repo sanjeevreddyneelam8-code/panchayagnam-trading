@@ -293,7 +293,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
     super.initState();
     _selectedAccountNav = widget.initialHierarchyIndex;
     _loadTradingAccountsFromStorage();
-    _tabCtrl = TabController(length: 3, vsync: this);
+    _tabCtrl = TabController(length: 2, vsync: this);
     _load();
     CopyTradingEngine().fetchServerChildAccountsAndBalances().then((_) {
       if (mounted) {
@@ -482,16 +482,6 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                       return Text('Copy Trading Matrix ($count)');
                     },
                   ),
-                ],
-              ),
-            ),
-            Tab(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.group_work_rounded, size: 17),
-                  const SizedBox(width: 8),
-                  Text('Copy Pools & Strategy Lab (${active.length})'),
                 ],
               ),
             ),
@@ -931,17 +921,6 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                         ),
                       ),
-                      ElevatedButton.icon(
-                        onPressed: _openAddGroupDialog,
-                        icon: const Icon(Icons.playlist_add_rounded, size: 16),
-                        label: const Text('New Copy Pool', style: TextStyle(fontSize: 12)),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF475569),
-                          foregroundColor: Colors.white,
-                          padding: EdgeInsets.symmetric(horizontal: isMobileW ? 10 : 16, vertical: isMobileW ? 9 : 12),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        ),
-                      ),
                     ],
                   ),
                 ],
@@ -977,12 +956,6 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
               controller: _tabCtrl,
               children: [
                 _buildFollowerAccountsTab(groups),
-                SingleChildScrollView(
-                  padding: EdgeInsets.fromLTRB(isMobileW ? 12 : 28, isMobileW ? 12 : 20, isMobileW ? 12 : 28, isMobileW ? 76 : 32),
-                  child: Column(
-                    children: [_buildGroupsCard(ctx, groups, state, isLoading)],
-                  ),
-                ),
                 BlocProvider.value(
                   value: context.read<GroupPositionsBloc>(),
                   child: _HistoryTab(groups: groups, pyId: _pyId),

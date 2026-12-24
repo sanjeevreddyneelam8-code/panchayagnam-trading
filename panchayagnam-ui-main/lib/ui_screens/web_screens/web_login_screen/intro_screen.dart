@@ -446,11 +446,19 @@ class _HeroSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isMobile = MediaQuery.sizeOf(context).width < 760;
+    final screenW = MediaQuery.sizeOf(context).width;
+    final isMobile = screenW < 760;
+    final isWideDesktop = screenW >= 980;
     return Container(
       width: double.infinity,
-      padding: EdgeInsets.fromLTRB(isMobile ? 16 : 64, isMobile ? 56 : 100, isMobile ? 16 : 64, isMobile ? 48 : 100),
+      padding: EdgeInsets.fromLTRB(
+        isMobile ? 16 : 48,
+        isMobile ? 56 : 92,
+        isMobile ? 16 : 48,
+        isMobile ? 48 : 88,
+      ),
       child: Stack(
+        alignment: Alignment.center,
         children: [
           // Fine grid pattern
           Positioned.fill(child: CustomPaint(painter: _GridPainter())),
@@ -474,110 +482,481 @@ class _HeroSection extends StatelessWidget {
             ),
           ),
 
-          FadeTransition(
-            opacity: fade,
-            child: SlideTransition(
-              position: slide,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  // Badge
-                  _PillBadge(
-                    label: 'NSE · BSE · STOCKS · FUTURES · OPTIONS',
-                    shimmer: shimmer,
-                  ),
-
-                  SizedBox(height: isMobile ? 28 : 48),
-
-                  // Headline
-                  Column(
-                    children: [
-                      Text(
-                        'Where Capital Meets',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: isMobile ? 36 : 72,
-                          fontWeight: FontWeight.w900,
-                          height: 1.05,
-                          letterSpacing: isMobile ? -1.0 : -3,
-                          color: _T.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      AnimatedBuilder(
-                        animation: shimmer,
-                        builder: (_, __) => ShaderMask(
-                          shaderCallback: (rect) => LinearGradient(
-                            begin: Alignment.centerLeft,
-                            end: Alignment.centerRight,
-                            stops: [
-                              (shimmer.value - 0.5).clamp(0.0, 1.0),
-                              shimmer.value.clamp(0.0, 1.0),
-                              (shimmer.value + 0.5).clamp(0.0, 1.0),
+          SizedBox(
+            width: double.infinity,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1220),
+                child: FadeTransition(
+                  opacity: fade,
+                  child: SlideTransition(
+                    position: slide,
+                    child: isWideDesktop
+                        ? Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Expanded(
+                                flex: 6,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    _PillBadge(
+                                      label: 'NSE · BSE · MCX · STOCKS · F&O',
+                                      shimmer: shimmer,
+                                    ),
+                                    const SizedBox(height: 32),
+                                    Text(
+                                      'Where Capital Meets',
+                                      style: TextStyle(
+                                        fontSize: 64,
+                                        fontWeight: FontWeight.w900,
+                                        height: 1.05,
+                                        letterSpacing: -2.4,
+                                        color: _T.textPrimary,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    AnimatedBuilder(
+                                      animation: shimmer,
+                                      builder: (_, __) => ShaderMask(
+                                        shaderCallback: (rect) =>
+                                            LinearGradient(
+                                          begin: Alignment.centerLeft,
+                                          end: Alignment.centerRight,
+                                          stops: [
+                                            (shimmer.value - 0.5)
+                                                .clamp(0.0, 1.0),
+                                            shimmer.value.clamp(0.0, 1.0),
+                                            (shimmer.value + 0.5)
+                                                .clamp(0.0, 1.0),
+                                          ],
+                                          colors: const [
+                                            Color(0xFFC9A84C),
+                                            Color(0xFFFFE5A0),
+                                            Color(0xFFC9A84C),
+                                          ],
+                                        ).createShader(rect),
+                                        child: const Text(
+                                          'Conviction.',
+                                          style: TextStyle(
+                                            fontSize: 64,
+                                            fontWeight: FontWeight.w900,
+                                            height: 1.05,
+                                            letterSpacing: -2.4,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 24),
+                                    ConstrainedBox(
+                                      constraints:
+                                          const BoxConstraints(maxWidth: 560),
+                                      child: Text(
+                                        'Institutional-grade trading intelligence for Indian Equities, F&O, and MCX Commodities. '
+                                        '35+ brokers connected permanently on one live terminal.',
+                                        style: TextStyle(
+                                          fontSize: 16,
+                                          color: _T.textSecondary,
+                                          height: 1.8,
+                                          letterSpacing: 0.2,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 38),
+                                    Wrap(
+                                      spacing: 14,
+                                      runSpacing: 12,
+                                      children: [
+                                        _GoldButton(
+                                          label: 'Start Trading',
+                                          onTap: onGetStarted,
+                                          icon: Icons.arrow_forward_rounded,
+                                        ),
+                                        _GhostDarkButton(
+                                          label: 'Learn More',
+                                          onTap: onLearnMore,
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 36),
+                                    Wrap(
+                                      spacing: 28,
+                                      runSpacing: 12,
+                                      children: const [
+                                        _HeroStatPill(
+                                          value: '35+ Brokers',
+                                          label: 'Multi-Demat Sync',
+                                        ),
+                                        _HeroStatPill(
+                                          value: '11ms',
+                                          label: 'Copy Latency',
+                                        ),
+                                        _HeroStatPill(
+                                          value: '1:2 R:R',
+                                          label: 'Auto Target / SL',
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 44),
+                              Expanded(
+                                flex: 5,
+                                child: _HeroTerminalPreviewCard(
+                                  onStartTrading: onGetStarted,
+                                ),
+                              ),
                             ],
-                            colors: const [
-                              Color(0xFFC9A84C),
-                              Color(0xFFFFE5A0),
-                              Color(0xFFC9A84C),
+                          )
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              _PillBadge(
+                                label:
+                                    'NSE · BSE · STOCKS · FUTURES · OPTIONS',
+                                shimmer: shimmer,
+                              ),
+                              SizedBox(height: isMobile ? 28 : 44),
+                              Column(
+                                children: [
+                                  Text(
+                                    'Where Capital Meets',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: isMobile ? 36 : 64,
+                                      fontWeight: FontWeight.w900,
+                                      height: 1.05,
+                                      letterSpacing: isMobile ? -1.0 : -2.4,
+                                      color: _T.textPrimary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  AnimatedBuilder(
+                                    animation: shimmer,
+                                    builder: (_, __) => ShaderMask(
+                                      shaderCallback: (rect) => LinearGradient(
+                                        begin: Alignment.centerLeft,
+                                        end: Alignment.centerRight,
+                                        stops: [
+                                          (shimmer.value - 0.5)
+                                              .clamp(0.0, 1.0),
+                                          shimmer.value.clamp(0.0, 1.0),
+                                          (shimmer.value + 0.5)
+                                              .clamp(0.0, 1.0),
+                                        ],
+                                        colors: const [
+                                          Color(0xFFC9A84C),
+                                          Color(0xFFFFE5A0),
+                                          Color(0xFFC9A84C),
+                                        ],
+                                      ).createShader(rect),
+                                      child: Text(
+                                        'Conviction.',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: isMobile ? 36 : 64,
+                                          fontWeight: FontWeight.w900,
+                                          height: 1.05,
+                                          letterSpacing: isMobile ? -1.0 : -2.4,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              SizedBox(height: isMobile ? 18 : 26),
+                              ConstrainedBox(
+                                constraints:
+                                    const BoxConstraints(maxWidth: 560),
+                                child: Text(
+                                  'Institutional-grade trading intelligence for Indian Equities, F&O, and MCX Commodities. '
+                                  '35+ brokers connected permanently on one live terminal.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: isMobile ? 14 : 16,
+                                    color: _T.textSecondary,
+                                    height: isMobile ? 1.65 : 1.85,
+                                    letterSpacing: 0.2,
+                                  ),
+                                ),
+                              ),
+                              SizedBox(height: isMobile ? 28 : 42),
+                              Wrap(
+                                alignment: WrapAlignment.center,
+                                spacing: 14,
+                                runSpacing: 12,
+                                children: [
+                                  _GoldButton(
+                                    label: 'Start Trading',
+                                    onTap: onGetStarted,
+                                    icon: Icons.arrow_forward_rounded,
+                                  ),
+                                  _GhostDarkButton(
+                                    label: 'Learn More',
+                                    onTap: onLearnMore,
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 32),
                             ],
-                          ).createShader(rect),
-                          child: Text(
-                            'Conviction.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: isMobile ? 36 : 72,
-                              fontWeight: FontWeight.w900,
-                              height: 1.05,
-                              letterSpacing: isMobile ? -1.0 : -3,
-                              color: Colors.white,
-                            ),
                           ),
-                        ),
-                      ),
-                    ],
                   ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
-                  SizedBox(height: isMobile ? 18 : 28),
+class _HeroStatPill extends StatelessWidget {
+  final String value;
+  final String label;
+  const _HeroStatPill({required this.value, required this.label});
 
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 560),
-                    child: Text(
-                      'Institutional-grade trading intelligence for Indian Equities, F&O, and MCX Commodities. '
-                      '35+ brokers connected permanently on one live terminal.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: isMobile ? 14 : 16,
-                        color: _T.textSecondary,
-                        height: isMobile ? 1.65 : 1.9,
-                        letterSpacing: 0.2,
-                      ),
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          value,
+          style: const TextStyle(
+            fontSize: 20,
+            fontWeight: FontWeight.w900,
+            color: Color(0xFFFFE5A0),
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: _T.textMuted,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _HeroTerminalPreviewCard extends StatelessWidget {
+  final VoidCallback onStartTrading;
+  const _HeroTerminalPreviewCard({required this.onStartTrading});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF064E3B), Color(0xFF022C22)],
+        ),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _T.borderGold.withOpacity(0.55), width: 1.5),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.35),
+            blurRadius: 32,
+            offset: const Offset(0, 14),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: const BoxDecoration(
+                      color: Color(0xFF34D399),
+                      shape: BoxShape.circle,
                     ),
                   ),
-
-                  SizedBox(height: isMobile ? 28 : 52),
-
-                  // CTA Row
-                  Wrap(
-                    alignment: WrapAlignment.center,
-                    spacing: 14,
-                    runSpacing: 12,
-                    children: [
-                      _GoldButton(
-                        label: 'Start Trading',
-                        onTap: onGetStarted,
-                        icon: Icons.arrow_forward_rounded,
-                      ),
-                      _GhostDarkButton(label: 'Learn More', onTap: onLearnMore),
-                    ],
+                  const SizedBox(width: 8),
+                  const Text(
+                    'LIVE INSTITUTIONAL DESK',
+                    style: TextStyle(
+                      color: _T.textPrimary,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.0,
+                    ),
                   ),
-
-                  SizedBox(height: isMobile ? 32 : 64),
+                ],
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF10B981).withOpacity(0.2),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: const Color(0xFF34D399).withOpacity(0.5)),
+                ),
+                child: const Text(
+                  'NSE · BSE · MCX',
+                  style: TextStyle(
+                    color: Color(0xFF6EE7B7),
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Colors.black.withOpacity(0.22),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: _T.border.withOpacity(0.9)),
+            ),
+            child: Column(
+              children: const [
+                _TerminalFeatureRow(
+                  icon: Icons.hub_rounded,
+                  title: 'Parent -> Child Copy Engine',
+                  subtitle: 'Parallel replication across Angel One, Motilal, Dhan, Zerodha & Upstox',
+                  badge: '11ms SYNC',
+                ),
+                Divider(height: 22, color: Color(0xFF065F46)),
+                _TerminalFeatureRow(
+                  icon: Icons.auto_graph_rounded,
+                  title: 'Automated 1:2 Risk-Reward',
+                  subtitle: 'Strict +2.0% Target & -1.0% Stop Loss exit monitoring on live ticks',
+                  badge: '1:2 R:R',
+                ),
+                Divider(height: 22, color: Color(0xFF065F46)),
+                _TerminalFeatureRow(
+                  icon: Icons.candlestick_chart_rounded,
+                  title: 'Pro Trading Charts & Scanners',
+                  subtitle: 'Equities, Options Chain Greeks, Futures & MCX Commodities',
+                  badge: 'LIVE FEED',
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          InkWell(
+            onTap: onStartTrading,
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 13),
+              decoration: BoxDecoration(
+                color: const Color(0xFF10B981).withOpacity(0.18),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFF34D399).withOpacity(0.55)),
+              ),
+              child: const Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    'Launch Live Terminal',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  SizedBox(width: 8),
+                  Icon(Icons.arrow_forward_rounded, size: 16, color: Color(0xFF34D399)),
                 ],
               ),
             ),
           ),
         ],
       ),
+    );
+  }
+}
+
+class _TerminalFeatureRow extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final String badge;
+  const _TerminalFeatureRow({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.badge,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: const Color(0xFF10B981).withOpacity(0.18),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Icon(icon, size: 18, color: const Color(0xFF34D399)),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Flexible(
+                    child: Text(
+                      title,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFC9A84C).withOpacity(0.22),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      badge,
+                      style: const TextStyle(
+                        color: Color(0xFFFFE5A0),
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 3),
+              Text(
+                subtitle,
+                style: const TextStyle(
+                  color: _T.textSecondary,
+                  fontSize: 11.5,
+                  height: 1.4,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
