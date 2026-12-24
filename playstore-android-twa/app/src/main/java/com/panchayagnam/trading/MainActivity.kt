@@ -3,9 +3,13 @@ package com.panchayagnam.trading
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
 import android.view.Gravity
 import android.view.View
@@ -19,6 +23,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -30,7 +35,9 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private lateinit var progressBar: ProgressBar
+    private lateinit var splashOverlay: LinearLayout
     private lateinit var errorOverlay: LinearLayout
+    private var splashDismissed = false
     private val homeUrl = "https://panchayagnam.com/"
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -101,8 +108,61 @@ class MainActivity : AppCompatActivity() {
             })
         }
 
+        val dp = resources.displayMetrics.density
+        splashOverlay = LinearLayout(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.parseColor("#022C22"))
+            setPadding((32 * dp).toInt(), (32 * dp).toInt(), (32 * dp).toInt(), (32 * dp).toInt())
+
+            val iconCard = FrameLayout(context).apply {
+                layoutParams = LinearLayout.LayoutParams((108 * dp).toInt(), (108 * dp).toInt())
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 26 * dp
+                    setColor(Color.parseColor("#064E3B"))
+                    setStroke((2 * dp).toInt(), Color.parseColor("#34D399"))
+                }
+                val pad = (14 * dp).toInt()
+                setPadding(pad, pad, pad, pad)
+                addView(ImageView(context).apply {
+                    setImageResource(R.mipmap.ic_launcher)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                })
+            }
+            addView(iconCard)
+
+            addView(TextView(context).apply {
+                text = "PANCHAYAGNAM"
+                setTextColor(Color.WHITE)
+                textSize = 22f
+                typeface = Typeface.DEFAULT_BOLD
+                letterSpacing = 0.14f
+                gravity = Gravity.CENTER
+                setPadding(0, (22 * dp).toInt(), 0, (6 * dp).toInt())
+            })
+
+            addView(TextView(context).apply {
+                text = "Multi-Broker Copy & Auto Trading"
+                setTextColor(Color.parseColor("#A7F3D0"))
+                textSize = 13f
+                gravity = Gravity.CENTER
+                setPadding(0, 0, 0, (28 * dp).toInt())
+            })
+
+            addView(ProgressBar(context).apply {
+                layoutParams = LinearLayout.LayoutParams((32 * dp).toInt(), (32 * dp).toInt())
+                isIndeterminate = true
+            })
+        }
+
         root.addView(webView)
         root.addView(progressBar)
+        root.addView(splashOverlay)
         root.addView(errorOverlay)
         setContentView(root)
 
@@ -110,6 +170,9 @@ class MainActivity : AppCompatActivity() {
 
         val initialUrl = intent?.data?.toString()?.takeIf { it.startsWith("https://") } ?: homeUrl
         webView.loadUrl(initialUrl)
+
+        // Safety fallback so slow mobile networks never stay stuck on splash
+        Handler(Looper.getMainLooper()).postDelayed({ dismissSplash() }, 4000L)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -184,6 +247,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 progressBar.visibility = View.GONE
+                dismissSplash()
                 super.onPageFinished(view, url)
             }
 
@@ -193,11 +257,22 @@ class MainActivity : AppCompatActivity() {
                 error: WebResourceError?
             ) {
                 if (request?.isForMainFrame == true) {
+                    dismissSplash()
                     webView.visibility = View.GONE
                     errorOverlay.visibility = View.VISIBLE
                 }
             }
         }
+    }
+
+    private fun dismissSplash() {
+        if (splashDismissed) return
+        splashDismissed = true
+        splashOverlay.animate()
+            .alpha(0f)
+            .setDuration(320L)
+            .withEndAction { splashOverlay.visibility = View.GONE }
+            .start()
     }
 
     private fun handleExternalOrPaymentUrl(url: String): Boolean {

@@ -117,51 +117,99 @@ class _MobileSignInBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+      height: 210,
+      clipBehavior: Clip.antiAlias,
       decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF064E3B), Color(0xFF022C22), Color(0xFF011610)],
-        ),
+        color: Color(0xFF022C22),
+        borderRadius: BorderRadius.vertical(bottom: Radius.circular(22)),
       ),
-      child: Row(
+      child: Stack(
+        fit: StackFit.expand,
         children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [Color(0xFF10B981), Color(0xFF059669)],
-              ),
-              borderRadius: BorderRadius.circular(9),
+          ColorFiltered(
+            colorFilter: const ColorFilter.mode(
+              Color(0xFF059669),
+              BlendMode.color,
             ),
-            child: const Center(
-              child: Icon(Icons.auto_graph_rounded, color: Colors.white, size: 19),
+            child: Opacity(
+              opacity: 0.72,
+              child: Image.asset(
+                'assets/images/bull_vs_bear.jpg',
+                fit: BoxFit.cover,
+                alignment: const Alignment(0, -0.15),
+                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+              ),
             ),
           ),
-          const SizedBox(width: 12),
-          const Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'PANCHAYAGNAM',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 1.6,
-                ),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  const Color(0xFF011610).withValues(alpha: 0.55),
+                  const Color(0xFF022C22).withValues(alpha: 0.65),
+                  const Color(0xFF011610).withValues(alpha: 0.92),
+                ],
               ),
-              Text(
-                'Investments · Multi-Broker Copy Trading',
-                style: TextStyle(
-                  color: Color(0xFFA7F3D0),
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w500,
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF052E22).withValues(alpha: 0.9),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: const Color(0xFF34D399).withValues(alpha: 0.45)),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.auto_graph_rounded, color: Color(0xFF34D399), size: 14),
+                      SizedBox(width: 6),
+                      Text(
+                        'PANCHAYAGNAM · AUTO TRADING',
+                        style: TextStyle(
+                          color: Color(0xFFD1FAE5),
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.0,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+                const Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Multi-broker multi-client.\nAuto trading one live screen.',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 20,
+                        height: 1.2,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                    SizedBox(height: 5),
+                    Text(
+                      'Execute across all connected Demats · 2% Target / 1% SL',
+                      style: TextStyle(
+                        color: Color(0xFFA7F3D0),
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ],
       ),

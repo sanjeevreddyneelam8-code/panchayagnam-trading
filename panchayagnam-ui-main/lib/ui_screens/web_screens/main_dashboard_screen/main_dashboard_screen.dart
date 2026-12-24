@@ -4648,6 +4648,7 @@ class _MainDashboardState extends State<MainDashboard> {
         key: _scaffoldKey,
         backgroundColor: bgColor,
         drawer: isMobile ? _buildMobileDrawer(context) : null,
+        bottomNavigationBar: isMobile ? _buildMobileBottomNavBar(isDark) : null,
         body: Stack(
           children: [
             Row(
@@ -4763,7 +4764,7 @@ class _MainDashboardState extends State<MainDashboard> {
               ),
             ),
           Positioned(
-            bottom: 4,
+            bottom: isMobile ? 10 : 4,
             right: 10,
             child: _AutoTraderSupportFloatingButton(
               onTap: () => _showSupportDialog(context),
@@ -4869,6 +4870,94 @@ class _MainDashboardState extends State<MainDashboard> {
                 Navigator.of(context).pop();
                 _handleLogout();
               },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMobileBottomNavBar(bool isDark) {
+    final top = _currentSelection.topIndex;
+    final activeIdx = switch (top) {
+      0 => 0,
+      1 => 1,
+      3 => 2,
+      5 => 3,
+      _ => 4,
+    };
+    final bg = isDark ? const Color(0xFF0A191B) : Colors.white;
+    final border = isDark ? const Color(0xFF163338) : const Color(0xFFE2E8F0);
+    final selectedColor = isDark ? const Color(0xFF34D399) : const Color(0xFF059669);
+    final unselectedColor = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: bg,
+        border: Border(top: BorderSide(color: border, width: 1)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.06),
+            blurRadius: 12,
+            offset: const Offset(0, -3),
+          ),
+        ],
+      ),
+      child: SafeArea(
+        top: false,
+        child: BottomNavigationBar(
+          type: BottomNavigationBarType.fixed,
+          backgroundColor: bg,
+          elevation: 0,
+          currentIndex: activeIdx,
+          selectedItemColor: selectedColor,
+          unselectedItemColor: unselectedColor,
+          selectedFontSize: 11,
+          unselectedFontSize: 10.5,
+          selectedLabelStyle: const TextStyle(fontWeight: FontWeight.w700),
+          unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w500),
+          onTap: (idx) {
+            if (idx == 4) {
+              _scaffoldKey.currentState?.openDrawer();
+              return;
+            }
+            final target = switch (idx) {
+              0 => const _NavSelection(0, 0),
+              1 => const _NavSelection(1, 0),
+              2 => const _NavSelection(3, 0),
+              _ => const _NavSelection(5, 0),
+            };
+            setState(() {
+              _openGroupFlyoutIndex = null;
+              _currentSelection = target;
+              _bodyKey = UniqueKey();
+            });
+          },
+          items: const [
+            BottomNavigationBarItem(
+              icon: Icon(Icons.radar_outlined),
+              activeIcon: Icon(Icons.radar_rounded),
+              label: 'Markets',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(Icons.psychology_outlined),
+              activeIcon: Icon(Icons.psychology_rounded),
+              label: 'Auto',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(Icons.candlestick_chart_outlined),
+              activeIcon: Icon(Icons.candlestick_chart_rounded),
+              label: 'Charts',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(Icons.oil_barrel_outlined),
+              activeIcon: Icon(Icons.oil_barrel_rounded),
+              label: 'Commodity',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(Icons.apps_outlined),
+              activeIcon: Icon(Icons.apps_rounded),
+              label: 'Menu',
             ),
           ],
         ),
