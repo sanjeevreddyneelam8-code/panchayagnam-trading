@@ -182,7 +182,9 @@ class MainActivity : AppCompatActivity() {
 
         configureWebView(webView)
 
-        val initialUrl = intent?.data?.toString()?.takeIf { it.startsWith("https://") } ?: homeUrl
+        val rawInitialUrl = intent?.data?.toString()?.takeIf { it.startsWith("https://") } ?: homeUrl
+        val separator = if (rawInitialUrl.contains("?")) "&" else "?"
+        val initialUrl = "$rawInitialUrl${separator}app_v=${System.currentTimeMillis()}"
         webView.loadUrl(initialUrl)
 
         // Safety fallback so slow mobile networks never stay stuck on splash
@@ -201,6 +203,8 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun configureWebView(wv: WebView) {
+        // Ensure latest mobile UI & fixes load immediately after deploys without stale disk cache
+        wv.clearCache(true)
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
         cookieManager.setAcceptThirdPartyCookies(wv, true)
@@ -214,7 +218,7 @@ class MainActivity : AppCompatActivity() {
             loadWithOverviewMode = true
             useWideViewPort = true
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            cacheMode = WebSettings.LOAD_DEFAULT
+            cacheMode = WebSettings.LOAD_NO_CACHE
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 safeBrowsingEnabled = true
             }
