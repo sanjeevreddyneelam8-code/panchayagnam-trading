@@ -1092,34 +1092,43 @@ class _OptionsChainViewState extends State<OptionsChainView> {
             ),
           ),
 
-          // Sub-Column Headers
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF162032) : const Color(0xFFF1F5F9),
-              border: Border(bottom: BorderSide(color: borderCol)),
-            ),
-            child: Row(
-              children: [
-                // Calls columns
-                Expanded(flex: 2, child: Text('OI (Lakh)', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
-                Expanded(flex: 2, child: Text('CHG %', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
-                Expanded(flex: 2, child: Text('IV / DELTA', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
-                const Expanded(flex: 3, child: Text('LTP (₹)', textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: Color(0xFF16A34A)))),
-                Expanded(flex: 2, child: Text('ACTIONS', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
+          // Sub-Column Headers + Strike Rows (Horizontal scroll on mobile)
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final tableW = constraints.maxWidth < 900 ? 900.0 : constraints.maxWidth;
+              return SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SizedBox(
+                  width: tableW,
+                  child: Column(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: isDark ? const Color(0xFF162032) : const Color(0xFFF1F5F9),
+                          border: Border(bottom: BorderSide(color: borderCol)),
+                        ),
+                        child: Row(
+                          children: [
+                            // Calls columns
+                            Expanded(flex: 2, child: Text('OI (Lakh)', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
+                            Expanded(flex: 2, child: Text('CHG %', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
+                            Expanded(flex: 2, child: Text('IV / DELTA', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
+                            const Expanded(flex: 3, child: Text('LTP (₹)', textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: Color(0xFF16A34A)))),
+                            Expanded(flex: 2, child: Text('ACTIONS', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
 
-                // Strike
-                Expanded(flex: 3, child: Text('STRIKE PRICE', textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: textMain))),
+                            // Strike
+                            Expanded(flex: 3, child: Text('STRIKE PRICE', textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: textMain))),
 
-                // Puts columns
-                Expanded(flex: 2, child: Text('ACTIONS', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
-                const Expanded(flex: 3, child: Text('LTP (₹)', textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: Color(0xFFDC2626)))),
-                Expanded(flex: 2, child: Text('IV / DELTA', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
-                Expanded(flex: 2, child: Text('CHG %', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
-                Expanded(flex: 2, child: Text('OI (Lakh)', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
-              ],
-            ),
-          ),
+                            // Puts columns
+                            Expanded(flex: 2, child: Text('ACTIONS', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
+                            const Expanded(flex: 3, child: Text('LTP (₹)', textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: Color(0xFFDC2626)))),
+                            Expanded(flex: 2, child: Text('IV / DELTA', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
+                            Expanded(flex: 2, child: Text('CHG %', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
+                            Expanded(flex: 2, child: Text('OI (Lakh)', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
+                          ],
+                        ),
+                      ),
 
           // Strike Rows
           ListView.separated(
@@ -1492,6 +1501,12 @@ class _OptionsChainViewState extends State<OptionsChainView> {
                       ),
                     ),
                   ],
+                ),
+              );
+            },
+          ),
+                    ],
+                  ),
                 ),
               );
             },

@@ -572,17 +572,23 @@ class _RecommendationsViewState extends State<RecommendationsView> {
     final buyCount = _items.where((e) => e.signal.contains('BUY')).length;
     final sellCount = _items.where((e) => e.signal.contains('SELL')).length;
 
+    final bool isMobileW = MediaQuery.of(context).size.width < 760;
+
     return Scaffold(
       backgroundColor: bg,
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(22),
+        padding: EdgeInsets.fromLTRB(isMobileW ? 14 : 22, isMobileW ? 14 : 22, isMobileW ? 14 : 22, isMobileW ? 76 : 22),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              runSpacing: 12,
               children: [
-                Expanded(
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: isMobileW ? double.infinity : 760),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -597,17 +603,19 @@ class _RecommendationsViewState extends State<RecommendationsView> {
                             child: const Icon(Icons.tips_and_updates_rounded, color: Colors.white, size: 22),
                           ),
                           const SizedBox(width: 12),
-                          Flexible(
+                          Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Row(
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
                                     Text(
                                       'AI Live Market Predictor',
-                                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: textMain),
+                                      style: TextStyle(fontSize: isMobileW ? 17.5 : 20, fontWeight: FontWeight.w900, color: textMain),
                                     ),
-                                    const SizedBox(width: 8),
                                     Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                       decoration: BoxDecoration(
@@ -616,7 +624,7 @@ class _RecommendationsViewState extends State<RecommendationsView> {
                                       ),
                                       child: const Text(
                                         'MORNING PLAN · LOCKED DAILY (YEST. EOD)',
-                                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF059669)),
+                                        style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: Color(0xFF059669)),
                                       ),
                                     ),
                                   ],
@@ -634,9 +642,8 @@ class _RecommendationsViewState extends State<RecommendationsView> {
                     ],
                   ),
                 ),
-                const SizedBox(width: 12),
                 Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
+                  crossAxisAlignment: isMobileW ? CrossAxisAlignment.start : CrossAxisAlignment.end,
                   children: [
                     ElevatedButton.icon(
                       onPressed: _isScanning ? null : () => _runAiDailyScan(forceRefresh: false),
@@ -853,8 +860,10 @@ class _RecommendationsViewState extends State<RecommendationsView> {
         crossAxisAlignment: WrapCrossAlignment.center,
         alignment: WrapAlignment.spaceBetween,
         children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
+          Wrap(
+            spacing: 10,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -862,12 +871,9 @@ class _RecommendationsViewState extends State<RecommendationsView> {
                 child: Text('MARKET REGIME: $regimeLabel',
                     style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: col)),
               ),
-              const SizedBox(width: 12),
               Text('Breadth: $adv Adv / $dec Dec', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: textMain)),
-              if (vix > 0) ...[
-                const SizedBox(width: 12),
+              if (vix > 0)
                 Text('INDIA VIX ${vix.toStringAsFixed(2)}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: textSub)),
-              ],
             ],
           ),
           if (topSectors.isNotEmpty)
