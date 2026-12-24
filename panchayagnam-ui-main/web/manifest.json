@@ -1,6 +1,8 @@
 {
     "name": "Panchayagnam Investments",
     "short_name": "Panchayagnam",
+    "id": "/",
+    "scope": "/",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#032E24",

@@ -26,8 +26,14 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Duration;
+import org.json.JSONObject;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -79,6 +85,16 @@ public class PyWalletService {
 
     @Value("${jwt.secret:}")
     private String jwtSecret;
+
+    @Value("${razorpay.key-id:}")
+    private String razorpayKeyId;
+
+    @Value("${razorpay.key-secret:}")
+    private String razorpayKeySecret;
+
+    private final HttpClient razorpayHttpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(10))
+            .build();
 
     public boolean isOwnerExempt(PyUser user) {
         if (user == null) return false;
@@ -574,5 +590,146 @@ public class PyWalletService {
         transactionRepository.save(txn);
 
         return updated;
+    }
+
+    public boolean isRazorpayConfigured() {
+        return razorpayKeyId != null && !razorpayKeyId.isBlank()
+                && razorpayKeySecret != null && !razorpayKeySecret.isBlank();
+    }
+
+    public Map<String, Object> createRazorpayOrder(PyUser user, double amount, String planLabel) {
+        if (amount < 1.0 || amount > 500000.0) {
+            throw new IllegalArgumentException("Payment amount must be between ₹1 and ₹5,00,000");
+        }
+        if (!isRazorpayConfigured()) {
+            Map<String, Object> res = new LinkedHashMap<>();
+            res.put("configured", false);
+            res.put("message", "Razorpay merchant keys are pending KYC configuration (set RAZORPAY_KEY_ID & RAZORPAY_KEY_SECRET on server). You can pay immediately using Manual UPI QR + UTR below.");
+            return res;
+        }
+        long amountPaise = Math.round(amount * 100.0);
+        String receipt = "PYW_" + user.getId() + "_" + System.currentTimeMillis();
+        JSONObject payload = new JSONObject();
+        payload.put("amount", amountPaise);
+        payload.put("currency", "INR");
+        payload.put("receipt", receipt);
+        JSONObject notes = new JSONObject();
+        notes.put("pyUserId", String.valueOf(user.getId()));
+        notes.put("phone", user.getPhoneNumber() != null ? user.getPhoneNumber() : "");
+        notes.put("plan", planLabel != null && !planLabel.isBlank() ? planLabel : "Wallet Recharge");
+        payload.put("notes", notes);
+
+        try {
+            String creds = Base64.getEncoder().encodeToString(
+                    (razorpayKeyId.trim() + ":" + razorpayKeySecret.trim()).getBytes(StandardCharsets.UTF_8));
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create("https://api.razorpay.com/v1/orders"))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("Authorization", "Basic " + creds)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(payload.toString(), StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<String> response = razorpayHttpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            JSONObject respJson = new JSONObject(response.body());
+            if (response.statusCode() < 200 || response.statusCode() >= 300 || !respJson.has("id")) {
+                String errMsg = respJson.has("error") && respJson.getJSONObject("error").has("description")
+                        ? respJson.getJSONObject("error").getString("description")
+                        : "Razorpay order creation failed (HTTP " + response.statusCode() + ")";
+                throw new IllegalStateException(errMsg);
+            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("configured", true);
+            out.put("orderId", respJson.getString("id"));
+            out.put("keyId", razorpayKeyId.trim());
+            out.put("amountInPaise", amountPaise);
+            out.put("amount", amount);
+            out.put("currency", "INR");
+            out.put("userName", user.getFullName() != null ? user.getFullName() : "Panchayagnam Client");
+            out.put("userPhone", user.getPhoneNumber() != null ? user.getPhoneNumber() : "");
+            out.put("userEmail", user.getEmail() != null ? user.getEmail() : "customersupport@panchayagnam.com");
+            return out;
+        } catch (IllegalStateException | IllegalArgumentException ex) {
+            throw ex;
+        } catch (Exception e) {
+            throw new IllegalStateException("Unable to reach Razorpay Orders API: " + e.getMessage(), e);
+        }
+    }
+
+    @Transactional
+    public Map<String, Object> verifyAndCreditRazorpayPayment(
+            PyUser user, String orderId, String paymentId, String signature, String planLabel) {
+        if (!isRazorpayConfigured()) {
+            throw new IllegalStateException("Razorpay is not configured on this server.");
+        }
+        if (orderId == null || orderId.isBlank() || paymentId == null || paymentId.isBlank() || signature == null || signature.isBlank()) {
+            throw new IllegalArgumentException("Missing Razorpay payment verification parameters.");
+        }
+
+        String expectedHex = computeHmacSha256Hex(orderId.trim() + "|" + paymentId.trim(), razorpayKeySecret.trim());
+        if (!MessageDigest.isEqual(
+                expectedHex.getBytes(StandardCharsets.UTF_8),
+                signature.trim().toLowerCase().getBytes(StandardCharsets.UTF_8))) {
+            throw new SecurityException("Invalid Razorpay payment signature.");
+        }
+
+        if (transactionRepository.existsByReferenceId(paymentId.trim())) {
+            Map<String, Object> existingSummary = getWalletSummary(user);
+            existingSummary.put("approvalStatus", "APPROVED");
+            existingSummary.put("alreadyProcessed", true);
+            return existingSummary;
+        }
+
+        // Fetch authoritative captured/authorized amount directly from Razorpay API so client cannot tamper amount
+        double verifiedAmountInr;
+        try {
+            String creds = Base64.getEncoder().encodeToString(
+                    (razorpayKeyId.trim() + ":" + razorpayKeySecret.trim()).getBytes(StandardCharsets.UTF_8));
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create("https://api.razorpay.com/v1/payments/" + paymentId.trim()))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("Authorization", "Basic " + creds)
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = razorpayHttpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            JSONObject payJson = new JSONObject(resp.body());
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+                throw new IllegalStateException("Unable to confirm Razorpay payment status (HTTP " + resp.statusCode() + ")");
+            }
+            String respOrderId = payJson.optString("order_id", "");
+            if (!orderId.trim().equals(respOrderId)) {
+                throw new SecurityException("Razorpay order mismatch for payment " + paymentId);
+            }
+            String status = payJson.optString("status", "").toLowerCase();
+            if (!"captured".equals(status) && !"authorized".equals(status)) {
+                throw new IllegalStateException("Payment is not captured/authorized (status: " + status + ")");
+            }
+            long paise = payJson.optLong("amount", 0L);
+            if (paise <= 0) {
+                throw new IllegalStateException("Invalid verified Razorpay amount.");
+            }
+            verifiedAmountInr = paise / 100.0;
+        } catch (IllegalStateException | IllegalArgumentException | SecurityException ex) {
+            throw ex;
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to verify payment with Razorpay API: " + e.getMessage(), e);
+        }
+
+        String methodLabel = "Razorpay Instant" + (planLabel != null && !planLabel.isBlank() ? " · " + planLabel : "");
+        return directCreditUser(user, verifiedAmountInr, methodLabel, paymentId.trim());
+    }
+
+    private static String computeHmacSha256Hex(String payload, String secret) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            byte[] raw = mac.doFinal(payload.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(raw.length * 2);
+            for (byte b : raw) {
+                hex.append(String.format("%02x", b));
+            }
+            return hex.toString();
+        } catch (Exception e) {
+            throw new IllegalStateException("Unable to compute HMAC-SHA256 signature", e);
+        }
     }
 }

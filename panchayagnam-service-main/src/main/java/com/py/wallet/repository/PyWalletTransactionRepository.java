@@ -9,4 +9,5 @@ import java.util.List;
 @Repository
 public interface PyWalletTransactionRepository extends JpaRepository<PyWalletTransactionEntity, Long> {
     List<PyWalletTransactionEntity> findTop50ByPyUserIdOrderByCreatedAtDesc(Long pyUserId);
+    boolean existsByReferenceId(String referenceId);
 }

@@ -375,6 +375,92 @@ class WalletService {
     }
   }
 
+  Future<Map<String, dynamic>> createRazorpayOrder(double amount, {String plan = 'Wallet Recharge'}) async {
+    try {
+      final resp = await http
+          .post(
+            Uri.parse('${ApiUrls.baseUrl}/api/v1/wallet/razorpay/create-order'),
+            headers: AuthHeaderHelper.getHeaders(),
+            body: jsonEncode({'amount': amount, 'plan': plan}),
+          )
+          .timeout(const Duration(seconds: 15));
+      Map<String, dynamic> decoded = {};
+      try {
+        final raw = jsonDecode(resp.body);
+        if (raw is Map<String, dynamic>) decoded = raw;
+      } catch (_) {}
+      final data = decoded['data'] is Map ? Map<String, dynamic>.from(decoded['data'] as Map) : <String, dynamic>{};
+      if (resp.statusCode == 200) {
+        return {
+          'success': true,
+          'configured': data['configured'] == true,
+          'data': data,
+          'message': (data['message'] ?? decoded['message'] ?? '').toString(),
+        };
+      }
+      return {
+        'success': false,
+        'configured': false,
+        'message': (decoded['message'] ?? decoded['error'] ?? 'Order creation failed (HTTP ${resp.statusCode})').toString(),
+      };
+    } catch (e) {
+      return {'success': false, 'configured': false, 'message': 'Unable to contact Razorpay order API: $e'};
+    }
+  }
+
+  Future<Map<String, dynamic>> verifyAndCreditRazorpayPayment({
+    required String orderId,
+    required String paymentId,
+    required String signature,
+    String plan = 'Wallet Recharge',
+  }) async {
+    try {
+      final resp = await http
+          .post(
+            Uri.parse('${ApiUrls.baseUrl}/api/v1/wallet/razorpay/verify'),
+            headers: AuthHeaderHelper.getHeaders(),
+            body: jsonEncode({
+              'razorpayOrderId': orderId,
+              'razorpayPaymentId': paymentId,
+              'razorpaySignature': signature,
+              'plan': plan,
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+      Map<String, dynamic> decoded = {};
+      try {
+        final raw = jsonDecode(resp.body);
+        if (raw is Map<String, dynamic>) decoded = raw;
+      } catch (_) {}
+      if (resp.statusCode == 200 && decoded['data'] is Map) {
+        final data = Map<String, dynamic>.from(decoded['data'] as Map);
+        balanceNotifier.value = (data['balance'] as num?)?.toDouble() ?? balanceNotifier.value;
+        pendingAmountNotifier.value = (data['pendingAmount'] as num?)?.toDouble() ?? 0.0;
+        final rawTxns = data['transactions'];
+        if (rawTxns is List) {
+          _transactions.clear();
+          for (final item in rawTxns) {
+            if (item is Map) {
+              _transactions.add(WalletTransaction.fromJson(Map<String, dynamic>.from(item)));
+            }
+          }
+        }
+        _saveToStorage();
+        return {
+          'success': true,
+          'data': data,
+          'message': (decoded['message'] ?? 'Payment verified & wallet credited').toString(),
+        };
+      }
+      return {
+        'success': false,
+        'message': (decoded['message'] ?? decoded['error'] ?? 'Verification failed (HTTP ${resp.statusCode})').toString(),
+      };
+    } catch (e) {
+      return {'success': false, 'message': 'Unable to verify payment: $e'};
+    }
+  }
+
   Future<void> refreshOwnerPendingSummary() async {
     if (!isOwnerExempt) return;
     try {

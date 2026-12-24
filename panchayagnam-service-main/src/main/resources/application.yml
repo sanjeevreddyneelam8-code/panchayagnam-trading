@@ -83,3 +83,8 @@ trading:
     enabled: ${PAPER_TRADING_ENABLED:false}
   live-trading:
     enabled: ${LIVE_TRADING_ENABLED:false}
+
+razorpay:
+  key-id: ${RAZORPAY_KEY_ID:}
+  key-secret: ${RAZORPAY_KEY_SECRET:}
+  webhook-secret: ${RAZORPAY_WEBHOOK_SECRET:}

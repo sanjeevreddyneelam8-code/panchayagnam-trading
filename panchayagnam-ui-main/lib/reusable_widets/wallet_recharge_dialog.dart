@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../app_route/user_session.dart';
+import '../service/razorpay_web_bridge.dart';
 import '../service/subscription_service.dart';
 import '../service/wallet_service.dart';
 
@@ -46,6 +47,8 @@ class _WalletRechargeDialogState extends State<WalletRechargeDialog> {
   final TextEditingController _customAmountCtrl = TextEditingController();
   final TextEditingController _utrCtrl = TextEditingController();
   bool _isProcessing = false;
+  bool _isRazorpayLoading = false;
+  String? _razorpayNotice;
   bool _submittedPending = false;
   String _submittedUtr = '';
   int _qrCountdown = 299; // 5 mins
@@ -85,6 +88,94 @@ class _WalletRechargeDialogState extends State<WalletRechargeDialog> {
       _selectedAmount = count * WalletService.costPerDematSlot;
       _customAmountCtrl.text = _selectedAmount.toStringAsFixed(0);
     });
+  }
+
+  Future<void> _payViaRazorpay() async {
+    if (_selectedAmount <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please select a valid amount first.'), backgroundColor: Colors.red),
+      );
+      return;
+    }
+    setState(() {
+      _isRazorpayLoading = true;
+      _razorpayNotice = null;
+    });
+
+    final orderRes = await WalletService.instance.createRazorpayOrder(
+      _selectedAmount,
+      plan: 'Wallet Auto-Renew Pack',
+    );
+    if (!mounted) return;
+
+    if (orderRes['success'] != true) {
+      setState(() {
+        _isRazorpayLoading = false;
+        _razorpayNotice = orderRes['message']?.toString() ?? 'Unable to start Razorpay order.';
+      });
+      return;
+    }
+
+    if (orderRes['configured'] != true) {
+      setState(() {
+        _isRazorpayLoading = false;
+        _razorpayNotice = orderRes['message']?.toString() ??
+            'Razorpay KYC keys are not configured on server yet. Complete payment using the Manual UPI QR + 12-Digit UTR option below.';
+      });
+      return;
+    }
+
+    final data = Map<String, dynamic>.from(orderRes['data'] as Map);
+    final checkoutRes = await RazorpayWebBridge.openCheckout(
+      keyId: (data['keyId'] ?? '').toString(),
+      orderId: (data['orderId'] ?? '').toString(),
+      amountInPaise: (data['amountInPaise'] as num?)?.toInt() ?? (_selectedAmount * 100).round(),
+      name: 'Panchayagnam Investments',
+      description: 'Wallet Top-up & Auto-Renewals (₹${NumberFormat('#,##,##0').format(_selectedAmount)})',
+      customerName: (data['userName'] ?? '').toString(),
+      customerEmail: (data['userEmail'] ?? '').toString(),
+      customerContact: (data['userPhone'] ?? '').toString(),
+    );
+
+    if (!mounted) return;
+    if (!checkoutRes.ok) {
+      setState(() {
+        _isRazorpayLoading = false;
+        _razorpayNotice = checkoutRes.cancelled
+            ? 'Razorpay popup closed. You can retry or pay using UPI QR below.'
+            : (checkoutRes.error.isNotEmpty ? checkoutRes.error : 'Payment could not be completed.');
+      });
+      return;
+    }
+
+    final verifyRes = await WalletService.instance.verifyAndCreditRazorpayPayment(
+      orderId: checkoutRes.orderId,
+      paymentId: checkoutRes.paymentId,
+      signature: checkoutRes.signature,
+      plan: 'Wallet Auto-Renew Pack',
+    );
+    if (!mounted) return;
+    setState(() => _isRazorpayLoading = false);
+
+    if (verifyRes['success'] != true) {
+      setState(() {
+        _razorpayNotice = verifyRes['message']?.toString() ?? 'Signature verification failed.';
+      });
+      return;
+    }
+
+    Navigator.pop(context, true);
+    await SubscriptionService.instance.syncFromBackend();
+    widget.onRechargeSuccess?.call();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('✅ Razorpay Payment Verified! ₹${NumberFormat('#,##,##0').format(_selectedAmount)} credited instantly to your Wallet.'),
+        backgroundColor: const Color(0xFF059669),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 5),
+      ),
+    );
   }
 
   void _processRecharge() async {
@@ -510,9 +601,79 @@ class _WalletRechargeDialogState extends State<WalletRechargeDialog> {
                   }).toList(),
                 ),
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 14),
 
-              // Two-column layout: QR Code on Left, Payment Details on Right
+              // ⚡ Option 1: Automated Instant Payment Gateway (Razorpay UPI / Cards / NetBanking)
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(colors: [Color(0xFF064E3B), Color(0xFF047857)]),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '⚡ INSTANT RAZORPAY CHECKOUT (AUTO-CREDIT)',
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: Color(0xFFA7F3D0)),
+                              ),
+                              SizedBox(height: 2),
+                              Text(
+                                'Pay seamlessly via GPay, PhonePe, Paytm UPI, Cards, or NetBanking — instant wallet credit & subscription renewal.',
+                                style: TextStyle(fontSize: 11, color: Colors.white),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        ElevatedButton.icon(
+                          onPressed: _isRazorpayLoading ? null : _payViaRazorpay,
+                          icon: _isRazorpayLoading
+                              ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF064E3B)))
+                              : const Icon(Icons.bolt_rounded, size: 17),
+                          label: Text(
+                            _isRazorpayLoading
+                                ? 'Opening...'
+                                : 'Pay ₹${NumberFormat('#,##,##0').format(_selectedAmount)} Instantly',
+                            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: const Color(0xFF064E3B),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (_razorpayNotice != null && _razorpayNotice!.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFFBEB),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          _razorpayNotice!,
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF92400E)),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              // Two-column layout: Manual UPI QR Fallback on Left, UTR Verification on Right
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

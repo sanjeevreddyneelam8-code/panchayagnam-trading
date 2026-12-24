@@ -254,6 +254,41 @@
 
       cleanupServiceWorkersAndCaches().then(onCleanupSuccess).catch(onCleanupFailure);
     })();
+
+    // Razorpay Web Checkout DOM CustomEvent Bridge
+    window.addEventListener('py:razorpay:open', function (evt) {
+      function dispatchResult(res) {
+        window.dispatchEvent(new CustomEvent('py:razorpay:result', { detail: JSON.stringify(res) }));
+      }
+      try {
+        if (typeof window.Razorpay === 'undefined') {
+          dispatchResult({ ok: false, error: 'Razorpay checkout script failed to load. Check internet connection or use Manual UPI QR.' });
+          return;
+        }
+        var opts = typeof evt.detail === 'string' ? JSON.parse(evt.detail) : (evt.detail || {});
+        opts.handler = function (response) {
+          dispatchResult({
+            ok: true,
+            orderId: response.razorpay_order_id || opts.order_id || '',
+            paymentId: response.razorpay_payment_id || '',
+            signature: response.razorpay_signature || ''
+          });
+        };
+        opts.modal = {
+          ondismiss: function () {
+            dispatchResult({ ok: false, cancelled: true, error: 'Payment popup closed before completion.' });
+          }
+        };
+        var rzp = new window.Razorpay(opts);
+        rzp.on('payment.failed', function (resp) {
+          var msg = (resp && resp.error && resp.error.description) ? resp.error.description : 'Payment failed.';
+          dispatchResult({ ok: false, error: msg });
+        });
+        rzp.open();
+      } catch (err) {
+        dispatchResult({ ok: false, error: String(err && err.message ? err.message : err) });
+      }
+    });
   </script>
 </body>
 </html>

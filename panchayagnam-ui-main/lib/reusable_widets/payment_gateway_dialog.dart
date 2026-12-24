@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:html' as html;
 import 'package:flutter/material.dart';
 import '../app_route/user_session.dart';
+import '../service/razorpay_web_bridge.dart';
 import '../service/service_class.dart';
 import '../service/static_ip_service.dart';
+import '../service/wallet_service.dart';
 
 enum PaymentMethod { upi, card, netBanking, wallet }
 
@@ -78,6 +80,7 @@ class _PaymentGatewayDialogState extends State<PaymentGatewayDialog> {
 
   // Processing state
   bool _isProcessing = false;
+  bool _isRazorpayLoading = false;
   bool _isSuccess = false;
   String _txnId = '';
   int _qrCountdown = 299; // 5 mins
@@ -246,6 +249,81 @@ class _PaymentGatewayDialogState extends State<PaymentGatewayDialog> {
     }
   }
 
+  Future<void> _payPlanViaRazorpay() async {
+    setState(() => _isRazorpayLoading = true);
+    final orderRes = await WalletService.instance.createRazorpayOrder(
+      _amount,
+      plan: '$_selectedPlan (${_clientCount} Accounts)',
+    );
+    if (!mounted) return;
+    if (orderRes['success'] != true || orderRes['configured'] != true) {
+      setState(() => _isRazorpayLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(orderRes['message']?.toString() ?? 'Razorpay keys pending KYC. Please complete UPI QR payment + 12-digit UTR below.'),
+          backgroundColor: const Color(0xFFD97706),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 5),
+        ),
+      );
+      return;
+    }
+
+    final data = Map<String, dynamic>.from(orderRes['data'] as Map);
+    final checkoutRes = await RazorpayWebBridge.openCheckout(
+      keyId: (data['keyId'] ?? '').toString(),
+      orderId: (data['orderId'] ?? '').toString(),
+      amountInPaise: (data['amountInPaise'] as num?)?.toInt() ?? (_amount * 100).round(),
+      name: 'Panchayagnam Investments',
+      description: '$_selectedPlan (${_clientCount} Clients)',
+      customerName: (data['userName'] ?? '').toString(),
+      customerEmail: (data['userEmail'] ?? '').toString(),
+      customerContact: (data['userPhone'] ?? '').toString(),
+    );
+    if (!mounted) return;
+    if (!checkoutRes.ok) {
+      setState(() => _isRazorpayLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(checkoutRes.error.isNotEmpty ? checkoutRes.error : 'Razorpay checkout cancelled.'),
+          backgroundColor: const Color(0xFFD97706),
+        ),
+      );
+      return;
+    }
+
+    final verifyRes = await WalletService.instance.verifyAndCreditRazorpayPayment(
+      orderId: checkoutRes.orderId,
+      paymentId: checkoutRes.paymentId,
+      signature: checkoutRes.signature,
+      plan: _selectedPlan,
+    );
+    if (!mounted) return;
+    setState(() => _isRazorpayLoading = false);
+
+    if (verifyRes['success'] != true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(verifyRes['message']?.toString() ?? 'Payment signature verification failed.'),
+          backgroundColor: const Color(0xFFDC2626),
+        ),
+      );
+      return;
+    }
+
+    try {
+      html.window.sessionStorage['expiresInDays'] = '30';
+      html.window.sessionStorage['expiredFlag'] = 'false';
+      html.window.sessionStorage['static_ip_unlocked'] = 'true';
+    } catch (_) {}
+    StaticIpService.unlock(plan: _selectedPlan, txnId: checkoutRes.paymentId);
+    setState(() {
+      _isSuccess = true;
+      _txnId = checkoutRes.paymentId;
+    });
+    widget.onPaymentSuccess?.call(_amount, _selectedPlan, checkoutRes.paymentId);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Dialog(
@@ -378,6 +456,24 @@ class _PaymentGatewayDialogState extends State<PaymentGatewayDialog> {
                           fontSize: 20,
                           fontWeight: FontWeight.w900,
                           color: Color(0xFF059669),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      ElevatedButton.icon(
+                        onPressed: _isRazorpayLoading ? null : _payPlanViaRazorpay,
+                        icon: _isRazorpayLoading
+                            ? const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                            : const Icon(Icons.bolt_rounded, size: 15),
+                        label: Text(
+                          _isRazorpayLoading ? 'Opening Razorpay...' : 'Instant Pay via Razorpay ⚡',
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF059669),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                          visualDensity: VisualDensity.compact,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
                         ),
                       ),
                     ],

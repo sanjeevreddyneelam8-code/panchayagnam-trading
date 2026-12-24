@@ -69,6 +69,66 @@ public class PyWalletController {
         }
     }
 
+    @GetMapping("/razorpay/status")
+    @Operation(summary = "Check whether Razorpay Instant Gateway is configured on server")
+    public ResponseEntity<?> getRazorpayStatus() {
+        return ResponseEntity.ok(ApiResponse.success(
+                "Razorpay gateway status",
+                Map.of("configured", walletService.isRazorpayConfigured())
+        ));
+    }
+
+    @PostMapping("/razorpay/create-order")
+    @Operation(summary = "Create Razorpay Order ID for Instant UPI/Card/NetBanking Wallet Checkout")
+    public ResponseEntity<?> createRazorpayOrder(@RequestBody Map<String, Object> body) {
+        PyUser user = resolveAuthenticatedUser();
+        if (user == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(ApiResponse.error(401, "Authentication required"));
+        }
+        if (body == null || !(body.get("amount") instanceof Number)) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, "Valid payment amount is required"));
+        }
+        double amount = ((Number) body.get("amount")).doubleValue();
+        String planLabel = body.get("plan") != null ? body.get("plan").toString() : "Wallet Recharge";
+        try {
+            Map<String, Object> order = walletService.createRazorpayOrder(user, amount, planLabel);
+            return ResponseEntity.ok(ApiResponse.success("Razorpay order response", order));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(ApiResponse.error(502, e.getMessage()));
+        }
+    }
+
+    @PostMapping("/razorpay/verify")
+    @Operation(summary = "Verify Razorpay Checkout HMAC-SHA256 Signature & Auto-Credit Wallet")
+    public ResponseEntity<?> verifyRazorpayPayment(@RequestBody Map<String, Object> body) {
+        PyUser user = resolveAuthenticatedUser();
+        if (user == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(ApiResponse.error(401, "Authentication required"));
+        }
+        if (body == null) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, "Request body required"));
+        }
+        String orderId = body.get("razorpayOrderId") != null ? body.get("razorpayOrderId").toString() : "";
+        String paymentId = body.get("razorpayPaymentId") != null ? body.get("razorpayPaymentId").toString() : "";
+        String signature = body.get("razorpaySignature") != null ? body.get("razorpaySignature").toString() : "";
+        String planLabel = body.get("plan") != null ? body.get("plan").toString() : "Wallet Recharge";
+        try {
+            Map<String, Object> summary = walletService.verifyAndCreditRazorpayPayment(
+                    user, orderId, paymentId, signature, planLabel);
+            return ResponseEntity.ok(ApiResponse.success("Razorpay payment verified & wallet credited", summary));
+        } catch (SecurityException se) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(403, se.getMessage()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(ApiResponse.error(502, e.getMessage()));
+        }
+    }
+
     @GetMapping("/admin/requests")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     @Operation(summary = "Owner: List All Wallet Recharge Requests")
