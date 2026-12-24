@@ -1202,28 +1202,35 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: borderCol),
       ),
-      child: Column(
-        children: [
-          // Table Header
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF1E293B).withOpacity(0.5) : const Color(0xFFF1F5F9),
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
-              border: Border(bottom: BorderSide(color: borderCol)),
-            ),
-            child: Row(
-              children: [
-                Expanded(flex: 3, child: Text('FUTURES CONTRACT', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
-                Expanded(flex: 1, child: Text('EXPIRY', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
-                Expanded(flex: 2, child: Text('FUTURES LTP (₹)', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
-                Expanded(flex: 2, child: Text('SPOT & BASIS', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
-                Expanded(flex: 2, child: Text('LOT SIZE', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
-                Expanded(flex: 2, child: Text('CONTRACT VALUE', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
-                const Expanded(flex: 3, child: Text('1-CLICK FUTURES TRADE', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF0284C7)))),
-              ],
-            ),
-          ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final tableW = constraints.maxWidth < 840 ? 840.0 : constraints.maxWidth;
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(
+              width: tableW,
+              child: Column(
+                children: [
+                  // Table Header
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF1E293B).withOpacity(0.5) : const Color(0xFFF1F5F9),
+                      borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
+                      border: Border(bottom: BorderSide(color: borderCol)),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(flex: 3, child: Text('FUTURES CONTRACT', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
+                        Expanded(flex: 1, child: Text('EXPIRY', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
+                        Expanded(flex: 2, child: Text('FUTURES LTP (₹)', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
+                        Expanded(flex: 2, child: Text('SPOT & BASIS', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
+                        Expanded(flex: 2, child: Text('LOT SIZE', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
+                        Expanded(flex: 2, child: Text('CONTRACT VALUE', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
+                        const Expanded(flex: 3, child: Text('1-CLICK FUTURES TRADE', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF0284C7)))),
+                      ],
+                    ),
+                  ),
 
           // Table Rows
           ListView.separated(
@@ -1428,7 +1435,11 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
               );
             },
           ),
-        ],
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }

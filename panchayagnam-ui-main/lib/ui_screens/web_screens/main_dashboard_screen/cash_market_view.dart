@@ -1870,28 +1870,35 @@ class _CashMarketViewState extends State<CashMarketView> {
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: borderCol),
       ),
-      child: Column(
-        children: [
-          // Table Header
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF1E293B).withOpacity(0.5) : const Color(0xFFF1F5F9),
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
-              border: Border(bottom: BorderSide(color: borderCol)),
-            ),
-            child: Row(
-              children: [
-                Expanded(flex: 3, child: Text('STOCK / COMPANY', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
-                Expanded(flex: 1, child: Text('SEGMENT', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
-                Expanded(flex: 2, child: Text('LTP (₹)', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
-                Expanded(flex: 2, child: Text('CHANGE', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
-                Expanded(flex: 2, child: Text('DAY HIGH / LOW', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
-                Expanded(flex: 1, child: Text('LOT SIZE', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
-                const Expanded(flex: 3, child: Text('1-CLICK CASH TRADE', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF10B981)))),
-              ],
-            ),
-          ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final tableW = constraints.maxWidth < 800 ? 800.0 : constraints.maxWidth;
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(
+              width: tableW,
+              child: Column(
+                children: [
+                  // Table Header
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF1E293B).withOpacity(0.5) : const Color(0xFFF1F5F9),
+                      borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
+                      border: Border(bottom: BorderSide(color: borderCol)),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(flex: 3, child: Text('STOCK / COMPANY', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
+                        Expanded(flex: 1, child: Text('SEGMENT', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
+                        Expanded(flex: 2, child: Text('LTP (₹)', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
+                        Expanded(flex: 2, child: Text('CHANGE', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
+                        Expanded(flex: 2, child: Text('DAY HIGH / LOW', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
+                        Expanded(flex: 1, child: Text('LOT SIZE', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: textSub))),
+                        const Expanded(flex: 3, child: Text('1-CLICK CASH TRADE', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF10B981)))),
+                      ],
+                    ),
+                  ),
 
           // Table Rows
           ListView.separated(
@@ -2073,7 +2080,11 @@ class _CashMarketViewState extends State<CashMarketView> {
               );
             },
           ),
-        ],
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }

@@ -2340,22 +2340,31 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
         ),
         const SizedBox(height: 16),
 
-        // Table Header
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          decoration: BoxDecoration(color: isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0), borderRadius: BorderRadius.circular(8)),
-          child: const Row(
-            children: [
-              Expanded(flex: 3, child: Text('SYMBOL & SECTOR', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900))),
-              Expanded(flex: 2, child: Text('TREND & LTP', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900))),
-              Expanded(flex: 2, child: Text('VOLUME SURGE', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900))),
-              Expanded(flex: 2, child: Text('DAY RANGE (L–H)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900))),
-              Expanded(flex: 2, child: Text('VWAP & DEL%', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900))),
-              Expanded(flex: 2, child: Text('INSTANT EXECUTE', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900))),
-            ],
-          ),
-        ),
-        const SizedBox(height: 8),
+        // Table Header + Rows (Horizontal scroll on mobile so columns stay readable)
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final tableW = constraints.maxWidth < 780 ? 780.0 : constraints.maxWidth;
+            return SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                width: tableW,
+                child: Column(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                      decoration: BoxDecoration(color: isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0), borderRadius: BorderRadius.circular(8)),
+                      child: const Row(
+                        children: [
+                          Expanded(flex: 3, child: Text('SYMBOL & SECTOR', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900))),
+                          Expanded(flex: 2, child: Text('TREND & LTP', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900))),
+                          Expanded(flex: 2, child: Text('VOLUME SURGE', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900))),
+                          Expanded(flex: 2, child: Text('DAY RANGE (L–H)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900))),
+                          Expanded(flex: 2, child: Text('VWAP & DEL%', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900))),
+                          Expanded(flex: 2, child: Text('INSTANT EXECUTE', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900))),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
 
         ...displayedList.map((m) {
           final sym = m['symbol'] as String;
@@ -2518,6 +2527,12 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
             ),
           );
         }),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
       ],
     );
   }

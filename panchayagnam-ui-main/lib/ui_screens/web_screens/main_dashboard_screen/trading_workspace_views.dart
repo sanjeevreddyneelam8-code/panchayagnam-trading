@@ -4591,16 +4591,34 @@ class _ReportsViewState extends State<ReportsView> with SingleTickerProviderStat
             const SizedBox(height: 18),
 
             // KPI Summary Cards
-            Row(
-              children: [
-                Expanded(child: _buildKpiCard('Gross Turnover', '₹1,42,80,500.00', 'Total Traded Volume', Icons.bar_chart_rounded, const Color(0xFF059669))),
-                const SizedBox(width: 12),
-                Expanded(child: _buildKpiCard('Realized Net P&L', '+₹2,84,350.00', '+78.4% Win Rate (87/111)', Icons.trending_up_rounded, const Color(0xFF059669), isProfit: true)),
-                const SizedBox(width: 12),
-                Expanded(child: _buildKpiCard('Total Taxes & Charges', '₹6,420.00', 'STT, Stamp Duty & Brokerage', Icons.receipt_long_rounded, const Color(0xFF64748B))),
-                const SizedBox(width: 12),
-                Expanded(child: _buildKpiCard('Avg Trade P&L', '+₹3,268.00', 'Profit Factor: 2.84', Icons.speed_rounded, const Color(0xFF10B981), isProfit: true)),
-              ],
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final maxW = constraints.maxWidth;
+                if (maxW >= 760) {
+                  return Row(
+                    children: [
+                      Expanded(child: _buildKpiCard('Gross Turnover', '₹1,42,80,500.00', 'Total Traded Volume', Icons.bar_chart_rounded, const Color(0xFF059669))),
+                      const SizedBox(width: 12),
+                      Expanded(child: _buildKpiCard('Realized Net P&L', '+₹2,84,350.00', '+78.4% Win Rate (87/111)', Icons.trending_up_rounded, const Color(0xFF059669), isProfit: true)),
+                      const SizedBox(width: 12),
+                      Expanded(child: _buildKpiCard('Total Taxes & Charges', '₹6,420.00', 'STT, Stamp Duty & Brokerage', Icons.receipt_long_rounded, const Color(0xFF64748B))),
+                      const SizedBox(width: 12),
+                      Expanded(child: _buildKpiCard('Avg Trade P&L', '+₹3,268.00', 'Profit Factor: 2.84', Icons.speed_rounded, const Color(0xFF10B981), isProfit: true)),
+                    ],
+                  );
+                }
+                final halfW = (maxW - 10) / 2;
+                return Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    SizedBox(width: halfW, child: _buildKpiCard('Gross Turnover', '₹1,42,80,500.00', 'Total Traded Volume', Icons.bar_chart_rounded, const Color(0xFF059669))),
+                    SizedBox(width: halfW, child: _buildKpiCard('Realized Net P&L', '+₹2,84,350.00', '+78.4% Win Rate', Icons.trending_up_rounded, const Color(0xFF059669), isProfit: true)),
+                    SizedBox(width: halfW, child: _buildKpiCard('Total Taxes & Charges', '₹6,420.00', 'STT & Brokerage', Icons.receipt_long_rounded, const Color(0xFF64748B))),
+                    SizedBox(width: halfW, child: _buildKpiCard('Avg Trade P&L', '+₹3,268.00', 'Profit Factor: 2.84', Icons.speed_rounded, const Color(0xFF10B981), isProfit: true)),
+                  ],
+                );
+              },
             ),
             const SizedBox(height: 20),
 

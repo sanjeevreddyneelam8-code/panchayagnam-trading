@@ -2460,10 +2460,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                         GridView.count(
                           shrinkWrap: true,
                           physics: const NeverScrollableScrollPhysics(),
-                          crossAxisCount: 3,
+                          crossAxisCount: MediaQuery.of(ctx).size.width < 700 ? 1 : 3,
                           crossAxisSpacing: 12,
-                          mainAxisSpacing: 12,
-                          childAspectRatio: 2.1,
+                          mainAxisSpacing: 10,
+                          childAspectRatio: MediaQuery.of(ctx).size.width < 700 ? 4.0 : 2.1,
                           children: [
                             _buildMegaMenuItem(
                               ctx: ctx,
@@ -2592,10 +2592,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                         GridView.count(
                           shrinkWrap: true,
                           physics: const NeverScrollableScrollPhysics(),
-                          crossAxisCount: 3,
+                          crossAxisCount: MediaQuery.of(ctx).size.width < 700 ? 1 : 3,
                           crossAxisSpacing: 12,
-                          mainAxisSpacing: 12,
-                          childAspectRatio: 2.1,
+                          mainAxisSpacing: 10,
+                          childAspectRatio: MediaQuery.of(ctx).size.width < 700 ? 4.0 : 2.1,
                           children: [
                             _buildMegaMenuItem(
                               ctx: ctx,
@@ -7661,7 +7661,16 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                       ),
                     ),
                   )
-                else ...[
+                else
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final tableW = constraints.maxWidth < 780 ? 780.0 : constraints.maxWidth;
+                      return SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: SizedBox(
+                          width: tableW,
+                          child: Column(
+                            children: [
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
                     color: Colors.grey.shade50,
@@ -7756,7 +7765,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                       );
                     },
                   ),
-                ],
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
               ],
             ),
           ),
@@ -7776,26 +7790,33 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: Colors.grey.shade200),
             ),
-            child: Column(
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-                  decoration: BoxDecoration(
-                    color: Colors.grey.shade50,
-                    borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
-                    border: Border(bottom: BorderSide(color: Colors.grey.shade200)),
-                  ),
-                  child: Row(
-                    children: [
-                      const Expanded(flex: 1, child: Text('RANK', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
-                      const Expanded(flex: 4, child: Text('STRATEGY & INSTRUMENT', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
-                      const Expanded(flex: 2, child: Text('LIVE SIGNAL', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
-                      const Expanded(flex: 2, child: Text('TRADES / WIN %', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
-                      Expanded(flex: 2, child: Text(_isPaperView ? 'TODAY PAPER P&L' : 'TODAY LIVE P&L', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
-                      Expanded(flex: 2, child: Text(_isPaperView ? 'TOTAL PAPER PROFIT' : 'TOTAL LIVE PROFIT', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
-                    ],
-                  ),
-                ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final tableW = constraints.maxWidth < 740 ? 740.0 : constraints.maxWidth;
+                return SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: SizedBox(
+                    width: tableW,
+                    child: Column(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+                          decoration: BoxDecoration(
+                            color: Colors.grey.shade50,
+                            borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
+                            border: Border(bottom: BorderSide(color: Colors.grey.shade200)),
+                          ),
+                          child: Row(
+                            children: [
+                              const Expanded(flex: 1, child: Text('RANK', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                              const Expanded(flex: 4, child: Text('STRATEGY & INSTRUMENT', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                              const Expanded(flex: 2, child: Text('LIVE SIGNAL', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                              const Expanded(flex: 2, child: Text('TRADES / WIN %', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                              Expanded(flex: 2, child: Text(_isPaperView ? 'TODAY PAPER P&L' : 'TODAY LIVE P&L', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                              Expanded(flex: 2, child: Text(_isPaperView ? 'TOTAL PAPER PROFIT' : 'TOTAL LIVE PROFIT', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                            ],
+                          ),
+                        ),
                 ListView.separated(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
@@ -7914,7 +7935,11 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     );
                   },
                 ),
-              ],
+                      ],
+                    ),
+                  ),
+                );
+              },
             ),
           ),
         ],
@@ -7991,29 +8016,36 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: Colors.grey.shade200),
             ),
-            child: Column(
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                  decoration: BoxDecoration(
-                    color: Colors.grey.shade50,
-                    borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
-                    border: Border(bottom: BorderSide(color: Colors.grey.shade200)),
-                  ),
-                  child: const Row(
-                    children: [
-                      Expanded(flex: 2, child: Text('TIME', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280)))),
-                      Expanded(flex: 3, child: Text('STRATEGY', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280)))),
-                      Expanded(flex: 3, child: Text('INSTRUMENT', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280)))),
-                      Expanded(flex: 2, child: Text('SIDE / QTY', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280)))),
-                      Expanded(flex: 2, child: Text('FILL PRICE', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280)))),
-                      Expanded(flex: 2, child: Text('BROKER', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280)))),
-                      Expanded(flex: 2, child: Text('LATENCY', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280)))),
-                      Expanded(flex: 2, child: Text('ORDER ID', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280)))),
-                      Expanded(flex: 2, child: Text('STATUS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280)))),
-                    ],
-                  ),
-                ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final tableW = constraints.maxWidth < 860 ? 860.0 : constraints.maxWidth;
+                return SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: SizedBox(
+                    width: tableW,
+                    child: Column(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                          decoration: BoxDecoration(
+                            color: Colors.grey.shade50,
+                            borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
+                            border: Border(bottom: BorderSide(color: Colors.grey.shade200)),
+                          ),
+                          child: const Row(
+                            children: [
+                              Expanded(flex: 2, child: Text('TIME', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280)))),
+                              Expanded(flex: 3, child: Text('STRATEGY', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280)))),
+                              Expanded(flex: 3, child: Text('INSTRUMENT', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280)))),
+                              Expanded(flex: 2, child: Text('SIDE / QTY', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280)))),
+                              Expanded(flex: 2, child: Text('FILL PRICE', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280)))),
+                              Expanded(flex: 2, child: Text('BROKER', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280)))),
+                              Expanded(flex: 2, child: Text('LATENCY', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280)))),
+                              Expanded(flex: 2, child: Text('ORDER ID', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280)))),
+                              Expanded(flex: 2, child: Text('STATUS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280)))),
+                            ],
+                          ),
+                        ),
                 if (_executionLogs.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(24),
@@ -8100,7 +8132,11 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                       );
                     },
                   ),
-              ],
+                      ],
+                    ),
+                  ),
+                );
+              },
             ),
           ),
         ],

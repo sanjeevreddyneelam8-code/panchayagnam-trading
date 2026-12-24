@@ -238,29 +238,38 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
         final textColor = isDark ? Colors.white : const Color(0xFF111827);
         final subTextColor = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
 
+        final bool isMobileW = MediaQuery.of(context).size.width < 760;
+
         return Scaffold(
           backgroundColor: bgColor,
           body: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
+            padding: EdgeInsets.all(isMobileW ? 14 : 24),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 // Header
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 12,
+                  runSpacing: 10,
                   children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Build New Algorithmic Strategy', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: textColor)),
-                        const SizedBox(height: 4),
-                        Text('Create, backtest, and deploy high-frequency quantitative strategies across ${CopyTradingEngine().totalAccountsCount} connected brokers.', style: TextStyle(fontSize: 13, color: subTextColor)),
-                      ],
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: isMobileW ? double.infinity : 760),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Build New Algorithmic Strategy', style: TextStyle(fontSize: isMobileW ? 18.5 : 22, fontWeight: FontWeight.w900, color: textColor)),
+                          const SizedBox(height: 4),
+                          Text('Create, backtest, and deploy high-frequency quantitative strategies across ${CopyTradingEngine().totalAccountsCount} connected brokers.', style: TextStyle(fontSize: isMobileW ? 12 : 13, color: subTextColor)),
+                        ],
+                      ),
                     ),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                       decoration: BoxDecoration(color: const Color(0xFFECFDF5), borderRadius: BorderRadius.circular(6), border: Border.all(color: const Color(0xFFA7F3D0))),
                       child: const Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(Icons.bolt_rounded, size: 15, color: Color(0xFF059669)),
                           SizedBox(width: 4),
@@ -270,23 +279,42 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 16),
 
-                // 5 Builder Mode Selector Cards
-                Row(
-                  children: [
-                    _buildModeCard(0, '🤖 Build with AI', 'Plain-English Prompt', Icons.auto_awesome_rounded, const Color(0xFF2563EB)),
-                    const SizedBox(width: 12),
-                    _buildModeCard(1, '🧩 Visual Rules', 'No-Code Condition Blocks', Icons.dashboard_customize_rounded, const Color(0xFF059669)),
-                    const SizedBox(width: 12),
-                    _buildModeCard(2, '💻 Program / Pine Code', 'Write Script & Auto-Buy', Icons.code_rounded, const Color(0xFF0EA5E9)),
-                    const SizedBox(width: 12),
-                    _buildModeCard(3, '📊 Multi-Leg Options', 'Payoff & Greeks Wizard', Icons.candlestick_chart_rounded, const Color(0xFF7C3AED)),
-                    const SizedBox(width: 12),
-                    _buildModeCard(4, '📦 Pre-Built Templates', 'Backtested Algos', Icons.library_books_rounded, const Color(0xFFD97706)),
-                  ],
+                // 5 Builder Mode Selector Cards (2-column grid on mobile so labels never wrap vertically, 5-across on desktop)
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final maxW = constraints.maxWidth;
+                    if (maxW >= 760) {
+                      return Row(
+                        children: [
+                          Expanded(child: _buildModeCard(0, '🤖 Build with AI', 'Plain-English Prompt', Icons.auto_awesome_rounded, const Color(0xFF2563EB))),
+                          const SizedBox(width: 12),
+                          Expanded(child: _buildModeCard(1, '🧩 Visual Rules', 'No-Code Condition Blocks', Icons.dashboard_customize_rounded, const Color(0xFF059669))),
+                          const SizedBox(width: 12),
+                          Expanded(child: _buildModeCard(2, '💻 Program / Pine Code', 'Write Script & Auto-Buy', Icons.code_rounded, const Color(0xFF0EA5E9))),
+                          const SizedBox(width: 12),
+                          Expanded(child: _buildModeCard(3, '📊 Multi-Leg Options', 'Payoff & Greeks Wizard', Icons.candlestick_chart_rounded, const Color(0xFF7C3AED))),
+                          const SizedBox(width: 12),
+                          Expanded(child: _buildModeCard(4, '📦 Pre-Built Templates', 'Backtested Algos', Icons.library_books_rounded, const Color(0xFFD97706))),
+                        ],
+                      );
+                    }
+                    final halfW = (maxW - 10) / 2;
+                    return Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      children: [
+                        SizedBox(width: halfW, child: _buildModeCard(0, '🤖 Build with AI', 'Plain-English Prompt', Icons.auto_awesome_rounded, const Color(0xFF2563EB), compact: true)),
+                        SizedBox(width: halfW, child: _buildModeCard(1, '🧩 Visual Rules', 'No-Code Conditions', Icons.dashboard_customize_rounded, const Color(0xFF059669), compact: true)),
+                        SizedBox(width: halfW, child: _buildModeCard(2, '💻 Pine Code', 'Write Script & Buy', Icons.code_rounded, const Color(0xFF0EA5E9), compact: true)),
+                        SizedBox(width: halfW, child: _buildModeCard(3, '📊 Multi-Leg Options', 'Payoff & Greeks', Icons.candlestick_chart_rounded, const Color(0xFF7C3AED), compact: true)),
+                        SizedBox(width: maxW, child: _buildModeCard(4, '📦 Pre-Built Templates', 'Backtested Quant Algos', Icons.library_books_rounded, const Color(0xFFD97706), compact: true)),
+                      ],
+                    );
+                  },
                 ),
-                const SizedBox(height: 24),
+                const SizedBox(height: 18),
 
                 // Active Workspace Body
                 if (_activeBuilderTab == 0)
@@ -307,43 +335,63 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
     );
   }
 
-  Widget _buildModeCard(int idx, String title, String subtitle, IconData icon, Color color) {
+  Widget _buildModeCard(int idx, String title, String subtitle, IconData icon, Color color, {bool compact = false}) {
     final isSel = _activeBuilderTab == idx;
-    return Expanded(
-      child: InkWell(
-        onTap: () => setState(() => _activeBuilderTab = idx),
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: isSel ? color.withOpacity(0.12) : Colors.white,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: isSel ? color : const Color(0xFFE2E8F0), width: isSel ? 2 : 1),
-            boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.02), blurRadius: 6, offset: const Offset(0, 2))],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(color: color.withOpacity(0.15), borderRadius: BorderRadius.circular(8)),
-                child: Icon(icon, color: color, size: 20),
-              ),
-              const SizedBox(height: 12),
-              Text(title, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: isSel ? color : const Color(0xFF0F172A))),
-              const SizedBox(height: 2),
-              Text(subtitle, style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
-            ],
-          ),
+    return InkWell(
+      onTap: () => setState(() => _activeBuilderTab = idx),
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: EdgeInsets.all(compact ? 12 : 16),
+        decoration: BoxDecoration(
+          color: isSel ? color.withOpacity(0.12) : Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: isSel ? color : const Color(0xFFE2E8F0), width: isSel ? 2 : 1),
+          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.02), blurRadius: 6, offset: const Offset(0, 2))],
         ),
+        child: compact
+            ? Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(7),
+                    decoration: BoxDecoration(color: color.withOpacity(0.15), borderRadius: BorderRadius.circular(8)),
+                    child: Icon(icon, color: color, size: 18),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: isSel ? color : const Color(0xFF0F172A))),
+                        const SizedBox(height: 1),
+                        Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10.5, color: Colors.grey.shade600)),
+                      ],
+                    ),
+                  ),
+                ],
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(color: color.withOpacity(0.15), borderRadius: BorderRadius.circular(8)),
+                    child: Icon(icon, color: color, size: 20),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(title, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: isSel ? color : const Color(0xFF0F172A))),
+                  const SizedBox(height: 2),
+                  Text(subtitle, style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+                ],
+              ),
       ),
     );
   }
 
   // 1. AI Builder Section
   Widget _buildAiBuilderSection(Color cardColor, Color borderColor, Color textColor, Color subTextColor) {
+    final bool isMobileW = MediaQuery.of(context).size.width < 760;
     return Container(
-      padding: const EdgeInsets.all(24),
+      padding: EdgeInsets.all(isMobileW ? 16 : 24),
       decoration: BoxDecoration(
         color: cardColor,
         borderRadius: BorderRadius.circular(14),
@@ -352,19 +400,26 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 10,
+            runSpacing: 8,
             children: [
               Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.auto_awesome_rounded, color: Color(0xFF2563EB), size: 22),
-                  const SizedBox(width: 10),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Natural Language Strategy Builder (Gemini 2.5 Algo Copilot)', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: textColor)),
-                      Text('Type your trading ideas in natural language. The AI will translate them into multi-broker execution logic.', style: TextStyle(fontSize: 12, color: subTextColor)),
-                    ],
+                  const Icon(Icons.auto_awesome_rounded, color: Color(0xFF2563EB), size: 20),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Natural Language Strategy Builder (Gemini 2.5 Algo Copilot)', style: TextStyle(fontWeight: FontWeight.w900, fontSize: isMobileW ? 14.5 : 16, color: textColor)),
+                        const SizedBox(height: 2),
+                        Text('Type your trading ideas in natural language. The AI will translate them into multi-broker execution logic.', style: TextStyle(fontSize: isMobileW ? 11.5 : 12, color: subTextColor)),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -420,6 +475,7 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
           const SizedBox(height: 20),
 
           SizedBox(
+            width: isMobileW ? double.infinity : null,
             height: 44,
             child: ElevatedButton.icon(
               onPressed: _isGenerating ? null : _generateAiStrategy,
@@ -442,8 +498,9 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
 
   // 2. Visual Rule Builder Section
   Widget _buildVisualRuleSection(Color cardColor, Color borderColor, Color textColor, Color subTextColor) {
+    final bool isMobileW = MediaQuery.of(context).size.width < 760;
     return Container(
-      padding: const EdgeInsets.all(24),
+      padding: EdgeInsets.all(isMobileW ? 16 : 24),
       decoration: BoxDecoration(
         color: cardColor,
         borderRadius: BorderRadius.circular(14),
@@ -452,10 +509,13 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 6,
             children: [
-              Text('Visual No-Code Condition Canvas', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: textColor)),
+              Text('Visual No-Code Condition Canvas', style: TextStyle(fontSize: isMobileW ? 15 : 16, fontWeight: FontWeight.w900, color: textColor)),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(color: const Color(0xFFECFDF5), borderRadius: BorderRadius.circular(6)),
@@ -463,36 +523,64 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
               ),
             ],
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 16),
 
           // Step 1: Instrument & Timeframe
-          Row(
-            children: [
-              Expanded(
-                child: DropdownButtonFormField<String>(
-                  value: _selectedInstrument,
-                  decoration: InputDecoration(
-                    labelText: 'Instrument Target',
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  items: ['RELIANCE-EQ', 'NIFTY50-INDEX', 'BANKNIFTY-OPT', 'TCS-EQ', 'INFY-EQ', 'HDFCBANK-EQ', 'SBIN-EQ', 'TATASTEEL-EQ'].map((i) => DropdownMenuItem(value: i, child: Text(i))).toList(),
-                  onChanged: (v) => setState(() => _selectedInstrument = v!),
+          isMobileW
+              ? Column(
+                  children: [
+                    DropdownButtonFormField<String>(
+                      isExpanded: true,
+                      value: _selectedInstrument,
+                      decoration: InputDecoration(
+                        labelText: 'Instrument Target',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                      items: ['RELIANCE-EQ', 'NIFTY50-INDEX', 'BANKNIFTY-OPT', 'TCS-EQ', 'INFY-EQ', 'HDFCBANK-EQ', 'SBIN-EQ', 'TATASTEEL-EQ'].map((i) => DropdownMenuItem(value: i, child: Text(i, overflow: TextOverflow.ellipsis))).toList(),
+                      onChanged: (v) => setState(() => _selectedInstrument = v!),
+                    ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      isExpanded: true,
+                      value: _selectedTimeframe,
+                      decoration: InputDecoration(
+                        labelText: 'Candle Timeframe',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                      items: ['1m', '5m', '15m', '1h', '1D'].map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
+                      onChanged: (v) => setState(() => _selectedTimeframe = v!),
+                    ),
+                  ],
+                )
+              : Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        isExpanded: true,
+                        value: _selectedInstrument,
+                        decoration: InputDecoration(
+                          labelText: 'Instrument Target',
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                        ),
+                        items: ['RELIANCE-EQ', 'NIFTY50-INDEX', 'BANKNIFTY-OPT', 'TCS-EQ', 'INFY-EQ', 'HDFCBANK-EQ', 'SBIN-EQ', 'TATASTEEL-EQ'].map((i) => DropdownMenuItem(value: i, child: Text(i))).toList(),
+                        onChanged: (v) => setState(() => _selectedInstrument = v!),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        isExpanded: true,
+                        value: _selectedTimeframe,
+                        decoration: InputDecoration(
+                          labelText: 'Candle Timeframe',
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                        ),
+                        items: ['1m', '5m', '15m', '1h', '1D'].map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
+                        onChanged: (v) => setState(() => _selectedTimeframe = v!),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: DropdownButtonFormField<String>(
-                  value: _selectedTimeframe,
-                  decoration: InputDecoration(
-                    labelText: 'Candle Timeframe',
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  items: ['1m', '5m', '15m', '1h', '1D'].map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
-                  onChanged: (v) => setState(() => _selectedTimeframe = v!),
-                ),
-              ),
-            ],
-          ),
           const SizedBox(height: 16),
 
           // Step 2: Entry Conditions (IF condition)
@@ -770,8 +858,9 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
   }
 
   Widget _buildProgramCodeSection(Color cardColor, Color borderColor, Color textColor, Color subTextColor) {
+    final bool isMobileW = MediaQuery.of(context).size.width < 760;
     return Container(
-      padding: const EdgeInsets.all(24),
+      padding: EdgeInsets.all(isMobileW ? 16 : 24),
       decoration: BoxDecoration(
         color: cardColor,
         borderRadius: BorderRadius.circular(14),
@@ -780,18 +869,19 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 6,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Programmatic / Pine Script Strategy Builder', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: textColor)),
-                    const SizedBox(height: 2),
-                    Text('Write custom Pine Script (v4/v5) rules, test bar-by-bar on live NSE/BSE/MCX candles, save for Auto-Execute, or fire live.', style: TextStyle(fontSize: 12, color: subTextColor)),
-                  ],
-                ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Programmatic / Pine Script Strategy Builder', style: TextStyle(fontSize: isMobileW ? 15 : 16, fontWeight: FontWeight.w900, color: textColor)),
+                  const SizedBox(height: 2),
+                  Text('Write custom Pine Script (v4/v5) rules, test bar-by-bar on live NSE/BSE/MCX candles, save for Auto-Execute, or fire live.', style: TextStyle(fontSize: 12, color: subTextColor)),
+                ],
               ),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -800,52 +890,98 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
               ),
             ],
           ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                flex: 3,
-                child: TextField(
-                  controller: _progSymbolCtrl,
-                  decoration: InputDecoration(
-                    labelText: 'Stock / Index / MCX Symbol (e.g. RELIANCE, NIFTY, GOLDM)',
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                    isDense: true,
+          const SizedBox(height: 14),
+          if (isMobileW) ...[
+            TextField(
+              controller: _progSymbolCtrl,
+              decoration: InputDecoration(
+                labelText: 'Stock / Index / MCX Symbol (e.g. RELIANCE, GOLDM)',
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  flex: 2,
+                  child: DropdownButtonFormField<String>(
+                    isExpanded: true,
+                    value: _progTimeframe,
+                    items: const ['1m', '5m', '15m', '1h', '1D'].map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
+                    onChanged: (v) => setState(() => _progTimeframe = v ?? '5m'),
+                    decoration: InputDecoration(labelText: 'Timeframe', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
                   ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                flex: 2,
-                child: DropdownButtonFormField<String>(
-                  value: _progTimeframe,
-                  items: const ['1m', '5m', '15m', '1h', '1D'].map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
-                  onChanged: (v) => setState(() => _progTimeframe = v ?? '5m'),
-                  decoration: InputDecoration(labelText: 'Timeframe', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 3,
+                  child: DropdownButtonFormField<String>(
+                    isExpanded: true,
+                    value: _progProductType,
+                    items: const ['INTRADAY', 'DELIVERY', 'CARRYFORWARD'].map((p) => DropdownMenuItem(value: p, child: Text(p, overflow: TextOverflow.ellipsis))).toList(),
+                    onChanged: (v) => setState(() => _progProductType = v ?? 'INTRADAY'),
+                    decoration: InputDecoration(labelText: 'Product', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                flex: 2,
-                child: DropdownButtonFormField<String>(
-                  value: _progProductType,
-                  items: const ['INTRADAY', 'DELIVERY', 'CARRYFORWARD'].map((p) => DropdownMenuItem(value: p, child: Text(p))).toList(),
-                  onChanged: (v) => setState(() => _progProductType = v ?? 'INTRADAY'),
-                  decoration: InputDecoration(labelText: 'Product', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 68,
+                  child: TextFormField(
+                    initialValue: '$_progQty',
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(labelText: 'Qty', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                    onChanged: (v) => _progQty = (int.tryParse(v) ?? 1).clamp(1, 5000),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              SizedBox(
-                width: 90,
-                child: TextFormField(
-                  initialValue: '$_progQty',
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(labelText: 'Qty', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
-                  onChanged: (v) => _progQty = (int.tryParse(v) ?? 1).clamp(1, 5000),
+              ],
+            ),
+          ] else
+            Row(
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: TextField(
+                    controller: _progSymbolCtrl,
+                    decoration: InputDecoration(
+                      labelText: 'Stock / Index / MCX Symbol (e.g. RELIANCE, NIFTY, GOLDM)',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                      isDense: true,
+                    ),
+                  ),
                 ),
-              ),
-            ],
-          ),
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 2,
+                  child: DropdownButtonFormField<String>(
+                    value: _progTimeframe,
+                    items: const ['1m', '5m', '15m', '1h', '1D'].map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
+                    onChanged: (v) => setState(() => _progTimeframe = v ?? '5m'),
+                    decoration: InputDecoration(labelText: 'Timeframe', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 2,
+                  child: DropdownButtonFormField<String>(
+                    value: _progProductType,
+                    items: const ['INTRADAY', 'DELIVERY', 'CARRYFORWARD'].map((p) => DropdownMenuItem(value: p, child: Text(p))).toList(),
+                    onChanged: (v) => setState(() => _progProductType = v ?? 'INTRADAY'),
+                    decoration: InputDecoration(labelText: 'Product', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                SizedBox(
+                  width: 90,
+                  child: TextFormField(
+                    initialValue: '$_progQty',
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(labelText: 'Qty', border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)), isDense: true),
+                    onChanged: (v) => _progQty = (int.tryParse(v) ?? 1).clamp(1, 5000),
+                  ),
+                ),
+              ],
+            ),
           const SizedBox(height: 10),
           Wrap(
             spacing: 6,
@@ -962,10 +1098,16 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
       {'title': 'Tata Steel Swing Breakout', 'prompt': 'Buy TATASTEEL Daily Positional EMA 9/21 2.0% SL 5.0% Target', 'type': 'Swing Trading'},
     ];
 
+    final bool isMobileW = MediaQuery.of(context).size.width < 760;
     return GridView.builder(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, crossAxisSpacing: 16, mainAxisSpacing: 16, childAspectRatio: 1.8),
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: isMobileW ? 1 : 2,
+        crossAxisSpacing: 14,
+        mainAxisSpacing: 12,
+        mainAxisExtent: isMobileW ? 132 : 165,
+      ),
       itemCount: templates.length,
       itemBuilder: (ctx, idx) {
         final t = templates[idx];
