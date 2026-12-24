@@ -96,9 +96,13 @@ class MyApp extends StatelessWidget {
             routerConfig: appRouter,
             builder: (ctx, child) {
               final mq = MediaQuery.of(ctx);
+              final maxScale = mq.size.width < 395 ? 0.94 : 1.05;
               return MediaQuery(
                 data: mq.copyWith(
-                  textScaler: mq.textScaler.clamp(minScaleFactor: 0.85, maxScaleFactor: 1.08),
+                  textScaler: mq.textScaler.clamp(
+                    minScaleFactor: 0.84,
+                    maxScaleFactor: maxScale,
+                  ),
                 ),
                 child: child ?? const SizedBox.shrink(),
               );

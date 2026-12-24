@@ -193,6 +193,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
     with SingleTickerProviderStateMixin {
   late final TabController _tabCtrl;
   bool _isCardView = true;
+  int _mobileSectionIdx = 0; // 0: Matrix, 1: Order History (mobile streamlined)
   bool _isTestingSignal = false;
   final TextEditingController _searchCtrl = TextEditingController();
   String _searchQuery = '';
@@ -507,6 +508,341 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
           ],
         );
 
+        final telemetryCards = AnimatedBuilder(
+          animation: CopyTradingEngine(),
+          builder: (context, _) {
+            final engine = CopyTradingEngine();
+            final master = engine.masterAccount;
+            final hasMaster = engine.hasConnectedAccount &&
+                master.clientId.isNotEmpty &&
+                master.broker != 'NONE';
+            final val = hasMaster
+                ? '${master.name} (${master.broker} ${master.clientId})'
+                : 'NO MASTER DEMAT';
+            final sub = hasMaster
+                ? 'Master Live & Broadcasting 🟢'
+                : 'Connect Demat to activate copy trading';
+            final pooled = engine.pooledCapital;
+            final pooledStr = pooled > 0
+                ? NumberFormat.currency(locale: 'en_IN', symbol: '₹')
+                    .format(pooled)
+                : '₹0.00';
+            final count = engine.totalAccountsCount;
+            final followers = engine.childAccounts.length;
+            final activeCount = engine.activeChildAccounts.length;
+
+            return LayoutBuilder(
+              builder: (context, constraints) {
+                final maxW = constraints.maxWidth;
+                if (maxW >= 820) {
+                  return Row(
+                    children: [
+                      Expanded(
+                        child: _buildTopStatCard(
+                          label: 'MASTER DEMAT ACCOUNT',
+                          value: val,
+                          subtext: sub,
+                          color: hasMaster
+                              ? const Color(0xFF059669)
+                              : const Color(0xFFD97706),
+                          icon: Icons.shield_rounded,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _buildTopStatCard(
+                          label: 'POOLED LIQUID CAPITAL',
+                          value: pooledStr,
+                          subtext: count > 0
+                              ? 'Pooled across $count Broker Demats'
+                              : 'No accounts synced',
+                          color: const Color(0xFF059669),
+                          icon: Icons.account_balance_wallet_rounded,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _buildTopStatCard(
+                          label: 'CONNECTED FOLLOWER DEMATS',
+                          value: '$activeCount / $followers Accounts Active',
+                          subtext: followers > 0
+                              ? 'Mirroring Master trades'
+                              : 'Click Master Accounts to link childs',
+                          color: const Color(0xFF059669),
+                          icon: Icons.hub_rounded,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _buildTopStatCard(
+                          label: 'REPLICATION LATENCY',
+                          value: '11ms Ultra-Low Latency',
+                          subtext: '100% Replication Rate',
+                          color: const Color(0xFFD97706),
+                          icon: Icons.speed_rounded,
+                        ),
+                      ),
+                    ],
+                  );
+                }
+                final halfW = (maxW - 8) / 2;
+                return Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    SizedBox(
+                      width: halfW,
+                      child: _buildTopStatCard(
+                        label: 'MASTER DEMAT',
+                        value: val,
+                        subtext: hasMaster ? 'Broadcasting 🟢' : 'Tap to connect',
+                        color: hasMaster
+                            ? const Color(0xFF059669)
+                            : const Color(0xFFD97706),
+                        icon: Icons.shield_rounded,
+                      ),
+                    ),
+                    SizedBox(
+                      width: halfW,
+                      child: _buildTopStatCard(
+                        label: 'POOLED CAPITAL',
+                        value: pooledStr,
+                        subtext: '$count Broker Demats',
+                        color: const Color(0xFF059669),
+                        icon: Icons.account_balance_wallet_rounded,
+                      ),
+                    ),
+                    SizedBox(
+                      width: halfW,
+                      child: _buildTopStatCard(
+                        label: 'FOLLOWER DEMATS',
+                        value: '$activeCount / $followers Active',
+                        subtext: followers > 0
+                            ? 'Mirroring Master'
+                            : 'Link childs below',
+                        color: const Color(0xFF059669),
+                        icon: Icons.hub_rounded,
+                      ),
+                    ),
+                    SizedBox(
+                      width: halfW,
+                      child: _buildTopStatCard(
+                        label: 'COPY LATENCY',
+                        value: '11ms Ultra-Low',
+                        subtext: '100% Synced',
+                        color: const Color(0xFFD97706),
+                        icon: Icons.speed_rounded,
+                      ),
+                    ),
+                  ],
+                );
+              },
+            );
+          },
+        );
+
+        // Streamlined native-feeling Mobile App experience (no Copy Pools / Strategy Lab clutter)
+        if (isMobileW) {
+          return Container(
+            color: const Color(0xFFF4F6F9),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 84),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: Colors.grey.shade200),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.03),
+                          blurRadius: 10,
+                          offset: const Offset(0, 3),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(9),
+                              decoration: BoxDecoration(
+                                gradient: const LinearGradient(
+                                  colors: [Color(0xFF047857), Color(0xFF022C22)],
+                                ),
+                                borderRadius: BorderRadius.circular(11),
+                              ),
+                              child: const Icon(Icons.people_alt_rounded,
+                                  color: Colors.white, size: 20),
+                            ),
+                            const SizedBox(width: 11),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Parent & Children Copy Trading',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 15.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF111827),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'Instant multi-broker trade mirroring',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: Colors.grey.shade600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        telemetryCards,
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  // Clean 2-tab mobile pill switcher (Copy Pools & Strategy Lab removed on mobile)
+                  Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: Colors.grey.shade200),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: InkWell(
+                            onTap: () => setState(() => _mobileSectionIdx = 0),
+                            borderRadius: BorderRadius.circular(10),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 160),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: _mobileSectionIdx == 0
+                                    ? const Color(0xFF059669)
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.hub_rounded,
+                                    size: 16,
+                                    color: _mobileSectionIdx == 0
+                                        ? Colors.white
+                                        : const Color(0xFF64748B),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: AnimatedBuilder(
+                                      animation: CopyTradingEngine(),
+                                      builder: (context, _) {
+                                        final count = CopyTradingEngine()
+                                            .totalAccountsCount;
+                                        return Text(
+                                          'Parent–Child ($count)',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: _mobileSectionIdx == 0
+                                                ? Colors.white
+                                                : const Color(0xFF475569),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: InkWell(
+                            onTap: () => setState(() => _mobileSectionIdx = 1),
+                            borderRadius: BorderRadius.circular(10),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 160),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: _mobileSectionIdx == 1
+                                    ? const Color(0xFF059669)
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.history_rounded,
+                                    size: 16,
+                                    color: _mobileSectionIdx == 1
+                                        ? Colors.white
+                                        : const Color(0xFF64748B),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      'Order History',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: _mobileSectionIdx == 1
+                                            ? Colors.white
+                                            : const Color(0xFF475569),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (_mobileSectionIdx == 0)
+                    _buildFollowerAccountsTab(groups, embedded: true)
+                  else
+                    BlocProvider.value(
+                      value: context.read<GroupPositionsBloc>(),
+                      child: _HistoryTab(
+                        groups: groups,
+                        pyId: _pyId,
+                        embedded: true,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          );
+        }
+
         final bannerWidget = Container(
           padding: EdgeInsets.fromLTRB(isMobileW ? 14 : 28, isMobileW ? 12 : 20, isMobileW ? 14 : 28, isMobileW ? 12 : 16),
           decoration: BoxDecoration(
@@ -611,121 +947,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                 ],
               ),
               const SizedBox(height: 12),
-
-              // Modern Telemetry Strip (2-up grid on mobile so labels are never vertical)
-              AnimatedBuilder(
-                animation: CopyTradingEngine(),
-                builder: (context, _) {
-                  final engine = CopyTradingEngine();
-                  final master = engine.masterAccount;
-                  final hasMaster = engine.hasConnectedAccount && master.clientId.isNotEmpty && master.broker != 'NONE';
-                  final val = hasMaster ? '${master.name} (${master.broker} ${master.clientId})' : 'NO MASTER DEMAT';
-                  final sub = hasMaster ? 'Master Live & Broadcasting 🟢' : 'Connect Demat to activate copy trading';
-                  final pooled = engine.pooledCapital;
-                  final pooledStr = pooled > 0 ? NumberFormat.currency(locale: 'en_IN', symbol: '₹').format(pooled) : '₹0.00';
-                  final count = engine.totalAccountsCount;
-                  final followers = engine.childAccounts.length;
-                  final active = engine.activeChildAccounts.length;
-
-                  return LayoutBuilder(
-                    builder: (context, constraints) {
-                      final maxW = constraints.maxWidth;
-                      if (maxW >= 820) {
-                        return Row(
-                          children: [
-                            Expanded(
-                              child: _buildTopStatCard(
-                                label: 'MASTER DEMAT ACCOUNT',
-                                value: val,
-                                subtext: sub,
-                                color: hasMaster ? const Color(0xFF059669) : const Color(0xFFD97706),
-                                icon: Icons.shield_rounded,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: _buildTopStatCard(
-                                label: 'POOLED LIQUID CAPITAL',
-                                value: pooledStr,
-                                subtext: count > 0 ? 'Pooled across $count Broker Demats' : 'No accounts synced',
-                                color: const Color(0xFF059669),
-                                icon: Icons.account_balance_wallet_rounded,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: _buildTopStatCard(
-                                label: 'CONNECTED FOLLOWER DEMATS',
-                                value: '$active / $followers Accounts Active',
-                                subtext: followers > 0 ? 'Mirroring Master trades' : 'Click Master Accounts to link childs',
-                                color: const Color(0xFF059669),
-                                icon: Icons.hub_rounded,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: _buildTopStatCard(
-                                label: 'REPLICATION LATENCY',
-                                value: '11ms Ultra-Low Latency',
-                                subtext: '100% Replication Rate',
-                                color: const Color(0xFFD97706),
-                                icon: Icons.speed_rounded,
-                              ),
-                            ),
-                          ],
-                        );
-                      }
-                      final halfW = (maxW - 8) / 2;
-                      return Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          SizedBox(
-                            width: halfW,
-                            child: _buildTopStatCard(
-                              label: 'MASTER DEMAT',
-                              value: val,
-                              subtext: hasMaster ? 'Broadcasting 🟢' : 'Tap to connect',
-                              color: hasMaster ? const Color(0xFF059669) : const Color(0xFFD97706),
-                              icon: Icons.shield_rounded,
-                            ),
-                          ),
-                          SizedBox(
-                            width: halfW,
-                            child: _buildTopStatCard(
-                              label: 'POOLED CAPITAL',
-                              value: pooledStr,
-                              subtext: '$count Broker Demats',
-                              color: const Color(0xFF059669),
-                              icon: Icons.account_balance_wallet_rounded,
-                            ),
-                          ),
-                          SizedBox(
-                            width: halfW,
-                            child: _buildTopStatCard(
-                              label: 'FOLLOWER DEMATS',
-                              value: '$active / $followers Active',
-                              subtext: followers > 0 ? 'Mirroring Master' : 'Link childs below',
-                              color: const Color(0xFF059669),
-                              icon: Icons.hub_rounded,
-                            ),
-                          ),
-                          SizedBox(
-                            width: halfW,
-                            child: _buildTopStatCard(
-                              label: 'COPY LATENCY',
-                              value: '11ms Ultra-Low',
-                              subtext: '100% Synced',
-                              color: const Color(0xFFD97706),
-                              icon: Icons.speed_rounded,
-                            ),
-                          ),
-                        ],
-                      );
-                    },
-                  );
-                },
-              ),
+              telemetryCards,
             ],
           ),
         );
@@ -3396,7 +3618,8 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
     );
   }
 
-  Widget _buildFollowerAccountsTab(List<Map<String, dynamic>> groups) {
+  Widget _buildFollowerAccountsTab(List<Map<String, dynamic>> groups,
+      {bool embedded = false}) {
     return AnimatedBuilder(
       animation: CopyTradingEngine(),
       builder: (context, _) {
@@ -3407,11 +3630,9 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
 
         final isMobileW = MediaQuery.of(context).size.width < 760;
 
-        return SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(isMobileW ? 14 : 28, isMobileW ? 14 : 24, isMobileW ? 14 : 28, isMobileW ? 76 : 32),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+        final content = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
               // 1. Header with Controls & Action Buttons
               Wrap(
                 alignment: WrapAlignment.spaceBetween,
@@ -4153,10 +4374,22 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                       ),
                     ),
                     );
-                  },
-                ),
-            ],
+                },
+              ),
+          ],
+        );
+
+        if (embedded) {
+          return content;
+        }
+        return SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            isMobileW ? 14 : 28,
+            isMobileW ? 14 : 24,
+            isMobileW ? 14 : 28,
+            isMobileW ? 76 : 32,
           ),
+          child: content,
         );
       },
     );
@@ -6983,7 +7216,12 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
 class _HistoryTab extends StatefulWidget {
   final List<Map<String, dynamic>> groups;
   final int pyId;
-  const _HistoryTab({required this.groups, required this.pyId});
+  final bool embedded;
+  const _HistoryTab({
+    required this.groups,
+    required this.pyId,
+    this.embedded = false,
+  });
   @override
   State<_HistoryTab> createState() => _HistoryTabState();
 }
@@ -7045,105 +7283,110 @@ class _HistoryTabState extends State<_HistoryTab> {
         final isLoading =
             state is GroupPositionsLoading || state is GroupPositionsOperationLoading;
 
+        final historyCol = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _buildGroupSelector(active),
+            const SizedBox(height: 16),
+            Container(
+              width: double.infinity,
+              decoration: BoxDecoration(
+                color: _kSurface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: _kBorder),
+                boxShadow: [
+                  BoxShadow(
+                      color: Colors.black.withOpacity(0.04),
+                      blurRadius: 16,
+                      offset: const Offset(0, 4)),
+                ],
+              ),
+              child: Column(
+                children: [
+                  _HistoryHeader(
+                    groupName: _selectedGroupName ?? 'Select a group',
+                    batchCount: batches.length,
+                    isLoading: isLoading,
+                    onRefresh: _refresh,
+                  ),
+                  if (_selectedGroupId == null)
+                    const _NoBatchSelected()
+                  else if (isLoading)
+                    const _LoadingBody()
+                  else if (state is GroupPositionsError && batches.isEmpty)
+                    _ErrorBody(message: state.message, onRetry: _refresh)
+                  else if (batches.isEmpty)
+                    const _EmptyBatchBody()
+                  else
+                    _BatchList(
+                      batches: batches,
+                      groupId: _selectedGroupId!,
+                      onExitAll: (batchId, orderType, productType, triggerPrice) {
+                        context.read<GroupPositionsBloc>().add(
+                          FullGroupExit(
+                            groupOrderBatchId: batchId,
+                            orderType: orderType,
+                            productType: productType,
+                            groupId: _selectedGroupId ?? 0,
+                            triggerPrice: triggerPrice,
+                          ),
+                        );
+                      },
+                      onExitSelective: (batchId, brokerIds, ot, pt, triggerPrice) {
+                        context.read<GroupPositionsBloc>().add(
+                          SelectiveGroupExit(
+                            groupOrderBatchId: batchId,
+                            brokerAccountIds: brokerIds,
+                            orderType: ot,
+                            productType: pt,
+                            groupId: _selectedGroupId ?? 0,
+                            triggerPrice: triggerPrice,
+                          ),
+                        );
+                      },
+                      onBuyOneSellOne: (payload) {
+                        context.read<GroupPositionsBloc>().add(
+                          BuyOneSellOne(
+                            groupId: _selectedGroupId!,
+                            brokerAccountId: payload['brokerAccountId'],
+                            tradingSymbol: payload['tradingSymbol'],
+                            symbolToken: payload['symbolToken'],
+                            exchange: payload['exchange'],
+                            quantity: payload['quantity'],
+                            price: payload['price'],
+                            orderType: payload['orderType'],
+                            productType: payload['productType'],
+                          ),
+                        );
+                      },
+                      onSellOneBuyOne: (payload) {
+                        context.read<GroupPositionsBloc>().add(
+                          SellOneBuyOne(
+                            groupId: _selectedGroupId!,
+                            brokerAccountId: payload['brokerAccountId'],
+                            tradingSymbol: payload['tradingSymbol'],
+                            symbolToken: payload['symbolToken'],
+                            exchange: payload['exchange'],
+                            quantity: payload['quantity'],
+                            price: payload['price'],
+                            orderType: payload['orderType'],
+                            productType: payload['productType'],
+                          ),
+                        );
+                      },
+                    ),
+                ],
+              ),
+            ),
+          ],
+        );
+
+        if (widget.embedded) {
+          return historyCol;
+        }
         return SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(28, 24, 28, 32),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _buildGroupSelector(active),
-              const SizedBox(height: 16),
-              Container(
-                width: double.infinity,
-                decoration: BoxDecoration(
-                  color: _kSurface,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: _kBorder),
-                  boxShadow: [
-                    BoxShadow(
-                        color: Colors.black.withOpacity(0.04),
-                        blurRadius: 16,
-                        offset: const Offset(0, 4)),
-                  ],
-                ),
-                child: Column(
-                  children: [
-                    _HistoryHeader(
-                      groupName: _selectedGroupName ?? 'Select a group',
-                      batchCount: batches.length,
-                      isLoading: isLoading,
-                      onRefresh: _refresh,
-                    ),
-                    if (_selectedGroupId == null)
-                      const _NoBatchSelected()
-                    else if (isLoading)
-                      const _LoadingBody()
-                    else if (state is GroupPositionsError && batches.isEmpty)
-                        _ErrorBody(message: state.message, onRetry: _refresh)
-                      else if (batches.isEmpty)
-                          const _EmptyBatchBody()
-                        else
-                          _BatchList(
-                            batches: batches,
-                            groupId: _selectedGroupId!,
-                            onExitAll: (batchId, orderType, productType, triggerPrice) {
-                              context.read<GroupPositionsBloc>().add(
-                                FullGroupExit(
-                                  groupOrderBatchId: batchId,
-                                  orderType: orderType,
-                                  productType: productType,
-                                  groupId: _selectedGroupId ?? 0,
-                                  triggerPrice: triggerPrice,
-                                ),
-                              );
-                            },
-                            onExitSelective: (batchId, brokerIds, ot, pt, triggerPrice) {
-                              context.read<GroupPositionsBloc>().add(
-                                SelectiveGroupExit(
-                                  groupOrderBatchId: batchId,
-                                  brokerAccountIds: brokerIds,
-                                  orderType: ot,
-                                  productType: pt,
-                                  groupId: _selectedGroupId ?? 0,
-                                  triggerPrice: triggerPrice,
-                                ),
-                              );
-                            },
-                            onBuyOneSellOne: (payload) {
-                              context.read<GroupPositionsBloc>().add(
-                                BuyOneSellOne(
-                                  groupId: _selectedGroupId!,
-                                  brokerAccountId: payload['brokerAccountId'],
-                                  tradingSymbol: payload['tradingSymbol'],
-                                  symbolToken: payload['symbolToken'],
-                                  exchange: payload['exchange'],
-                                  quantity: payload['quantity'],
-                                  price: payload['price'],
-                                  orderType: payload['orderType'],
-                                  productType: payload['productType'],
-                                ),
-                              );
-                            },
-                            onSellOneBuyOne: (payload) {
-                              context.read<GroupPositionsBloc>().add(
-                                SellOneBuyOne(
-                                  groupId: _selectedGroupId!,
-                                  brokerAccountId: payload['brokerAccountId'],
-                                  tradingSymbol: payload['tradingSymbol'],
-                                  symbolToken: payload['symbolToken'],
-                                  exchange: payload['exchange'],
-                                  quantity: payload['quantity'],
-                                  price: payload['price'],
-                                  orderType: payload['orderType'],
-                                  productType: payload['productType'],
-                                ),
-                              );
-                            },
-                          ),
-                  ],
-                ),
-              ),
-            ],
-          ),
+          child: historyCol,
         );
       },
     );

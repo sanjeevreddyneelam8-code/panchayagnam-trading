@@ -922,8 +922,9 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
   }
 
   Widget _buildSegmentSwitcherBar(bool isDark) {
+    final bool isMobileW = MediaQuery.sizeOf(context).width < 760;
     return Container(
-      padding: const EdgeInsets.all(6),
+      padding: EdgeInsets.all(isMobileW ? 4 : 6),
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF131D2E) : const Color(0xFFF1F5F9),
         borderRadius: BorderRadius.circular(12),
@@ -937,36 +938,40 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
               onTap: widget.onNavigateToCash,
               borderRadius: BorderRadius.circular(8),
               child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 10),
+                padding: EdgeInsets.symmetric(horizontal: isMobileW ? 4 : 8, vertical: isMobileW ? 9 : 10),
                 decoration: BoxDecoration(
                   color: isDark ? const Color(0xFF1E293B) : Colors.white,
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
                 ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Icon(Icons.account_balance_wallet_outlined, color: Color(0xFF10B981), size: 16),
-                    const SizedBox(width: 8),
-                    Text(
-                      '🟢 CASH MARKET (EQUITY / STOCKS)',
-                      style: TextStyle(
-                        color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
-                        fontWeight: FontWeight.w800,
-                        fontSize: 13,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.account_balance_wallet_outlined, color: const Color(0xFF10B981), size: isMobileW ? 14 : 16),
+                      SizedBox(width: isMobileW ? 4 : 8),
+                      Text(
+                        isMobileW ? 'Cash' : '🟢 CASH MARKET (EQUITY / STOCKS)',
+                        maxLines: 1,
+                        style: TextStyle(
+                          color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
+                          fontWeight: FontWeight.w800,
+                          fontSize: isMobileW ? 12 : 13,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
 
           // Futures Market (Active)
           Expanded(
             child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 10),
+              padding: EdgeInsets.symmetric(horizontal: isMobileW ? 4 : 8, vertical: isMobileW ? 9 : 10),
               decoration: BoxDecoration(
                 gradient: const LinearGradient(colors: [Color(0xFF0284C7), Color(0xFF38BDF8)]),
                 borderRadius: BorderRadius.circular(8),
@@ -974,20 +979,29 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
                   BoxShadow(color: const Color(0xFF0284C7).withOpacity(0.3), blurRadius: 6, offset: const Offset(0, 2)),
                 ],
               ),
-              child: const Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.check_circle_rounded, color: Colors.white, size: 16),
-                  SizedBox(width: 8),
-                  Text(
-                    '🔵 FUTURES MARKET (INDEX & STOCK FUT)',
-                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 13, letterSpacing: 0.3),
-                  ),
-                ],
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.check_circle_rounded, color: Colors.white, size: isMobileW ? 14 : 16),
+                    SizedBox(width: isMobileW ? 4 : 8),
+                    Text(
+                      isMobileW ? 'Futures' : '🔵 FUTURES MARKET (INDEX & STOCK FUT)',
+                      maxLines: 1,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w900,
+                        fontSize: isMobileW ? 12 : 13,
+                        letterSpacing: isMobileW ? 0.1 : 0.3,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
 
           // Options Market
           Expanded(
@@ -995,26 +1009,30 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
               onTap: widget.onNavigateToOptions,
               borderRadius: BorderRadius.circular(8),
               child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 10),
+                padding: EdgeInsets.symmetric(horizontal: isMobileW ? 4 : 8, vertical: isMobileW ? 9 : 10),
                 decoration: BoxDecoration(
                   color: isDark ? const Color(0xFF1E293B) : Colors.white,
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
                 ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Icon(Icons.table_chart_rounded, color: Color(0xFFA855F7), size: 16),
-                    const SizedBox(width: 8),
-                    Text(
-                      '🟣 OPTIONS MARKET (CHAIN & GREEKS)',
-                      style: TextStyle(
-                        color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
-                        fontWeight: FontWeight.w800,
-                        fontSize: 13,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.table_chart_rounded, color: const Color(0xFFA855F7), size: isMobileW ? 14 : 16),
+                      SizedBox(width: isMobileW ? 4 : 8),
+                      Text(
+                        isMobileW ? 'Options' : '🟣 OPTIONS MARKET (CHAIN & GREEKS)',
+                        maxLines: 1,
+                        style: TextStyle(
+                          color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
+                          fontWeight: FontWeight.w800,
+                          fontSize: isMobileW ? 12 : 13,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
