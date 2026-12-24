@@ -1,0 +1,225 @@
+package com.panchayagnam.trading
+
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Message
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.WindowCompat
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var webView: WebView
+    private lateinit var progressBar: ProgressBar
+    private lateinit var errorOverlay: LinearLayout
+    private val homeUrl = "https://panchayagnam.com/"
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // Emerald Panchayagnam status & navigation bar styling
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        window.statusBarColor = Color.parseColor("#022C22")
+        window.navigationBarColor = Color.parseColor("#022C22")
+        WindowCompat.getInsetsController(window, window.decorView)?.isAppearanceLightStatusBars = false
+
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#022C22"))
+        }
+
+        webView = WebView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.parseColor("#022C22"))
+        }
+
+        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                10,
+                Gravity.TOP
+            )
+            isIndeterminate = false
+            max = 100
+        }
+
+        errorOverlay = LinearLayout(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.parseColor("#022C22"))
+            setPadding(48, 48, 48, 48)
+            visibility = View.GONE
+
+            addView(TextView(context).apply {
+                text = "Panchayagnam"
+                setTextColor(Color.parseColor("#34D399"))
+                textSize = 22f
+                gravity = Gravity.CENTER
+            })
+            addView(TextView(context).apply {
+                text = "Unable to connect right now.\nCheck mobile internet & tap Retry."
+                setTextColor(Color.WHITE)
+                textSize = 15f
+                gravity = Gravity.CENTER
+                setPadding(0, 24, 0, 36)
+            })
+            addView(Button(context).apply {
+                text = "Retry Connection"
+                setBackgroundColor(Color.parseColor("#059669"))
+                setTextColor(Color.WHITE)
+                setOnClickListener {
+                    errorOverlay.visibility = View.GONE
+                    webView.visibility = View.VISIBLE
+                    webView.loadUrl(webView.url ?: homeUrl)
+                }
+            })
+        }
+
+        root.addView(webView)
+        root.addView(progressBar)
+        root.addView(errorOverlay)
+        setContentView(root)
+
+        configureWebView(webView)
+
+        val initialUrl = intent?.data?.toString()?.takeIf { it.startsWith("https://") } ?: homeUrl
+        webView.loadUrl(initialUrl)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (webView.canGoBack()) {
+                    webView.goBack()
+                } else {
+                    finish()
+                }
+            }
+        })
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configureWebView(wv: WebView) {
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.setAcceptCookie(true)
+        cookieManager.setAcceptThirdPartyCookies(wv, true)
+
+        wv.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            javaScriptCanOpenWindowsAutomatically = true
+            setSupportMultipleWindows(true)
+            loadWithOverviewMode = true
+            useWideViewPort = true
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            cacheMode = WebSettings.LOAD_DEFAULT
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                safeBrowsingEnabled = true
+            }
+        }
+
+        wv.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                progressBar.progress = newProgress
+                progressBar.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+            }
+
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+                // Route Razorpay / Broker OAuth popups seamlessly
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                val popupView = WebView(this@MainActivity).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                            val url = request?.url?.toString() ?: return false
+                            if (!handleExternalOrPaymentUrl(url)) {
+                                webView.loadUrl(url)
+                            }
+                            return true
+                        }
+                    }
+                }
+                transport.webView = popupView
+                resultMsg.sendToTarget()
+                return true
+            }
+        }
+
+        wv.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val url = request?.url?.toString() ?: return false
+                return handleExternalOrPaymentUrl(url)
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                progressBar.visibility = View.GONE
+                super.onPageFinished(view, url)
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                if (request?.isForMainFrame == true) {
+                    webView.visibility = View.GONE
+                    errorOverlay.visibility = View.VISIBLE
+                }
+            }
+        }
+    }
+
+    private fun handleExternalOrPaymentUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        val isExternalScheme = !lower.startsWith("http://") && !lower.startsWith("https://")
+        val isWhatsapp = lower.startsWith("https://wa.me/") || lower.startsWith("https://api.whatsapp.com/")
+        val isPlayOrBrokerExternal = lower.contains("play.google.com")
+        if (isExternalScheme || isWhatsapp || isPlayOrBrokerExternal) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            } catch (_: Exception) {
+            }
+            return true
+        }
+        return false
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val deepUrl = intent.data?.toString()
+        if (deepUrl != null && deepUrl.startsWith("https://")) {
+            webView.loadUrl(deepUrl)
+        }
+    }
+}
