@@ -343,9 +343,8 @@ class _ChartsViewState extends State<ChartsView> {
     _openDialogDepth = 0;
     _setDialogPointerBlock(false);
     try {
-      _tvIframe?.srcdoc = '';
       _tvIframe?.style.pointerEvents = 'none';
-      _tvIframe?.remove();
+      _tvIframe?.style.visibility = 'hidden';
     } catch (_) {}
     _tvIframe = null;
     LiveMarketDataService().setActiveWatchSymbol(null);
@@ -3228,12 +3227,14 @@ class _ChartsViewState extends State<ChartsView> {
         ..style.border = 'none'
         ..style.width = '100%'
         ..style.height = '100%'
+        ..style.display = 'block'
+        ..style.overflow = 'hidden'
         ..style.borderRadius = '8px'
         ..srcdoc = htmlDoc;
       _tvIframe = iframe;
       return iframe;
     });
-    return HtmlElementView(key: ValueKey(viewId), viewType: viewId);
+    return ClipRect(child: HtmlElementView(key: ValueKey(viewId), viewType: viewId));
   }
 
   void _openFullScreenChartDialog() {

@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'dart:html' as html;
+import 'dart:ui_web' as ui_web;
 import '../../../app_route/app_route.dart';
 import '../../../app_route/user_session.dart';
 import '../../../bloc/auth_bloc/auth_event.dart';
@@ -293,28 +294,40 @@ class _MainDashboardState extends State<MainDashboard> {
     _startOwnerPendingUtrMonitor();
   }
 
+  static bool _pointerBarrierRegistered = false;
+
   void _ensureIframeOverlayStylesheet() {
     try {
       if (html.document.getElementById('py-iframe-overlay-style') == null) {
         final style = html.StyleElement()
           ..id = 'py-iframe-overlay-style'
           ..text =
-              'body.py-overlay-open iframe, body.py-dialog-open iframe { pointer-events: none !important; }'
-              'flt-platform-view { z-index: 1 !important; }';
+              'body.py-overlay-open iframe, body.py-dialog-open iframe { pointer-events: none !important; }';
         html.document.head?.append(style);
       }
-      final root = html.document.documentElement;
-      if (root != null && root.dataset['pyBlurHook'] != '1') {
-        root.dataset['pyBlurHook'] = '1';
-        html.window.addEventListener('touchstart', (ev) {
-          final target = ev.target;
-          if (target is html.Element && target.tagName.toUpperCase() != 'IFRAME') {
+      if (!_pointerBarrierRegistered) {
+        _pointerBarrierRegistered = true;
+        // ignore: undefined_prefixed_name
+        ui_web.platformViewRegistry.registerViewFactory('py-pointer-interceptor-div', (int viewId) {
+          final div = html.DivElement()
+            ..style.width = '100%'
+            ..style.height = '100%'
+            ..style.backgroundColor = 'transparent'
+            ..style.pointerEvents = 'auto';
+          div.onTouchStart.listen((_) {
             final active = html.document.activeElement;
             if (active is html.IFrameElement) {
               active.blur();
             }
-          }
-        }, true);
+          });
+          div.onMouseDown.listen((_) {
+            final active = html.document.activeElement;
+            if (active is html.IFrameElement) {
+              active.blur();
+            }
+          });
+          return div;
+        });
       }
     } catch (_) {}
   }
@@ -4670,6 +4683,8 @@ class _MainDashboardState extends State<MainDashboard> {
       builder: (context, isDark, _) {
         _isDarkMode = isDark;
         final bgColor = isDark ? const Color(0xFF081214) : AppColors.scaffold;
+        final bool isChartsPageActive =
+            _currentSelection.topIndex == 3 && (_currentSelection.subIndex ?? 0) == 0;
 
         return Theme(
           data: isDark
@@ -4698,62 +4713,79 @@ class _MainDashboardState extends State<MainDashboard> {
               ),
             ),
       child: Scaffold(
-        key: _scaffoldKey,
-        backgroundColor: bgColor,
-        drawer: isMobile ? _buildMobileDrawer(context) : null,
-        onDrawerChanged: (isOpened) => _syncIframePointerInterception(isOpened),
-        bottomNavigationBar: isMobile ? _buildMobileBottomNavBar(isDark) : null,
-        body: Stack(
-          children: [
-            Row(
-              children: [
-                if (!isMobile)
-                  _AnimatedSidebar(
-                    collapsed: _sidebarCollapsed,
-                    navItems: _navItems,
-                    currentSelection: _currentSelection,
-                    openGroupFlyoutIndex: _openGroupFlyoutIndex,
-                    initials: _initials,
-                    userRole: currentUserRole,
-                    onGroupHeaderTap: (groupIndex) {
-                      setState(() {
-                        _openGroupFlyoutIndex =
-                            (_openGroupFlyoutIndex == groupIndex) ? null : groupIndex;
-                        _currentSelection = _NavSelection(
-                          groupIndex,
-                          _currentSelection.topIndex == groupIndex
-                              ? _currentSelection.subIndex
-                              : 0,
-                        );
-                        _bodyKey = UniqueKey();
-                      });
-                    },
-                    onItemTap: (sel) => setState(() {
+      key: _scaffoldKey,
+      backgroundColor: bgColor,
+      drawer: isMobile
+          ? _WebPointerInterceptor(
+              intercepting: isChartsPageActive,
+              child: _buildMobileDrawer(context),
+            )
+          : null,
+      onDrawerChanged: (isOpened) => _syncIframePointerInterception(isOpened),
+      bottomNavigationBar: isMobile
+          ? _WebPointerInterceptor(
+              intercepting: isChartsPageActive,
+              child: _buildMobileBottomNavBar(isDark),
+            )
+          : null,
+      body: Stack(
+        children: [
+          Row(
+            children: [
+              if (!isMobile)
+                _AnimatedSidebar(
+                  collapsed: _sidebarCollapsed,
+                  navItems: _navItems,
+                  currentSelection: _currentSelection,
+                  openGroupFlyoutIndex: _openGroupFlyoutIndex,
+                  initials: _initials,
+                  userRole: currentUserRole,
+                  onGroupHeaderTap: (groupIndex) {
+                    _syncIframePointerInterception(false);
+                    setState(() {
+                      _openGroupFlyoutIndex =
+                          (_openGroupFlyoutIndex == groupIndex) ? null : groupIndex;
+                      _currentSelection = _NavSelection(
+                        groupIndex,
+                        _currentSelection.topIndex == groupIndex
+                            ? _currentSelection.subIndex
+                            : 0,
+                      );
+                      _bodyKey = UniqueKey();
+                    });
+                  },
+                  onItemTap: (sel) {
+                    _syncIframePointerInterception(false);
+                    setState(() {
                       _currentSelection = sel;
                       _openGroupFlyoutIndex = null;
                       _bodyKey =
                           UniqueKey(); // ← new key on every tap → full remount
-                    }),
-                    onLogout: _handleLogout,
-                  ),
-                Expanded(
-                  child: Column(
-                    children: [
-                      _buildTopHeader(),
-                      _buildMarketTickerStrip(),
-                      _buildOwnerPendingUtrBanner(),
-                      _buildSubscriptionAlertBanner(),
-                      Expanded(
-                        child: KeyedSubtree(
-                          key: _bodyKey, // ← applied here
-                          child: _buildBody(),
-                        ),
-                      ),
-                    ],
-                  ),
+                    });
+                  },
+                  onLogout: _handleLogout,
                 ),
-              ],
-            ),
+              Expanded(
+                child: Column(
+                  children: [
+                    _WebPointerInterceptor(
+                      intercepting: isChartsPageActive,
+                      child: _buildTopHeader(),
+                    ),
+                    _buildMarketTickerStrip(),
+                    _buildOwnerPendingUtrBanner(),
+                    _buildSubscriptionAlertBanner(),
+                    Expanded(
+                      child: KeyedSubtree(
+                        key: _bodyKey, // ← applied here
+                        child: _buildBody(),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
 
           // Floating side flyout menu that opens ON THE SIDE (desktop only)
           if (!isMobile &&
@@ -4818,12 +4850,15 @@ class _MainDashboardState extends State<MainDashboard> {
               ),
             ),
           Positioned(
-            bottom: (isMobile && _currentSelection.topIndex == 3 && (_currentSelection.subIndex ?? 0) == 0)
+            bottom: (isMobile && isChartsPageActive)
                 ? 34
                 : (isMobile ? 10 : 4),
             right: 10,
-            child: _AutoTraderSupportFloatingButton(
-              onTap: () => _showSupportDialog(context),
+            child: _WebPointerInterceptor(
+              intercepting: isChartsPageActive,
+              child: _AutoTraderSupportFloatingButton(
+                onTap: () => _showSupportDialog(context),
+              ),
             ),
           ),
         ],
@@ -5046,43 +5081,41 @@ class _MainDashboardState extends State<MainDashboard> {
               final isSel = activeIdx == idx;
               final col = isSel ? selectedColor : unselectedColor;
               return Expanded(
-                child: Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    onTap: () {
-                      if (item.topIdx < 0) {
-                        _syncIframePointerInterception(true);
-                        _scaffoldKey.currentState?.openDrawer();
-                        return;
-                      }
-                      _syncIframePointerInterception(false);
-                      setState(() {
-                        _openGroupFlyoutIndex = null;
-                        _currentSelection = _NavSelection(item.topIdx, 0);
-                        _bodyKey = UniqueKey();
-                      });
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(isSel ? item.activeIcon : item.icon, size: 21, color: col),
-                          const SizedBox(height: 3),
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              item.label,
-                              maxLines: 1,
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: isSel ? FontWeight.w800 : FontWeight.w600,
-                                color: col,
-                              ),
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    if (item.topIdx < 0) {
+                      _syncIframePointerInterception(true);
+                      _scaffoldKey.currentState?.openDrawer();
+                      return;
+                    }
+                    _syncIframePointerInterception(false);
+                    setState(() {
+                      _openGroupFlyoutIndex = null;
+                      _currentSelection = _NavSelection(item.topIdx, 0);
+                      _bodyKey = UniqueKey();
+                    });
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(isSel ? item.activeIcon : item.icon, size: 21, color: col),
+                        const SizedBox(height: 3),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            item.label,
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: isSel ? FontWeight.w800 : FontWeight.w600,
+                              color: col,
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -5091,6 +5124,26 @@ class _MainDashboardState extends State<MainDashboard> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _WebPointerInterceptor extends StatelessWidget {
+  final bool intercepting;
+  final Widget child;
+  const _WebPointerInterceptor({required this.intercepting, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    if (!intercepting) return child;
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        const Positioned.fill(
+          child: HtmlElementView(viewType: 'py-pointer-interceptor-div'),
+        ),
+        child,
+      ],
     );
   }
 }
