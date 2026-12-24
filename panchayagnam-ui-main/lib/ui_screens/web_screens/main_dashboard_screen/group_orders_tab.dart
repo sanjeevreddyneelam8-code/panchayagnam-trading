@@ -483,7 +483,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                                     crossAxisAlignment: WrapCrossAlignment.center,
                                     children: [
                                       Text(
-                                        'Copy Trading Command Center',
+                                        'Parent & Children Copy Trading',
                                         style: TextStyle(fontSize: isMobileW ? 16.5 : 20, fontWeight: FontWeight.w800, color: const Color(0xFF111827)),
                                       ),
                                       const Chip(
@@ -730,7 +730,7 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                   children: [
                     _buildFollowerAccountsTab(groups),
                     SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(28, 20, 28, 32),
+                      padding: EdgeInsets.fromLTRB(isMobileW ? 12 : 28, isMobileW ? 12 : 20, isMobileW ? 12 : 28, isMobileW ? 76 : 32),
                       child: Column(
                         children: [_buildGroupsCard(ctx, groups, state, isLoading)],
                       ),
@@ -957,8 +957,11 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
           _buildSocialCopyLeaderboardView(context)
         else ...[
   // AutoTrader Group Accounts Action & Search Header
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          runSpacing: 12,
           children: [
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -974,7 +977,10 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                 ),
               ],
             ),
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 ElevatedButton(
                   onPressed: _openAddGroupDialog,
@@ -987,7 +993,6 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                   ),
                   child: const Text('Create', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
                 ),
-                const SizedBox(width: 8),
                 ElevatedButton(
                   onPressed: () {
                     ScaffoldMessenger.of(context).showSnackBar(
@@ -1006,7 +1011,6 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                   ),
                   child: const Text('Validate All', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
                 ),
-                const SizedBox(width: 8),
                 ElevatedButton(
                   onPressed: () {
                     ScaffoldMessenger.of(context).showSnackBar(
@@ -1025,10 +1029,9 @@ class _GroupOrdersTabState extends State<GroupOrdersTab>
                   ),
                   child: const Text('Delete', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
                 ),
-                const SizedBox(width: 14),
                 // AutoTrader style search bar
                 Container(
-                  width: 220,
+                  width: MediaQuery.sizeOf(context).width < 600 ? 180 : 220,
                   height: 38,
                   decoration: BoxDecoration(
                     color: Colors.white,

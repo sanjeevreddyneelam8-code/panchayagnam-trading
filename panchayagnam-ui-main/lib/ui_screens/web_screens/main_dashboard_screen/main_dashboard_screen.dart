@@ -299,8 +299,22 @@ class _MainDashboardState extends State<MainDashboard> {
         final style = html.StyleElement()
           ..id = 'py-iframe-overlay-style'
           ..text =
-              'body.py-overlay-open iframe, body.py-dialog-open iframe { pointer-events: none !important; }';
+              'body.py-overlay-open iframe, body.py-dialog-open iframe { pointer-events: none !important; }'
+              'flt-platform-view { z-index: 1 !important; }';
         html.document.head?.append(style);
+      }
+      final root = html.document.documentElement;
+      if (root != null && root.dataset['pyBlurHook'] != '1') {
+        root.dataset['pyBlurHook'] = '1';
+        html.window.addEventListener('touchstart', (ev) {
+          final target = ev.target;
+          if (target is html.Element && target.tagName.toUpperCase() != 'IFRAME') {
+            final active = html.document.activeElement;
+            if (active is html.IFrameElement) {
+              active.blur();
+            }
+          }
+        }, true);
       }
     } catch (_) {}
   }
@@ -313,7 +327,12 @@ class _MainDashboardState extends State<MainDashboard> {
           body.classes.add('py-overlay-open');
         } else {
           body.classes.remove('py-overlay-open');
+          body.classes.remove('py-dialog-open');
         }
+      }
+      final active = html.document.activeElement;
+      if (active is html.IFrameElement) {
+        active.blur();
       }
       final iframes = html.document.querySelectorAll('iframe');
       for (final el in iframes) {
@@ -4799,7 +4818,9 @@ class _MainDashboardState extends State<MainDashboard> {
               ),
             ),
           Positioned(
-            bottom: isMobile ? 10 : 4,
+            bottom: (isMobile && _currentSelection.topIndex == 3 && (_currentSelection.subIndex ?? 0) == 0)
+                ? 34
+                : (isMobile ? 10 : 4),
             right: 10,
             child: _AutoTraderSupportFloatingButton(
               onTap: () => _showSupportDialog(context),
@@ -4839,7 +4860,10 @@ class _MainDashboardState extends State<MainDashboard> {
                   ),
                   IconButton(
                     icon: const Icon(Icons.close_rounded, color: Colors.white70),
-                    onPressed: () => Navigator.of(context).pop(),
+                    onPressed: () {
+                      _syncIframePointerInterception(false);
+                      _scaffoldKey.currentState?.closeDrawer();
+                    },
                   ),
                 ],
               ),
@@ -4849,29 +4873,59 @@ class _MainDashboardState extends State<MainDashboard> {
                 color: Color(0xFF064E3B),
                 border: Border(bottom: BorderSide(color: Color(0xFF065F46))),
               ),
-              child: ListTile(
-                dense: true,
-                leading: Icon(
-                  Icons.radar_rounded,
-                  color: _currentSelection.topIndex == 0 && _currentSelection.subIndex == 0
-                      ? const Color(0xFF34D399)
-                      : Colors.white,
-                  size: 20,
-                ),
-                title: const Text(
-                  'Market Overview (Home)',
-                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 13.5),
-                ),
-                trailing: const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white60, size: 14),
-                onTap: () {
-                  _syncIframePointerInterception(false);
-                  Navigator.of(context).pop();
-                  setState(() {
-                    _currentSelection = const _NavSelection(0, 0);
-                    _openGroupFlyoutIndex = null;
-                    _bodyKey = UniqueKey();
-                  });
-                },
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ListTile(
+                    dense: true,
+                    leading: Icon(
+                      Icons.radar_rounded,
+                      color: _currentSelection.topIndex == 0 && _currentSelection.subIndex == 0
+                          ? const Color(0xFF34D399)
+                          : Colors.white,
+                      size: 20,
+                    ),
+                    title: const Text(
+                      'Market Overview (Home)',
+                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 13.5),
+                    ),
+                    trailing: const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white60, size: 14),
+                    onTap: () {
+                      _syncIframePointerInterception(false);
+                      _scaffoldKey.currentState?.closeDrawer();
+                      setState(() {
+                        _currentSelection = const _NavSelection(0, 0);
+                        _openGroupFlyoutIndex = null;
+                        _bodyKey = UniqueKey();
+                      });
+                    },
+                  ),
+                  const Divider(height: 1, color: Color(0xFF065F46)),
+                  ListTile(
+                    dense: true,
+                    leading: Icon(
+                      Icons.hub_rounded,
+                      color: _currentSelection.topIndex == 2
+                          ? const Color(0xFF34D399)
+                          : Colors.white,
+                      size: 20,
+                    ),
+                    title: const Text(
+                      'Parent & Children (Copy Trading)',
+                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 13.5),
+                    ),
+                    trailing: const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white60, size: 14),
+                    onTap: () {
+                      _syncIframePointerInterception(false);
+                      _scaffoldKey.currentState?.closeDrawer();
+                      setState(() {
+                        _currentSelection = const _NavSelection(2, 0);
+                        _openGroupFlyoutIndex = null;
+                        _bodyKey = UniqueKey();
+                      });
+                    },
+                  ),
+                ],
               ),
             ),
             Expanded(
@@ -4886,7 +4940,7 @@ class _MainDashboardState extends State<MainDashboard> {
                       title: Text(item.label, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 13.5)),
                       onTap: () {
                         _syncIframePointerInterception(false);
-                        Navigator.of(context).pop();
+                        _scaffoldKey.currentState?.closeDrawer();
                         setState(() {
                           _currentSelection = _NavSelection(groupIdx, 0);
                           _openGroupFlyoutIndex = null;
@@ -4918,7 +4972,7 @@ class _MainDashboardState extends State<MainDashboard> {
                         ),
                         onTap: () {
                           _syncIframePointerInterception(false);
-                          Navigator.of(context).pop();
+                          _scaffoldKey.currentState?.closeDrawer();
                           setState(() {
                             _currentSelection = _NavSelection(groupIdx, subIdx);
                             _openGroupFlyoutIndex = null;
@@ -4935,7 +4989,8 @@ class _MainDashboardState extends State<MainDashboard> {
               leading: const Icon(Icons.logout_rounded, color: Color(0xFFF87171)),
               title: const Text('Logout', style: TextStyle(color: Color(0xFFF87171), fontWeight: FontWeight.bold)),
               onTap: () {
-                Navigator.of(context).pop();
+                _syncIframePointerInterception(false);
+                _scaffoldKey.currentState?.closeDrawer();
                 _handleLogout();
               },
             ),
@@ -4950,14 +5005,24 @@ class _MainDashboardState extends State<MainDashboard> {
     final activeIdx = switch (top) {
       0 => 0,
       1 => 1,
-      3 => 2,
-      5 => 3,
-      _ => 4,
+      2 => 2,
+      3 => 3,
+      5 => 4,
+      _ => 5,
     };
     final bg = isDark ? const Color(0xFF0A191B) : Colors.white;
     final border = isDark ? const Color(0xFF163338) : const Color(0xFFE2E8F0);
     final selectedColor = isDark ? const Color(0xFF34D399) : const Color(0xFF059669);
     final unselectedColor = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+
+    const navDefs = <({String label, IconData icon, IconData activeIcon, int topIdx})>[
+      (label: 'Markets', icon: Icons.radar_outlined, activeIcon: Icons.radar_rounded, topIdx: 0),
+      (label: 'Auto', icon: Icons.psychology_outlined, activeIcon: Icons.psychology_rounded, topIdx: 1),
+      (label: 'Copy Trade', icon: Icons.hub_outlined, activeIcon: Icons.hub_rounded, topIdx: 2),
+      (label: 'Charts', icon: Icons.candlestick_chart_outlined, activeIcon: Icons.candlestick_chart_rounded, topIdx: 3),
+      (label: 'Commodity', icon: Icons.oil_barrel_outlined, activeIcon: Icons.oil_barrel_rounded, topIdx: 5),
+      (label: 'Menu', icon: Icons.apps_outlined, activeIcon: Icons.apps_rounded, topIdx: -1),
+    ];
 
     return Container(
       decoration: BoxDecoration(
@@ -4973,63 +5038,57 @@ class _MainDashboardState extends State<MainDashboard> {
       ),
       child: SafeArea(
         top: false,
-        child: BottomNavigationBar(
-          type: BottomNavigationBarType.fixed,
-          backgroundColor: bg,
-          elevation: 0,
-          currentIndex: activeIdx,
-          selectedItemColor: selectedColor,
-          unselectedItemColor: unselectedColor,
-          selectedFontSize: 11,
-          unselectedFontSize: 10.5,
-          selectedLabelStyle: const TextStyle(fontWeight: FontWeight.w700),
-          unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w500),
-          onTap: (idx) {
-            if (idx == 4) {
-              _syncIframePointerInterception(true);
-              _scaffoldKey.currentState?.openDrawer();
-              return;
-            }
-            _syncIframePointerInterception(false);
-            final target = switch (idx) {
-              0 => const _NavSelection(0, 0),
-              1 => const _NavSelection(1, 0),
-              2 => const _NavSelection(3, 0),
-              _ => const _NavSelection(5, 0),
-            };
-            setState(() {
-              _openGroupFlyoutIndex = null;
-              _currentSelection = target;
-              _bodyKey = UniqueKey();
-            });
-          },
-          items: const [
-            BottomNavigationBarItem(
-              icon: Icon(Icons.radar_outlined),
-              activeIcon: Icon(Icons.radar_rounded),
-              label: 'Markets',
-            ),
-            BottomNavigationBarItem(
-              icon: Icon(Icons.psychology_outlined),
-              activeIcon: Icon(Icons.psychology_rounded),
-              label: 'Auto',
-            ),
-            BottomNavigationBarItem(
-              icon: Icon(Icons.candlestick_chart_outlined),
-              activeIcon: Icon(Icons.candlestick_chart_rounded),
-              label: 'Charts',
-            ),
-            BottomNavigationBarItem(
-              icon: Icon(Icons.oil_barrel_outlined),
-              activeIcon: Icon(Icons.oil_barrel_rounded),
-              label: 'Commodity',
-            ),
-            BottomNavigationBarItem(
-              icon: Icon(Icons.apps_outlined),
-              activeIcon: Icon(Icons.apps_rounded),
-              label: 'Menu',
-            ),
-          ],
+        child: SizedBox(
+          height: 58,
+          child: Row(
+            children: List.generate(navDefs.length, (idx) {
+              final item = navDefs[idx];
+              final isSel = activeIdx == idx;
+              final col = isSel ? selectedColor : unselectedColor;
+              return Expanded(
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    onTap: () {
+                      if (item.topIdx < 0) {
+                        _syncIframePointerInterception(true);
+                        _scaffoldKey.currentState?.openDrawer();
+                        return;
+                      }
+                      _syncIframePointerInterception(false);
+                      setState(() {
+                        _openGroupFlyoutIndex = null;
+                        _currentSelection = _NavSelection(item.topIdx, 0);
+                        _bodyKey = UniqueKey();
+                      });
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(isSel ? item.activeIcon : item.icon, size: 21, color: col),
+                          const SizedBox(height: 3),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              item.label,
+                              maxLines: 1,
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: isSel ? FontWeight.w800 : FontWeight.w600,
+                                color: col,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }),
+          ),
         ),
       ),
     );

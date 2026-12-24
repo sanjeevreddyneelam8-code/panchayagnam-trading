@@ -261,10 +261,12 @@ class _NavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final w = MediaQuery.sizeOf(context).width;
+    final isMobile = w < 760;
     final elevated = scrollOffset > 30;
     return AnimatedContainer(
       duration: const Duration(milliseconds: 300),
-      height: 80,
+      height: isMobile ? 64 : 80,
       decoration: BoxDecoration(
         color: elevated ? const Color(0xFF043E31).withOpacity(0.95) : const Color(0xFF032E24).withOpacity(0.85),
         border: Border(
@@ -285,26 +287,28 @@ class _NavBar extends StatelessWidget {
       ),
       child: ClipRect(
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 64),
+          padding: EdgeInsets.symmetric(horizontal: isMobile ? 14 : 64),
           child: Row(
             children: [
               // Logo
-              _Logo(),
+              _Logo(compact: isMobile),
 
               const Spacer(),
 
-              // Nav links
-              ...[
-                ('Platform', onPlatform),
-                ('Features', onFeatures),
-                ('FAQ', onFaq),
-                ('Contact', onContact),
-              ].map(
-                (e) => Padding(
-                  padding: const EdgeInsets.only(right: 36),
-                  child: _NavLink(label: e.$1, onTap: e.$2),
+              if (!isMobile) ...[
+                // Nav links (desktop)
+                ...[
+                  ('Platform', onPlatform),
+                  ('Features', onFeatures),
+                  ('FAQ', onFaq),
+                  ('Contact', onContact),
+                ].map(
+                  (e) => Padding(
+                    padding: const EdgeInsets.only(right: 36),
+                    child: _NavLink(label: e.$1, onTap: e.$2),
+                  ),
                 ),
-              ),
+              ],
 
               _GoldButton(label: 'Get Started', onTap: onSignIn, small: true),
             ],
@@ -316,15 +320,20 @@ class _NavBar extends StatelessWidget {
 }
 
 class _Logo extends StatelessWidget {
+  final bool compact;
+  const _Logo({this.compact = false});
+
   @override
   Widget build(BuildContext context) {
+    final iconSz = compact ? 36.0 : 70.0;
     return Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
         Padding(
-          padding: const EdgeInsets.all(10.0),
+          padding: EdgeInsets.all(compact ? 4.0 : 10.0),
           child: Container(
-            width: 70,
-            height: 70,
+            width: iconSz,
+            height: iconSz,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
 
@@ -336,8 +345,8 @@ class _Logo extends StatelessWidget {
             child: ClipOval(
               child: Image.asset(
                 'assets/images/login_logo.png',
-                width: 68,
-                height: 68,
+                width: iconSz - 2,
+                height: iconSz - 2,
                 fit: BoxFit.cover, // ← use cover, not contain
                 filterQuality: FilterQuality.high,
               ),
@@ -346,7 +355,7 @@ class _Logo extends StatelessWidget {
         ),
         RichText(
           text: TextSpan(
-            style: const TextStyle(fontSize: 14, letterSpacing: 2.5),
+            style: TextStyle(fontSize: compact ? 12 : 14, letterSpacing: compact ? 1.5 : 2.5),
             children: [
               TextSpan(
                 text: 'PANCHA',
@@ -437,9 +446,10 @@ class _HeroSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isMobile = MediaQuery.sizeOf(context).width < 760;
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 64, vertical: 100),
+      padding: EdgeInsets.fromLTRB(isMobile ? 16 : 64, isMobile ? 56 : 100, isMobile ? 16 : 64, isMobile ? 48 : 100),
       child: Stack(
         children: [
           // Fine grid pattern
@@ -477,7 +487,7 @@ class _HeroSection extends StatelessWidget {
                     shimmer: shimmer,
                   ),
 
-                  const SizedBox(height: 48),
+                  SizedBox(height: isMobile ? 28 : 48),
 
                   // Headline
                   Column(
@@ -486,10 +496,10 @@ class _HeroSection extends StatelessWidget {
                         'Where Capital Meets',
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                          fontSize: 72,
+                          fontSize: isMobile ? 36 : 72,
                           fontWeight: FontWeight.w900,
-                          height: 1.0,
-                          letterSpacing: -3,
+                          height: 1.05,
+                          letterSpacing: isMobile ? -1.0 : -3,
                           color: _T.textPrimary,
                         ),
                       ),
@@ -515,10 +525,10 @@ class _HeroSection extends StatelessWidget {
                             'Conviction.',
                             textAlign: TextAlign.center,
                             style: TextStyle(
-                              fontSize: 72,
+                              fontSize: isMobile ? 36 : 72,
                               fontWeight: FontWeight.w900,
-                              height: 1.0,
-                              letterSpacing: -3,
+                              height: 1.05,
+                              letterSpacing: isMobile ? -1.0 : -3,
                               color: Colors.white,
                             ),
                           ),
@@ -527,40 +537,41 @@ class _HeroSection extends StatelessWidget {
                     ],
                   ),
 
-                  const SizedBox(height: 28),
+                  SizedBox(height: isMobile ? 18 : 28),
 
-                  SizedBox(
-                    width: 560,
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 560),
                     child: Text(
                       'Institutional-grade trading intelligence for Indian Equities, F&O, and MCX Commodities. '
                       '35+ brokers connected permanently on one live terminal.',
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                        fontSize: 16,
+                        fontSize: isMobile ? 14 : 16,
                         color: _T.textSecondary,
-                        height: 1.9,
+                        height: isMobile ? 1.65 : 1.9,
                         letterSpacing: 0.2,
                       ),
                     ),
                   ),
 
-                  const SizedBox(height: 52),
+                  SizedBox(height: isMobile ? 28 : 52),
 
                   // CTA Row
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 14,
+                    runSpacing: 12,
                     children: [
                       _GoldButton(
                         label: 'Start Trading',
                         onTap: onGetStarted,
                         icon: Icons.arrow_forward_rounded,
                       ),
-                      const SizedBox(width: 16),
                       _GhostDarkButton(label: 'Learn More', onTap: onLearnMore),
                     ],
                   ),
 
-                  const SizedBox(height: 64),
+                  SizedBox(height: isMobile ? 32 : 64),
                 ],
               ),
             ),
@@ -724,8 +735,9 @@ class _PlatformSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isMobile = MediaQuery.sizeOf(context).width < 760;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 64, vertical: 100),
+      padding: EdgeInsets.symmetric(horizontal: isMobile ? 16 : 64, vertical: isMobile ? 48 : 100),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -735,7 +747,7 @@ class _PlatformSection extends StatelessWidget {
             prefix: 'One Platform for ',
             accent: 'Every Trade',
           ),
-          const SizedBox(height: 64),
+          SizedBox(height: isMobile ? 28 : 64),
           _StaggeredGrid(
             children: _cards
                 .map((c) => _DarkCard(icon: c.$1, title: c.$2, body: c.$3))
@@ -753,22 +765,43 @@ class _StaggeredGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final rows = <Widget>[];
-    for (var i = 0; i < children.length; i += 3) {
-      rows.add(
-        Row(
-          children: [
-            for (var j = i; j < i + 3 && j < children.length; j++) ...[
-              if (j > i) const SizedBox(width: 20),
-              Expanded(child: children[j]),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final cols = constraints.maxWidth >= 1040
+            ? 3
+            : (constraints.maxWidth >= 660 ? 2 : 1);
+        if (cols == 1) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var i = 0; i < children.length; i++) ...[
+                if (i > 0) const SizedBox(height: 14),
+                children[i],
+              ],
             ],
-          ],
-        ),
-      );
-      if (i + 3 < children.length) const SizedBox(height: 20);
-      rows.add(const SizedBox(height: 20));
-    }
-    return Column(children: rows);
+          );
+        }
+        final rows = <Widget>[];
+        for (var i = 0; i < children.length; i += cols) {
+          rows.add(
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (var j = i; j < i + cols; j++) ...[
+                  if (j > i) const SizedBox(width: 20),
+                  if (j < children.length)
+                    Expanded(child: children[j])
+                  else
+                    const Expanded(child: SizedBox()),
+                ],
+              ],
+            ),
+          );
+          if (i + cols < children.length) rows.add(const SizedBox(height: 20));
+        }
+        return Column(children: rows);
+      },
+    );
   }
 }
 
@@ -968,8 +1001,41 @@ class _FeaturesSectionState extends State<_FeaturesSection> {
 
   @override
   Widget build(BuildContext context) {
+    final w = MediaQuery.sizeOf(context).width;
+    final isMobile = w < 860;
+    final tabsColumn = Column(
+      children: List.generate(
+        _items.length,
+        (i) => _FeatureTab(
+          number: '0${i + 1}',
+          title: _items[i].$1,
+          desc: _items[i].$2,
+          icon: _items[i].$3,
+          isActive: _active == i,
+          onTap: () => setState(() => _active = i),
+        ),
+      ),
+    );
+    final mockPanel = AnimatedSwitcher(
+      duration: const Duration(milliseconds: 400),
+      transitionBuilder: (child, anim) => FadeTransition(
+        opacity: anim,
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(0.03, 0),
+            end: Offset.zero,
+          ).animate(anim),
+          child: child,
+        ),
+      ),
+      child: _MockPanel(
+        key: ValueKey(_active),
+        data: _mockPanels[_active],
+        activeIndex: _active,
+      ),
+    );
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 64, vertical: 100),
+      padding: EdgeInsets.symmetric(horizontal: w < 760 ? 16 : 64, vertical: w < 760 ? 48 : 100),
       color: _T.surface,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -980,50 +1046,20 @@ class _FeaturesSectionState extends State<_FeaturesSection> {
             prefix: 'Built for ',
             accent: 'Serious Traders',
           ),
-          const SizedBox(height: 64),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                flex: 5,
-                child: Column(
-                  children: List.generate(
-                    _items.length,
-                    (i) => _FeatureTab(
-                      number: '0${i + 1}',
-                      title: _items[i].$1,
-                      desc: _items[i].$2,
-                      icon: _items[i].$3,
-                      isActive: _active == i,
-                      onTap: () => setState(() => _active = i),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 48),
-              Expanded(
-                flex: 5,
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 400),
-                  transitionBuilder: (child, anim) => FadeTransition(
-                    opacity: anim,
-                    child: SlideTransition(
-                      position: Tween<Offset>(
-                        begin: const Offset(0.03, 0),
-                        end: Offset.zero,
-                      ).animate(anim),
-                      child: child,
-                    ),
-                  ),
-                  child: _MockPanel(
-                    key: ValueKey(_active),
-                    data: _mockPanels[_active],
-                    activeIndex: _active,
-                  ),
-                ),
-              ),
-            ],
-          ),
+          SizedBox(height: isMobile ? 28 : 64),
+          if (isMobile) ...[
+            tabsColumn,
+            const SizedBox(height: 24),
+            mockPanel,
+          ] else
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(flex: 5, child: tabsColumn),
+                const SizedBox(width: 48),
+                Expanded(flex: 5, child: mockPanel),
+              ],
+            ),
         ],
       ),
     );
@@ -1392,40 +1428,51 @@ class _FaqSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isMobile = MediaQuery.sizeOf(context).width < 760;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 64, vertical: 100),
+      padding: EdgeInsets.symmetric(horizontal: isMobile ? 16 : 64, vertical: isMobile ? 48 : 100),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _SectionEyebrow(text: 'FAQ'),
           const SizedBox(height: 16),
           const _SectionHeadline(prefix: 'Common ', accent: 'Questions'),
-          const SizedBox(height: 64),
+          SizedBox(height: isMobile ? 28 : 64),
           _RevealOnScroll(
-            child: Column(
-              children: List.generate((_faqs.length / 2).ceil(), (rowIdx) {
-                final a = _faqs[rowIdx * 2];
-                final bIdx = rowIdx * 2 + 1;
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 14),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+            child: isMobile
+                ? Column(
                     children: [
-                      Expanded(
-                        child: _FaqItem(q: a.$1, a: a.$2),
-                      ),
-                      const SizedBox(width: 14),
-                      if (bIdx < _faqs.length)
-                        Expanded(
-                          child: _FaqItem(q: _faqs[bIdx].$1, a: _faqs[bIdx].$2),
-                        )
-                      else
-                        const Expanded(child: SizedBox()),
+                      for (var i = 0; i < _faqs.length; i++)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: _FaqItem(q: _faqs[i].$1, a: _faqs[i].$2),
+                        ),
                     ],
+                  )
+                : Column(
+                    children: List.generate((_faqs.length / 2).ceil(), (rowIdx) {
+                      final a = _faqs[rowIdx * 2];
+                      final bIdx = rowIdx * 2 + 1;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 14),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: _FaqItem(q: a.$1, a: a.$2),
+                            ),
+                            const SizedBox(width: 14),
+                            if (bIdx < _faqs.length)
+                              Expanded(
+                                child: _FaqItem(q: _faqs[bIdx].$1, a: _faqs[bIdx].$2),
+                              )
+                            else
+                              const Expanded(child: SizedBox()),
+                          ],
+                        ),
+                      );
+                    }),
                   ),
-                );
-              }),
-            ),
           ),
         ],
       ),
@@ -1560,8 +1607,9 @@ class _CtaBand extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isMobile = MediaQuery.sizeOf(context).width < 760;
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 64),
+      margin: EdgeInsets.symmetric(horizontal: isMobile ? 16 : 64),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(28),
         border: Border.all(color: _T.borderGold, width: 1),
@@ -1590,40 +1638,41 @@ class _CtaBand extends StatelessWidget {
           ),
 
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 64, vertical: 80),
+            padding: EdgeInsets.symmetric(horizontal: isMobile ? 20 : 64, vertical: isMobile ? 40 : 80),
             child: Column(
               children: [
                 Text(
                   'Ready to Elevate Your Trading?',
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    fontSize: 48,
+                    fontSize: isMobile ? 28 : 48,
                     fontWeight: FontWeight.w900,
                     color: _T.textPrimary,
-                    letterSpacing: -2,
+                    letterSpacing: isMobile ? -0.8 : -2,
                     height: 1.1,
                   ),
                 ),
                 const SizedBox(height: 20),
                 Text(
-                  'Join PANCHAYAGNAM INVESTMENTS and experience a more\nprofitable, confident journey across Indian markets.',
+                  'Join PANCHAYAGNAM INVESTMENTS and experience a more profitable, confident journey across Indian markets.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    fontSize: 15,
+                    fontSize: isMobile ? 13.5 : 15,
                     color: _T.textSecondary,
-                    height: 1.8,
+                    height: 1.75,
                   ),
                 ),
-                const SizedBox(height: 44),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                SizedBox(height: isMobile ? 28 : 44),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 14,
+                  runSpacing: 12,
                   children: [
                     _GoldButton(
                       label: 'Get Started Now',
                       onTap: onGetStarted,
                       icon: Icons.arrow_forward_rounded,
                     ),
-                    const SizedBox(width: 14),
                     _GhostDarkButton(
                       label: 'Contact Us →',
                       onTap: onGetStarted,
@@ -1648,56 +1697,61 @@ class _ContactSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final w = MediaQuery.sizeOf(context).width;
+    final isMobile = w < 860;
+    final contactList = Column(
+      children: [
+        _ContactTile(
+          icon: Icons.phone_rounded,
+          label: 'PHONE',
+          content: '+91 93900 76827\n+91 97013 48639',
+        ),
+        const SizedBox(height: 14),
+        _ContactTile(
+          icon: Icons.email_outlined,
+          label: 'EMAIL',
+          content: 'customersupport@panchayagnam.com',
+          isGold: true,
+        ),
+        const SizedBox(height: 14),
+        _ContactTile(
+          icon: Icons.business_rounded,
+          label: 'OFFICE',
+          content:
+              'Plot No. 404, Fourth Floor, Opp. D-Mart,\nSrinagar, Gajuwaka, Visakhapatnam,\nAndhra Pradesh — 530046',
+          badge: 'GSTIN: 37NPOPS5428Q1ZF',
+        ),
+        const SizedBox(height: 14),
+        _ContactTile(
+          icon: Icons.access_time_rounded,
+          label: 'HOURS',
+          content:
+              'Mon – Fri: 9:00 AM – 3:30 PM IST\nClosed on NSE/BSE Market Holidays',
+        ),
+      ],
+    );
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 64, vertical: 100),
+      padding: EdgeInsets.symmetric(horizontal: w < 760 ? 16 : 64, vertical: w < 760 ? 48 : 100),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _SectionEyebrow(text: 'Contact'),
           const SizedBox(height: 16),
           const _SectionHeadline(prefix: "We're Here to ", accent: 'Help You'),
-          const SizedBox(height: 64),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                flex: 5,
-                child: Column(
-                  children: [
-                    _ContactTile(
-                      icon: Icons.phone_rounded,
-                      label: 'PHONE',
-                      content: '+91 93900 76827\n+91 97013 48639',
-                    ),
-                    const SizedBox(height: 14),
-                    _ContactTile(
-                      icon: Icons.email_outlined,
-                      label: 'EMAIL',
-                      content: 'customersupport@panchayagnam.com',
-                      isGold: true,
-                    ),
-                    const SizedBox(height: 14),
-                    _ContactTile(
-                      icon: Icons.business_rounded,
-                      label: 'OFFICE',
-                      content:
-                          'Plot No. 404, Fourth Floor, Opp. D-Mart,\nSrinagar, Gajuwaka, Visakhapatnam,\nAndhra Pradesh — 530046',
-                      badge: 'GSTIN: 37NPOPS5428Q1ZF',
-                    ),
-                    const SizedBox(height: 14),
-                    _ContactTile(
-                      icon: Icons.access_time_rounded,
-                      label: 'HOURS',
-                      content:
-                          'Mon – Fri: 9:00 AM – 3:30 PM IST\nClosed on NSE/BSE Market Holidays',
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 40),
-              Expanded(flex: 5, child: _OfficeCard()),
-            ],
-          ),
+          SizedBox(height: isMobile ? 28 : 64),
+          if (isMobile) ...[
+            contactList,
+            const SizedBox(height: 24),
+            _OfficeCard(),
+          ] else
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(flex: 5, child: contactList),
+                const SizedBox(width: 40),
+                Expanded(flex: 5, child: _OfficeCard()),
+              ],
+            ),
         ],
       ),
     );
@@ -1957,17 +2011,21 @@ class _Footer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isMobile = MediaQuery.sizeOf(context).width < 760;
     return Container(
-      margin: const EdgeInsets.only(top: 80),
-      padding: const EdgeInsets.symmetric(horizontal: 64, vertical: 28),
+      margin: EdgeInsets.only(top: isMobile ? 40 : 80),
+      padding: EdgeInsets.symmetric(horizontal: isMobile ? 16 : 64, vertical: isMobile ? 24 : 28),
       decoration: BoxDecoration(
         color: _T.surface,
         border: Border(top: BorderSide(color: _T.border, width: 1)),
       ),
-      child: Row(
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 16,
+        runSpacing: 12,
         children: [
-          _Logo(),
-          const Spacer(),
+          _Logo(compact: isMobile),
           Text(
             '© 2025 PANCHAYAGNAM INVESTMENTS  ·  GSTIN: 37NPOPS5428Q1ZF  ·  Visakhapatnam, AP',
             style: TextStyle(fontSize: 11, color: _T.textMuted),
@@ -2148,14 +2206,15 @@ class _SectionHeadline extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isMobile = MediaQuery.sizeOf(context).width < 760;
     return RichText(
       text: TextSpan(
         style: TextStyle(
-          fontSize: 44,
+          fontSize: isMobile ? 28 : 44,
           fontWeight: FontWeight.w900,
           color: _T.textPrimary,
-          letterSpacing: -1.5,
-          height: 1.1,
+          letterSpacing: isMobile ? -0.6 : -1.5,
+          height: 1.12,
         ),
         children: [
           TextSpan(text: prefix),

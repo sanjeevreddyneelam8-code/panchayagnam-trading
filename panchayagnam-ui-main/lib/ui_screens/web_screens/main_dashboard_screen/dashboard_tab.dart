@@ -1198,37 +1198,52 @@ class _DashboardTabState extends State<DashboardTab> {
             const SizedBox(height: 18),
             _buildCarousel(),
             const SizedBox(height: 16),
-            SizedBox(
-              height: 350,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SizedBox(
-                    width: MediaQuery.of(context).size.width / 2,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: const Color(0xFFECFDF5),
-                          width: 1.5,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(0xFF059669).withOpacity(0.06),
-                            blurRadius: 16,
-                            offset: const Offset(0, 4),
-                          ),
-                        ],
-                      ),
-                      padding: const EdgeInsets.all(16),
-                      child: buildHotStocksSection(context),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final hotCard = Container(
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: const Color(0xFFECFDF5),
+                      width: 1.5,
                     ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF059669).withOpacity(0.06),
+                        blurRadius: 16,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 20),
-                  Expanded(child: _buildRightStatGrid()),
-                ],
-              ),
+                  padding: const EdgeInsets.all(16),
+                  child: buildHotStocksSection(context),
+                );
+                if (constraints.maxWidth >= 820) {
+                  return SizedBox(
+                    height: 350,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(
+                          width: MediaQuery.of(context).size.width / 2,
+                          child: hotCard,
+                        ),
+                        const SizedBox(width: 20),
+                        Expanded(child: _buildRightStatGrid()),
+                      ],
+                    ),
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SizedBox(height: 320, child: hotCard),
+                    const SizedBox(height: 16),
+                    _buildRightStatGrid(),
+                  ],
+                );
+              },
             ),
           ],
         );
@@ -1693,109 +1708,116 @@ class _DashboardTabState extends State<DashboardTab> {
           const SizedBox(height: 20),
 
           // 2. Broker Demat & Quantity
-          Row(
-            children: [
-              Expanded(
-                flex: 2,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('2. EXECUTION DEMAT ACCOUNT', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.8)),
-                    const SizedBox(height: 6),
-                    Container(
-                      height: 44,
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
-                      ),
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<String>(
-                          value: (_tradeBroker == 'ALL_BROKERS' || _activeAccounts.any((a) => '${a['name']} (${a['clientCode']})' == _tradeBroker)) ? _tradeBroker : 'ALL_BROKERS',
-                          isExpanded: true,
-                          items: [
-                            DropdownMenuItem(
-                              value: 'ALL_BROKERS',
-                              child: Text('All Connected (${_activeAccounts.length} Brokers)'),
-                            ),
-                            ..._activeAccounts.map((a) {
-                              final lbl = '${a['name']} (${a['clientCode']})';
-                              return DropdownMenuItem(value: lbl, child: Text(lbl));
-                            }),
-                          ],
-                          onChanged: (v) {
-                            if (v != null) setState(() => _tradeBroker = v);
-                          },
-                        ),
-                      ),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final dematCol = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('2. EXECUTION DEMAT ACCOUNT', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.8)),
+                  const SizedBox(height: 6),
+                  Container(
+                    height: 44,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
                     ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 16),
-
-              Expanded(
-                flex: 1,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('3. QUANTITY / LOTS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.8)),
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        IconButton(
-                          onPressed: () {
-                            if (_tradeQty > 25) setState(() => _tradeQty -= 25);
-                          },
-                          icon: const Icon(Icons.remove_circle_outline, color: Color(0xFF64748B)),
-                        ),
-                        Expanded(
-                          child: Container(
-                            height: 44,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF8FAFC),
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(color: const Color(0xFFE2E8F0)),
-                            ),
-                            child: Text('$_tradeQty', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        value: (_tradeBroker == 'ALL_BROKERS' || _activeAccounts.any((a) => '${a['name']} (${a['clientCode']})' == _tradeBroker)) ? _tradeBroker : 'ALL_BROKERS',
+                        isExpanded: true,
+                        items: [
+                          DropdownMenuItem(
+                            value: 'ALL_BROKERS',
+                            child: Text('All Connected (${_activeAccounts.length} Brokers)', overflow: TextOverflow.ellipsis),
                           ),
-                        ),
-                        IconButton(
-                          onPressed: () => setState(() => _tradeQty += 25),
-                          icon: const Icon(Icons.add_circle_outline, color: Color(0xFF059669)),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(width: 16),
-
-              Expanded(
-                flex: 1,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('4. PRODUCT & ORDER', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.8)),
-                    const SizedBox(height: 6),
-                    Container(
-                      height: 44,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                          ..._activeAccounts.map((a) {
+                            final lbl = '${a['name']} (${a['clientCode']})';
+                            return DropdownMenuItem(value: lbl, child: Text(lbl, overflow: TextOverflow.ellipsis));
+                          }),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) setState(() => _tradeBroker = v);
+                        },
                       ),
-                      alignment: Alignment.centerLeft,
-                      child: const Text('MIS · MARKET ORDER', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0F172A))),
                     ),
+                  ),
+                ],
+              );
+              final qtyCol = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('3. QUANTITY / LOTS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.8)),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      IconButton(
+                        onPressed: () {
+                          if (_tradeQty > 25) setState(() => _tradeQty -= 25);
+                        },
+                        icon: const Icon(Icons.remove_circle_outline, color: Color(0xFF64748B)),
+                      ),
+                      Expanded(
+                        child: Container(
+                          height: 44,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                          ),
+                          child: Text('$_tradeQty', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => setState(() => _tradeQty += 25),
+                        icon: const Icon(Icons.add_circle_outline, color: Color(0xFF059669)),
+                      ),
+                    ],
+                  ),
+                ],
+              );
+              final prodCol = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('4. PRODUCT & ORDER', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.8)),
+                  const SizedBox(height: 6),
+                  Container(
+                    height: 44,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    alignment: Alignment.centerLeft,
+                    child: const Text('MIS · MARKET ORDER', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0F172A))),
+                  ),
+                ],
+              );
+              if (constraints.maxWidth >= 700) {
+                return Row(
+                  children: [
+                    Expanded(flex: 2, child: dematCol),
+                    const SizedBox(width: 16),
+                    Expanded(flex: 1, child: qtyCol),
+                    const SizedBox(width: 16),
+                    Expanded(flex: 1, child: prodCol),
                   ],
-                ),
-              ),
-            ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  dematCol,
+                  const SizedBox(height: 12),
+                  qtyCol,
+                  const SizedBox(height: 12),
+                  prodCol,
+                ],
+              );
+            },
           ),
 
           const SizedBox(height: 20),
@@ -1808,16 +1830,20 @@ class _DashboardTabState extends State<DashboardTab> {
               borderRadius: BorderRadius.circular(8),
               border: Border.all(color: const Color(0xFFE2E8F0)),
             ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              runSpacing: 6,
               children: [
-                Row(
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 10,
+                  runSpacing: 4,
                   children: [
                     const Icon(Icons.info_outline, size: 16, color: Color(0xFF64748B)),
-                    const SizedBox(width: 8),
-                    Text('Approx. Margin Required: ₹ ${_formatINRDouble(estMargin)}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
-                    const SizedBox(width: 14),
-                    Text('Available Pooled Margin: ₹ ${_formatINRDouble(_pooledMargin - _usedMargin)}', style: const TextStyle(fontSize: 12, color: Color(0xFF047857), fontWeight: FontWeight.bold)),
+                    Text('Approx. Margin: ₹ ${_formatINRDouble(estMargin)}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
+                    Text('Pooled Margin: ₹ ${_formatINRDouble(_pooledMargin - _usedMargin)}', style: const TextStyle(fontSize: 12, color: Color(0xFF047857), fontWeight: FontWeight.bold)),
                   ],
                 ),
                 Text('LTP: ₹ $_tradeLtp', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF059669))),
@@ -1828,62 +1854,80 @@ class _DashboardTabState extends State<DashboardTab> {
           const SizedBox(height: 24),
 
           // Buy & Sell Big Action Buttons
-          Row(
-            children: [
-              Expanded(
-                child: SizedBox(
-                  height: 48,
-                  child: ElevatedButton.icon(
-                    onPressed: () {
-                      _executeDemoTrade(
-                        symbol: _tradeSymbol,
-                        side: 'BUY',
-                        qty: _tradeQty,
-                        price: _tradeLtp,
-                        product: 'MIS / INTRADAY',
-                      );
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF059669),
-                      elevation: 2,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                    ),
-                    icon: const Icon(Icons.arrow_upward_rounded, color: Colors.white, size: 20),
-                    label: Text(
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final buyButton = SizedBox(
+                height: 48,
+                child: ElevatedButton.icon(
+                  onPressed: () {
+                    _executeDemoTrade(
+                      symbol: _tradeSymbol,
+                      side: 'BUY',
+                      qty: _tradeQty,
+                      price: _tradeLtp,
+                      product: 'MIS / INTRADAY',
+                    );
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF059669),
+                    elevation: 2,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  icon: const Icon(Icons.arrow_upward_rounded, color: Colors.white, size: 20),
+                  label: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
                       'BUY $_tradeSymbol @ ₹ $_tradeLtp',
                       style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 14),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: SizedBox(
-                  height: 48,
-                  child: ElevatedButton.icon(
-                    onPressed: () {
-                      _executeDemoTrade(
-                        symbol: _tradeSymbol,
-                        side: 'SELL',
-                        qty: _tradeQty,
-                        price: _tradeLtp,
-                        product: 'MIS / INTRADAY',
-                      );
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFFDC2626),
-                      elevation: 2,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                    ),
-                    icon: const Icon(Icons.arrow_downward_rounded, color: Colors.white, size: 20),
-                    label: Text(
+              );
+              final sellButton = SizedBox(
+                height: 48,
+                child: ElevatedButton.icon(
+                  onPressed: () {
+                    _executeDemoTrade(
+                      symbol: _tradeSymbol,
+                      side: 'SELL',
+                      qty: _tradeQty,
+                      price: _tradeLtp,
+                      product: 'MIS / INTRADAY',
+                    );
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFDC2626),
+                    elevation: 2,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  icon: const Icon(Icons.arrow_downward_rounded, color: Colors.white, size: 20),
+                  label: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
                       'SELL $_tradeSymbol @ ₹ $_tradeLtp',
                       style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 14),
                     ),
                   ),
                 ),
-              ),
-            ],
+              );
+              if (constraints.maxWidth >= 520) {
+                return Row(
+                  children: [
+                    Expanded(child: buyButton),
+                    const SizedBox(width: 16),
+                    Expanded(child: sellButton),
+                  ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  buyButton,
+                  const SizedBox(height: 10),
+                  sellButton,
+                ],
+              );
+            },
           ),
         ],
       ),
