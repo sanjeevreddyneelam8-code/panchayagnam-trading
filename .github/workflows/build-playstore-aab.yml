@@ -32,7 +32,7 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '8.12'
 
       - name: Configure Upload Keystore
         working-directory: ./playstore-android-twa
@@ -59,7 +59,16 @@ jobs:
 
       - name: Build Signed Play Store AAB & Preview APK
         working-directory: ./playstore-android-twa
-        run: gradle bundleRelease assembleRelease --no-daemon
+        run: |
+          set +e
+          gradle bundleRelease assembleRelease --no-daemon --stacktrace > gradle_build.log 2>&1
+          RC=$?
+          cat gradle_build.log
+          if [ $RC -ne 0 ]; then
+            ERR_MSG=$(grep -E "FAILURE:|What went wrong:|>\s|Error:|Exception:" gradle_build.log | head -n 25 | tr '\n' ' ')
+            echo "::error title=GradleBuildFailure::$ERR_MSG"
+            exit $RC
+          fi
 
       - name: Upload Play Store AAB & APK Artifacts
         uses: actions/upload-artifact@v4
