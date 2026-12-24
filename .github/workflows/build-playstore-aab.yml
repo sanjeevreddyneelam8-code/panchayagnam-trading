@@ -52,7 +52,7 @@ jobs:
               -storepass "$STORE_PASS" -keypass "$KEY_PASS" \
               -dname "CN=Panchayagnam Investments, OU=Trading, O=Panchayagnam, L=Bengaluru, ST=KA, C=IN"
           fi
-          printf "storeFile=../upload-keystore.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n" \
+          printf "storeFile=upload-keystore.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n" \
             "$STORE_PASS" "$KEY_ALIAS" "$KEY_PASS" > keystore.properties
           echo "=== SHA-256 FINGERPRINT FOR https://panchayagnam.com/.well-known/assetlinks.json ==="
           keytool -list -v -keystore upload-keystore.jks -alias "$KEY_ALIAS" -storepass "$STORE_PASS" | grep "SHA256:"
