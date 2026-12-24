@@ -854,9 +854,10 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
 
   // ── 1. Institutional Top Header ──
   Widget _buildInstitutionalHeader(bool isDark, Color borderCol) {
+    final isMobileW = MediaQuery.of(context).size.width < 600;
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+      padding: EdgeInsets.symmetric(horizontal: isMobileW ? 14 : 24, vertical: isMobileW ? 12 : 14),
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF0B132B) : const Color(0xFF1E293B),
         border: Border(bottom: BorderSide(color: borderCol)),
@@ -881,50 +882,59 @@ class _TradeMarketStockGroViewState extends State<TradeMarketStockGroView>
                 ),
                 child: const Icon(Icons.show_chart_rounded, color: Colors.white, size: 22),
               ),
-              const SizedBox(width: 14),
-              AnimatedBuilder(
-                animation: CopyTradingEngine(),
-                builder: (context, _) {
-                  final brokerCount = CopyTradingEngine().totalAccountsCount;
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          const Text(
-                            'PANCHAYAGNAM TRADE MARKET',
-                            style: TextStyle(color: Colors.white, fontSize: 17.5, fontWeight: FontWeight.w900, letterSpacing: 0.4),
-                          ),
-                          const SizedBox(width: 10),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF10B981).withOpacity(0.2),
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(color: const Color(0xFF10B981).withOpacity(0.5)),
+              const SizedBox(width: 12),
+              Flexible(
+                child: AnimatedBuilder(
+                  animation: CopyTradingEngine(),
+                  builder: (context, _) {
+                    final brokerCount = CopyTradingEngine().totalAccountsCount;
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              'PANCHAYAGNAM TRADE MARKET',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: isMobileW ? 14.5 : 17.5,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 0.3,
+                              ),
                             ),
-                            child: const Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.bolt_rounded, color: Color(0xFF10B981), size: 13),
-                                SizedBox(width: 4),
-                                Text(
-                                  'INSTITUTIONAL ALPHA FLOOR',
-                                  style: TextStyle(color: Color(0xFF10B981), fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 0.5),
-                                ),
-                              ],
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF10B981).withOpacity(0.2),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: const Color(0xFF10B981).withOpacity(0.5)),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.bolt_rounded, color: Color(0xFF10B981), size: 13),
+                                  SizedBox(width: 4),
+                                  Text(
+                                    'INSTITUTIONAL ALPHA FLOOR',
+                                    style: TextStyle(color: Color(0xFF10B981), fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 0.5),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        'Real-Time Quant Radar • SEBI Verified Alpha Calls • $brokerCount-Broker Instant Copy Execution',
-                        style: TextStyle(color: Colors.white.withOpacity(0.75), fontSize: 11.5, fontWeight: FontWeight.w500),
-                      ),
-                    ],
-                  );
-                },
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          'Real-Time Quant Radar • SEBI Verified Alpha Calls • $brokerCount-Broker Instant Copy Execution',
+                          style: TextStyle(color: Colors.white.withOpacity(0.75), fontSize: isMobileW ? 10.5 : 11.5, fontWeight: FontWeight.w500),
+                        ),
+                      ],
+                    );
+                  },
+                ),
               ),
             ],
           ),

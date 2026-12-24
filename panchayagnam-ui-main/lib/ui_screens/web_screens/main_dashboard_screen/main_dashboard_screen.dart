@@ -1084,9 +1084,11 @@ class _MainDashboardState extends State<MainDashboard> {
   Widget _buildAutoTraderTopBar() {
     final String userName = UserSession().fullName.isNotEmpty ? UserSession().fullName : 'Sanjeev@.123';
     final isDark = ThemeModeService.isDark;
+    final screenW = MediaQuery.of(context).size.width;
+    final bool isCompactMobile = screenW < 820;
     return Container(
       height: 54,
-      padding: const EdgeInsets.symmetric(horizontal: 14),
+      padding: EdgeInsets.symmetric(horizontal: isCompactMobile ? 10 : 14),
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF031416) : const Color(0xFF064E3B),
         gradient: isDark
@@ -1105,14 +1107,19 @@ class _MainDashboardState extends State<MainDashboard> {
       ),
       child: Row(
         children: [
-          if (MediaQuery.of(context).size.width < 820) ...[
-            IconButton(
-              icon: const Icon(Icons.menu_rounded, color: Colors.white, size: 22),
-              tooltip: 'Open Navigation Menu',
-              padding: const EdgeInsets.only(right: 8),
-              constraints: const BoxConstraints(),
-              onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+          if (isCompactMobile) ...[
+            Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => _scaffoldKey.currentState?.openDrawer(),
+                child: const Padding(
+                  padding: EdgeInsets.all(6),
+                  child: Icon(Icons.menu_rounded, color: Colors.white, size: 22),
+                ),
+              ),
             ),
+            const SizedBox(width: 4),
           ],
           // Left: Brand Logo & AUTO PRO Badge
           MouseRegion(
@@ -1128,47 +1135,66 @@ class _MainDashboardState extends State<MainDashboard> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Container(
-                    width: 28,
-                    height: 28,
+                    width: isCompactMobile ? 26 : 28,
+                    height: isCompactMobile ? 26 : 28,
                     decoration: BoxDecoration(
                       color: const Color(0xFF10B981),
                       borderRadius: BorderRadius.circular(6),
                     ),
-                    child: const Icon(Icons.trending_up, color: Colors.white, size: 18),
+                    child: Icon(Icons.trending_up, color: Colors.white, size: isCompactMobile ? 16 : 18),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 7),
                   Text(
                     'Panchayagnam',
-                    style: const TextStyle(
+                    style: TextStyle(
                       color: Colors.white,
-                      fontSize: 16,
+                      fontSize: isCompactMobile ? 14.5 : 16,
                       fontWeight: FontWeight.w900,
                       letterSpacing: -0.2,
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(colors: [Color(0xFF059669), Color(0xFF10B981)]),
-                      borderRadius: BorderRadius.circular(4),
-                      border: Border.all(color: const Color(0xFF34D399).withOpacity(0.5)),
-                    ),
-                    child: const Text(
-                      'AUTO PRO',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 9,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 0.5,
+                  if (screenW >= 480) ...[
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(colors: [Color(0xFF059669), Color(0xFF10B981)]),
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(color: const Color(0xFF34D399).withOpacity(0.5)),
+                      ),
+                      child: const Text(
+                        'AUTO PRO',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 9,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0.5,
+                        ),
                       ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),
           ),
 
+          if (isCompactMobile) ...[
+            const Spacer(),
+            InkWell(
+              onTap: () => _showQuickSearchDialog(context),
+              borderRadius: BorderRadius.circular(8),
+              child: Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: isDark ? const Color(0xFF1E293B) : Colors.white.withOpacity(0.16),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.white.withOpacity(0.28)),
+                ),
+                child: const Icon(Icons.search_rounded, size: 17, color: Colors.white),
+              ),
+            ),
+          ] else ...[
           const SizedBox(width: 10),
 
           // Compact Global Live Search Box (Angel One + Panchayagnam Live Discovery)
@@ -1600,6 +1626,7 @@ class _MainDashboardState extends State<MainDashboard> {
             ),
           ),
           ),
+          ],
 
           const SizedBox(width: 8),
 
@@ -1969,20 +1996,22 @@ class _MainDashboardState extends State<MainDashboard> {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 96),
-                        child: Text(
-                          userName,
-                          overflow: TextOverflow.ellipsis,
-                          maxLines: 1,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
+                      if (!isCompactMobile || screenW >= 400) ...[
+                        const SizedBox(width: 6),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: isCompactMobile ? 64 : 96),
+                          child: Text(
+                            userName,
+                            overflow: TextOverflow.ellipsis,
+                            maxLines: 1,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                         ),
-                      ),
+                      ],
                       const SizedBox(width: 4),
                       Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: isDark ? const Color(0xFF94A3B8) : Colors.white70),
                     ],
