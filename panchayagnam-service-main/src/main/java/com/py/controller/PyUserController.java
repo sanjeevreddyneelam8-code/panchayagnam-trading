@@ -70,6 +70,8 @@ public class PyUserController {
         status.put("persistentDatabase", persistentDb);
         status.put("fast2smsConfigured", twilioOtpService.isFast2SmsConfigured());
         status.put("fast2smsEnabled", twilioOtpService.isFast2SmsEnabled());
+        status.put("fast2smsRoute", twilioOtpService.getResolvedFast2SmsRoute());
+        status.put("fast2smsDltConfigured", twilioOtpService.isFast2SmsDltConfigured());
         status.put("twoFactorConfigured", twilioOtpService.isTwoFactorConfigured());
         status.put("twilioEnabled", twilioOtpService.isTwilioEnabled());
         status.put("demoOtpEnabled", twilioOtpService.isDemoOtpEnabled());
@@ -98,9 +100,15 @@ public class PyUserController {
         }
         String apiKey = (String) payload.get("apiKey");
         boolean enabled = Boolean.TRUE.equals(payload.get("enabled"));
-        twilioOtpService.updateFast2SmsConfig(apiKey, enabled);
+        String route = (String) payload.get("route");
+        String senderId = (String) payload.get("senderId");
+        String templateId = (String) payload.get("templateId");
+        String entityId = (String) payload.get("entityId");
+        twilioOtpService.updateFast2SmsConfig(apiKey, enabled, route, senderId, templateId, entityId);
         String balance = twilioOtpService.checkFast2SmsWalletBalance();
-        return ResponseEntity.ok(PyApiResponseDto.success("Fast2SMS configured successfully! " + balance, null));
+        return ResponseEntity.ok(PyApiResponseDto.success(
+                "Fast2SMS configured successfully (route=" + twilioOtpService.getResolvedFast2SmsRoute() + ")! " + balance,
+                null));
     }
 
     @GetMapping("/twilio-check")

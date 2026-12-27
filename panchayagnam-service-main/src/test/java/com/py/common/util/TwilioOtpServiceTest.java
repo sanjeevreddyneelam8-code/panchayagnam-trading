@@ -139,4 +139,32 @@ class TwilioOtpServiceTest {
                 service.sendOtpV2("9876543210", "Registration"));
         assertTrue(ex.getMessage().contains("Fast2SMS"));
     }
+
+    @Test
+    @DisplayName("Resolve Fast2SMS DLT route (Rs 0.20) automatically when Sender ID and Template Message ID are configured")
+    void testFast2SmsDltRouteResolutionAndPayload() {
+        TwilioOtpService service = new TwilioOtpService();
+        ReflectionTestUtils.setField(service, "runtimeFast2SmsRoute", "");
+        ReflectionTestUtils.setField(service, "fast2SmsRoute", "auto");
+        ReflectionTestUtils.setField(service, "runtimeFast2SmsSenderId", "");
+        ReflectionTestUtils.setField(service, "fast2SmsSenderId", "");
+        ReflectionTestUtils.setField(service, "runtimeFast2SmsTemplateId", "");
+        ReflectionTestUtils.setField(service, "fast2SmsTemplateId", "");
+
+        assertFalse(service.isFast2SmsDltConfigured());
+        assertEquals("q", service.getResolvedFast2SmsRoute());
+
+        ReflectionTestUtils.setField(service, "runtimeFast2SmsSenderId", "PNCHYG");
+        ReflectionTestUtils.setField(service, "runtimeFast2SmsTemplateId", "184920");
+
+        assertTrue(service.isFast2SmsDltConfigured());
+        assertEquals("dlt", service.getResolvedFast2SmsRoute());
+
+        org.json.JSONObject payload = service.buildFast2SmsDltPayload("9876543210", "654321");
+        assertEquals("dlt", payload.getString("route"));
+        assertEquals("PNCHYG", payload.getString("sender_id"));
+        assertEquals("184920", payload.getString("message"));
+        assertEquals("654321", payload.getString("variables_values"));
+        assertEquals("9876543210", payload.getString("numbers"));
+    }
 }

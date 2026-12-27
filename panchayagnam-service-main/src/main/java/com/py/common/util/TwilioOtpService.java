@@ -28,6 +28,10 @@ public class TwilioOtpService {
 
     private static volatile String runtimeFast2SmsApiKey = null;
     private static volatile Boolean runtimeFast2SmsEnabled = null;
+    private static volatile String runtimeFast2SmsRoute = null;
+    private static volatile String runtimeFast2SmsSenderId = null;
+    private static volatile String runtimeFast2SmsTemplateId = null;
+    private static volatile String runtimeFast2SmsEntityId = null;
 
     private static volatile String runtimeTwilioAccountSid = null;
     private static volatile String runtimeTwilioAuthToken = null;
@@ -68,6 +72,18 @@ public class TwilioOtpService {
 
     @Value("${fast2sms.url:${FAST2SMS_URL:https://www.fast2sms.com/dev/bulkV2}}")
     private String fast2SmsUrl;
+
+    @Value("${fast2sms.route:${FAST2SMS_ROUTE:auto}}")
+    private String fast2SmsRoute;
+
+    @Value("${fast2sms.sender-id:${FAST2SMS_SENDER_ID:}}")
+    private String fast2SmsSenderId;
+
+    @Value("${fast2sms.template-id:${FAST2SMS_TEMPLATE_ID:}}")
+    private String fast2SmsTemplateId;
+
+    @Value("${fast2sms.entity-id:${FAST2SMS_ENTITY_ID:}}")
+    private String fast2SmsEntityId;
 
     @Value("${twofactor.api-key:${TWOFACTOR_API_KEY:}}")
     private String twoFactorApiKeyConfig;
@@ -358,6 +374,69 @@ public class TwilioOtpService {
         return "";
     }
 
+    private String resolveFast2SmsConfigValue(String runtimeVal, String propVal, String envKey) {
+        if (runtimeVal != null && !runtimeVal.trim().isEmpty()) {
+            return sanitizeSecret(runtimeVal);
+        }
+        if (propVal != null && !propVal.trim().isEmpty()) {
+            return sanitizeSecret(propVal);
+        }
+        String env = System.getenv(envKey);
+        if (env != null && !env.trim().isEmpty()) {
+            return sanitizeSecret(env);
+        }
+        if (appSettingRepository != null) {
+            try {
+                return appSettingRepository.findById(envKey)
+                        .map(s -> sanitizeSecret(s.getValue()))
+                        .orElse("");
+            } catch (Exception ignored) {}
+        }
+        return "";
+    }
+
+    public String getFast2SmsSenderId() {
+        return resolveFast2SmsConfigValue(runtimeFast2SmsSenderId, fast2SmsSenderId, "FAST2SMS_SENDER_ID");
+    }
+
+    public String getFast2SmsTemplateId() {
+        return resolveFast2SmsConfigValue(runtimeFast2SmsTemplateId, fast2SmsTemplateId, "FAST2SMS_TEMPLATE_ID");
+    }
+
+    public String getFast2SmsEntityId() {
+        return resolveFast2SmsConfigValue(runtimeFast2SmsEntityId, fast2SmsEntityId, "FAST2SMS_ENTITY_ID");
+    }
+
+    public String getFast2SmsConfiguredRoute() {
+        String r = resolveFast2SmsConfigValue(runtimeFast2SmsRoute, fast2SmsRoute, "FAST2SMS_ROUTE");
+        return r.isEmpty() ? "auto" : r.toLowerCase();
+    }
+
+    public boolean isFast2SmsDltConfigured() {
+        return !getFast2SmsSenderId().isEmpty() && !getFast2SmsTemplateId().isEmpty();
+    }
+
+    public String getResolvedFast2SmsRoute() {
+        String configured = getFast2SmsConfiguredRoute();
+        if ("q".equals(configured) || "quick".equals(configured)) {
+            return "q";
+        }
+        if ("dlt".equals(configured) || isFast2SmsDltConfigured()) {
+            return "dlt";
+        }
+        return "q";
+    }
+
+    public org.json.JSONObject buildFast2SmsDltPayload(String phone10, String otp) {
+        org.json.JSONObject payload = new org.json.JSONObject();
+        payload.put("route", "dlt");
+        payload.put("sender_id", getFast2SmsSenderId());
+        payload.put("message", getFast2SmsTemplateId());
+        payload.put("variables_values", otp);
+        payload.put("numbers", phone10);
+        return payload;
+    }
+
     public String getActiveProviderLabel() {
         if (isFast2SmsEnabled() && isFast2SmsConfigured()) {
             return "FAST2SMS";
@@ -378,9 +457,19 @@ public class TwilioOtpService {
     }
 
     /**
-     * Runtime update and database persistence of Fast2SMS configuration.
+     * Runtime update and database persistence of Fast2SMS configuration (API key + optional DLT fields).
      */
     public synchronized void updateFast2SmsConfig(String apiKey, boolean enabled) {
+        updateFast2SmsConfig(apiKey, enabled, null, null, null, null);
+    }
+
+    public synchronized void updateFast2SmsConfig(
+            String apiKey,
+            boolean enabled,
+            String route,
+            String senderId,
+            String templateId,
+            String entityId) {
         if (apiKey != null && !apiKey.trim().isEmpty()) {
             runtimeFast2SmsApiKey = apiKey.trim();
             if (appSettingRepository != null) {
@@ -391,6 +480,38 @@ public class TwilioOtpService {
                 }
             }
         }
+        if (route != null && !route.trim().isEmpty()) {
+            runtimeFast2SmsRoute = route.trim().toLowerCase();
+            if (appSettingRepository != null) {
+                try {
+                    appSettingRepository.save(new com.py.entity.PyAppSetting("FAST2SMS_ROUTE", runtimeFast2SmsRoute));
+                } catch (Exception ignored) {}
+            }
+        }
+        if (senderId != null && !senderId.trim().isEmpty()) {
+            runtimeFast2SmsSenderId = senderId.trim();
+            if (appSettingRepository != null) {
+                try {
+                    appSettingRepository.save(new com.py.entity.PyAppSetting("FAST2SMS_SENDER_ID", runtimeFast2SmsSenderId));
+                } catch (Exception ignored) {}
+            }
+        }
+        if (templateId != null && !templateId.trim().isEmpty()) {
+            runtimeFast2SmsTemplateId = templateId.trim();
+            if (appSettingRepository != null) {
+                try {
+                    appSettingRepository.save(new com.py.entity.PyAppSetting("FAST2SMS_TEMPLATE_ID", runtimeFast2SmsTemplateId));
+                } catch (Exception ignored) {}
+            }
+        }
+        if (entityId != null && !entityId.trim().isEmpty()) {
+            runtimeFast2SmsEntityId = entityId.trim();
+            if (appSettingRepository != null) {
+                try {
+                    appSettingRepository.save(new com.py.entity.PyAppSetting("FAST2SMS_ENTITY_ID", runtimeFast2SmsEntityId));
+                } catch (Exception ignored) {}
+            }
+        }
         runtimeFast2SmsEnabled = enabled;
         if (appSettingRepository != null) {
             try {
@@ -399,7 +520,8 @@ public class TwilioOtpService {
                 logger.warn("Failed to persist FAST2SMS_ENABLED to database: {}", e.getMessage());
             }
         }
-        logger.info("Fast2SMS configuration updated: configured={}, enabled={}", isFast2SmsConfigured(), isFast2SmsEnabled());
+        logger.info("Fast2SMS configuration updated: configured={}, enabled={}, route={}, dltReady={}",
+                isFast2SmsConfigured(), isFast2SmsEnabled(), getResolvedFast2SmsRoute(), isFast2SmsDltConfigured());
     }
 
     public synchronized void updateTwilioConfig(String accountSid, String authToken, String fromNum, String sSid, boolean enabled) {
@@ -651,6 +773,7 @@ public class TwilioOtpService {
                 ? fast2SmsUrl.trim()
                 : "https://www.fast2sms.com/dev/bulkV2";
 
+        String resolvedRoute = getResolvedFast2SmsRoute();
         String messageText = String.format("Panchayagnam OTP: Your verification code is %s. Valid for 5 minutes. Do not share it with anyone.", otp);
 
         try {
@@ -658,83 +781,145 @@ public class TwilioOtpService {
                     .connectTimeout(Duration.ofSeconds(10))
                     .build();
 
-            // Attempt 1: Fast2SMS Quick SMS Route (route="q") via POST JSON
-            org.json.JSONObject payload = new org.json.JSONObject();
-            payload.put("route", "q");
-            payload.put("message", messageText);
-            payload.put("numbers", phone10);
+            int statusCode = 0;
+            String responseBody = "";
 
-            java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder()
-                    .uri(java.net.URI.create(targetUrl))
-                    .header("authorization", apiKey)
-                    .header("Content-Type", "application/json")
-                    .header("Accept", "application/json")
-                    .timeout(Duration.ofSeconds(15))
-                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString(payload.toString(), java.nio.charset.StandardCharsets.UTF_8))
-                    .build();
-
-            java.net.http.HttpResponse<String> response = client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
-            int statusCode = response.statusCode();
-            String responseBody = response.body();
-
-            logger.info("Fast2SMS Quick SMS POST response: HTTP {} for phone: {} | body: {}", statusCode, maskPhoneNumber(phone10), responseBody);
-
-            if (statusCode == 200) {
-                org.json.JSONObject resJson = new org.json.JSONObject(responseBody);
-                if (resJson.optBoolean("return", false)) {
-                    logger.info("Fast2SMS OTP successfully dispatched to {}", maskPhoneNumber(phone10));
-                    return true;
+            if ("dlt".equals(resolvedRoute)) {
+                if (!isFast2SmsDltConfigured()) {
+                    throw new IllegalStateException(
+                            "Fast2SMS DLT route is selected but FAST2SMS_SENDER_ID or FAST2SMS_TEMPLATE_ID is missing.");
                 }
-            }
-
-            // Attempt 2: Fast2SMS Quick SMS via GET Query Parameters (fallback)
-            {
-                String encodedMsg = java.net.URLEncoder.encode(messageText, java.nio.charset.StandardCharsets.UTF_8);
-                String getUrl = targetUrl + "?route=q&message=" + encodedMsg + "&numbers=" + phone10;
-
-                java.net.http.HttpRequest getRequest = java.net.http.HttpRequest.newBuilder()
-                        .uri(java.net.URI.create(getUrl))
+                // Attempt 1 (DLT Route ₹0.20/SMS): POST JSON with approved Sender ID + Fast2SMS Template Message ID
+                org.json.JSONObject dltPayload = buildFast2SmsDltPayload(phone10, otp);
+                java.net.http.HttpRequest dltRequest = java.net.http.HttpRequest.newBuilder()
+                        .uri(java.net.URI.create(targetUrl))
                         .header("authorization", apiKey)
+                        .header("Content-Type", "application/json")
                         .header("Accept", "application/json")
                         .timeout(Duration.ofSeconds(15))
-                        .GET()
+                        .POST(java.net.http.HttpRequest.BodyPublishers.ofString(dltPayload.toString(), java.nio.charset.StandardCharsets.UTF_8))
                         .build();
 
-                java.net.http.HttpResponse<String> getResponse = client.send(getRequest, java.net.http.HttpResponse.BodyHandlers.ofString());
-                statusCode = getResponse.statusCode();
-                responseBody = getResponse.body();
-                logger.info("Fast2SMS Quick SMS GET response: HTTP {} | body: {}", statusCode, responseBody);
+                java.net.http.HttpResponse<String> dltResponse = client.send(dltRequest, java.net.http.HttpResponse.BodyHandlers.ofString());
+                statusCode = dltResponse.statusCode();
+                responseBody = dltResponse.body();
+                logger.info("Fast2SMS DLT SMS POST response: HTTP {} for phone: {} | sender={} | body: {}",
+                        statusCode, maskPhoneNumber(phone10), getFast2SmsSenderId(), responseBody);
 
                 if (statusCode == 200) {
                     org.json.JSONObject resJson = new org.json.JSONObject(responseBody);
                     if (resJson.optBoolean("return", false)) {
-                        logger.info("Fast2SMS OTP successfully dispatched via GET to {}", maskPhoneNumber(phone10));
+                        logger.info("Fast2SMS DLT OTP successfully dispatched to {}", maskPhoneNumber(phone10));
                         return true;
                     }
                 }
-            }
 
-            // Attempt 3: Fast2SMS OTP Route with variables_values (URL Encoded fallback)
-            {
-                String otpUrl = targetUrl + "?route=otp&variables_values=" + otp + "&numbers=" + phone10;
-                java.net.http.HttpRequest otpRequest = java.net.http.HttpRequest.newBuilder()
-                        .uri(java.net.URI.create(otpUrl))
+                // Attempt 2 (DLT GET fallback — still ₹0.20 DLT route, never falls back to ₹7 Quick SMS)
+                String dltGetUrl = targetUrl
+                        + "?route=dlt"
+                        + "&sender_id=" + java.net.URLEncoder.encode(getFast2SmsSenderId(), java.nio.charset.StandardCharsets.UTF_8)
+                        + "&message=" + java.net.URLEncoder.encode(getFast2SmsTemplateId(), java.nio.charset.StandardCharsets.UTF_8)
+                        + "&variables_values=" + java.net.URLEncoder.encode(otp, java.nio.charset.StandardCharsets.UTF_8)
+                        + "&numbers=" + phone10;
+                java.net.http.HttpRequest dltGetRequest = java.net.http.HttpRequest.newBuilder()
+                        .uri(java.net.URI.create(dltGetUrl))
                         .header("authorization", apiKey)
                         .header("Accept", "application/json")
                         .timeout(Duration.ofSeconds(15))
                         .GET()
                         .build();
 
-                java.net.http.HttpResponse<String> otpResponse = client.send(otpRequest, java.net.http.HttpResponse.BodyHandlers.ofString());
-                statusCode = otpResponse.statusCode();
-                responseBody = otpResponse.body();
-                logger.info("Fast2SMS OTP Route fallback response: HTTP {} | body: {}", statusCode, responseBody);
+                java.net.http.HttpResponse<String> dltGetResponse = client.send(dltGetRequest, java.net.http.HttpResponse.BodyHandlers.ofString());
+                statusCode = dltGetResponse.statusCode();
+                responseBody = dltGetResponse.body();
+                logger.info("Fast2SMS DLT SMS GET response: HTTP {} | body: {}", statusCode, responseBody);
 
                 if (statusCode == 200) {
                     org.json.JSONObject resJson = new org.json.JSONObject(responseBody);
                     if (resJson.optBoolean("return", false)) {
-                        logger.info("Fast2SMS OTP successfully dispatched via OTP route to {}", maskPhoneNumber(phone10));
+                        logger.info("Fast2SMS DLT OTP successfully dispatched via GET to {}", maskPhoneNumber(phone10));
                         return true;
+                    }
+                }
+            } else {
+                // Attempt 1: Fast2SMS Quick SMS Route (route="q") via POST JSON
+                org.json.JSONObject payload = new org.json.JSONObject();
+                payload.put("route", "q");
+                payload.put("message", messageText);
+                payload.put("numbers", phone10);
+
+                java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder()
+                        .uri(java.net.URI.create(targetUrl))
+                        .header("authorization", apiKey)
+                        .header("Content-Type", "application/json")
+                        .header("Accept", "application/json")
+                        .timeout(Duration.ofSeconds(15))
+                        .POST(java.net.http.HttpRequest.BodyPublishers.ofString(payload.toString(), java.nio.charset.StandardCharsets.UTF_8))
+                        .build();
+
+                java.net.http.HttpResponse<String> response = client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
+                statusCode = response.statusCode();
+                responseBody = response.body();
+
+                logger.info("Fast2SMS Quick SMS POST response: HTTP {} for phone: {} | body: {}", statusCode, maskPhoneNumber(phone10), responseBody);
+
+                if (statusCode == 200) {
+                    org.json.JSONObject resJson = new org.json.JSONObject(responseBody);
+                    if (resJson.optBoolean("return", false)) {
+                        logger.info("Fast2SMS OTP successfully dispatched to {}", maskPhoneNumber(phone10));
+                        return true;
+                    }
+                }
+
+                // Attempt 2: Fast2SMS Quick SMS via GET Query Parameters (fallback)
+                {
+                    String encodedMsg = java.net.URLEncoder.encode(messageText, java.nio.charset.StandardCharsets.UTF_8);
+                    String getUrl = targetUrl + "?route=q&message=" + encodedMsg + "&numbers=" + phone10;
+
+                    java.net.http.HttpRequest getRequest = java.net.http.HttpRequest.newBuilder()
+                            .uri(java.net.URI.create(getUrl))
+                            .header("authorization", apiKey)
+                            .header("Accept", "application/json")
+                            .timeout(Duration.ofSeconds(15))
+                            .GET()
+                            .build();
+
+                    java.net.http.HttpResponse<String> getResponse = client.send(getRequest, java.net.http.HttpResponse.BodyHandlers.ofString());
+                    statusCode = getResponse.statusCode();
+                    responseBody = getResponse.body();
+                    logger.info("Fast2SMS Quick SMS GET response: HTTP {} | body: {}", statusCode, responseBody);
+
+                    if (statusCode == 200) {
+                        org.json.JSONObject resJson = new org.json.JSONObject(responseBody);
+                        if (resJson.optBoolean("return", false)) {
+                            logger.info("Fast2SMS OTP successfully dispatched via GET to {}", maskPhoneNumber(phone10));
+                            return true;
+                        }
+                    }
+                }
+
+                // Attempt 3: Fast2SMS OTP Route with variables_values (URL Encoded fallback)
+                {
+                    String otpUrl = targetUrl + "?route=otp&variables_values=" + otp + "&numbers=" + phone10;
+                    java.net.http.HttpRequest otpRequest = java.net.http.HttpRequest.newBuilder()
+                            .uri(java.net.URI.create(otpUrl))
+                            .header("authorization", apiKey)
+                            .header("Accept", "application/json")
+                            .timeout(Duration.ofSeconds(15))
+                            .GET()
+                            .build();
+
+                    java.net.http.HttpResponse<String> otpResponse = client.send(otpRequest, java.net.http.HttpResponse.BodyHandlers.ofString());
+                    statusCode = otpResponse.statusCode();
+                    responseBody = otpResponse.body();
+                    logger.info("Fast2SMS OTP Route fallback response: HTTP {} | body: {}", statusCode, responseBody);
+
+                    if (statusCode == 200) {
+                        org.json.JSONObject resJson = new org.json.JSONObject(responseBody);
+                        if (resJson.optBoolean("return", false)) {
+                            logger.info("Fast2SMS OTP successfully dispatched via OTP route to {}", maskPhoneNumber(phone10));
+                            return true;
+                        }
                     }
                 }
             }
