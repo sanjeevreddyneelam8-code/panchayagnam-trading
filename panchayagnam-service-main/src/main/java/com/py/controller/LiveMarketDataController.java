@@ -312,6 +312,7 @@ public class LiveMarketDataController {
 
     private void refreshPriorityQuotesAsync() {
         if (priorityRefreshRunning) return;
+        if (!com.py.utils.IndianMarketHours.isAnyMarketOpenNow() && !cachedDefaultQuotes.isEmpty()) return;
         long now = System.currentTimeMillis();
         if (!cachedDefaultQuotes.isEmpty() && (now - lastPriorityCacheEpochMs) < PRIORITY_CACHE_TTL_MS) return;
         priorityRefreshRunning = true;
@@ -335,6 +336,7 @@ public class LiveMarketDataController {
 
     private void refreshDefaultQuotesAsync(boolean force) {
         if (quotesRefreshRunning) return;
+        if (!com.py.utils.IndianMarketHours.isNseOpenNow() && !cachedDefaultQuotes.isEmpty()) return;
         long now = System.currentTimeMillis();
         if (!force && !cachedDefaultQuotes.isEmpty() && (now - lastCacheEpochMs) < CACHE_TTL_MS) return;
         quotesRefreshRunning = true;
@@ -357,6 +359,7 @@ public class LiveMarketDataController {
 
     private void refreshCommoditiesAsync() {
         if (commodityRefreshRunning) return;
+        if (!com.py.utils.IndianMarketHours.isMcxOpenNow() && !cachedCommodityQuotes.isEmpty()) return;
         long now = System.currentTimeMillis();
         if (!cachedCommodityQuotes.isEmpty() && (now - lastCommodityCacheMs) < COMMODITY_CACHE_TTL_MS) return;
         commodityRefreshRunning = true;
@@ -366,7 +369,7 @@ public class LiveMarketDataController {
                 if (!fresh.isEmpty()) {
                     cachedCommodityQuotes = new ConcurrentHashMap<>(fresh);
                     lastCommodityCacheMs = System.currentTimeMillis();
-                } else {
+                } else if (cachedCommodityQuotes.isEmpty() || com.py.utils.IndianMarketHours.isMcxOpenNow()) {
                     Map<String, Map<String, Object>> liveGlobal = fetchLiveCommoditiesFromYahoo();
                     if (!liveGlobal.isEmpty()) {
                         cachedCommodityQuotes = new ConcurrentHashMap<>(liveGlobal);
@@ -788,10 +791,13 @@ public class LiveMarketDataController {
             Map<String, Map<String, Object>> fastMap = new LinkedHashMap<>();
             List<String> toFetch = new ArrayList<>();
             long latestEpoch = Math.max(lastPriorityCacheEpochMs, lastCacheEpochMs);
+            boolean nseOpen = com.py.utils.IndianMarketHours.isNseOpenNow();
+            boolean mcxOpen = com.py.utils.IndianMarketHours.isMcxOpenNow();
             boolean cacheWarm = (System.currentTimeMillis() - latestEpoch) < PRIORITY_CACHE_TTL_MS;
             for (String sym : requested) {
                 Map<String, Object> c = cachedDefaultQuotes.get(sym);
-                if (c != null && cacheWarm) {
+                boolean symOpen = isMcxCommoditySymbol(sym) ? mcxOpen : nseOpen;
+                if (c != null && (cacheWarm || !symOpen)) {
                     fastMap.put(sym, c);
                 } else {
                     toFetch.add(sym);
@@ -810,7 +816,8 @@ public class LiveMarketDataController {
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("status", "SUCCESS");
-        body.put("source", lastSource);
+        body.put("source", com.py.utils.IndianMarketHours.isAnyMarketOpenNow() ? lastSource : "MARKET_CLOSED_SNAPSHOT");
+        body.putAll(com.py.utils.IndianMarketHours.buildStatusPayload());
         body.put("updatedAt", System.currentTimeMillis());
         body.put("count", result.size());
         body.put("data", result);
@@ -979,12 +986,13 @@ public class LiveMarketDataController {
                     commSource = "YAHOO_LIVE_COMMODITY_INR";
                 }
             }
-        } else if ((now - lastCommodityCacheMs) > COMMODITY_CACHE_TTL_MS) {
+        } else if (com.py.utils.IndianMarketHours.isMcxOpenNow() && (now - lastCommodityCacheMs) > COMMODITY_CACHE_TTL_MS) {
             refreshCommoditiesAsync();
         }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("status", "SUCCESS");
-        body.put("source", cachedCommodityQuotes.isEmpty() ? "UNAVAILABLE" : commSource);
+        body.put("source", cachedCommodityQuotes.isEmpty() ? "UNAVAILABLE" : (com.py.utils.IndianMarketHours.isMcxOpenNow() ? commSource : "MCX_CLOSED_SNAPSHOT"));
+        body.putAll(com.py.utils.IndianMarketHours.buildStatusPayload());
         body.put("updatedAt", System.currentTimeMillis());
         body.put("count", cachedCommodityQuotes.size());
         body.put("data", cachedCommodityQuotes);

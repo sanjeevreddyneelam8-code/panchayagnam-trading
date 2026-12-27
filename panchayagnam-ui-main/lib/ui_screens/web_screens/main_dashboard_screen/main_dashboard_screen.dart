@@ -4196,20 +4196,31 @@ class _MainDashboardState extends State<MainDashboard> {
         scrollDirection: Axis.horizontal,
         child: Row(
           children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: const Color(0x3310B981),
-                borderRadius: BorderRadius.circular(4),
-                border: Border.all(color: const Color(0xFF10B981)),
-              ),
-              child: const Row(
-                children: [
-                  Icon(Icons.fiber_manual_record, color: Color(0xFF34D399), size: 8),
-                  SizedBox(width: 4),
-                  Text('NSE LIVE STREAM (11ms ping)', style: TextStyle(color: Color(0xFF34D399), fontSize: 9.5, fontWeight: FontWeight.w800)),
-                ],
-              ),
+            Builder(
+              builder: (_) {
+                final marketOpen = LiveMarketDataService.isAnyIndianMarketOpenNow();
+                final label = marketOpen
+                    ? 'NSE LIVE STREAM (11ms ping)'
+                    : LiveMarketDataService.marketSessionLabel();
+                final badgeColor = marketOpen ? const Color(0xFF34D399) : const Color(0xFFFBBF24);
+                final bgCol = marketOpen ? const Color(0x3310B981) : const Color(0x33F59E0B);
+                final borderCol = marketOpen ? const Color(0xFF10B981) : const Color(0xFFF59E0B);
+                return Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: bgCol,
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(color: borderCol),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.fiber_manual_record, color: badgeColor, size: 8),
+                      const SizedBox(width: 4),
+                      Text(label, style: TextStyle(color: badgeColor, fontSize: 9.5, fontWeight: FontWeight.w800)),
+                    ],
+                  ),
+                );
+              },
             ),
             const SizedBox(width: 14),
             _buildTickerItem('NIFTY 50', _formatNumWithCommas(_niftyLivePrice), '${_niftyLiveChange >= 0 ? '+' : ''}${_niftyLiveChange.toStringAsFixed(2)}%', _niftyLiveChange >= 0),
@@ -4386,7 +4397,18 @@ class _MainDashboardState extends State<MainDashboard> {
                             ),
                           ),
                           const Spacer(),
-                          const Text('Market: LIVE STREAM', style: TextStyle(color: Color(0xFF10B981), fontSize: 11, fontWeight: FontWeight.bold)),
+                          Text(
+                            LiveMarketDataService.isAnyIndianMarketOpenNow()
+                                ? 'Market: LIVE STREAM'
+                                : 'Market: ${LiveMarketDataService.marketSessionLabel()}',
+                            style: TextStyle(
+                              color: LiveMarketDataService.isAnyIndianMarketOpenNow()
+                                  ? const Color(0xFF10B981)
+                                  : const Color(0xFFD97706),
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
                         ],
                       ),
                       const SizedBox(height: 16),

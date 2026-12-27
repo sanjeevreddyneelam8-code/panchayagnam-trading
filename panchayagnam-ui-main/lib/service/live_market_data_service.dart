@@ -135,6 +135,117 @@ class LiveMarketDataService extends ChangeNotifier {
   Map<String, LiveQuote> get allQuotes => Map.unmodifiable(_quotes);
   Map<String, LiveQuote> get allCommodities => Map.unmodifiable(_commodities);
 
+  static const Map<String, String> _indianExchangeHolidays = {
+    // 2025
+    '2025-02-26': 'Mahashivratri',
+    '2025-03-14': 'Holi',
+    '2025-03-31': 'Id-Ul-Fitr',
+    '2025-04-10': 'Mahavir Jayanti',
+    '2025-04-14': 'Ambedkar Jayanti',
+    '2025-04-18': 'Good Friday',
+    '2025-05-01': 'Maharashtra Day',
+    '2025-08-15': 'Independence Day',
+    '2025-08-27': 'Ganesh Chaturthi',
+    '2025-10-02': 'Gandhi Jayanti / Dussehra',
+    '2025-10-21': 'Diwali Laxmi Pujan',
+    '2025-10-22': 'Balipratipada',
+    '2025-11-05': 'Guru Nanak Jayanti',
+    '2025-12-25': 'Christmas',
+    // 2026
+    '2026-01-26': 'Republic Day',
+    '2026-03-03': 'Holi',
+    '2026-03-26': 'Ram Navami',
+    '2026-03-31': 'Mahavir Jayanti',
+    '2026-04-03': 'Good Friday',
+    '2026-04-14': 'Ambedkar Jayanti',
+    '2026-05-01': 'Maharashtra Day',
+    '2026-05-28': 'Bakri Id',
+    '2026-06-26': 'Muharram',
+    '2026-09-14': 'Ganesh Chaturthi',
+    '2026-10-02': 'Gandhi Jayanti',
+    '2026-10-20': 'Dussehra',
+    '2026-11-10': 'Balipratipada',
+    '2026-11-24': 'Guru Nanak Jayanti',
+    '2026-12-25': 'Christmas',
+    // 2027
+    '2027-01-26': 'Republic Day',
+    '2027-03-26': 'Good Friday',
+    '2027-04-14': 'Ambedkar Jayanti',
+    '2027-05-01': 'Maharashtra Day',
+    '2027-08-15': 'Independence Day',
+    '2027-10-02': 'Gandhi Jayanti',
+    '2027-12-25': 'Christmas',
+  };
+
+  static DateTime nowIst() =>
+      DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+
+  static String _istKey(DateTime dt) {
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    return '${dt.year}-$m-$d';
+  }
+
+  static bool isWeekendIst([DateTime? dt]) {
+    final t = dt ?? nowIst();
+    return t.weekday == DateTime.saturday || t.weekday == DateTime.sunday;
+  }
+
+  static String? holidayNameIst([DateTime? dt]) {
+    final t = dt ?? nowIst();
+    return _indianExchangeHolidays[_istKey(t)];
+  }
+
+  static bool isTradingDayIst([DateTime? dt]) {
+    final t = dt ?? nowIst();
+    return !isWeekendIst(t) && holidayNameIst(t) == null;
+  }
+
+  static bool isNseOpenNow([DateTime? dt]) {
+    final t = dt ?? nowIst();
+    if (!isTradingDayIst(t)) return false;
+    final mins = t.hour * 60 + t.minute;
+    return mins >= (9 * 60 + 15) && mins <= (15 * 60 + 30);
+  }
+
+  static bool isMcxOpenNow([DateTime? dt]) {
+    final t = dt ?? nowIst();
+    if (!isTradingDayIst(t)) return false;
+    final mins = t.hour * 60 + t.minute;
+    return mins >= (9 * 60) && mins <= (23 * 60 + 30);
+  }
+
+  static bool isAnyIndianMarketOpenNow([DateTime? dt]) {
+    final t = dt ?? nowIst();
+    return isNseOpenNow(t) || isMcxOpenNow(t);
+  }
+
+  static bool isExchangeOpenForSymbol(String rawSymbol, {String exchange = ''}) {
+    final ex = exchange.trim().toUpperCase();
+    final up = rawSymbol.trim().toUpperCase().replaceAll(' FUT', '').replaceAll('-FUT', '');
+    final bool isMcx = ex == 'MCX' ||
+        _commodityAliases.any((c) => up == c || up.startsWith(c));
+    return isMcx ? isMcxOpenNow() : isNseOpenNow();
+  }
+
+  static String marketSessionLabel([DateTime? dt]) {
+    final t = dt ?? nowIst();
+    if (isWeekendIst(t)) {
+      return t.weekday == DateTime.sunday ? 'MARKET CLOSED (SUNDAY)' : 'MARKET CLOSED (SATURDAY)';
+    }
+    final hol = holidayNameIst(t);
+    if (hol != null) {
+      return 'HOLIDAY CLOSED ($hol)';
+    }
+    final nse = isNseOpenNow(t);
+    final mcx = isMcxOpenNow(t);
+    if (nse && mcx) return 'NSE & MCX LIVE';
+    if (mcx) return 'NSE CLOSED • MCX LIVE';
+    final mins = t.hour * 60 + t.minute;
+    if (mins < 9 * 60) return 'PRE-OPEN • CLOSED';
+    return 'AFTER HOURS • CLOSED';
+  }
+
   bool get _isTabHidden {
     try {
       return html.document.hidden == true;
@@ -242,13 +353,18 @@ class LiveMarketDataService extends ChangeNotifier {
     _priorityTimer?.cancel();
     _priorityTimer = Timer.periodic(_priorityPollInterval, (_) {
       if (_isTabHidden || _isBackingOff) return;
+      if (!isAnyIndianMarketOpenNow() && _quotes.isNotEmpty) return;
       fetchPriorityNow();
     });
     // Full 100+ stock universe & commodity poll
     _pollTimer = Timer.periodic(_quotesPollInterval, (_) {
       if (_isTabHidden || _isBackingOff) return;
-      fetchNow();
-      fetchCommoditiesNow();
+      if (isNseOpenNow() || _quotes.isEmpty) {
+        fetchNow();
+      }
+      if (isMcxOpenNow() || _commodities.isEmpty) {
+        fetchCommoditiesNow();
+      }
     });
   }
 

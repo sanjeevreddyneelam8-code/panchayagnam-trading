@@ -848,15 +848,23 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       }
       final syms = scanSet.toList();
       final svc = LiveMarketDataService();
-      await svc.fetchNow(force: true);
+      if (LiveMarketDataService.isAnyIndianMarketOpenNow() || svc.allQuotes.isEmpty) {
+        await svc.fetchNow(force: true);
+      }
+      final Map<String, List<Map<String, dynamic>>> candleCache = {};
+      Future<List<Map<String, dynamic>>> getCandlesCached(String sym, String ex, String tf) async {
+        final key = '$ex:$sym:$tf';
+        if (candleCache.containsKey(key)) return candleCache[key]!;
+        final rows = await svc.fetchCandles(symbol: sym, exchange: ex, timeframe: tf);
+        candleCache[key] = rows;
+        return rows;
+      }
+
       final next = <String, _LiveSignalSnapshot>{};
       await Future.wait(syms.map((sym) async {
         try {
-          final candles = await svc.fetchCandles(
-            symbol: sym,
-            exchange: _exchangeForSymbol(sym),
-            timeframe: '5m',
-          );
+          final ex = _exchangeForSymbol(sym);
+          final candles = await getCandlesCached(sym, ex, '5m');
           if (candles.length >= 15) {
             final closes = candles.map((c) => (c['close'] as num).toDouble()).toList();
             final highs = candles.map((c) => (c['high'] as num).toDouble()).toList();
@@ -869,10 +877,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             final vwap = _calcVwap(closes, highs, lows, vols);
             final ltp = closes.last;
 
+            // Require clear trend separation + non-exhausted RSI (avoid chop & extreme chase)
+            final sepPct = ema21 > 0 ? ((ema9 - ema21).abs() / ema21) * 100.0 : 0.0;
             String dir = 'NEUTRAL';
-            if (ema9 > ema21 && ltp >= vwap && rsi14 >= 50) {
+            if (ema9 > ema21 && sepPct >= 0.10 && ltp >= vwap && rsi14 >= 52 && rsi14 <= 70) {
               dir = 'BUY';
-            } else if (ema9 < ema21 && ltp <= vwap && rsi14 <= 50) {
+            } else if (ema9 < ema21 && sepPct >= 0.10 && ltp <= vwap && rsi14 <= 48 && rsi14 >= 30) {
               dir = 'SELL';
             }
 
@@ -888,11 +898,14 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             );
             return;
           }
-          // Fallback to real-time quote momentum if intraday candles unavailable
+          // When closed or candles unavailable, stay NEUTRAL unless exchange is actively trading with strong momentum
           final q = svc.getQuote(sym);
           if (q != null && q.ltp > 0) {
             final pct = q.changePct;
-            final dir = pct >= 0.35 ? 'BUY' : (pct <= -0.35 ? 'SELL' : 'NEUTRAL');
+            final bool openNow = LiveMarketDataService.isExchangeOpenForSymbol(sym, exchange: ex);
+            final dir = openNow
+                ? (pct >= 0.65 ? 'BUY' : (pct <= -0.65 ? 'SELL' : 'NEUTRAL'))
+                : 'NEUTRAL';
             final pseudoRsi = (50.0 + (pct * 12.0)).clamp(15.0, 85.0);
             next[sym] = _LiveSignalSnapshot(
               symbol: sym,
@@ -902,7 +915,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               ema21: q.prevClose > 0 ? q.prevClose : q.ltp,
               rsi14: pseudoRsi,
               vwap: (q.high > 0 && q.low > 0) ? ((q.high + q.low + q.ltp) / 3.0) : q.ltp,
-              summary: 'Live Spot ₹${q.ltp.toStringAsFixed(1)} (${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(2)}%)',
+              summary: 'Close ₹${q.ltp.toStringAsFixed(1)} (${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(2)}%)',
             );
           }
         } catch (_) {}
@@ -911,14 +924,22 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       final nextStratPrices = <String, double>{};
       for (final s in List<AlgoStrategyModel>.from(_strategies)) {
         final under = _strategyUnderlying(s);
+        final ex = _resolveStrategyExchange(s);
+        final tf = _cleanTimeframe(s.timeframe);
         if (s.programCode.trim().isNotEmpty) {
           final res = await _evaluateStrategyProgramSignal(s);
           nextStratSigs[s.id] = res.$1;
           if (res.$2 > 0) nextStratPrices[s.id] = res.$2;
         } else {
-          final snap = next[under] ?? _liveSignals[under];
-          nextStratSigs[s.id] = snap?.direction ?? 'NEUTRAL';
-          if (snap != null && snap.ltp > 0) nextStratPrices[s.id] = snap.ltp;
+          final cList = await getCandlesCached(under, ex, tf);
+          final evaluated = _evaluateBuiltInStrategySignal(s, cList, fallbackSnap: next[under] ?? _liveSignals[under]);
+          nextStratSigs[s.id] = evaluated.$1;
+          if (evaluated.$2 > 0) {
+            nextStratPrices[s.id] = evaluated.$2;
+          } else {
+            final snap = next[under] ?? _liveSignals[under];
+            if (snap != null && snap.ltp > 0) nextStratPrices[s.id] = snap.ltp;
+          }
         }
       }
       if (mounted) {
@@ -941,9 +962,116 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       _isScanningSignals = false;
       if (mounted) setState(() {});
     }
-    if (_autoExecuteArmed && mounted) {
+    if (_autoExecuteArmed && mounted && LiveMarketDataService.isAnyIndianMarketOpenNow()) {
       await _runAutoExecuteCycle();
     }
+  }
+
+  (String dir, double ltp) _evaluateBuiltInStrategySignal(
+    AlgoStrategyModel s,
+    List<Map<String, dynamic>> candles, {
+    _LiveSignalSnapshot? fallbackSnap,
+  }) {
+    if (candles.length < 22) {
+      return ('NEUTRAL', fallbackSnap?.ltp ?? 0.0);
+    }
+    final opens = candles.map((c) => (c['open'] as num?)?.toDouble() ?? 0.0).toList();
+    final highs = candles.map((c) => (c['high'] as num?)?.toDouble() ?? 0.0).toList();
+    final lows = candles.map((c) => (c['low'] as num?)?.toDouble() ?? 0.0).toList();
+    final closes = candles.map((c) => (c['close'] as num?)?.toDouble() ?? 0.0).toList();
+    final vols = candles.map((c) => (c['volume'] as num?)?.toDouble() ?? 0.0).toList();
+    final n = closes.length;
+    final ltp = closes.last;
+    if (ltp <= 0) return ('NEUTRAL', 0.0);
+
+    final ema9 = _calcEma(closes, 9);
+    final ema21 = _calcEma(closes, 21);
+    final ema21Prev = n > 2 ? _calcEma(closes.sublist(0, n - 1), 21) : ema21;
+    final ema50 = _calcEma(closes, n >= 50 ? 50 : 21);
+    final rsi14 = _calcRsi(closes, 14);
+    final vwap = _calcVwap(closes, highs, lows, vols);
+    final key = '${s.id} ${s.name} ${s.strategyType} ${s.instrument}'.toUpperCase();
+
+    // 1. Mean Reversion / Bollinger + RSI Reversal / Pullback
+    if (key.contains('BOLLINGER') || key.contains('REVERSAL') || key.contains('PULLBACK') || key.contains('MEAN')) {
+      final win = closes.sublist(n - 20);
+      final mean = win.reduce((a, b) => a + b) / 20.0;
+      double variance = 0.0;
+      for (final x in win) {
+        final d = x - mean;
+        variance += d * d;
+      }
+      final sd = math.sqrt(variance / 20.0);
+      final upperBb = mean + 1.8 * sd;
+      final lowerBb = mean - 1.8 * sd;
+      final prevClose = closes[n - 2];
+      final curBull = closes.last > opens.last && closes.last > prevClose;
+      final curBear = closes.last < opens.last && closes.last < prevClose;
+      if ((prevClose <= lowerBb || rsi14 <= 38.0) && curBull && rsi14 < 56.0) {
+        return ('BUY', ltp);
+      }
+      if ((prevClose >= upperBb || rsi14 >= 62.0) && curBear && rsi14 > 44.0) {
+        return ('SELL', ltp);
+      }
+      return ('NEUTRAL', ltp);
+    }
+
+    // 2. Breakout / ORB / Inside Bar / Squeeze
+    if (key.contains('ORB') || key.contains('BREAKOUT') || key.contains('INSIDE') || key.contains('SQUEEZE')) {
+      double rangeHi = -1e18, rangeLo = 1e18, rangeSum = 0.0, volSum = 0.0;
+      final lookbackStart = math.max(0, n - 10);
+      final lookbackEnd = n - 1;
+      for (int i = lookbackStart; i < lookbackEnd; i++) {
+        if (highs[i] > rangeHi) rangeHi = highs[i];
+        if (lows[i] < rangeLo) rangeLo = lows[i];
+        rangeSum += (highs[i] - lows[i]).abs();
+        volSum += vols[i];
+      }
+      final count = math.max(1, lookbackEnd - lookbackStart);
+      final avgRng = rangeSum / count;
+      final avgVol = volSum / count;
+      final curRng = (highs.last - lows.last).abs();
+      final bool volConfirmed = avgVol <= 0 || vols.last >= avgVol * 1.05 || curRng >= avgRng * 1.1;
+      if (volConfirmed && closes.last > rangeHi && closes.last > vwap && rsi14 >= 52 && rsi14 <= 74) {
+        return ('BUY', ltp);
+      }
+      if (volConfirmed && closes.last < rangeLo && closes.last < vwap && rsi14 <= 48 && rsi14 >= 26) {
+        return ('SELL', ltp);
+      }
+      return ('NEUTRAL', ltp);
+    }
+
+    // 3. MACD Momentum / Institutional Trend
+    if (key.contains('MACD') || key.contains('ADX') || key.contains('MOMENTUM') || key.contains('INSTITUTIONAL')) {
+      final macdNow = _calcEma(closes, 12) - _calcEma(closes, 26);
+      final macdPrev = _calcEma(closes.sublist(0, n - 1), 12) - _calcEma(closes.sublist(0, n - 1), 26);
+      if (macdNow > 0 && macdNow > macdPrev && ltp > ema50 && ltp >= vwap && rsi14 >= 52 && rsi14 <= 69) {
+        return ('BUY', ltp);
+      }
+      if (macdNow < 0 && macdNow < macdPrev && ltp < ema50 && ltp <= vwap && rsi14 <= 48 && rsi14 >= 31) {
+        return ('SELL', ltp);
+      }
+      return ('NEUTRAL', ltp);
+    }
+
+    // 4. Supertrend / Smart Trend / MCX Spread (strict ATR + EMA slope + chop filter)
+    double trSum = 0.0;
+    for (int i = math.max(1, n - 10); i < n; i++) {
+      final tr = math.max(highs[i] - lows[i], math.max((highs[i] - closes[i - 1]).abs(), (lows[i] - closes[i - 1]).abs()));
+      trSum += tr;
+    }
+    final atr10 = trSum / 10.0;
+    final midBand = (highs[n - 2] + lows[n - 2]) / 2.0;
+    final upperSt = midBand + 2.0 * atr10;
+    final lowerSt = midBand - 2.0 * atr10;
+    final sepPct = ema21 > 0 ? ((ema9 - ema21).abs() / ema21) * 100.0 : 0.0;
+    if (ltp > lowerSt && ltp > ema21 && ema9 > ema21 && ema21 >= ema21Prev && sepPct >= 0.12 && ltp >= vwap && rsi14 >= 52 && rsi14 <= 68) {
+      return ('BUY', ltp);
+    }
+    if (ltp < upperSt && ltp < ema21 && ema9 < ema21 && ema21 <= ema21Prev && sepPct >= 0.12 && ltp <= vwap && rsi14 <= 48 && rsi14 >= 32) {
+      return ('SELL', ltp);
+    }
+    return ('NEUTRAL', ltp);
   }
 
   double _calcEma(List<double> prices, int period) {
@@ -1086,10 +1214,6 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   String _resolveStrategySignalSync(AlgoStrategyModel s) {
     final cached = (_strategySignals[s.id] ?? '').toUpperCase().trim();
     if (cached == 'BUY' || cached == 'SELL') return cached;
-    if (s.programCode.trim().isEmpty) {
-      final snapDir = (_liveSignals[_strategyUnderlying(s)]?.direction ?? 'NEUTRAL').toUpperCase().trim();
-      if (snapDir == 'BUY' || snapDir == 'SELL') return snapDir;
-    }
     return 'NEUTRAL';
   }
 
@@ -1261,11 +1385,14 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       if (!mounted) return;
       final svc = LiveMarketDataService();
       svc.setExtraWatchSymbols(_strategies.map(_strategyUnderlying));
-      svc.fetchPriorityNow();
-      svc.fetchNow();
-      svc.fetchCommoditiesNow();
+      if (LiveMarketDataService.isAnyIndianMarketOpenNow() || svc.allQuotes.isEmpty) {
+        svc.fetchPriorityNow();
+        svc.fetchNow();
+        svc.fetchCommoditiesNow();
+      }
       final scanInterval = _autoExecuteArmed ? 6 : 12;
-      if (_lastSignalScanAt == null || DateTime.now().difference(_lastSignalScanAt!).inSeconds >= scanInterval) {
+      if ((LiveMarketDataService.isAnyIndianMarketOpenNow() || _lastSignalScanAt == null) &&
+          (_lastSignalScanAt == null || DateTime.now().difference(_lastSignalScanAt!).inSeconds >= scanInterval)) {
         _refreshLiveSignals();
       }
       if (!_isPaperView && (_lastBrokerPosSyncAt == null || DateTime.now().difference(_lastBrokerPosSyncAt!).inSeconds >= 2)) {
@@ -1317,6 +1444,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
   Future<void> _runAutoExecuteCycle() async {
     if (_autoExecuteCycleBusy || _isExecutingSimulation || !_autoExecuteArmed) return;
+    if (!LiveMarketDataService.isAnyIndianMarketOpenNow()) return;
     final engine = CopyTradingEngine()..syncWithStorage();
     if (!_effectivePaperMode) {
       if (!engine.hasConnectedAccount) {
@@ -1373,6 +1501,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         final String underlying = _strategyUnderlying(s);
         final String exch = _resolveStrategyExchange(s);
         final String tradableSymbol = exch == 'MCX' ? underlying : _toTradableSymbol(underlying);
+        if (!LiveMarketDataService.isExchangeOpenForSymbol(tradableSymbol, exchange: exch)) {
+          continue;
+        }
         final String canonTarget = StrategyEngineService.canonicalSymbol(tradableSymbol);
         if (!_effectivePaperMode && openCanonSymbols.contains(canonTarget)) {
           continue; // In live trading, avoid stacking the same stock twice
@@ -1392,11 +1523,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             dir = res.$1;
           }
         } else {
-          final sig = _liveSignals[underlying];
-          if (sig != null && (sig.direction == 'BUY' || sig.direction == 'SELL')) {
-            dir = sig.direction;
-            _strategySignals[s.id] = sig.direction;
-            if (sig.ltp > 0) _strategySignalPrices[s.id] = sig.ltp;
+          final cachedSig = (_strategySignals[s.id] ?? 'NEUTRAL').toUpperCase().trim();
+          if (cachedSig == 'BUY' || cachedSig == 'SELL') {
+            dir = cachedSig;
           }
         }
         if (dir == null) continue;
@@ -1810,6 +1939,21 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     final String underlying = _strategyUnderlying(strategy);
     final String exch = _resolveStrategyExchange(strategy);
     final String tradableSymbol = exch == 'MCX' ? underlying : _toTradableSymbol(underlying);
+    if (!LiveMarketDataService.isExchangeOpenForSymbol(tradableSymbol, exchange: exch)) {
+      if (showDialogPopup && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '⏸ Market Closed (${LiveMarketDataService.marketSessionLabel()}) for $tradableSymbol ($exch). Auto & Paper execution runs only during official trading hours.',
+            ),
+            backgroundColor: const Color(0xFFD97706),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 4),
+          ),
+        );
+      }
+      return;
+    }
     final int qty = strategy.qty > 0 ? strategy.qty : 1;
     final String prodType = strategy.strategyType.toUpperCase().contains('DELIVERY')
         ? 'DELIVERY'
@@ -6054,9 +6198,26 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     _deployAllMarketplaceToPaper();
     await _refreshLiveSignals();
     if (!mounted) return;
+    if (!LiveMarketDataService.isAnyIndianMarketOpenNow()) {
+      setState(() => _reloadStrategiesFromStorage());
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '⏸ ${LiveMarketDataService.marketSessionLabel()}: Strategies loaded in Paper Sandbox and paused until NSE/MCX reopens.',
+          ),
+          backgroundColor: const Color(0xFFD97706),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 5),
+        ),
+      );
+      return;
+    }
     final paperStrats = _strategies.where((s) => s.status == 'RUNNING' && s.dailyCycleState == 'IDLE').toList();
     int triggered = 0;
     for (final s in paperStrats) {
+      final ex = _resolveStrategyExchange(s);
+      final sym = ex == 'MCX' ? _strategyUnderlying(s) : _toTradableSymbol(_strategyUnderlying(s));
+      if (!LiveMarketDataService.isExchangeOpenForSymbol(sym, exchange: ex)) continue;
       final dir = _resolveStrategySignalSync(s);
       if (dir == 'BUY' || dir == 'SELL') {
         await _simulateStrategySignal(s, showDialogPopup: false, overrideSide: dir);

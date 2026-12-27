@@ -44,8 +44,29 @@ public class MotilalAccountService {
     @Autowired
     private MotilalLoginService motilalLoginService;
 
-    @Autowired
+    @Autowired(required = false)
     private RestTemplate restTemplate;
+
+    private final okhttp3.OkHttpClient directOkHttpClient = new okhttp3.OkHttpClient.Builder()
+            .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
+            .writeTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .dns(hostname -> {
+                java.util.List<java.net.InetAddress> all = okhttp3.Dns.SYSTEM.lookup(hostname);
+                java.util.List<java.net.InetAddress> v4First = new java.util.ArrayList<>();
+                java.util.List<java.net.InetAddress> v6Rest = new java.util.ArrayList<>();
+                for (java.net.InetAddress addr : all) {
+                    if (addr instanceof java.net.Inet4Address) {
+                        v4First.add(addr);
+                    } else {
+                        v6Rest.add(addr);
+                    }
+                }
+                v4First.addAll(v6Rest);
+                return v4First;
+            })
+            .build();
 
     // ── HELPER ────────────────────────────────────────────────────────────────
     private HttpHeaders headers(String apiKey, String apiSecret,
@@ -59,49 +80,49 @@ public class MotilalAccountService {
         if (scopedClient == null && com.py.ipconfig.service.BrokerProxyHttpService.isStrictProxyActiveInCurrentScope()) {
             throw new IllegalStateException("Strict proxy required for this Motilal connection — blocked direct Hostinger IP fallback.");
         }
-        if (scopedClient != null) {
-            try {
-                okhttp3.MediaType jsonMedia = okhttp3.MediaType.parse("application/json; charset=utf-8");
-                String rawBody = entity.getBody() != null ? entity.getBody() : "{}";
-                okhttp3.Request.Builder rb = new okhttp3.Request.Builder()
-                        .url(url)
-                        .post(okhttp3.RequestBody.create(rawBody, jsonMedia));
-                if (entity.getHeaders() != null) {
-                    entity.getHeaders().forEach((k, vals) -> {
-                        if (vals != null && !vals.isEmpty() && !"Content-Length".equalsIgnoreCase(k)) {
-                            rb.header(k, vals.get(0));
-                        }
-                    });
+        okhttp3.OkHttpClient httpClientToUse = scopedClient != null ? scopedClient : directOkHttpClient;
+        okhttp3.MediaType jsonMedia = okhttp3.MediaType.parse("application/json; charset=utf-8");
+        String rawBody = entity.getBody() != null ? entity.getBody() : "{}";
+        okhttp3.Request.Builder rb = new okhttp3.Request.Builder()
+                .url(url)
+                .post(okhttp3.RequestBody.create(rawBody, jsonMedia));
+        if (entity.getHeaders() != null) {
+            entity.getHeaders().forEach((k, vals) -> {
+                if (vals != null && !vals.isEmpty() && !"Content-Length".equalsIgnoreCase(k)) {
+                    rb.header(k, vals.get(0));
                 }
-                try (okhttp3.Response okResp = scopedClient.newCall(rb.build()).execute()) {
-                    String respBody = okResp.body() != null ? okResp.body().string() : "";
-                    if (respBody == null || respBody.isBlank()) {
-                        throw new RuntimeException("Empty response from Motilal API via proxy: " + url);
+            });
+        }
+        okhttp3.Request req = rb.build();
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            try (okhttp3.Response okResp = httpClientToUse.newCall(req).execute()) {
+                String respBody = okResp.body() != null ? okResp.body().string() : "";
+                if (respBody == null || respBody.isBlank()) {
+                    throw new RuntimeException("Empty response from Motilal API (HTTP " + okResp.code() + "): " + url);
+                }
+                return new JSONObject(respBody);
+            } catch (java.net.SocketTimeoutException | java.net.ConnectException ex) {
+                if (attempt < 2) {
+                    try {
+                        Thread.sleep(350L);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        throw new RuntimeException(ex.getMessage(), ex);
                     }
-                    return new JSONObject(respBody);
+                    continue;
                 }
+                String routeLabel = scopedClient != null
+                        ? ("proxy IP " + com.py.ipconfig.service.BrokerProxyHttpService.currentScopedExitIp())
+                        : "direct IP 200.97.177.140";
+                throw new RuntimeException("Motilal Oswal server (openapi.motilaloswal.com) timed out via " + routeLabel
+                        + " (" + ex.getMessage() + "). Motilal often runs off-market / Sunday server maintenance or rate-limits shared IPs — retry shortly or during market hours (08:30–16:00 IST).", ex);
             } catch (RuntimeException re) {
                 throw re;
             } catch (Exception ex) {
-                throw new RuntimeException("Motilal API proxy request failed: " + ex.getMessage(), ex);
+                throw new RuntimeException("Motilal API request failed: " + ex.getMessage(), ex);
             }
         }
-        try {
-            ResponseEntity<String> response = restTemplate.postForEntity(url, entity, String.class);
-            if (response.getBody() == null || response.getBody().isBlank()) {
-                throw new RuntimeException("Empty response from Motilal API: " + url);
-            }
-            return new JSONObject(response.getBody());
-        } catch (org.springframework.web.client.RestClientResponseException ex) {
-            String errBody = ex.getResponseBodyAsString();
-            if (errBody != null && !errBody.isBlank()) {
-                try {
-                    return new JSONObject(errBody);
-                } catch (Exception ignored) {
-                }
-            }
-            throw new RuntimeException("Motilal API HTTP " + ex.getStatusCode().value() + ": " + ex.getStatusText(), ex);
-        }
+        throw new RuntimeException("Motilal API request failed after retries: " + url);
     }
 
     private void assertSuccess(JSONObject json, String context) {

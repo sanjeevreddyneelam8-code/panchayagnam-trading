@@ -354,6 +354,34 @@ class _ChartsViewState extends State<ChartsView> {
     super.dispose();
   }
 
+  void _applyDomIframePointerBlock(bool blocked) {
+    try {
+      final mode = blocked ? 'none' : 'auto';
+      if (html.document.getElementById('py-chart-dialog-barrier-style') == null) {
+        final style = html.StyleElement()
+          ..id = 'py-chart-dialog-barrier-style'
+          ..text = 'body.py-dialog-open iframe, body.py-dialog-open flt-platform-view, body.py-dialog-open flt-platform-view-slot { pointer-events: none !important; touch-action: none !important; }';
+        html.document.head?.append(style);
+      }
+      _tvIframe?.style.pointerEvents = mode;
+      html.Element? parent = _tvIframe?.parent;
+      for (int i = 0; i < 3 && parent != null; i++) {
+        parent.style.pointerEvents = mode;
+        parent = parent.parent;
+      }
+      for (final el in html.document.querySelectorAll('iframe, flt-platform-view, flt-platform-view-slot')) {
+        el.style.pointerEvents = mode;
+      }
+      final glassPane = html.document.querySelector('flt-glass-pane');
+      final shadow = glassPane?.shadowRoot;
+      if (shadow != null) {
+        for (final el in shadow.querySelectorAll('iframe, flt-platform-view, flt-platform-view-slot')) {
+          el.style.pointerEvents = mode;
+        }
+      }
+    } catch (_) {}
+  }
+
   void _setDialogPointerBlock(bool block) {
     try {
       final body = html.document.body;
@@ -366,6 +394,14 @@ class _ChartsViewState extends State<ChartsView> {
         if (_openDialogDepth == 0) {
           body.classes.remove('py-dialog-open');
         }
+      }
+      final blocked = _openDialogDepth > 0;
+      _applyDomIframePointerBlock(blocked);
+      if (mounted) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _applyDomIframePointerBlock(_openDialogDepth > 0);
+          if (mounted) setState(() {});
+        });
       }
     } catch (_) {}
   }
@@ -3230,11 +3266,18 @@ class _ChartsViewState extends State<ChartsView> {
         ..style.display = 'block'
         ..style.overflow = 'hidden'
         ..style.borderRadius = '8px'
+        ..style.pointerEvents = _openDialogDepth > 0 ? 'none' : 'auto'
         ..srcdoc = htmlDoc;
       _tvIframe = iframe;
+      if (_openDialogDepth > 0) {
+        Future.microtask(() => _applyDomIframePointerBlock(true));
+      }
       return iframe;
     });
-    return ClipRect(child: HtmlElementView(key: ValueKey(viewId), viewType: viewId));
+    return IgnorePointer(
+      ignoring: _openDialogDepth > 0,
+      child: ClipRect(child: HtmlElementView(key: ValueKey(viewId), viewType: viewId)),
+    );
   }
 
   void _openFullScreenChartDialog() {
@@ -5383,7 +5426,10 @@ class _ChartsViewState extends State<ChartsView> {
                     ),
                   )
                 : _chartEngineMode == 0
-                    ? _buildTradingViewWidget()
+                    ? IgnorePointer(
+                        ignoring: _openDialogDepth > 0,
+                        child: _buildTradingViewWidget(),
+                      )
                     : MouseRegion(
                         onHover: (event) => setState(() => _hoverPos = event.localPosition),
                         onExit: (_) => setState(() {
