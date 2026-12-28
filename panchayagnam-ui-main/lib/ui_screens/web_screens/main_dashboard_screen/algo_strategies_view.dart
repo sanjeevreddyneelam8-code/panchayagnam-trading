@@ -5412,10 +5412,251 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
   // ── Tab 1: Deployed Strategies (Panchayagnam / Panchayagnam Style) ──────────
 
+  bool _isTargetHitStrategy(AlgoStrategyModel s) {
+    if (s.dailyCycleState != 'DONE_TODAY') return false;
+    final r = s.dailyExitReason.toUpperCase();
+    if (r.contains('STOP LOSS') || r.contains('SL HIT')) return false;
+    return r.contains('TARGET') || r.contains('PROFIT-LOCK') || s.todayPnl > 0;
+  }
+
+  bool _isSlHitStrategy(AlgoStrategyModel s) {
+    if (s.dailyCycleState != 'DONE_TODAY') return false;
+    if (_isTargetHitStrategy(s)) return false;
+    final r = s.dailyExitReason.toUpperCase();
+    return r.contains('STOP LOSS') || r.contains('SL') || s.todayPnl < 0;
+  }
+
+  Widget _buildTargetAndSlCompletedBoard() {
+    final completedToday = _strategies
+        .where((s) => s.dailyCycleState == 'DONE_TODAY')
+        .toList();
+    final bool showEmptyNotice = _activeFilter == 'TARGET HIT' ||
+        _activeFilter == 'SL HIT' ||
+        _activeFilter == 'EXITED TODAY';
+    if (completedToday.isEmpty && !showEmptyNotice) {
+      return const SizedBox.shrink();
+    }
+
+    final targets = completedToday.where(_isTargetHitStrategy).toList();
+    final stops = completedToday.where(_isSlHitStrategy).toList();
+    final double totalClosedPnl =
+        completedToday.fold<double>(0.0, (acc, s) => acc + s.todayPnl);
+    final isMobileW = MediaQuery.sizeOf(context).width < 760;
+
+    return Container(
+      margin: const EdgeInsets.only(top: 16),
+      padding: EdgeInsets.all(isMobileW ? 12 : 16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFCBD5E1), width: 1.2),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(7),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEDE9FE),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Icon(Icons.flag_circle_rounded, color: Color(0xFF6D28D9), size: 18),
+                  ),
+                  const SizedBox(width: 10),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Target Reached & Stop Loss Hit Today (${completedToday.length})',
+                        style: TextStyle(
+                          fontSize: isMobileW ? 13.5 : 15,
+                          fontWeight: FontWeight.w900,
+                          color: const Color(0xFF0F172A),
+                        ),
+                      ),
+                      const Text(
+                        'Auto-exited strategies locked for today — resume automatically tomorrow morning.',
+                        style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFECFDF5),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFFA7F3D0)),
+                    ),
+                    child: Text(
+                      '🎯 Target Hit: ${targets.length}',
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF047857)),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF2F2),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFFFECACA)),
+                    ),
+                    child: Text(
+                      '🛑 Stop Loss Hit: ${stops.length}',
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFFDC2626)),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: totalClosedPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      'Closed Net: ${totalClosedPnl >= 0 ? '+' : '-'}₹${NumberFormat('#,##,##0.00').format(totalClosedPnl.abs())}',
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Colors.white),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          if (completedToday.isEmpty) ...[
+            const SizedBox(height: 12),
+            const Text(
+              'No strategies have reached Target or Stop Loss yet today. Active trades appear in the Watch box above until Target (+2%) or Stop Loss (-1%) triggers.',
+              style: TextStyle(fontSize: 12, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+            ),
+          ] else ...[
+            const SizedBox(height: 12),
+            ...completedToday.map((s) {
+              final bool isTgt = _isTargetHitStrategy(s);
+              final bool isSl = _isSlHitStrategy(s);
+              final Color badgeBg = isTgt
+                  ? const Color(0xFF059669)
+                  : (isSl ? const Color(0xFFDC2626) : const Color(0xFF475569));
+              final String badgeTxt = isTgt
+                  ? '🎯 TARGET REACHED'
+                  : (isSl ? '🛑 STOP LOSS HIT' : '✓ MANUAL / CLOSED');
+              final Color rowBg = isTgt
+                  ? const Color(0xFFF0FDF4)
+                  : (isSl ? const Color(0xFFFEF2F2) : const Color(0xFFF8FAFC));
+              final Color borderCol = isTgt
+                  ? const Color(0xFFBBF7D0)
+                  : (isSl ? const Color(0xFFFECACA) : const Color(0xFFE2E8F0));
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: EdgeInsets.all(isMobileW ? 10 : 12),
+                decoration: BoxDecoration(
+                  color: rowBg,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: borderCol),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: badgeBg,
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                child: Text(
+                                  badgeTxt,
+                                  style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: Colors.white),
+                                ),
+                              ),
+                              Text(
+                                s.name,
+                                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                              ),
+                              Text(
+                                '• ${s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument}',
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF475569)),
+                              ),
+                            ],
+                          ),
+                          if (s.dailyExitReason.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              s.dailyExitReason,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: isTgt ? const Color(0xFF065F46) : (isSl ? const Color(0xFF991B1B) : const Color(0xFF475569)),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          '${s.todayPnl >= 0 ? '+' : '-'}₹${NumberFormat('#,##,##0.00').format(s.todayPnl.abs())}',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w900,
+                            color: s.todayPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                          ),
+                        ),
+                        const Text(
+                          'Next day ready',
+                          style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: Color(0xFF6B21A8)),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildDeployedStrategiesTab() {
-    final filtered = _activeFilter == 'ALL'
-        ? _strategies
-        : _strategies.where((s) => s.status == _activeFilter).toList();
+    final int targetHitCount = _strategies.where(_isTargetHitStrategy).length;
+    final int slHitCount = _strategies.where(_isSlHitStrategy).length;
+    final int exitedCount = _strategies.where((s) => s.dailyCycleState == 'DONE_TODAY').length;
+    final filtered = switch (_activeFilter) {
+      'ALL' => _strategies,
+      'TARGET HIT' => _strategies.where(_isTargetHitStrategy).toList(),
+      'SL HIT' => _strategies.where(_isSlHitStrategy).toList(),
+      'EXITED TODAY' => _strategies.where((s) => s.dailyCycleState == 'DONE_TODAY').toList(),
+      _ => _strategies.where((s) => s.status == _activeFilter).toList(),
+    };
     final isMobileW = MediaQuery.of(context).size.width < 760;
 
     return Padding(
@@ -5453,29 +5694,37 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     color: const Color(0xFFF1F5F9),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: ['ALL', 'RUNNING', 'PAUSED'].map((f) {
+                  child: Wrap(
+                    spacing: 4,
+                    runSpacing: 4,
+                    children: [
+                      ('ALL', 'ALL (${_strategies.length})', const Color(0xFF059669)),
+                      ('RUNNING', 'RUNNING (${_strategies.where((s) => s.status == 'RUNNING').length})', const Color(0xFF059669)),
+                      ('PAUSED', 'PAUSED (${_strategies.where((s) => s.status == 'PAUSED').length})', const Color(0xFF475569)),
+                      ('TARGET HIT', '🎯 TARGET HIT ($targetHitCount)', const Color(0xFF059669)),
+                      ('SL HIT', '🛑 SL HIT ($slHitCount)', const Color(0xFFDC2626)),
+                      ('EXITED TODAY', 'EXITED TODAY ($exitedCount)', const Color(0xFF6D28D9)),
+                    ].map((item) {
+                      final f = item.$1;
+                      final label = item.$2;
+                      final activeCol = item.$3;
                       final isSel = _activeFilter == f;
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 2),
-                        child: InkWell(
-                          onTap: () => setState(() => _activeFilter = f),
-                          borderRadius: BorderRadius.circular(8),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 160),
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                            decoration: BoxDecoration(
-                              color: isSel ? const Color(0xFF059669) : Colors.transparent,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              f,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w800,
-                                color: isSel ? Colors.white : const Color(0xFF475569),
-                              ),
+                      return InkWell(
+                        onTap: () => setState(() => _activeFilter = f),
+                        borderRadius: BorderRadius.circular(8),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                          decoration: BoxDecoration(
+                            color: isSel ? activeCol : Colors.transparent,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            label,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: isSel ? Colors.white : const Color(0xFF475569),
                             ),
                           ),
                         ),
@@ -5605,6 +5854,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             ),
           ),
           _buildActiveTradesWatchPanel(),
+          _buildTargetAndSlCompletedBoard(),
           const SizedBox(height: 18),
 
           // Strategy Cards Grid (strictly user-deployed strategies)
