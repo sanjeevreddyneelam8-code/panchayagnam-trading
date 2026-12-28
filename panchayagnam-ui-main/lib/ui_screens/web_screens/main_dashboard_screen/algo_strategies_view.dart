@@ -6097,9 +6097,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       final canon = StrategyEngineService.canonicalSymbol((p['symbol'] ?? '').toString());
       final q = LiveMarketDataService().getQuote(canon);
       final entry = (p['entryPrice'] as num?)?.toDouble() ?? 0.0;
-      double ltp = (q != null && q.ltp > 0) ? q.ltp : ((p['ltp'] as num?)?.toDouble() ?? entry);
-      if (entry > 500 && ltp < 250 && (ltp / entry) < 0.15) {
-        ltp = (p['ltp'] as num?)?.toDouble() ?? entry;
+      final prevLtp = (p['ltp'] as num?)?.toDouble() ?? entry;
+      double ltp = (q != null && q.ltp > 0) ? q.ltp : prevLtp;
+      if (StrategyEngineService.isAnomalousQuote(canon, ltp, entry, prevLtp: prevLtp)) {
+        ltp = prevLtp;
       }
       final qty = (p['qty'] as num?)?.toInt() ?? 1;
       final isBuy = (p['side'] ?? 'BUY').toString().toUpperCase() == 'BUY';
@@ -6111,9 +6112,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       final q = LiveMarketDataService().getQuote(canon);
       final avg = (g['avgPrice'] as num?)?.toDouble() ?? 0.0;
       final totalQty = (g['totalQty'] as num?)?.toInt() ?? 0;
-      double ltp = (q != null && q.ltp > 0) ? q.ltp : ((g['ltp'] as num?)?.toDouble() ?? avg);
-      if (avg > 500 && ltp < 250 && (ltp / avg) < 0.15) {
-        ltp = ((g['ltp'] as num?)?.toDouble() ?? avg);
+      final prevLtp = (g['ltp'] as num?)?.toDouble() ?? avg;
+      double ltp = (q != null && q.ltp > 0) ? q.ltp : prevLtp;
+      if (StrategyEngineService.isAnomalousQuote(canon, ltp, avg, prevLtp: prevLtp)) {
+        ltp = prevLtp;
       }
       final pnl = (ltp > 0 && avg > 0) ? ((ltp - avg) * totalQty) : ((g['livePnl'] as num?)?.toDouble() ?? 0.0);
       totalWatchPnl += pnl;
@@ -6193,15 +6195,14 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             final double slPct = (matched != null && matched.stopLossPct > 0 && matched.stopLossPct <= 25.0)
                 ? matched.stopLossPct
                 : 1.0;
-            final double capScaled = matched != null
-                ? (StrategyEngineService.parseInvestmentCapital(matched.capitalRequired) * math.max(1, matched.lotMultiplier))
-                : (avg * totalQty.abs());
-            final double tgtInr = (matched != null && matched.dailyTargetInr > 0)
-                ? matched.dailyTargetInr
-                : (capScaled > 0 ? capScaled * (tgtPct / 100.0) : 0.0);
-            final double slInr = (matched != null && matched.dailyMaxLossInr > 0)
-                ? matched.dailyMaxLossInr
-                : (capScaled > 0 ? capScaled * (slPct / 100.0) : 0.0);
+            final caps = StrategyEngineService.capitalTargets(
+              matched?.capitalRequired ?? '₹25,000 MIS',
+              multiplier: matched?.lotMultiplier ?? 1,
+              targetPct: tgtPct,
+              stopLossPct: slPct,
+            );
+            final double tgtInr = (matched != null && matched.dailyTargetInr >= 1500.0) ? matched.dailyTargetInr : caps.targetInr;
+            final double slInr = (matched != null && matched.dailyMaxLossInr >= 750.0) ? matched.dailyMaxLossInr : caps.slInr;
             return _buildWatchTradeRow(
               isPaper: false,
               title: matched?.name ?? sym,
@@ -6229,7 +6230,11 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             final isBuy = side == 'BUY';
             final qty = (p['qty'] as num?)?.toInt() ?? 1;
             final entry = (p['entryPrice'] as num?)?.toDouble() ?? 0.0;
-            final ltp = (q != null && q.ltp > 0) ? q.ltp : ((p['ltp'] as num?)?.toDouble() ?? entry);
+            final prevLtp = (p['ltp'] as num?)?.toDouble() ?? entry;
+            double ltp = (q != null && q.ltp > 0) ? q.ltp : prevLtp;
+            if (StrategyEngineService.isAnomalousQuote(canon, ltp, entry, prevLtp: prevLtp)) {
+              ltp = prevLtp;
+            }
             final pnl = (ltp > 0 && entry > 0) ? ((isBuy ? (ltp - entry) : (entry - ltp)) * qty) : ((p['pnl'] as num?)?.toDouble() ?? 0.0);
             final matched = _strategies.where((st) => st.id == sid || StrategyEngineService.canonicalSymbol(st.activeSymbol.isNotEmpty ? st.activeSymbol : st.instrument) == canon).firstOrNull;
             final double tgtPct = (matched != null && matched.targetPct > 0 && matched.targetPct <= 25.0)
@@ -6238,15 +6243,14 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             final double slPct = (matched != null && matched.stopLossPct > 0 && matched.stopLossPct <= 25.0)
                 ? matched.stopLossPct
                 : 1.0;
-            final double capScaled = matched != null
-                ? (StrategyEngineService.parseInvestmentCapital(matched.capitalRequired) * math.max(1, matched.lotMultiplier))
-                : (entry * qty);
-            final double tgtInr = (matched != null && matched.dailyTargetInr > 0)
-                ? matched.dailyTargetInr
-                : (capScaled > 0 ? capScaled * (tgtPct / 100.0) : 0.0);
-            final double slInr = (matched != null && matched.dailyMaxLossInr > 0)
-                ? matched.dailyMaxLossInr
-                : (capScaled > 0 ? capScaled * (slPct / 100.0) : 0.0);
+            final caps = StrategyEngineService.capitalTargets(
+              matched?.capitalRequired ?? '₹25,000 MIS',
+              multiplier: matched?.lotMultiplier ?? 1,
+              targetPct: tgtPct,
+              stopLossPct: slPct,
+            );
+            final double tgtInr = (matched != null && matched.dailyTargetInr >= 1500.0) ? matched.dailyTargetInr : caps.targetInr;
+            final double slInr = (matched != null && matched.dailyMaxLossInr >= 750.0) ? matched.dailyMaxLossInr : caps.slInr;
             return _buildWatchTradeRow(
               isPaper: true,
               title: sName,
@@ -6289,16 +6293,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     final bool isProf = pnl >= 0;
     final double notional = entryPrice * qty;
     final double pnlPct = notional > 0 ? (pnl / notional) * 100.0 : 0.0;
-    final double capTgtPct = (targetInrCap > 0 && notional > 0) ? (targetInrCap / notional) * 100.0 : targetPct;
-    final double capSlPct = (maxLossInrCap > 0 && notional > 0) ? (maxLossInrCap / notional) * 100.0 : stopLossPct;
-    final double effTgtPct = math.min(targetPct, capTgtPct);
-    final double effSlPct = math.min(stopLossPct, capSlPct);
-    final double tgtProgress = effTgtPct > 0 && isProf ? (pnlPct / effTgtPct).clamp(0.0, 1.0) : 0.0;
-    final double slProgress = effSlPct > 0 && !isProf ? (pnlPct.abs() / effSlPct).clamp(0.0, 1.0) : 0.0;
+    final double tgtProgress = targetInrCap > 0 && isProf ? (pnl / targetInrCap).clamp(0.0, 1.0) : 0.0;
+    final double slProgress = maxLossInrCap > 0 && !isProf ? (pnl.abs() / maxLossInrCap).clamp(0.0, 1.0) : 0.0;
     final double progressVal = isProf ? tgtProgress : slProgress;
     final String distanceText = isProf
-        ? '${(effTgtPct - pnlPct).clamp(0.0, effTgtPct).toStringAsFixed(2)}% left to Target +${effTgtPct.toStringAsFixed(2)}% (${(tgtProgress * 100).round()}%)'
-        : '${(effSlPct - pnlPct.abs()).clamp(0.0, effSlPct).toStringAsFixed(2)}% buffer left before -${effSlPct.toStringAsFixed(2)}% Stop Loss';
+        ? '₹${(targetInrCap - pnl).clamp(0.0, targetInrCap).round()} left to Target +₹${targetInrCap.round()} (${(tgtProgress * 100).round()}%)'
+        : '₹${(maxLossInrCap - pnl.abs()).clamp(0.0, maxLossInrCap).round()} buffer left before SL -₹${maxLossInrCap.round()}';
 
     final bool isMobileCard = MediaQuery.sizeOf(context).width < 760;
     return Container(
@@ -6434,7 +6434,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                             style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: isProf ? const Color(0xFF34D399) : const Color(0xFFF87171)),
                           ),
                           Text(
-                            isProf ? 'TGT +${effTgtPct.toStringAsFixed(2)}%' : 'SL -${effSlPct.toStringAsFixed(2)}%',
+                            isProf ? 'TGT +₹${targetInrCap.round()}' : 'SL -₹${maxLossInrCap.round()}',
                             style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF94A3B8)),
                           ),
                         ],

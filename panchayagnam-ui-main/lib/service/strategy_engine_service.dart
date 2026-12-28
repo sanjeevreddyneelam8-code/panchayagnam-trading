@@ -361,7 +361,58 @@ class StrategyEngineService {
     return 'py_auto_live_orders_v1_${uid > 0 ? uid : 0}';
   }
 
-  static List<Map<String, dynamic>> loadPaperOrders() => _loadOrderList(_paperOrdersKey);
+  static String get _paperSanitizedKey {
+    final uid = CopyTradingEngine.currentPyUserId();
+    return 'py_paper_sanitized_v4_${uid > 0 ? uid : 0}';
+  }
+
+  static List<Map<String, dynamic>> loadPaperOrders() {
+    final items = _loadOrderList(_paperOrdersKey);
+    if (items.isEmpty) return items;
+    if (html.window.localStorage[_paperSanitizedKey] == '1') {
+      return items;
+    }
+    try {
+      final paperStrats = loadSavedStrategies(isPaper: true);
+      final stratMap = {for (final s in paperStrats) s.id: s};
+      bool changed = false;
+      final today = todayIstDate();
+      final Map<String, double> repairedTodayPnl = {};
+      for (int i = 0; i < items.length; i++) {
+        final o = items[i];
+        final rawPnl = (o['pnl'] as num?)?.toDouble();
+        if (rawPnl == null) continue;
+        final sid = (o['strategyId'] ?? '').toString();
+        final s = stratMap[sid];
+        final double capTgt = (s != null && s.dailyTargetInr > 0) ? s.dailyTargetInr : 2000.0;
+        final double capSl = (s != null && s.dailyMaxLossInr > 0) ? s.dailyMaxLossInr : 1000.0;
+        if (rawPnl > capTgt * 2.5 || rawPnl < -capSl * 2.5 || rawPnl.abs() > 15000.0) {
+          final double clamped = rawPnl >= 0 ? capTgt : -capSl;
+          o['pnl'] = clamped;
+          o['remarks'] = '${rawPnl >= 0 ? "Target Reached" : "Stop Loss Reached"} (${clamped >= 0 ? "+" : "-"}₹${clamped.abs().toStringAsFixed(0)}) • Bracket Normalized';
+          changed = true;
+          if ((o['date'] ?? '').toString() == today && sid.isNotEmpty) {
+            repairedTodayPnl[sid] = (repairedTodayPnl[sid] ?? 0.0) + clamped;
+          }
+        }
+      }
+      if (changed) {
+        _writeOrderList(_paperOrdersKey, items);
+        if (repairedTodayPnl.isNotEmpty) {
+          for (int i = 0; i < paperStrats.length; i++) {
+            final rep = repairedTodayPnl[paperStrats[i].id];
+            if (rep != null) {
+              paperStrats[i] = paperStrats[i].copyWith(realizedTodayPnl: rep);
+            }
+          }
+          _writeStrategiesRaw(paperStrats, isPaper: true);
+        }
+      }
+      html.window.localStorage[_paperSanitizedKey] = '1';
+    } catch (_) {}
+    return items;
+  }
+
   static List<Map<String, dynamic>> loadLiveOrders() => _loadOrderList(_liveOrdersKey);
 
   static List<Map<String, dynamic>> _loadOrderList(String key) {
@@ -956,7 +1007,7 @@ class StrategyEngineService {
     return (parsed != null && parsed > 0) ? parsed : 25000.0;
   }
 
-  /// Computes scaled investment capital, 2% Target (₹), and 1% Stop Loss (₹).
+  /// Computes scaled investment capital and strategy Target (min ₹1,500–₹2,500) / Stop Loss (min ₹750–₹1,000).
   static ({double capital, double targetInr, double slInr}) capitalTargets(
     String capitalReq, {
     int multiplier = 1,
@@ -968,10 +1019,28 @@ class StrategyEngineService {
     final double cap = baseCap * safeMult;
     final double tgtPct = targetPct > 0 ? targetPct : 2.0;
     final double slPct = stopLossPct > 0 ? stopLossPct : 1.0;
+
+    final double tierTarget1x;
+    final double tierSl1x;
+    if (baseCap <= 28000.0) {
+      tierTarget1x = 1500.0;
+      tierSl1x = 750.0;
+    } else if (baseCap <= 45000.0) {
+      tierTarget1x = 1800.0;
+      tierSl1x = 900.0;
+    } else if (baseCap <= 95000.0) {
+      tierTarget1x = 2000.0;
+      tierSl1x = 1000.0;
+    } else {
+      tierTarget1x = 2500.0;
+      tierSl1x = 1000.0;
+    }
+    final double rawTgt = cap * (tgtPct / 100.0);
+    final double rawSl = cap * (slPct / 100.0);
     return (
       capital: cap,
-      targetInr: double.parse((cap * (tgtPct / 100.0)).toStringAsFixed(2)),
-      slInr: double.parse((cap * (slPct / 100.0)).toStringAsFixed(2)),
+      targetInr: double.parse(math.max(rawTgt, tierTarget1x * safeMult).toStringAsFixed(2)),
+      slInr: double.parse(math.max(rawSl, tierSl1x * safeMult).toStringAsFixed(2)),
     );
   }
 
@@ -1307,19 +1376,30 @@ class StrategyEngineService {
     }
   }
 
-  static bool _isLikelyMcxUsdGlitch(String canonSym, double curLtp, double refPrice) {
+  static bool isAnomalousQuote(String canonSym, double curLtp, double refPrice, {double prevLtp = 0.0}) {
     if (curLtp <= 0 || refPrice <= 0) return false;
     final up = canonSym.toUpperCase();
     final isMcx = up.startsWith('CRUDEOIL') ||
         up.startsWith('GOLD') ||
         up.startsWith('SILVER') ||
         up.startsWith('NATURALGAS') ||
+        up.startsWith('NATGAS') ||
         up.startsWith('COPPER') ||
         up.startsWith('ZINC') ||
         up.startsWith('ALUMINIUM') ||
         up.startsWith('LEAD') ||
         up.startsWith('NICKEL');
-    return isMcx && refPrice > 500 && curLtp < 250 && (curLtp / refPrice) < 0.15;
+    if (isMcx && refPrice > 500 && curLtp < 250 && (curLtp / refPrice) < 0.15) {
+      return true;
+    }
+    // Block sudden cross-feed scale switches (e.g. Yahoo spot vs MCX Mini future jumping > 6% in one poll tick)
+    if (prevLtp > 0 && ((curLtp - prevLtp).abs() / prevLtp) > 0.06) {
+      return true;
+    }
+    if (refPrice > 0 && ((curLtp - refPrice).abs() / refPrice) > 0.08) {
+      return true;
+    }
+    return false;
   }
 
   static Future<void> checkOpenStrategyTargetsAndManualCloses() async {
@@ -1367,8 +1447,7 @@ class StrategyEngineService {
         final entryPx = (p['entryPrice'] as num?)?.toDouble() ?? 0.0;
         final prevLtp = (p['ltp'] as num?)?.toDouble() ?? entryPx;
         double curLtp = (q != null && q.ltp > 0) ? q.ltp : prevLtp;
-        // Guard strictly against MCX USD-vs-INR unit mismatches; never block genuine Target/SL price moves
-        if (_isLikelyMcxUsdGlitch(targetCanon, curLtp, entryPx)) {
+        if (isAnomalousQuote(targetCanon, curLtp, entryPx, prevLtp: prevLtp)) {
           curLtp = prevLtp;
         }
         final qty = (p['qty'] as num?)?.toInt() ?? 1;
@@ -1382,31 +1461,39 @@ class StrategyEngineService {
         final double paperPnlPct = paperNotional > 0 ? (paperPnl / paperNotional) * 100.0 : 0.0;
         final double tgtPct = (s != null && s.targetPct > 0 && s.targetPct <= 25.0) ? s.targetPct : 2.0;
         final double slPct = (s != null && s.stopLossPct > 0 && s.stopLossPct <= 25.0) ? s.stopLossPct : 1.0;
-        final double invCap = s != null
-            ? (parseInvestmentCapital(s.capitalRequired) * math.max(1, s.lotMultiplier))
-            : paperNotional;
-        final double effCap = invCap > 0 ? invCap : paperNotional;
-        final double tgtInr = (s != null && s.dailyTargetInr > 0) ? s.dailyTargetInr : (effCap * (tgtPct / 100.0));
-        final double slInr = (s != null && s.dailyMaxLossInr > 0) ? s.dailyMaxLossInr : (effCap * (slPct / 100.0));
-        final double capBasisPct = effCap > 0 ? (paperPnl / effCap) * 100.0 : paperPnlPct;
-        final double monitorPct = capBasisPct.abs() >= paperPnlPct.abs() ? capBasisPct : paperPnlPct;
-        final double prevPeakPct = (p['peakPct'] as num?)?.toDouble() ?? 0.0;
-        final double bestPct = monitorPct > prevPeakPct ? monitorPct : prevPeakPct;
-        if (bestPct > prevPeakPct) {
-          p['peakPct'] = bestPct;
+        final caps = capitalTargets(
+          s?.capitalRequired ?? '₹25,000 MIS',
+          multiplier: math.max(1, s?.lotMultiplier ?? 1),
+          targetPct: tgtPct,
+          stopLossPct: slPct,
+        );
+        final double effCap = caps.capital > 0 ? caps.capital : paperNotional;
+        final double tgtInr = (s != null && s.dailyTargetInr >= 1500.0) ? s.dailyTargetInr : caps.targetInr;
+        final double slInr = (s != null && s.dailyMaxLossInr >= 750.0) ? s.dailyMaxLossInr : caps.slInr;
+        final double prevPeakPnl = (p['peakPnl'] as num?)?.toDouble() ?? 0.0;
+        final double bestPnl = paperPnl > prevPeakPnl ? paperPnl : prevPeakPnl;
+        if (bestPnl > prevPeakPnl) {
+          p['peakPnl'] = bestPnl;
           paperChanged = true;
         }
-        // Profit-lock protection: once unrealized gain hits +1.0%+, lock a +0.25% winning floor so profits never reverse into full SL
-        final bool trailLockHit = bestPct >= 1.0 && monitorPct <= 0.25 && paperPnl > 0;
-        // Whichever triggers first (% of investment capital/notional OR exact 2%/1% ₹ limit OR profit-lock trail) auto-exits immediately
-        final bool targetHit = (tgtPct > 0 && (paperPnlPct >= tgtPct || capBasisPct >= tgtPct)) || (tgtInr > 0 && paperPnl >= tgtInr) || trailLockHit;
-        final bool slHit = !targetHit && ((slPct > 0 && (paperPnlPct <= -slPct || capBasisPct <= -slPct)) || (slInr > 0 && paperPnl <= -slInr));
+        // Trailing profit lock ONLY activates after hitting >=80% of Target and holds >=65% of Target (never ₹20 tiny exits!)
+        final bool trailLockHit = tgtInr > 0 && bestPnl >= (tgtInr * 0.80) && paperPnl <= (tgtInr * 0.65) && paperPnl >= (tgtInr * 0.60);
+        // Trigger strictly against authoritative strategy ₹ Target / ₹ SL
+        final bool targetHit = (tgtInr > 0 ? paperPnl >= tgtInr : (tgtPct > 0 && paperPnlPct >= tgtPct)) || trailLockHit;
+        final bool slHit = !targetHit && (slInr > 0 ? paperPnl <= -slInr : (slPct > 0 && paperPnlPct <= -slPct));
         if (targetHit || slHit) {
+          final double bookedPnl = trailLockHit
+              ? paperPnl
+              : (targetHit ? (tgtInr > 0 ? tgtInr : paperPnl) : (slInr > 0 ? -slInr : paperPnl));
+          final double fillLtp = (qty > 0 && entryPx > 0)
+              ? (isBuy ? (entryPx + (bookedPnl / qty)) : (entryPx - (bookedPnl / qty)))
+              : curLtp;
+          final double capBookedPct = effCap > 0 ? (bookedPnl / effCap) * 100.0 : paperPnlPct;
           final label = trailLockHit
-              ? 'Profit-Lock Secured (+${monitorPct.toStringAsFixed(2)}% / +₹${paperPnl.toStringAsFixed(0)} after +${bestPct.toStringAsFixed(1)}% peak) • Auto-Exited (Next day will work)'
+              ? 'Profit-Lock Secured (+${capBookedPct.toStringAsFixed(2)}% / +₹${bookedPnl.toStringAsFixed(0)}) • Auto-Exited (Next day will work)'
               : (targetHit
-                  ? 'Today Target Reached (+${monitorPct.toStringAsFixed(2)}% / +₹${paperPnl.toStringAsFixed(0)}) • Auto-Exited (Next day will work)'
-                  : 'Today Stop Loss Reached (-${monitorPct.abs().toStringAsFixed(2)}% / -₹${paperPnl.abs().toStringAsFixed(0)}) • Auto-Exited (Next day will work)');
+                  ? 'Today Target Reached (+${tgtPct.toStringAsFixed(2)}% / +₹${bookedPnl.toStringAsFixed(0)}) • Auto-Exited (Next day will work)'
+                  : 'Today Stop Loss Reached (-${slPct.toStringAsFixed(2)}% / -₹${bookedPnl.abs().toStringAsFixed(0)}) • Auto-Exited (Next day will work)');
           final exitSide = isBuy ? 'SELL' : 'BUY';
           recordPaperOrder(
             strategyId: sid,
@@ -1414,17 +1501,17 @@ class StrategyEngineService {
             symbol: (p['symbol'] ?? s?.instrument ?? targetCanon).toString(),
             side: exitSide,
             qty: qty,
-            price: curLtp,
+            price: fillLtp,
             status: 'PAPER EXITED',
-            remarks: '$label @ ₹${curLtp.toStringAsFixed(2)}',
-            pnl: paperPnl,
+            remarks: '$label @ ₹${fillLtp.toStringAsFixed(2)}',
+            pnl: bookedPnl,
           );
           if (s != null) {
-            exitedPaperStrategies.add((id: s.id, label: label, pnl: paperPnl));
+            exitedPaperStrategies.add((id: s.id, label: label, pnl: bookedPnl));
           }
           lastAutoExitAlert.value = targetHit
-              ? '🎯 ${s?.name ?? targetCanon}: Today Target Reached (+${paperPnlPct.toStringAsFixed(2)}%) & Auto-Exited! Tomorrow it will work automatically.'
-              : '🛑 ${s?.name ?? targetCanon}: Today Stop Loss Reached (-${paperPnlPct.abs().toStringAsFixed(2)}%) & Auto-Exited! Tomorrow it will work automatically.';
+              ? '🎯 ${s?.name ?? targetCanon}: Today Target Reached (+₹${bookedPnl.toStringAsFixed(0)}) & Auto-Exited! Tomorrow it will work automatically.'
+              : '🛑 ${s?.name ?? targetCanon}: Today Stop Loss Reached (-₹${bookedPnl.abs().toStringAsFixed(0)}) & Auto-Exited! Tomorrow it will work automatically.';
           paperChanged = true;
           anyUpdated = true;
           continue;
@@ -1516,7 +1603,7 @@ class StrategyEngineService {
           final avgPrice = (leg['avgPrice'] as num).toDouble();
           final brokerLtp = (leg['ltp'] as num).toDouble();
           double useLtp = (q != null && q.ltp > 0) ? q.ltp : brokerLtp;
-          if (_isLikelyMcxUsdGlitch(targetCanon, useLtp, avgPrice)) {
+          if (isAnomalousQuote(targetCanon, useLtp, avgPrice, prevLtp: brokerLtp)) {
             useLtp = brokerLtp > 0 ? brokerLtp : avgPrice;
           }
           if (avgPrice > 0) {
@@ -1543,13 +1630,16 @@ class StrategyEngineService {
 
         final double tgtPct = (s.targetPct > 0 && s.targetPct <= 25.0) ? s.targetPct : 2.0;
         final double slPct = (s.stopLossPct > 0 && s.stopLossPct <= 25.0) ? s.stopLossPct : 1.0;
-        final double invCap = parseInvestmentCapital(s.capitalRequired) * math.max(1, s.lotMultiplier);
-        final double effCap = invCap > 0 ? invCap : liveNotional;
-        final double tgtInr = s.dailyTargetInr > 0 ? s.dailyTargetInr : (effCap * (tgtPct / 100.0));
-        final double slInr = s.dailyMaxLossInr > 0 ? s.dailyMaxLossInr : (effCap * (slPct / 100.0));
-        final double capBasisPct = effCap > 0 ? (livePnl / effCap) * 100.0 : livePnlPct;
-        final bool targetHit = (tgtPct > 0 && (livePnlPct >= tgtPct || capBasisPct >= tgtPct)) || (tgtInr > 0 && livePnl >= tgtInr);
-        final bool slHit = (slPct > 0 && (livePnlPct <= -slPct || capBasisPct <= -slPct)) || (slInr > 0 && livePnl <= -slInr);
+        final caps = capitalTargets(
+          s.capitalRequired,
+          multiplier: math.max(1, s.lotMultiplier),
+          targetPct: tgtPct,
+          stopLossPct: slPct,
+        );
+        final double tgtInr = s.dailyTargetInr >= 1500.0 ? s.dailyTargetInr : caps.targetInr;
+        final double slInr = s.dailyMaxLossInr >= 750.0 ? s.dailyMaxLossInr : caps.slInr;
+        final bool targetHit = tgtInr > 0 ? livePnl >= tgtInr : (tgtPct > 0 && livePnlPct >= tgtPct);
+        final bool slHit = !targetHit && (slInr > 0 ? livePnl <= -slInr : (slPct > 0 && livePnlPct <= -slPct));
         if ((targetHit || slHit) && !_inFlightExitStrategyIds.contains(s.id)) {
           _inFlightExitStrategyIds.add(s.id);
           try {
