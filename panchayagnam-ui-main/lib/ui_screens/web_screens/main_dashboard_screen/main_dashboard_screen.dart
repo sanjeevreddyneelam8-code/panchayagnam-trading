@@ -335,21 +335,31 @@ class _MainDashboardState extends State<MainDashboard> {
   void _syncIframePointerInterception(bool blockIframe) {
     try {
       final body = html.document.body;
+      bool dialogOpen = false;
       if (body != null) {
         if (blockIframe) {
           body.classes.add('py-overlay-open');
         } else {
           body.classes.remove('py-overlay-open');
-          body.classes.remove('py-dialog-open');
+        }
+        dialogOpen = body.classes.contains('py-dialog-open');
+      }
+      final effectiveBlock = blockIframe || dialogOpen;
+      if (effectiveBlock) {
+        final active = html.document.activeElement;
+        if (active is html.IFrameElement) {
+          active.blur();
         }
       }
-      final active = html.document.activeElement;
-      if (active is html.IFrameElement) {
-        active.blur();
+      final mode = effectiveBlock ? 'none' : 'auto';
+      for (final el in html.document.querySelectorAll('iframe, flt-platform-view, flt-platform-view-slot')) {
+        el.style.pointerEvents = mode;
       }
-      final iframes = html.document.querySelectorAll('iframe');
-      for (final el in iframes) {
-        el.style.pointerEvents = blockIframe ? 'none' : 'auto';
+      final shadow = html.document.querySelector('flt-glass-pane')?.shadowRoot;
+      if (shadow != null) {
+        for (final el in shadow.querySelectorAll('iframe, flt-platform-view, flt-platform-view-slot')) {
+          el.style.pointerEvents = mode;
+        }
       }
     } catch (_) {}
   }

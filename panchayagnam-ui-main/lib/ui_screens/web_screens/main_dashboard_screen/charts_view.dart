@@ -357,6 +357,12 @@ class _ChartsViewState extends State<ChartsView> {
   void _applyDomIframePointerBlock(bool blocked) {
     try {
       final mode = blocked ? 'none' : 'auto';
+      if (blocked) {
+        final active = html.document.activeElement;
+        if (active is html.IFrameElement) {
+          active.blur();
+        }
+      }
       if (html.document.getElementById('py-chart-dialog-barrier-style') == null) {
         final style = html.StyleElement()
           ..id = 'py-chart-dialog-barrier-style'
@@ -2038,7 +2044,7 @@ class _ChartsViewState extends State<ChartsView> {
   .tv-b-btn:hover { background:${dark ? '#2a2e39' : '#e2e8f0'}; }
   .tv-b-btn.active { color:#2962FF; background:${dark ? 'rgba(41,98,255,0.16)' : 'rgba(41,98,255,0.12)'}; }
 </style>
-<script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+<script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js';document.head.appendChild(s);"></script>
 </head>
 <body>
 <div id="tv-shell">
@@ -2160,6 +2166,7 @@ class _ChartsViewState extends State<ChartsView> {
     }
     var isCompactChart = window.innerWidth < 600;
     var chart = LightweightCharts.createChart(container, {
+      autoSize: true,
       layout: { background: { type: 'solid', color: '$bgHex' }, textColor: '$textHex', fontSize: isCompactChart ? 10 : 12, attributionLogo: false },
       grid: { vertLines: { color: '$gridHex' }, horzLines: { color: '$gridHex' } },
       crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
@@ -2182,7 +2189,7 @@ class _ChartsViewState extends State<ChartsView> {
         mouseWheel: true,
         pressedMouseMove: true,
         horzTouchDrag: true,
-        vertTouchDrag: false,
+        vertTouchDrag: true,
       },
       handleScale: {
         mouseWheel: true,

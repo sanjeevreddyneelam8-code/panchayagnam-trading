@@ -597,6 +597,32 @@ class StrategyEngineService {
     return true;
   }
 
+  static void upgradeUndersizedPaperPosition(String strategyId, int targetQty) {
+    if (targetQty <= 1) return;
+    final items = loadPaperPositions();
+    bool changed = false;
+    for (int i = 0; i < items.length; i++) {
+      final p = items[i];
+      if (p['strategyId'] == strategyId) {
+        final curQty = (p['qty'] as num?)?.toInt() ?? 1;
+        final sym = (p['symbol'] ?? '').toString().toUpperCase();
+        if (curQty <= 1 && !sym.contains('GOLDM')) {
+          final entry = (p['entryPrice'] as num?)?.toDouble() ?? 0.0;
+          final ltp = (p['ltp'] as num?)?.toDouble() ?? entry;
+          final isBuy = (p['side'] ?? 'BUY').toString().toUpperCase() == 'BUY';
+          p['qty'] = targetQty;
+          if (entry > 0 && ltp > 0) {
+            p['pnl'] = (isBuy ? (ltp - entry) : (entry - ltp)) * targetQty;
+          }
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      _writePaperPositions(items);
+    }
+  }
+
   static void closePaperPosition(String strategyId, {String reason = 'MANUAL_PAPER_CLOSE', double? overridePnl}) {
     final items = loadPaperPositions();
     final idx = items.indexWhere((p) => p['strategyId'] == strategyId);
@@ -1197,13 +1223,23 @@ class StrategyEngineService {
         final double slInr = (s != null && s.dailyMaxLossInr > 0) ? s.dailyMaxLossInr : (effCap * (slPct / 100.0));
         final double capBasisPct = effCap > 0 ? (paperPnl / effCap) * 100.0 : paperPnlPct;
         final double monitorPct = capBasisPct.abs() >= paperPnlPct.abs() ? capBasisPct : paperPnlPct;
-        // Whichever triggers first (% of investment capital/notional OR exact 2%/1% ₹ limit) auto-exits immediately
-        final bool targetHit = (tgtPct > 0 && (paperPnlPct >= tgtPct || capBasisPct >= tgtPct)) || (tgtInr > 0 && paperPnl >= tgtInr);
-        final bool slHit = (slPct > 0 && (paperPnlPct <= -slPct || capBasisPct <= -slPct)) || (slInr > 0 && paperPnl <= -slInr);
+        final double prevPeakPct = (p['peakPct'] as num?)?.toDouble() ?? 0.0;
+        final double bestPct = monitorPct > prevPeakPct ? monitorPct : prevPeakPct;
+        if (bestPct > prevPeakPct) {
+          p['peakPct'] = bestPct;
+          paperChanged = true;
+        }
+        // Profit-lock protection: once unrealized gain hits +1.0%+, lock a +0.25% winning floor so profits never reverse into full SL
+        final bool trailLockHit = bestPct >= 1.0 && monitorPct <= 0.25 && paperPnl > 0;
+        // Whichever triggers first (% of investment capital/notional OR exact 2%/1% ₹ limit OR profit-lock trail) auto-exits immediately
+        final bool targetHit = (tgtPct > 0 && (paperPnlPct >= tgtPct || capBasisPct >= tgtPct)) || (tgtInr > 0 && paperPnl >= tgtInr) || trailLockHit;
+        final bool slHit = !targetHit && ((slPct > 0 && (paperPnlPct <= -slPct || capBasisPct <= -slPct)) || (slInr > 0 && paperPnl <= -slInr));
         if (targetHit || slHit) {
-          final label = targetHit
-              ? 'Today Target Reached (+${monitorPct.toStringAsFixed(2)}% / +₹${paperPnl.toStringAsFixed(0)}) • Auto-Exited (Next day will work)'
-              : 'Today Stop Loss Reached (-${monitorPct.abs().toStringAsFixed(2)}% / -₹${paperPnl.abs().toStringAsFixed(0)}) • Auto-Exited (Next day will work)';
+          final label = trailLockHit
+              ? 'Profit-Lock Secured (+${monitorPct.toStringAsFixed(2)}% / +₹${paperPnl.toStringAsFixed(0)} after +${bestPct.toStringAsFixed(1)}% peak) • Auto-Exited (Next day will work)'
+              : (targetHit
+                  ? 'Today Target Reached (+${monitorPct.toStringAsFixed(2)}% / +₹${paperPnl.toStringAsFixed(0)}) • Auto-Exited (Next day will work)'
+                  : 'Today Stop Loss Reached (-${monitorPct.abs().toStringAsFixed(2)}% / -₹${paperPnl.abs().toStringAsFixed(0)}) • Auto-Exited (Next day will work)');
           final exitSide = isBuy ? 'SELL' : 'BUY';
           recordPaperOrder(
             strategyId: sid,
