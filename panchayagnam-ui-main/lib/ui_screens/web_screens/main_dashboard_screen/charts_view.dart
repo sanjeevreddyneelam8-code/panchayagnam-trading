@@ -341,6 +341,9 @@ class _ChartsViewState extends State<ChartsView> {
   @override
   void dispose() {
     _openDialogDepth = 0;
+    try {
+      html.document.body?.classes.remove('py-dialog-open');
+    } catch (_) {}
     _setDialogPointerBlock(false);
     try {
       _tvIframe?.style.pointerEvents = 'none';
@@ -366,25 +369,20 @@ class _ChartsViewState extends State<ChartsView> {
       if (html.document.getElementById('py-chart-dialog-barrier-style') == null) {
         final style = html.StyleElement()
           ..id = 'py-chart-dialog-barrier-style'
-          ..text = 'body.py-dialog-open iframe, body.py-dialog-open flt-platform-view, body.py-dialog-open flt-platform-view-slot { pointer-events: none !important; touch-action: none !important; }';
+          ..text = 'body.py-dialog-open iframe { pointer-events: none !important; touch-action: none !important; }';
         html.document.head?.append(style);
       }
       _tvIframe?.style.pointerEvents = mode;
-      html.Element? parent = _tvIframe?.parent;
-      for (int i = 0; i < 3 && parent != null; i++) {
-        parent.style.pointerEvents = mode;
-        parent = parent.parent;
-      }
-      for (final el in html.document.querySelectorAll('iframe, flt-platform-view, flt-platform-view-slot')) {
+      for (final el in html.document.querySelectorAll('iframe')) {
         el.style.pointerEvents = mode;
       }
-      final glassPane = html.document.querySelector('flt-glass-pane');
-      final shadow = glassPane?.shadowRoot;
+      final shadow = html.document.querySelector('flt-glass-pane')?.shadowRoot;
       if (shadow != null) {
-        for (final el in shadow.querySelectorAll('iframe, flt-platform-view, flt-platform-view-slot')) {
+        for (final el in shadow.querySelectorAll('iframe')) {
           el.style.pointerEvents = mode;
         }
       }
+      _tvIframe?.contentWindow?.postMessage({'type': 'setModalLock', 'locked': blocked}, '*');
     } catch (_) {}
   }
 
@@ -406,7 +404,6 @@ class _ChartsViewState extends State<ChartsView> {
       if (mounted) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           _applyDomIframePointerBlock(_openDialogDepth > 0);
-          if (mounted) setState(() {});
         });
       }
     } catch (_) {}
@@ -2954,6 +2951,14 @@ class _ChartsViewState extends State<ChartsView> {
       try {
         var msg = typeof evt.data === 'string' ? JSON.parse(evt.data) : evt.data;
         if (!msg) return;
+        if (msg.type === 'setModalLock') {
+          var locked = !!msg.locked;
+          chart.applyOptions({
+            handleScroll: locked ? false : { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: true },
+            handleScale: locked ? false : { mouseWheel: true, pinch: true, axisPressedMouseMove: { time: true, price: true }, axisDoubleClickReset: true }
+          });
+          return;
+        }
         if (msg.type === 'replaceDataPreserveRange' && Array.isArray(msg.candles)) {
           var prevRange = chart.timeScale().getVisibleLogicalRange();
           var added = msg.addedCount || 0;

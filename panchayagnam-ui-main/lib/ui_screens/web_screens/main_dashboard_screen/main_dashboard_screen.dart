@@ -352,12 +352,12 @@ class _MainDashboardState extends State<MainDashboard> {
         }
       }
       final mode = effectiveBlock ? 'none' : 'auto';
-      for (final el in html.document.querySelectorAll('iframe, flt-platform-view, flt-platform-view-slot')) {
+      for (final el in html.document.querySelectorAll('iframe')) {
         el.style.pointerEvents = mode;
       }
       final shadow = html.document.querySelector('flt-glass-pane')?.shadowRoot;
       if (shadow != null) {
-        for (final el in shadow.querySelectorAll('iframe, flt-platform-view, flt-platform-view-slot')) {
+        for (final el in shadow.querySelectorAll('iframe')) {
           el.style.pointerEvents = mode;
         }
       }
