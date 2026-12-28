@@ -745,13 +745,31 @@ class StrategyEngineService {
     } catch (_) {}
   }
 
+  static Future<void> syncForCurrentUser() async {
+    _lastServerSyncAt = null;
+    _syncFetchInFlight = false;
+    await syncFromServer(force: true);
+  }
+
+  static void resetForLogout() {
+    _syncPushTimer?.cancel();
+    _lastServerSyncAt = null;
+    _syncFetchInFlight = false;
+    _inFlightStrategyIds.clear();
+    _inFlightExitStrategyIds.clear();
+    _bumpRevision();
+  }
+
+  static void notifyWorkspaceMutated({bool immediate = false}) {
+    _scheduleServerPush(immediate: immediate);
+  }
+
   static void _scheduleServerPush({bool forceReset = false, bool immediate = false}) {
     if (_isApplyingServerState) return;
     try {
       final token = (html.window.sessionStorage['auth_token'] ?? '').trim();
       if (token.isEmpty) return;
       final nowMs = DateTime.now().millisecondsSinceEpoch;
-      html.window.localStorage[_syncTsKey] = nowMs.toString();
       _syncPushTimer?.cancel();
       if (immediate) {
         unawaited(pushStateToServer(updatedAtMs: nowMs, forceReset: forceReset));
@@ -767,8 +785,7 @@ class StrategyEngineService {
     try {
       final token = (html.window.sessionStorage['auth_token'] ?? '').trim();
       if (token.isEmpty) return;
-      final ts = updatedAtMs ??
-          (int.tryParse(html.window.localStorage[_syncTsKey] ?? '') ?? DateTime.now().millisecondsSinceEpoch);
+      final ts = updatedAtMs ?? DateTime.now().millisecondsSinceEpoch;
       final payload = <String, dynamic>{
         'updatedAtMs': ts,
         if (forceReset) 'forceReset': true,
@@ -780,14 +797,21 @@ class StrategyEngineService {
         'armedLive': html.window.localStorage[_armedKey] == 'true',
         'armedPaper': html.window.localStorage[_paperArmedKey] == 'true',
         'paperMode': html.window.localStorage[_paperModeKey] == 'true',
+        if ((html.window.localStorage['py_custom_indicators_v1'] ?? '').isNotEmpty)
+          'chartCustomIndicators': html.window.localStorage['py_custom_indicators_v1'],
+        if ((html.window.localStorage['py_marketplace_scripts_v1'] ?? '').isNotEmpty)
+          'chartMarketplaceScripts': html.window.localStorage['py_marketplace_scripts_v1'],
       };
-      await http
+      final resp = await http
           .put(
             Uri.parse('${ApiUrls.baseUrl}/api/v1/user/algo-state'),
             headers: AuthHeaderHelper.getHeaders(),
             body: jsonEncode(payload),
           )
           .timeout(const Duration(seconds: 8));
+      if (resp.statusCode == 200) {
+        html.window.localStorage[_syncTsKey] = ts.toString();
+      }
     } catch (_) {}
   }
 
@@ -847,12 +871,18 @@ class StrategyEngineService {
           if (state['paperMode'] is bool) {
             html.window.localStorage[_paperModeKey] = (state['paperMode'] as bool) ? 'true' : 'false';
           }
+          if (state['chartCustomIndicators'] is String) {
+            html.window.localStorage['py_custom_indicators_v1'] = state['chartCustomIndicators'] as String;
+          }
+          if (state['chartMarketplaceScripts'] is String) {
+            html.window.localStorage['py_marketplace_scripts_v1'] = state['chartMarketplaceScripts'] as String;
+          }
           html.window.localStorage[_syncTsKey] = serverTs.toString();
         } finally {
           _isApplyingServerState = false;
         }
         _bumpRevision();
-      } else if (hasLocalData && (serverTs == 0 || localTs > serverTs)) {
+      } else if (hasLocalData && (serverTs == 0 || localTs == 0 || localTs > serverTs)) {
         await pushStateToServer(updatedAtMs: localTs > 0 ? localTs : DateTime.now().millisecondsSinceEpoch);
       }
     } catch (_) {

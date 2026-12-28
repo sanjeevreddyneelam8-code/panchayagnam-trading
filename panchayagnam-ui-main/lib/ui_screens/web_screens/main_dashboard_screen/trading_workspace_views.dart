@@ -3613,6 +3613,7 @@ class _PaperTradingViewState extends State<PaperTradingView> {
   void initState() {
     super.initState();
     StrategyEngineService.revision.addListener(_onLocalPaperUpdated);
+    StrategyEngineService.syncFromServer(force: true);
     LiveMarketDataService().addListener(_onLocalPaperUpdated);
     LiveMarketDataService().start();
     _syncLocalStrategyPaperState();
@@ -3635,7 +3636,10 @@ class _PaperTradingViewState extends State<PaperTradingView> {
 
   void _syncLocalStrategyPaperState() {
     final quoteSvc = LiveMarketDataService();
-    final savedStrategies = StrategyEngineService.loadSavedStrategies();
+    final savedStrategies = [
+      ...StrategyEngineService.loadSavedStrategies(isPaper: true),
+      ...StrategyEngineService.loadSavedStrategies(isPaper: false),
+    ];
     final localPos = StrategyEngineService.loadPaperPositions().map((p) {
       final sym = (p['symbol'] ?? '').toString();
       final canon = StrategyEngineService.canonicalSymbol(sym);
@@ -3753,11 +3757,24 @@ class _PaperTradingViewState extends State<PaperTradingView> {
       ).timeout(const Duration(seconds: 8));
 
       String orderId = 'PAPER-SIM-${DateTime.now().millisecondsSinceEpoch}';
+      bool storedOnServerBroker = false;
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
         if (data is Map && data['orderId'] != null) {
           orderId = data['orderId'].toString();
+          storedOnServerBroker = true;
         }
+      }
+      if (!storedOnServerBroker || _selectedAccId == null || _selectedAccId! <= 0) {
+        final cleanSym = StrategyEngineService.canonicalSymbol(_selectedSymbol);
+        StrategyEngineService.openPaperPosition(
+          strategyId: 'DESK-$cleanSym',
+          strategyName: 'Paper Workstation ($cleanSym)',
+          symbol: cleanSym,
+          side: _orderSide,
+          qty: qty,
+          entryPrice: price,
+        );
       }
 
       if (!mounted) return;

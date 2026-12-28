@@ -13,6 +13,7 @@ import '../../../models/ScripInfo.dart';
 import '../../../reusable_widets/order_placement_ticket_dialog.dart';
 import '../../../service/live_market_data_service.dart';
 import '../../../service/pine_script_interpreter.dart';
+import '../../../service/strategy_engine_service.dart';
 import '../../../service/theme_mode_service.dart';
 
 /// Real OHLC Candle model for technical chart rendering
@@ -329,6 +330,8 @@ class _ChartsViewState extends State<ChartsView> {
     _selectedInstrument = _chartInstruments.first;
     _currentLtp = _basePrices[_selectedInstrument.name] ?? 24150.50;
     _loadImportedScripts();
+    StrategyEngineService.revision.addListener(_onWorkspaceSyncRevision);
+    StrategyEngineService.syncFromServer();
     _iframeMsgSub = html.window.onMessage.listen(_handleIframeMessage);
     _loadCandlesForSelected();
     LiveMarketDataService().addListener(_syncLiveQuote);
@@ -352,9 +355,15 @@ class _ChartsViewState extends State<ChartsView> {
     _tvIframe = null;
     LiveMarketDataService().setActiveWatchSymbol(null);
     _iframeMsgSub?.cancel();
+    StrategyEngineService.revision.removeListener(_onWorkspaceSyncRevision);
     LiveMarketDataService().removeListener(_syncLiveQuote);
     _liveTicker?.cancel();
     super.dispose();
+  }
+
+  void _onWorkspaceSyncRevision() {
+    if (!mounted) return;
+    setState(() => _loadImportedScripts());
   }
 
   void _applyDomIframePointerBlock(bool blocked) {
@@ -436,6 +445,7 @@ class _ChartsViewState extends State<ChartsView> {
     try {
       html.window.localStorage['py_custom_indicators_v1'] = jsonEncode(_importedScripts.map((e) => e.toJson()).toList());
       html.window.localStorage['py_marketplace_scripts_v1'] = jsonEncode(_activeMarketplaceScripts.map((e) => e.toJson()).toList());
+      StrategyEngineService.notifyWorkspaceMutated();
     } catch (_) {}
   }
 

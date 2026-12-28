@@ -3,6 +3,7 @@ import '../../app_route/user_session.dart';
 import '../../service/service_class.dart';
 import '../../service/static_ip_service.dart';
 import '../../service/copy_trading_engine.dart';
+import '../../service/strategy_engine_service.dart';
 import '../../service/wallet_service.dart';
 import '../../session_storage_helper/session_storage_helper.dart';
 import '../../session_storage_helper/user_registry_helper.dart';
@@ -258,6 +259,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     );
     WalletService.instance.syncForCurrentUser();
     CopyTradingEngine().syncForCurrentUser();
+    StrategyEngineService.syncForCurrentUser();
     emit(
       LoginSuccess(
         token: token,
@@ -343,6 +345,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     StaticIpService.lock();
     WalletService.instance.resetForLogout();
     CopyTradingEngine().resetForLogout();
+    StrategyEngineService.resetForLogout();
     UserRegistryHelper.purgeLegacySensitiveStorage();
     emit(LogoutSuccess());
   }
