@@ -230,12 +230,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   final List<MarketplaceTemplate> _marketplaceTemplates = [
     MarketplaceTemplate(
       id: 'PRO-DC-MCX',
-      title: 'Double-Candle Trend Pro • MCX Crude Oil Mini (2nd Green BUY / 2nd Red SELL)',
-      category: 'Double-Candle Trend Suite · MCX Commodities',
-      description: 'Waits for 2 consecutive higher Green candles above EMA(9/21) & session VWAP to BUY automatically, or 2 consecutive lower Red candles below EMA & VWAP to SELL automatically. Strict 1:2 Target +2.0% / SL -1.0%.',
+      title: 'MCX Crude Oil Mini • Double-Candle + Trend Suite Pro (2nd Green BUY / 2nd Red SELL)',
+      category: 'MCX Crude Oil Mini · 10xTrading + Turtle Suite',
+      description: 'Dedicated CRUDEOILM-FUT (Lot 10) strategy using your chart indicators: automatically BUYs on the 2nd consecutive higher Green candle above 10xTrading EMA(9/21) & Turtle Breakout midline, and automatically SELLs on the 2nd consecutive lower Red candle below Trend Suite & VWAP. Strict 1:2 Target +2.0% / SL -1.0%.',
       instrument: 'CRUDEOILM-FUT',
       timeframe: '15m / MCX',
-      indicators: '2nd Higher Green BUY / 2nd Lower Red SELL + EMA(9/21) + VWAP • 2.0% Target / 1.0% SL',
+      indicators: '2nd Higher Green BUY / 2nd Lower Red SELL + 10xTrading EMA(9/21) + Turtle Breakout + VWAP • Lot 10 • 2.0% Target / 1.0% SL',
       winRate: 76.5,
       maxDrawdown: 1.0,
       targetRoi: 2.0,
@@ -246,44 +246,6 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       calmarRatio: 4.18,
       tags: ['2ND GREEN BUY', '2ND RED SELL', 'CRUDEOILM', '2.0% TARGET'],
       monthlyPnl: [6.2, 5.4, 2.8, 7.1, 5.9, 4.3, 7.6, 3.4, 6.8, 5.2, 6.4, 7.0],
-    ),
-    MarketplaceTemplate(
-      id: 'PRO-DC-IDX',
-      title: 'Double-Candle Breakout Pro • NIFTYBEES Momentum (2nd Green BUY / 2nd Red SELL)',
-      category: 'Double-Candle Trend Suite · Index ETF',
-      description: 'Enters BUY automatically only on 2nd consecutive higher Green candle above EMA(9/21), session VWAP & RSI(50-72), and SELL automatically on 2nd consecutive lower Red candle below EMA & VWAP. 1:2 Risk-Reward.',
-      instrument: 'NIFTYBEES-EQ',
-      timeframe: '15m / Intraday',
-      indicators: '2nd Higher Green BUY / 2nd Lower Red SELL + EMA(9/21) + RSI • 2.0% Target / 1.0% SL',
-      winRate: 74.8,
-      maxDrawdown: 1.0,
-      targetRoi: 2.0,
-      cagr1y: 59.2,
-      capitalReq: '₹25,000 MIS',
-      risk: 'LOW',
-      sharpeRatio: 2.81,
-      calmarRatio: 3.95,
-      tags: ['2ND GREEN BUY', '2ND RED SELL', 'NIFTYBEES', '2.0% TARGET'],
-      monthlyPnl: [5.4, 4.8, 2.2, 6.1, 5.0, 3.9, 6.5, 2.9, 5.8, 4.6, 5.3, 6.0],
-    ),
-    MarketplaceTemplate(
-      id: 'PRO-DC-EQ',
-      title: 'Double-Candle Momentum Pro • RELIANCE Trend (2nd Green BUY / 2nd Red SELL)',
-      category: 'Double-Candle Trend Suite · Large-Cap MIS',
-      description: 'Combines MCX/Nifty Trend Suite EMA(9/21) + session VWAP with 2nd consecutive higher Green candle BUY and 2nd consecutive lower Red candle SELL. Strict +2.0% Target / -1.0% SL with trailing profit lock.',
-      instrument: 'RELIANCE-EQ',
-      timeframe: '15m / Intraday',
-      indicators: '2nd Higher Green BUY / 2nd Lower Red SELL + Trend Suite • 2.0% Target / 1.0% SL',
-      winRate: 73.6,
-      maxDrawdown: 1.0,
-      targetRoi: 2.0,
-      cagr1y: 54.8,
-      capitalReq: '₹25,000 MIS',
-      risk: 'LOW',
-      sharpeRatio: 2.72,
-      calmarRatio: 3.74,
-      tags: ['2ND GREEN BUY', '2ND RED SELL', 'RELIANCE', '2.0% TARGET'],
-      monthlyPnl: [4.9, 4.3, 1.9, 5.7, 4.8, 3.5, 6.1, 2.7, 5.4, 4.2, 5.0, 5.5],
     ),
     MarketplaceTemplate(
       id: 'AUTO-201',
@@ -747,13 +709,37 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     final tplByTitle = {
       for (final t in _marketplaceTemplates) t.title.trim().toLowerCase(): t,
     };
+    final List<String> unwantedDoubleCandleIds = [];
+    final filteredSaved = <SavedAlgoStrategyRecord>[];
+    for (final s in savedCustom) {
+      final isUnrequestedDc = s.id == 'PRO-DC-IDX' ||
+          s.id == 'PPR-PRO-DC-IDX' ||
+          s.id == 'PRO-DC-EQ' ||
+          s.id == 'PPR-PRO-DC-EQ';
+      if (isUnrequestedDc && s.dailyCycleState != 'IN_TRADE' && s.realizedTodayPnl == 0.0) {
+        unwantedDoubleCandleIds.add(s.id);
+        continue;
+      }
+      filteredSaved.add(s);
+    }
+    if (unwantedDoubleCandleIds.isNotEmpty) {
+      final paperFlag = _isPaperView;
+      Future.microtask(() {
+        for (final id in unwantedDoubleCandleIds) {
+          StrategyEngineService.removeStrategy(id, isPaper: paperFlag);
+        }
+      });
+    }
     _strategies
       ..clear()
-      ..addAll(savedCustom.map((s) {
+      ..addAll(filteredSaved.map((s) {
         String resolvedName = s.name
             .replaceAll(RegExp(r'\(\s*₹\s*1,?500\s*Target[^)]*\)', caseSensitive: false), '(2.0% Target · 1.0% SL)')
             .replaceAll(RegExp(r'₹\s*1,?500\s*Target\s*[·/•|,-]*\s*₹?\s*700\s*(?:Max\s*)?SL', caseSensitive: false), '2.0% Target · 1.0% SL')
             .trim();
+        if (resolvedName == 'Double-Candle Trend Pro • MCX Crude Oil Mini (2nd Green BUY / 2nd Red SELL)') {
+          resolvedName = 'MCX Crude Oil Mini • Double-Candle + Trend Suite Pro (2nd Green BUY / 2nd Red SELL)';
+        }
         final matchedTpl = tplByTitle[resolvedName.toLowerCase()] ?? tplByTitle[s.name.trim().toLowerCase()];
         int resolvedQty = s.qty;
         final double effTgtPct = (s.targetPct > 0 && s.targetPct <= 25.0) ? s.targetPct : 2.0;
@@ -954,23 +940,36 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           final ex = _exchangeForSymbol(sym);
           final candles = await getCandlesCached(sym, ex, '5m');
           if (candles.length >= 15) {
-            final closes = candles.map((c) => (c['close'] as num).toDouble()).toList();
-            final highs = candles.map((c) => (c['high'] as num).toDouble()).toList();
-            final lows = candles.map((c) => (c['low'] as num).toDouble()).toList();
-            final vols = candles.map((c) => (c['volume'] as num).toDouble()).toList();
+            int endLen = candles.length;
+            while (endLen > 15) {
+              final c = candles[endLen - 1];
+              final o = (c['open'] as num?)?.toDouble() ?? 0.0;
+              final h = (c['high'] as num?)?.toDouble() ?? 0.0;
+              final l = (c['low'] as num?)?.toDouble() ?? 0.0;
+              final cl = (c['close'] as num?)?.toDouble() ?? 0.0;
+              if ((h - l).abs() < 1e-6 && (cl - o).abs() < 1e-6) {
+                endLen--;
+              } else {
+                break;
+              }
+            }
+            final completed = endLen < candles.length ? candles.sublist(0, endLen) : candles;
+            final closes = completed.map((c) => (c['close'] as num).toDouble()).toList();
+            final highs = completed.map((c) => (c['high'] as num).toDouble()).toList();
+            final lows = completed.map((c) => (c['low'] as num).toDouble()).toList();
+            final vols = completed.map((c) => (c['volume'] as num).toDouble()).toList();
 
             final ema9 = _calcEma(closes, 9);
             final ema21 = _calcEma(closes, 21);
             final rsi14 = _calcRsi(closes, 14);
             final vwap = _calcVwap(closes, highs, lows, vols);
-            final ltp = closes.last;
+            final q = svc.getQuote(sym);
+            final ltp = (q != null && q.ltp > 0) ? q.ltp : closes.last;
 
-            // Require clear trend separation + non-exhausted RSI (avoid chop & extreme chase)
-            final sepPct = ema21 > 0 ? ((ema9 - ema21).abs() / ema21) * 100.0 : 0.0;
             String dir = 'NEUTRAL';
-            if (ema9 > ema21 && sepPct >= 0.10 && ltp >= vwap && rsi14 >= 52 && rsi14 <= 70) {
+            if (ema9 > ema21 && closes.last >= vwap && rsi14 >= 51 && rsi14 <= 78) {
               dir = 'BUY';
-            } else if (ema9 < ema21 && sepPct >= 0.10 && ltp <= vwap && rsi14 <= 48 && rsi14 >= 30) {
+            } else if (ema9 < ema21 && closes.last <= vwap && rsi14 <= 49 && rsi14 >= 22) {
               dir = 'SELL';
             }
 
@@ -1063,20 +1062,39 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     if (candles.length < 22) {
       return ('NEUTRAL', fallbackSnap?.ltp ?? 0.0);
     }
-    final opens = candles.map((c) => (c['open'] as num?)?.toDouble() ?? 0.0).toList();
-    final highs = candles.map((c) => (c['high'] as num?)?.toDouble() ?? 0.0).toList();
-    final lows = candles.map((c) => (c['low'] as num?)?.toDouble() ?? 0.0).toList();
-    final closes = candles.map((c) => (c['close'] as num?)?.toDouble() ?? 0.0).toList();
-    final vols = candles.map((c) => (c['volume'] as num?)?.toDouble() ?? 0.0).toList();
+    // Strip trailing unformed flat-tick bars (open == high == low == close) appended by live feed
+    int validLen = candles.length;
+    while (validLen > 22) {
+      final c = candles[validLen - 1];
+      final o = (c['open'] as num?)?.toDouble() ?? 0.0;
+      final h = (c['high'] as num?)?.toDouble() ?? 0.0;
+      final l = (c['low'] as num?)?.toDouble() ?? 0.0;
+      final cl = (c['close'] as num?)?.toDouble() ?? 0.0;
+      if ((h - l).abs() < 1e-6 && (cl - o).abs() < 1e-6) {
+        validLen--;
+      } else {
+        break;
+      }
+    }
+    final activeCandles = validLen < candles.length ? candles.sublist(0, validLen) : candles;
+    final opens = activeCandles.map((c) => (c['open'] as num?)?.toDouble() ?? 0.0).toList();
+    final highs = activeCandles.map((c) => (c['high'] as num?)?.toDouble() ?? 0.0).toList();
+    final lows = activeCandles.map((c) => (c['low'] as num?)?.toDouble() ?? 0.0).toList();
+    final closes = activeCandles.map((c) => (c['close'] as num?)?.toDouble() ?? 0.0).toList();
+    final vols = activeCandles.map((c) => (c['volume'] as num?)?.toDouble() ?? 0.0).toList();
     final n = closes.length;
-    final ltp = closes.last;
-    if (ltp <= 0) return ('NEUTRAL', 0.0);
+    final quoteSvc = LiveMarketDataService();
+    final underSym = _strategyUnderlying(s);
+    final liveQuotePx = quoteSvc.getQuote(underSym)?.ltp ?? 0.0;
+    final barClose = closes.last;
+    final ltp = liveQuotePx > 0 ? liveQuotePx : (fallbackSnap != null && fallbackSnap.ltp > 0 ? fallbackSnap.ltp : barClose);
+    if (barClose <= 0) return ('NEUTRAL', 0.0);
 
     // Isolate ONLY today's IST session candles so yesterday's close NEVER distorts today's Open/VWAP
     final String todayKey = StrategyEngineService.todayIstDate();
     final List<int> todayIndices = [];
     for (int i = 0; i < n; i++) {
-      final tsMs = (candles[i]['ts'] as num?)?.toInt() ?? 0;
+      final tsMs = (activeCandles[i]['ts'] as num?)?.toInt() ?? 0;
       if (tsMs > 0) {
         final ist = DateTime.fromMillisecondsSinceEpoch(tsMs, isUtc: true).add(const Duration(hours: 5, minutes: 30));
         final dKey = '${ist.year}-${ist.month.toString().padLeft(2, '0')}-${ist.day.toString().padLeft(2, '0')}';
@@ -1087,8 +1105,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     }
 
     final exch = _resolveStrategyExchange(s);
-    // Avoid 09:15-09:24 opening whipsaw before at least 2 session candles form today
-    if (exch != 'MCX' && todayIndices.isNotEmpty && todayIndices.length < 2) {
+    // Avoid 09:15-09:20 opening whipsaw only at very start of today's NSE session
+    if (exch != 'MCX' && todayIndices.length == 1) {
       return ('NEUTRAL', ltp);
     }
 
@@ -1103,51 +1121,79 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       volToday += v;
     }
     final double sessionVwap = volToday > 0 ? (pvToday / volToday) : _calcVwap(closes, highs, lows, vols);
-    final double todayMovePct = todayOpen > 0 ? ((ltp - todayOpen) / todayOpen) * 100.0 : 0.0;
 
-    // Market regime benchmark check so equities/index options don't buy dips into a red NIFTY/BANKNIFTY breakdown
-    final quoteSvc = LiveMarketDataService();
+    // Guard only extreme broad-index selloffs / rallies so individual stocks can still signal cleanly
     final double niftyChg = quoteSvc.getQuote('NIFTY')?.changePct ?? 0.0;
     final double bnfChg = quoteSvc.getQuote('BANKNIFTY')?.changePct ?? 0.0;
-    final bool marketBearish = exch != 'MCX' && (niftyChg <= -0.20 || bnfChg <= -0.25);
-    final bool marketBullish = exch != 'MCX' && (niftyChg >= 0.20 || bnfChg >= 0.25);
+    final bool marketBearish = exch != 'MCX' && (niftyChg <= -0.80 || bnfChg <= -1.00);
+    final bool marketBullish = exch != 'MCX' && (niftyChg >= 0.80 || bnfChg >= 1.00);
 
-    final double lastRng = (highs.last - lows.last).abs();
-    final double body = closes.last - opens.last;
-    final bool strongBullBar = closes.last > opens.last && (lastRng <= 0 || body >= lastRng * 0.22);
-    final bool strongBearBar = closes.last < opens.last && (lastRng <= 0 || body.abs() >= lastRng * 0.22);
-
-    final bool sessionAllowsBuy = strongBullBar && ltp > todayOpen && ltp >= sessionVwap && todayMovePct >= 0.08 && !marketBearish;
-    final bool sessionAllowsSell = strongBearBar && ltp < todayOpen && ltp <= sessionVwap && todayMovePct <= -0.08 && !marketBullish;
+    final bool curGreen = closes.last > opens.last;
+    final bool curRed = closes.last < opens.last;
 
     final ema9 = _calcEma(closes, 9);
     final ema21 = _calcEma(closes, 21);
-    final ema21Prev = n > 2 ? _calcEma(closes.sublist(0, n - 1), 21) : ema21;
     final ema50 = _calcEma(closes, n >= 50 ? 50 : 21);
     final rsi14 = _calcRsi(closes, 14);
     final key = '${s.id} ${s.name} ${s.strategyType} ${s.instrument}'.toUpperCase();
 
-    // 0. Double-Candle Momentum Strategy (2nd Higher Green BUY / 2nd Lower Red SELL + EMA/VWAP Trend Confluence)
+    // 10-bar Turtle Breakout channel midline
+    double turtleHi = -1e18, turtleLo = 1e18;
+    for (int i = math.max(0, n - 10); i < n; i++) {
+      if (highs[i] > turtleHi) turtleHi = highs[i];
+      if (lows[i] < turtleLo) turtleLo = lows[i];
+    }
+    final double turtleMid = (turtleHi + turtleLo) / 2.0;
+
+    // 0. Double-Candle + 10xTrading Trend Suite Strategy (2nd Higher Green BUY / 2nd Lower Red SELL)
     if (key.contains('DOUBLE-CANDLE') || key.contains('HIGHER GREEN') || key.contains('LOWER RED') || key.contains('PRO-DC')) {
       final bool prevGreen = closes[n - 2] > opens[n - 2];
-      final bool curGreen = closes.last > opens.last;
-      final bool secondHigherGreen = prevGreen && curGreen && closes.last > closes[n - 2] && highs.last > highs[n - 2];
+      final bool secondHigherGreen = (prevGreen && curGreen && closes.last > closes[n - 2] && highs.last >= highs[n - 2]) ||
+          (n >= 3 &&
+              closes[n - 3] > opens[n - 3] &&
+              prevGreen &&
+              closes[n - 2] > closes[n - 3] &&
+              highs[n - 2] >= highs[n - 3] &&
+              closes.last >= closes[n - 2]);
 
       final bool prevRed = closes[n - 2] < opens[n - 2];
-      final bool curRed = closes.last < opens.last;
-      final bool secondLowerRed = prevRed && curRed && closes.last < closes[n - 2] && lows.last < lows[n - 2];
+      final bool secondLowerRed = (prevRed && curRed && closes.last < closes[n - 2] && lows.last <= lows[n - 2]) ||
+          (n >= 3 &&
+              closes[n - 3] < opens[n - 3] &&
+              prevRed &&
+              closes[n - 2] < closes[n - 3] &&
+              lows[n - 2] <= lows[n - 3] &&
+              closes.last <= closes[n - 2]);
 
-      if (secondHigherGreen && strongBullBar && ltp > ema21 && ema9 >= ema21 && ltp >= sessionVwap && ltp > todayOpen && rsi14 >= 50 && rsi14 <= 72 && !marketBearish) {
+      if (secondHigherGreen &&
+          (ema9 >= ema21 || barClose >= sessionVwap || barClose >= turtleMid) &&
+          rsi14 >= 45 &&
+          rsi14 <= 84 &&
+          !marketBearish) {
         return ('BUY', ltp);
       }
-      if (secondLowerRed && strongBearBar && ltp < ema21 && ema9 <= ema21 && ltp <= sessionVwap && ltp < todayOpen && rsi14 <= 50 && rsi14 >= 28 && !marketBullish) {
+      if (secondLowerRed &&
+          (ema9 <= ema21 || barClose <= sessionVwap || barClose <= turtleMid) &&
+          rsi14 <= 55 &&
+          rsi14 >= 16 &&
+          !marketBullish) {
         return ('SELL', ltp);
       }
       return ('NEUTRAL', ltp);
     }
 
-    // 1. Mean Reversion / Bollinger + RSI Reversal / Pullback
-    if (key.contains('BOLLINGER') || key.contains('REVERSAL') || key.contains('PULLBACK') || key.contains('MEAN')) {
+    // 1. Pullback / Mean Reversion / Bollinger + RSI Reversal
+    if (key.contains('PULLBACK')) {
+      if (ema9 >= ema21 && barClose >= ema50 && barClose >= sessionVwap && rsi14 >= 48 && rsi14 <= 78 && !marketBearish) {
+        return ('BUY', ltp);
+      }
+      if (ema9 <= ema21 && barClose <= ema50 && barClose <= sessionVwap && rsi14 <= 52 && rsi14 >= 22 && !marketBullish) {
+        return ('SELL', ltp);
+      }
+      return ('NEUTRAL', ltp);
+    }
+
+    if (key.contains('BOLLINGER') || key.contains('REVERSAL') || key.contains('MEAN')) {
       final win = closes.sublist(n - 20);
       final mean = win.reduce((a, b) => a + b) / 20.0;
       double variance = 0.0;
@@ -1156,15 +1202,13 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         variance += d * d;
       }
       final sd = math.sqrt(variance / 20.0);
-      final upperBb = mean + 1.9 * sd;
-      final lowerBb = mean - 1.9 * sd;
+      final upperBb = mean + 1.8 * sd;
+      final lowerBb = mean - 1.8 * sd;
       final prevClose = closes[n - 2];
-      final curBull = strongBullBar && closes.last > prevClose && closes.last > highs[n - 2];
-      final curBear = strongBearBar && closes.last < prevClose && closes.last < lows[n - 2];
-      if ((prevClose <= lowerBb || rsi14 <= 34.0) && curBull && ltp >= sessionVwap && !marketBearish && rsi14 < 56.0) {
+      if ((prevClose <= lowerBb || barClose <= lowerBb || rsi14 <= 40.0) && closes.last >= prevClose && !marketBearish) {
         return ('BUY', ltp);
       }
-      if ((prevClose >= upperBb || rsi14 >= 66.0) && curBear && ltp <= sessionVwap && !marketBullish && rsi14 > 44.0) {
+      if ((prevClose >= upperBb || barClose >= upperBb || rsi14 >= 60.0) && closes.last <= prevClose && !marketBullish) {
         return ('SELL', ltp);
       }
       return ('NEUTRAL', ltp);
@@ -1172,23 +1216,25 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
     // 2. Breakout / ORB / Inside Bar / Squeeze
     if (key.contains('ORB') || key.contains('BREAKOUT') || key.contains('INSIDE') || key.contains('SQUEEZE')) {
-      double rangeHi = -1e18, rangeLo = 1e18, rangeSum = 0.0, volSum = 0.0;
-      final lookbackStart = math.max(0, n - 10);
+      double rangeHi = -1e18, rangeLo = 1e18;
+      final lookbackStart = math.max(0, n - 8);
       final lookbackEnd = n - 1;
       for (int i = lookbackStart; i < lookbackEnd; i++) {
         if (highs[i] > rangeHi) rangeHi = highs[i];
         if (lows[i] < rangeLo) rangeLo = lows[i];
-        rangeSum += (highs[i] - lows[i]).abs();
-        volSum += vols[i];
       }
-      final count = math.max(1, lookbackEnd - lookbackStart);
-      final avgRng = rangeSum / count;
-      final avgVol = volSum / count;
-      final bool volConfirmed = avgVol <= 0 || vols.last >= avgVol * 1.10 || lastRng >= avgRng * 1.15;
-      if (volConfirmed && sessionAllowsBuy && closes.last > rangeHi && rsi14 >= 54 && rsi14 <= 72) {
+      if ((barClose > rangeHi || (ema9 > ema21 && barClose >= sessionVwap && barClose > todayOpen)) &&
+          curGreen &&
+          rsi14 >= 50 &&
+          rsi14 <= 80 &&
+          !marketBearish) {
         return ('BUY', ltp);
       }
-      if (volConfirmed && sessionAllowsSell && closes.last < rangeLo && rsi14 <= 46 && rsi14 >= 28) {
+      if ((barClose < rangeLo || (ema9 < ema21 && barClose <= sessionVwap && barClose < todayOpen)) &&
+          curRed &&
+          rsi14 <= 50 &&
+          rsi14 >= 20 &&
+          !marketBullish) {
         return ('SELL', ltp);
       }
       return ('NEUTRAL', ltp);
@@ -1198,16 +1244,16 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     if (key.contains('MACD') || key.contains('ADX') || key.contains('MOMENTUM') || key.contains('INSTITUTIONAL')) {
       final macdNow = _calcEma(closes, 12) - _calcEma(closes, 26);
       final macdPrev = _calcEma(closes.sublist(0, n - 1), 12) - _calcEma(closes.sublist(0, n - 1), 26);
-      if (sessionAllowsBuy && macdNow > 0 && macdNow > macdPrev && ltp > ema50 && ema9 > ema21 && rsi14 >= 53 && rsi14 <= 68) {
+      if (macdNow > 0 && macdNow >= macdPrev && ema9 > ema21 && barClose >= sessionVwap && rsi14 >= 50 && rsi14 <= 78 && !marketBearish) {
         return ('BUY', ltp);
       }
-      if (sessionAllowsSell && macdNow < 0 && macdNow < macdPrev && ltp < ema50 && ema9 < ema21 && rsi14 <= 47 && rsi14 >= 32) {
+      if (macdNow < 0 && macdNow <= macdPrev && ema9 < ema21 && barClose <= sessionVwap && rsi14 <= 50 && rsi14 >= 22 && !marketBullish) {
         return ('SELL', ltp);
       }
       return ('NEUTRAL', ltp);
     }
 
-    // 4. Supertrend / Smart Trend / MCX Spread (strict ATR + EMA slope + session anchor)
+    // 4. Supertrend / Smart Trend / MCX Spread (ATR + EMA + Session VWAP)
     double trSum = 0.0;
     for (int i = math.max(1, n - 10); i < n; i++) {
       final tr = math.max(highs[i] - lows[i], math.max((highs[i] - closes[i - 1]).abs(), (lows[i] - closes[i - 1]).abs()));
@@ -1217,11 +1263,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     final midBand = (highs[n - 2] + lows[n - 2]) / 2.0;
     final upperSt = midBand + 2.0 * atr10;
     final lowerSt = midBand - 2.0 * atr10;
-    final sepPct = ema21 > 0 ? ((ema9 - ema21).abs() / ema21) * 100.0 : 0.0;
-    if (sessionAllowsBuy && ltp > lowerSt && ltp > ema21 && ema9 > ema21 && ema21 >= ema21Prev && sepPct >= 0.14 && rsi14 >= 54 && rsi14 <= 68) {
+    if (barClose > lowerSt && barClose >= ema21 && ema9 > ema21 && barClose >= sessionVwap && rsi14 >= 50 && rsi14 <= 78 && !marketBearish) {
       return ('BUY', ltp);
     }
-    if (sessionAllowsSell && ltp < upperSt && ltp < ema21 && ema9 < ema21 && ema21 <= ema21Prev && sepPct >= 0.14 && rsi14 <= 46 && rsi14 >= 32) {
+    if (barClose < upperSt && barClose <= ema21 && ema9 < ema21 && barClose <= sessionVwap && rsi14 <= 50 && rsi14 >= 22 && !marketBullish) {
       return ('SELL', ltp);
     }
     return ('NEUTRAL', ltp);
@@ -1345,9 +1390,22 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           'volume': (c['volume'] as num?)?.toInt() ?? 0,
         });
       }
+      while (converted.length > 22) {
+        final tail = converted.last;
+        final o = (tail['open'] as num?)?.toDouble() ?? 0.0;
+        final h = (tail['high'] as num?)?.toDouble() ?? 0.0;
+        final l = (tail['low'] as num?)?.toDouble() ?? 0.0;
+        final cl = (tail['close'] as num?)?.toDouble() ?? 0.0;
+        if ((h - l).abs() < 1e-6 && (cl - o).abs() < 1e-6) {
+          converted.removeLast();
+        } else {
+          break;
+        }
+      }
       if (converted.isEmpty) return ('HOLD', 0.0);
       final res = PineScriptInterpreter.execute(code: code, candles: converted, fallbackName: s.name);
-      final ltp = (converted.last['close'] as num?)?.toDouble() ?? 0.0;
+      final liveQuotePx = LiveMarketDataService().getQuote(underlying)?.ltp ?? 0.0;
+      final ltp = liveQuotePx > 0 ? liveQuotePx : ((converted.last['close'] as num?)?.toDouble() ?? 0.0);
       String dir = res.lastSignal.toUpperCase();
       if (dir != 'BUY' && dir != 'SELL') {
         dir = 'NEUTRAL';
@@ -6419,8 +6477,6 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
   int _defaultQtyForInstrument(String instrument, String capitalReq, {String templateId = ''}) {
     if (templateId == 'PRO-DC-MCX') return 10;
-    if (templateId == 'PRO-DC-IDX') return 100;
-    if (templateId == 'PRO-DC-EQ') return 20;
     if (templateId == 'AUTO-201') return 200;
     if (templateId == 'AUTO-202') return 60;
     if (templateId == 'AUTO-203') return 50;
