@@ -288,6 +288,7 @@ class _MainDashboardState extends State<MainDashboard> {
     LiveMarketDataService().addListener(_onLiveMarketQuotesUpdated);
     LiveMarketDataService().start();
     StrategyEngineService.ensurePnlMonitorRunning();
+    StrategyEngineService.syncFromServer(force: true);
     StrategyEngineService.lastAutoExitAlert.addListener(_onGlobalStrategyAutoExit);
     _onLiveMarketQuotesUpdated();
     _startMarketLiveTicker();

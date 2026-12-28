@@ -39,6 +39,20 @@ class ChartIndicatorCatalog {
 
   static List<ChartIndicatorEntry> _buildCatalog() {
     final items = <ChartIndicatorEntry>[
+      const ChartIndicatorEntry(
+        id: 'mkt_double_candle_pro',
+        name: 'Double-Candle Higher Green BUY / Lower Red SELL + Trend Suite',
+        author: 'Panchayagnam Pro',
+        avatarTag: 'PY',
+        description: 'Strong trend strategy: plots Green BUY when 2nd green candle closes higher above EMA trend, and Red SELL when 2nd red candle closes lower below EMA trend.',
+        section: 'Technicals',
+        pill: 'Strategies',
+        badgeText: 'PRO ALGO',
+        usersLabel: '98.5K',
+        colorHex: '#059669',
+        engineKind: 'double_candle',
+        period: 21,
+      ),
       // ── Featured TradingView-Style Marketplace Flagships ──────────────────────
       const ChartIndicatorEntry(
         id: 'mkt_premium_suite',

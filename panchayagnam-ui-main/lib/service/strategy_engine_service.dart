@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import '../constants/api_url_constants.dart';
+import '../constants/auth_header_helper.dart';
 import 'copy_trading_engine.dart';
 import 'live_market_data_service.dart';
 
@@ -303,6 +304,16 @@ class StrategyEngineService {
   static final Set<String> _inFlightStrategyIds = <String>{};
   static final Set<String> _inFlightExitStrategyIds = <String>{};
 
+  static Timer? _syncPushTimer;
+  static DateTime? _lastServerSyncAt;
+  static bool _syncFetchInFlight = false;
+  static bool _isApplyingServerState = false;
+
+  static String get _syncTsKey {
+    final uid = CopyTradingEngine.currentPyUserId();
+    return 'py_algo_sync_ts_v1_${uid > 0 ? uid : 0}';
+  }
+
   static String get _storageKey {
     final uid = CopyTradingEngine.currentPyUserId();
     return 'py_user_algo_strategies_v3_${uid > 0 ? uid : 0}';
@@ -366,6 +377,7 @@ class StrategyEngineService {
   static void _writeOrderList(String key, List<Map<String, dynamic>> items) {
     try {
       html.window.localStorage[key] = jsonEncode(items.take(500).toList());
+      _scheduleServerPush();
     } catch (_) {}
   }
 
@@ -487,6 +499,7 @@ class StrategyEngineService {
 
   static void clearPaperOrders() {
     _writeOrderList(_paperOrdersKey, []);
+    _scheduleServerPush(forceReset: true, immediate: true);
     _bumpRevision();
   }
 
@@ -507,11 +520,13 @@ class StrategyEngineService {
         .toList();
     _writeStrategiesRaw(resetList, isPaper: true);
     _inFlightStrategyIds.clear();
+    _scheduleServerPush(forceReset: true, immediate: true);
     _bumpRevision();
   }
 
   static void clearLiveOrders() {
     _writeOrderList(_liveOrdersKey, []);
+    _scheduleServerPush(forceReset: true, immediate: true);
     _bumpRevision();
   }
 
@@ -546,6 +561,7 @@ class StrategyEngineService {
   static void _writePaperPositions(List<Map<String, dynamic>> items) {
     try {
       html.window.localStorage[_paperPositionsKey] = jsonEncode(items);
+      _scheduleServerPush();
     } catch (_) {}
   }
 
@@ -722,8 +738,125 @@ class StrategyEngineService {
       } else {
         html.window.localStorage[k] = 'false';
       }
+      _scheduleServerPush();
       _bumpRevision();
     } catch (_) {}
+  }
+
+  static void _scheduleServerPush({bool forceReset = false, bool immediate = false}) {
+    if (_isApplyingServerState) return;
+    try {
+      final token = (html.window.sessionStorage['auth_token'] ?? '').trim();
+      if (token.isEmpty) return;
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      html.window.localStorage[_syncTsKey] = nowMs.toString();
+      _syncPushTimer?.cancel();
+      if (immediate) {
+        unawaited(pushStateToServer(updatedAtMs: nowMs, forceReset: forceReset));
+      } else {
+        _syncPushTimer = Timer(const Duration(milliseconds: 650), () {
+          unawaited(pushStateToServer(updatedAtMs: nowMs, forceReset: forceReset));
+        });
+      }
+    } catch (_) {}
+  }
+
+  static Future<void> pushStateToServer({int? updatedAtMs, bool forceReset = false}) async {
+    try {
+      final token = (html.window.sessionStorage['auth_token'] ?? '').trim();
+      if (token.isEmpty) return;
+      final ts = updatedAtMs ??
+          (int.tryParse(html.window.localStorage[_syncTsKey] ?? '') ?? DateTime.now().millisecondsSinceEpoch);
+      final payload = <String, dynamic>{
+        'updatedAtMs': ts,
+        if (forceReset) 'forceReset': true,
+        'liveStrategies': html.window.localStorage[_storageKey] ?? '[]',
+        'paperStrategies': html.window.localStorage[_paperStrategiesKey] ?? '[]',
+        'paperPositions': html.window.localStorage[_paperPositionsKey] ?? '[]',
+        'paperOrders': html.window.localStorage[_paperOrdersKey] ?? '[]',
+        'liveOrders': html.window.localStorage[_liveOrdersKey] ?? '[]',
+        'armedLive': html.window.localStorage[_armedKey] == 'true',
+        'armedPaper': html.window.localStorage[_paperArmedKey] == 'true',
+        'paperMode': html.window.localStorage[_paperModeKey] == 'true',
+      };
+      await http
+          .put(
+            Uri.parse('${ApiUrls.baseUrl}/api/v1/user/algo-state'),
+            headers: AuthHeaderHelper.getHeaders(),
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 8));
+    } catch (_) {}
+  }
+
+  static Future<void> syncFromServer({bool force = false}) async {
+    if (_syncFetchInFlight) return;
+    try {
+      final token = (html.window.sessionStorage['auth_token'] ?? '').trim();
+      if (token.isEmpty) return;
+      final now = DateTime.now();
+      if (!force && _lastServerSyncAt != null && now.difference(_lastServerSyncAt!).inSeconds < 10) {
+        return;
+      }
+      _syncFetchInFlight = true;
+      _lastServerSyncAt = now;
+      final resp = await http
+          .get(
+            Uri.parse('${ApiUrls.baseUrl}/api/v1/user/algo-state'),
+            headers: AuthHeaderHelper.getHeaders(),
+          )
+          .timeout(const Duration(seconds: 8));
+      if (resp.statusCode != 200) return;
+      final dec = jsonDecode(resp.body);
+      if (dec is! Map || dec['status'] != 'SUCCESS') return;
+      final int serverTs = (dec['updatedAtMs'] as num?)?.toInt() ?? 0;
+      final state = dec['state'];
+      final int localTs = int.tryParse(html.window.localStorage[_syncTsKey] ?? '') ?? 0;
+      final bool hasLocalData = loadSavedStrategies(isPaper: true).isNotEmpty ||
+          loadSavedStrategies(isPaper: false).isNotEmpty ||
+          loadPaperOrders().isNotEmpty ||
+          loadLiveOrders().isNotEmpty ||
+          loadPaperPositions().isNotEmpty;
+
+      if (state is Map && state.isNotEmpty && serverTs > 0 && (serverTs > localTs || !hasLocalData)) {
+        _isApplyingServerState = true;
+        try {
+          if (state['liveStrategies'] is String) {
+            html.window.localStorage[_storageKey] = state['liveStrategies'] as String;
+          }
+          if (state['paperStrategies'] is String) {
+            html.window.localStorage[_paperStrategiesKey] = state['paperStrategies'] as String;
+          }
+          if (state['paperPositions'] is String) {
+            html.window.localStorage[_paperPositionsKey] = state['paperPositions'] as String;
+          }
+          if (state['paperOrders'] is String) {
+            html.window.localStorage[_paperOrdersKey] = state['paperOrders'] as String;
+          }
+          if (state['liveOrders'] is String) {
+            html.window.localStorage[_liveOrdersKey] = state['liveOrders'] as String;
+          }
+          if (state['armedLive'] is bool) {
+            html.window.localStorage[_armedKey] = (state['armedLive'] as bool) ? 'true' : 'false';
+          }
+          if (state['armedPaper'] is bool) {
+            html.window.localStorage[_paperArmedKey] = (state['armedPaper'] as bool) ? 'true' : 'false';
+          }
+          if (state['paperMode'] is bool) {
+            html.window.localStorage[_paperModeKey] = (state['paperMode'] as bool) ? 'true' : 'false';
+          }
+          html.window.localStorage[_syncTsKey] = serverTs.toString();
+        } finally {
+          _isApplyingServerState = false;
+        }
+        _bumpRevision();
+      } else if (hasLocalData && (serverTs == 0 || localTs > serverTs)) {
+        await pushStateToServer(updatedAtMs: localTs > 0 ? localTs : DateTime.now().millisecondsSinceEpoch);
+      }
+    } catch (_) {
+    } finally {
+      _syncFetchInFlight = false;
+    }
   }
 
   static void ensurePnlMonitorRunning() {
@@ -740,6 +873,7 @@ class StrategyEngineService {
     if (_pnlMonitorTimer != null && _pnlMonitorTimer!.isActive) return;
     _pnlMonitorTimer = Timer.periodic(const Duration(milliseconds: 600), (_) {
       checkOpenStrategyTargetsAndManualCloses();
+      syncFromServer();
     });
   }
 
@@ -905,6 +1039,7 @@ class StrategyEngineService {
     try {
       html.window.localStorage[isPaper ? _paperStrategiesKey : _storageKey] =
           jsonEncode(list.map((e) => e.toJson()).toList());
+      _scheduleServerPush();
     } catch (_) {}
   }
 

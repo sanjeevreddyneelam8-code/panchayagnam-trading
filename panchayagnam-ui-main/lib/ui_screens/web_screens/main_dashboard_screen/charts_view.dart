@@ -1763,6 +1763,45 @@ class _ChartsViewState extends State<ChartsView> {
           }
           pts.add({'time': sortedTimes[i], 'value': double.parse((sum / (i - start + 1)).toStringAsFixed(2))});
         }
+      } else if (script.plotKind == 'double_candle') {
+        final kFast = 2.0 / 10.0;
+        final kSlow = 2.0 / (script.period + 1.0);
+        double eFast = 0.0, eSlow = 0.0;
+        String lastDir = '';
+        for (int i = 0; i < sortedTimes.length; i++) {
+          eFast = i == 0 ? closes[i] : (closes[i] * kFast) + (eFast * (1 - kFast));
+          eSlow = i == 0 ? closes[i] : (closes[i] * kSlow) + (eSlow * (1 - kSlow));
+          pts.add({'time': sortedTimes[i], 'value': double.parse(eSlow.toStringAsFixed(2))});
+          if (i >= math.max(2, script.period)) {
+            final bool prevGreen = closes[i - 1] > opens[i - 1];
+            final bool curGreen = closes[i] > opens[i];
+            final bool higherGreen = prevGreen && curGreen && closes[i] > closes[i - 1] && highs[i] > highs[i - 1];
+            final bool prevRed = closes[i - 1] < opens[i - 1];
+            final bool curRed = closes[i] < opens[i];
+            final bool lowerRed = prevRed && curRed && closes[i] < closes[i - 1] && lows[i] < lows[i - 1];
+            if (higherGreen && closes[i] >= eSlow && eFast >= eSlow && lastDir != 'BUY') {
+              lastDir = 'BUY';
+              markers.add({
+                'time': sortedTimes[i],
+                'position': 'belowBar',
+                'color': '#00C853',
+                'shape': 'arrowUp',
+                'size': 2,
+                'text': 'BUY',
+              });
+            } else if (lowerRed && closes[i] <= eSlow && eFast <= eSlow && lastDir != 'SELL') {
+              lastDir = 'SELL';
+              markers.add({
+                'time': sortedTimes[i],
+                'position': 'aboveBar',
+                'color': '#FF1744',
+                'shape': 'arrowDown',
+                'size': 2,
+                'text': 'SELL',
+              });
+            }
+          }
+        }
       } else {
         final kCust = 2.0 / (script.period + 1.0);
         double ev = 0.0;

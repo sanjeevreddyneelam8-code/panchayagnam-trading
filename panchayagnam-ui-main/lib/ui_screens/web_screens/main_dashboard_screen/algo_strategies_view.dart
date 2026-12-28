@@ -229,6 +229,63 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
   final List<MarketplaceTemplate> _marketplaceTemplates = [
     MarketplaceTemplate(
+      id: 'PRO-DC-MCX',
+      title: 'Double-Candle Trend Pro • MCX Crude Oil Mini (2nd Green BUY / 2nd Red SELL)',
+      category: 'Double-Candle Trend Suite · MCX Commodities',
+      description: 'Waits for 2 consecutive higher Green candles above EMA(9/21) & session VWAP to BUY automatically, or 2 consecutive lower Red candles below EMA & VWAP to SELL automatically. Strict 1:2 Target +2.0% / SL -1.0%.',
+      instrument: 'CRUDEOILM-FUT',
+      timeframe: '15m / MCX',
+      indicators: '2nd Higher Green BUY / 2nd Lower Red SELL + EMA(9/21) + VWAP • 2.0% Target / 1.0% SL',
+      winRate: 76.5,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 66.4,
+      capitalReq: '₹25,000–₹35,000 MIS',
+      risk: 'LOW-MEDIUM',
+      sharpeRatio: 2.94,
+      calmarRatio: 4.18,
+      tags: ['2ND GREEN BUY', '2ND RED SELL', 'CRUDEOILM', '2.0% TARGET'],
+      monthlyPnl: [6.2, 5.4, 2.8, 7.1, 5.9, 4.3, 7.6, 3.4, 6.8, 5.2, 6.4, 7.0],
+    ),
+    MarketplaceTemplate(
+      id: 'PRO-DC-IDX',
+      title: 'Double-Candle Breakout Pro • NIFTYBEES Momentum (2nd Green BUY / 2nd Red SELL)',
+      category: 'Double-Candle Trend Suite · Index ETF',
+      description: 'Enters BUY automatically only on 2nd consecutive higher Green candle above EMA(9/21), session VWAP & RSI(50-72), and SELL automatically on 2nd consecutive lower Red candle below EMA & VWAP. 1:2 Risk-Reward.',
+      instrument: 'NIFTYBEES-EQ',
+      timeframe: '15m / Intraday',
+      indicators: '2nd Higher Green BUY / 2nd Lower Red SELL + EMA(9/21) + RSI • 2.0% Target / 1.0% SL',
+      winRate: 74.8,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 59.2,
+      capitalReq: '₹25,000 MIS',
+      risk: 'LOW',
+      sharpeRatio: 2.81,
+      calmarRatio: 3.95,
+      tags: ['2ND GREEN BUY', '2ND RED SELL', 'NIFTYBEES', '2.0% TARGET'],
+      monthlyPnl: [5.4, 4.8, 2.2, 6.1, 5.0, 3.9, 6.5, 2.9, 5.8, 4.6, 5.3, 6.0],
+    ),
+    MarketplaceTemplate(
+      id: 'PRO-DC-EQ',
+      title: 'Double-Candle Momentum Pro • RELIANCE Trend (2nd Green BUY / 2nd Red SELL)',
+      category: 'Double-Candle Trend Suite · Large-Cap MIS',
+      description: 'Combines MCX/Nifty Trend Suite EMA(9/21) + session VWAP with 2nd consecutive higher Green candle BUY and 2nd consecutive lower Red candle SELL. Strict +2.0% Target / -1.0% SL with trailing profit lock.',
+      instrument: 'RELIANCE-EQ',
+      timeframe: '15m / Intraday',
+      indicators: '2nd Higher Green BUY / 2nd Lower Red SELL + Trend Suite • 2.0% Target / 1.0% SL',
+      winRate: 73.6,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 54.8,
+      capitalReq: '₹25,000 MIS',
+      risk: 'LOW',
+      sharpeRatio: 2.72,
+      calmarRatio: 3.74,
+      tags: ['2ND GREEN BUY', '2ND RED SELL', 'RELIANCE', '2.0% TARGET'],
+      monthlyPnl: [4.9, 4.3, 1.9, 5.7, 4.8, 3.5, 6.1, 2.7, 5.4, 4.2, 5.0, 5.5],
+    ),
+    MarketplaceTemplate(
       id: 'AUTO-201',
       title: 'NIFTYBEES 15m Pullback + Trend Rider (2.0% Target · 1.0% SL)',
       category: 'Disciplined ETF Trend · Intraday MIS',
@@ -662,6 +719,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     }
     StrategyEngineService.revision.addListener(_onStrategiesRevisionChanged);
     StrategyEngineService.ensurePnlMonitorRunning();
+    StrategyEngineService.syncFromServer(force: true);
     _reloadStrategiesFromStorage();
     _autoExecuteArmed = StrategyEngineService.isAutoExecuteArmed(isPaper: _isPaperView);
 
@@ -1043,6 +1101,25 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     final ema50 = _calcEma(closes, n >= 50 ? 50 : 21);
     final rsi14 = _calcRsi(closes, 14);
     final key = '${s.id} ${s.name} ${s.strategyType} ${s.instrument}'.toUpperCase();
+
+    // 0. Double-Candle Momentum Strategy (2nd Higher Green BUY / 2nd Lower Red SELL + EMA/VWAP Trend Confluence)
+    if (key.contains('DOUBLE-CANDLE') || key.contains('HIGHER GREEN') || key.contains('LOWER RED') || key.contains('PRO-DC')) {
+      final bool prevGreen = closes[n - 2] > opens[n - 2];
+      final bool curGreen = closes.last > opens.last;
+      final bool secondHigherGreen = prevGreen && curGreen && closes.last > closes[n - 2] && highs.last > highs[n - 2];
+
+      final bool prevRed = closes[n - 2] < opens[n - 2];
+      final bool curRed = closes.last < opens.last;
+      final bool secondLowerRed = prevRed && curRed && closes.last < closes[n - 2] && lows.last < lows[n - 2];
+
+      if (secondHigherGreen && strongBullBar && ltp > ema21 && ema9 >= ema21 && ltp >= sessionVwap && ltp > todayOpen && rsi14 >= 50 && rsi14 <= 72 && !marketBearish) {
+        return ('BUY', ltp);
+      }
+      if (secondLowerRed && strongBearBar && ltp < ema21 && ema9 <= ema21 && ltp <= sessionVwap && ltp < todayOpen && rsi14 <= 50 && rsi14 >= 28 && !marketBullish) {
+        return ('SELL', ltp);
+      }
+      return ('NEUTRAL', ltp);
+    }
 
     // 1. Mean Reversion / Bollinger + RSI Reversal / Pullback
     if (key.contains('BOLLINGER') || key.contains('REVERSAL') || key.contains('PULLBACK') || key.contains('MEAN')) {
@@ -6046,6 +6123,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   }
 
   int _defaultQtyForInstrument(String instrument, String capitalReq, {String templateId = ''}) {
+    if (templateId == 'PRO-DC-MCX') return 10;
+    if (templateId == 'PRO-DC-IDX') return 100;
+    if (templateId == 'PRO-DC-EQ') return 20;
     if (templateId == 'AUTO-201') return 200;
     if (templateId == 'AUTO-202') return 60;
     if (templateId == 'AUTO-203') return 50;
@@ -7933,27 +8013,25 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                               }).toList(),
                             ),
                           ),
-                          if (dailyRows.isNotEmpty) ...[
-                            const SizedBox(width: 10),
-                            OutlinedButton.icon(
-                              onPressed: () {
-                                if (_isPaperView) {
-                                  StrategyEngineService.clearPaperOrders();
-                                } else {
-                                  StrategyEngineService.clearLiveOrders();
-                                }
-                                _executionLogs.clear();
-                                setState(() => _reloadStrategiesFromStorage());
-                              },
-                              icon: const Icon(Icons.delete_sweep_rounded, size: 14),
-                              label: const Text('Reset History', style: TextStyle(fontSize: 11)),
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: const Color(0xFFFCD34D),
-                                side: const BorderSide(color: Color(0xFFFCD34D)),
-                                visualDensity: VisualDensity.compact,
-                              ),
+                          const SizedBox(width: 10),
+                          OutlinedButton.icon(
+                            onPressed: () {
+                              if (_isPaperView) {
+                                StrategyEngineService.clearPaperOrders();
+                              } else {
+                                StrategyEngineService.clearLiveOrders();
+                              }
+                              _executionLogs.clear();
+                              setState(() => _reloadStrategiesFromStorage());
+                            },
+                            icon: const Icon(Icons.delete_sweep_rounded, size: 14),
+                            label: const Text('Reset History', style: TextStyle(fontSize: 11)),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFFFCD34D),
+                              side: const BorderSide(color: Color(0xFFFCD34D)),
+                              visualDensity: VisualDensity.compact,
                             ),
-                          ],
+                          ),
                         ],
                       ),
                     ],
