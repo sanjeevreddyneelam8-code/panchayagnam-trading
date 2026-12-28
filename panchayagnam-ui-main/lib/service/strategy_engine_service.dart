@@ -128,6 +128,8 @@ class SavedAlgoStrategyRecord {
   });
 
   SavedAlgoStrategyRecord copyWith({
+    String? name,
+    String? indicatorRule,
     String? status,
     String? programCode,
     int? qty,
@@ -147,11 +149,11 @@ class SavedAlgoStrategyRecord {
   }) =>
       SavedAlgoStrategyRecord(
         id: id,
-        name: name,
+        name: name ?? this.name,
         instrument: instrument,
         timeframe: timeframe,
         strategyType: strategyType,
-        indicatorRule: indicatorRule,
+        indicatorRule: indicatorRule ?? this.indicatorRule,
         programCode: programCode ?? this.programCode,
         qty: qty ?? this.qty,
         lotMultiplier: lotMultiplier ?? this.lotMultiplier,

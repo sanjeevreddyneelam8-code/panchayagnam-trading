@@ -750,10 +750,36 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     _strategies
       ..clear()
       ..addAll(savedCustom.map((s) {
-        final matchedTpl = tplByTitle[s.name.trim().toLowerCase()];
+        String resolvedName = s.name
+            .replaceAll(RegExp(r'\(\s*₹\s*1,?500\s*Target[^)]*\)', caseSensitive: false), '(2.0% Target · 1.0% SL)')
+            .replaceAll(RegExp(r'₹\s*1,?500\s*Target\s*[·/•|,-]*\s*₹?\s*700\s*(?:Max\s*)?SL', caseSensitive: false), '2.0% Target · 1.0% SL')
+            .trim();
+        final matchedTpl = tplByTitle[resolvedName.toLowerCase()] ?? tplByTitle[s.name.trim().toLowerCase()];
         int resolvedQty = s.qty;
-        double resolvedTgtInr = s.dailyTargetInr;
-        double resolvedSlInr = s.dailyMaxLossInr;
+        final double effTgtPct = (s.targetPct > 0 && s.targetPct <= 25.0) ? s.targetPct : 2.0;
+        final double effSlPct = (s.stopLossPct > 0 && s.stopLossPct <= 25.0) ? s.stopLossPct : 1.0;
+        final caps = StrategyEngineService.capitalTargets(
+          s.capitalRequired,
+          multiplier: s.lotMultiplier.clamp(1, 25),
+          targetPct: effTgtPct,
+          stopLossPct: effSlPct,
+        );
+        double resolvedTgtInr = caps.targetInr;
+        double resolvedSlInr = caps.slInr;
+        String resolvedRule = s.indicatorRule;
+        final bool hasLegacyRuleText = resolvedRule.contains('1,500') ||
+            resolvedRule.contains('1500') ||
+            RegExp(r'Max\s*SL\s*₹?\s*700', caseSensitive: false).hasMatch(resolvedRule);
+        if (hasLegacyRuleText) {
+          final cleanBaseRule = resolvedRule
+              .replaceAll(RegExp(r'[•·|,-]*\s*Strictly exits on Target[^•\n]*', caseSensitive: false), '')
+              .replaceAll(RegExp(r'₹\s*1,?500\s*Target[^•\n]*', caseSensitive: false), '')
+              .trim();
+          final tgtLabel = '${effTgtPct.toStringAsFixed(1)}% Target (+₹${resolvedTgtInr.round()}) · ${effSlPct.toStringAsFixed(1)}% SL (-₹${resolvedSlInr.round()})';
+          resolvedRule = cleanBaseRule.isNotEmpty ? '$cleanBaseRule • $tgtLabel' : tgtLabel;
+        }
+        bool needsPersist = resolvedName != s.name || resolvedRule != s.indicatorRule ||
+            (s.dailyTargetInr - resolvedTgtInr).abs() >= 1.0 || (s.dailyMaxLossInr - resolvedSlInr).abs() >= 1.0;
         if (s.qty <= 1 && !s.instrument.toUpperCase().contains('GOLDM')) {
           final scaledBase = _defaultQtyForInstrument(
             s.instrument,
@@ -762,34 +788,33 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           );
           if (scaledBase > 1) {
             resolvedQty = scaledBase * s.lotMultiplier.clamp(1, 25);
-            final caps = StrategyEngineService.capitalTargets(
-              s.capitalRequired,
-              multiplier: s.lotMultiplier.clamp(1, 25),
-              targetPct: s.targetPct,
-              stopLossPct: s.stopLossPct,
-            );
-            resolvedTgtInr = caps.targetInr;
-            resolvedSlInr = caps.slInr;
-            StrategyEngineService.saveStrategy(
-              s.copyWith(
-                qty: resolvedQty,
-                dailyTargetInr: resolvedTgtInr,
-                dailyMaxLossInr: resolvedSlInr,
-              ),
-              isPaper: _isPaperView,
-            );
+            needsPersist = true;
           }
+        }
+        if (needsPersist) {
+          StrategyEngineService.saveStrategy(
+            s.copyWith(
+              name: resolvedName,
+              indicatorRule: resolvedRule,
+              qty: resolvedQty,
+              targetPct: effTgtPct,
+              stopLossPct: effSlPct,
+              dailyTargetInr: resolvedTgtInr,
+              dailyMaxLossInr: resolvedSlInr,
+            ),
+            isPaper: _isPaperView,
+          );
         }
         if (_isPaperView && resolvedQty > 1) {
           StrategyEngineService.upgradeUndersizedPaperPosition(s.id, resolvedQty);
         }
         return AlgoStrategyModel(
             id: s.id,
-            name: s.name,
+            name: resolvedName,
             instrument: s.instrument,
             timeframe: s.timeframe,
             strategyType: s.strategyType,
-            indicatorRule: s.indicatorRule,
+            indicatorRule: resolvedRule,
             programCode: s.programCode,
             qty: resolvedQty,
             lotMultiplier: s.lotMultiplier,
@@ -5616,6 +5641,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                               Text(
                                 '• ${s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument}',
                                 style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF475569)),
+                              ),
+                              Text(
+                                '• Cap Rule: +${s.targetPct.toStringAsFixed(1)}% (+₹${s.dailyTargetInr.round()}) / -${s.stopLossPct.toStringAsFixed(1)}% (-₹${s.dailyMaxLossInr.round()})',
+                                style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF64748B)),
                               ),
                             ],
                           ),
