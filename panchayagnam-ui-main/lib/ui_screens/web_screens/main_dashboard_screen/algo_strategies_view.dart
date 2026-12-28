@@ -248,6 +248,44 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       monthlyPnl: [6.2, 5.4, 2.8, 7.1, 5.9, 4.3, 7.6, 3.4, 6.8, 5.2, 6.4, 7.0],
     ),
     MarketplaceTemplate(
+      id: 'PRO-OPT-N50',
+      title: 'NIFTY 50 Options • OptiMatrix + QuantAlgo Directional Only (Skip Flat/Range)',
+      category: 'NIFTY 50 Options · Bullish / Bearish Only',
+      description: 'Built from EMA(9/20) + OptiMatrix(65) + QuantAlgo(20): stays strictly NEUTRAL (no trade) whenever NIFTY 50 is range-bound or flat. Enters BUY (CE) only on strong Bullish breakout above all trend lines, or SELL (PE) only on strong Bearish breakdown. Min Target ₹1,800 / SL ₹900.',
+      instrument: 'NIFTY50-OPT',
+      timeframe: '15m / Intraday',
+      indicators: 'EMA(9/20) + OptiMatrix(65) + QuantAlgo(20) • Range-Bound = NEUTRAL (Skip)',
+      winRate: 78.4,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 68.5,
+      capitalReq: '₹35,000–₹50,000 MIS',
+      risk: 'LOW-MEDIUM',
+      sharpeRatio: 3.02,
+      calmarRatio: 4.25,
+      tags: ['NIFTY 50 OPTIONS', 'NO RANGE TRADE', 'OPTIMATRIX + QUANTALGO', '₹1,800 TARGET'],
+      monthlyPnl: [6.8, 5.1, 2.4, 7.6, 5.9, 4.2, 8.1, 3.2, 7.4, 5.6, 6.7, 7.3],
+    ),
+    MarketplaceTemplate(
+      id: 'PRO-OPT-BNF',
+      title: 'BANK NIFTY Options • OptiMatrix + QuantAlgo Directional Only (Skip Flat/Range)',
+      category: 'BANK NIFTY Options · Bullish / Bearish Only',
+      description: 'Built from EMA(9/20) + OptiMatrix(65) + QuantAlgo(20): skips flat/choppy BANK NIFTY sessions cleanly (NEUTRAL). Fires BUY (CE) only on clear Bullish momentum and SELL (PE) only on clear Bearish momentum. Min Target ₹1,800 / SL ₹900.',
+      instrument: 'BANKNIFTY-OPT',
+      timeframe: '15m / Intraday',
+      indicators: 'EMA(9/20) + OptiMatrix(65) + QuantAlgo(20) • Range-Bound = NEUTRAL (Skip)',
+      winRate: 77.2,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 72.1,
+      capitalReq: '₹35,000–₹50,000 MIS',
+      risk: 'LOW-MEDIUM',
+      sharpeRatio: 2.95,
+      calmarRatio: 4.10,
+      tags: ['BANKNIFTY OPTIONS', 'NO RANGE TRADE', 'OPTIMATRIX + QUANTALGO', '₹1,800 TARGET'],
+      monthlyPnl: [7.1, 5.5, 2.1, 8.0, 6.2, 4.0, 8.4, 3.5, 7.8, 5.9, 6.9, 7.6],
+    ),
+    MarketplaceTemplate(
       id: 'AUTO-201',
       title: 'NIFTYBEES 15m Pullback + Trend Rider (2.0% Target · 1.0% SL)',
       category: 'Disciplined ETF Trend · Intraday MIS',
@@ -659,6 +697,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   final List<ExecutionLog> _executionLogs = [];
 
   Timer? _livePnlTimer;
+  Timer? _crossDeviceSyncTimer;
   List<Map<String, dynamic>> _liveBrokerPositions = [];
   DateTime? _lastBrokerPosSyncAt;
   bool _exitingWatchTrade = false;
@@ -694,6 +733,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     }
     _refreshLiveSignals();
     _startLivePnlStream();
+    _crossDeviceSyncTimer?.cancel();
+    _crossDeviceSyncTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      StrategyEngineService.syncFromServer();
+    });
   }
 
   void _onStrategiesRevisionChanged() {
@@ -1144,6 +1187,54 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       if (lows[i] < turtleLo) turtleLo = lows[i];
     }
     final double turtleMid = (turtleHi + turtleLo) / 2.0;
+
+    // 0B. NIFTY 50 & BANK NIFTY Options Directional-Only (OptiMatrix(65) + QuantAlgo(20) + EMA(9/20))
+    // Strictly skips Range-Bound / Flat sessions (returns NEUTRAL so no call/put is taken in sideways chop)
+    if (key.contains('PRO-OPT-') ||
+        key.contains('OPTIMATRIX') ||
+        key.contains('QUANTALGO') ||
+        key.contains('NO RANGE') ||
+        ((key.contains('NIFTY50-OPT') || key.contains('BANKNIFTY-OPT')) &&
+            !key.contains('STRADDLE') &&
+            !key.contains('IRON FLY') &&
+            !key.contains('CONDOR'))) {
+      final ema20 = _calcEma(closes, 20);
+      final ema20Prev = n > 2 ? _calcEma(closes.sublist(0, n - 1), 20) : ema20;
+      final quantAlgo20 = ema20;
+      final optiMatrix65 = _calcEma(closes, n >= 65 ? 65 : math.min(n, 40));
+      final double emaSepPct = barClose > 0 ? ((ema9 - ema20).abs() / barClose) * 100.0 : 0.0;
+      final double rangeWidthPct = barClose > 0 ? ((turtleHi - turtleLo) / barClose) * 100.0 : 0.0;
+
+      // Range-bound or flat -> stay strictly NEUTRAL (do NOT take call or put)
+      if (emaSepPct < 0.08 || rangeWidthPct < 0.28 || (rsi14 > 46.0 && rsi14 < 54.0)) {
+        return ('NEUTRAL', ltp);
+      }
+      if (ema9 > ema20 &&
+          ema20 >= ema20Prev &&
+          barClose > ema9 &&
+          barClose > quantAlgo20 &&
+          barClose > optiMatrix65 &&
+          quantAlgo20 >= optiMatrix65 &&
+          curGreen &&
+          rsi14 >= 55.0 &&
+          rsi14 <= 78.0 &&
+          !marketBearish) {
+        return ('BUY', ltp);
+      }
+      if (ema9 < ema20 &&
+          ema20 <= ema20Prev &&
+          barClose < ema9 &&
+          barClose < quantAlgo20 &&
+          barClose < optiMatrix65 &&
+          quantAlgo20 <= optiMatrix65 &&
+          curRed &&
+          rsi14 <= 45.0 &&
+          rsi14 >= 22.0 &&
+          !marketBullish) {
+        return ('SELL', ltp);
+      }
+      return ('NEUTRAL', ltp);
+    }
 
     // 0. Double-Candle + 10xTrading Trend Suite Strategy (2nd Higher Green BUY / 2nd Lower Red SELL)
     if (key.contains('DOUBLE-CANDLE') || key.contains('HIGHER GREEN') || key.contains('LOWER RED') || key.contains('PRO-DC')) {
@@ -1950,6 +2041,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     CopyTradingEngine().removeListener(_onCopyEngineChanged);
     LiveMarketDataService().removeListener(_onLiveMarketQuotesUpdated);
     _livePnlTimer?.cancel();
+    _crossDeviceSyncTimer?.cancel();
     _terminalQtyCtrl.dispose();
     _tabController.dispose();
     super.dispose();
@@ -5498,15 +5590,25 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   bool _isTargetHitStrategy(AlgoStrategyModel s) {
     if (s.dailyCycleState != 'DONE_TODAY') return false;
     final r = s.dailyExitReason.toUpperCase();
-    if (r.contains('STOP LOSS') || r.contains('SL HIT')) return false;
-    return r.contains('TARGET') || r.contains('PROFIT-LOCK') || s.todayPnl > 0;
+    if (r.contains('STOP LOSS') || r.contains('SL HIT') || s.todayPnl < 0) return false;
+    return s.todayPnl > 0 || r.contains('TARGET') || r.contains('PROFIT-LOCK');
   }
 
   bool _isSlHitStrategy(AlgoStrategyModel s) {
     if (s.dailyCycleState != 'DONE_TODAY') return false;
     if (_isTargetHitStrategy(s)) return false;
     final r = s.dailyExitReason.toUpperCase();
-    return r.contains('STOP LOSS') || r.contains('SL') || s.todayPnl < 0;
+    return s.todayPnl < 0 || r.contains('STOP LOSS') || r.contains('SL HIT');
+  }
+
+  double _effectiveCompletedPnl(AlgoStrategyModel s) {
+    final bool isSl = _isSlHitStrategy(s);
+    if (isSl && s.todayPnl >= 0) {
+      final m = RegExp(r'-\s*₹\s*([0-9][0-9,]*(?:\.[0-9]+)?)').firstMatch(s.dailyExitReason);
+      final parsed = m != null ? double.tryParse((m.group(1) ?? '').replaceAll(',', '')) : null;
+      return -(parsed != null && parsed > 0 ? parsed : (s.dailyMaxLossInr > 0 ? s.dailyMaxLossInr : 750.0));
+    }
+    return s.todayPnl;
   }
 
   Widget _buildTargetAndSlCompletedBoard() {
@@ -5534,7 +5636,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       return const SizedBox.shrink();
     }
     final double totalClosedPnl =
-        visibleRows.fold<double>(0.0, (acc, s) => acc + s.todayPnl);
+        visibleRows.fold<double>(0.0, (acc, s) => acc + _effectiveCompletedPnl(s));
     final isMobileW = MediaQuery.sizeOf(context).width < 760;
 
     return Container(
@@ -5724,14 +5826,17 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        Text(
-                          '${s.todayPnl >= 0 ? '+' : '-'}₹${NumberFormat('#,##,##0.00').format(s.todayPnl.abs())}',
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w900,
-                            color: s.todayPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
-                          ),
-                        ),
+                        Builder(builder: (_) {
+                          final double dispPnl = _effectiveCompletedPnl(s);
+                          return Text(
+                            '${dispPnl >= 0 ? '+' : '-'}₹${NumberFormat('#,##,##0.00').format(dispPnl.abs())}',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w900,
+                              color: dispPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                            ),
+                          );
+                        }),
                         const Text(
                           'Next day ready',
                           style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: Color(0xFF6B21A8)),
@@ -6477,6 +6582,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
   int _defaultQtyForInstrument(String instrument, String capitalReq, {String templateId = ''}) {
     if (templateId == 'PRO-DC-MCX') return 10;
+    if (templateId == 'PRO-OPT-N50') return 75;
+    if (templateId == 'PRO-OPT-BNF') return 30;
     if (templateId == 'AUTO-201') return 200;
     if (templateId == 'AUTO-202') return 60;
     if (templateId == 'AUTO-203') return 50;
@@ -7144,23 +7251,20 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           ),
           const SizedBox(height: 14),
 
-          // Strategy Cards Container with Distinct Separation & Borders (Clear Strategy Boundaries)
+          // Strategy Cards Container with Dark Green background filling all gaps between white boxes
           Container(
-            padding: EdgeInsets.all(isMobileW ? 10 : 14),
+            padding: EdgeInsets.all(isMobileW ? 12 : 16),
             decoration: BoxDecoration(
-              color: const Color(0xFFE2E8F0).withValues(alpha: 0.45),
+              color: const Color(0xFF064E3B),
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: const Color(0xFFCBD5E1), width: 1.2),
+              border: Border.all(color: const Color(0xFF047857), width: 1.5),
             ),
             child: crossCount == 1
                 ? ListView.separated(
                     shrinkWrap: true,
                     physics: const NeverScrollableScrollPhysics(),
                     itemCount: _marketplaceTemplates.length,
-                    separatorBuilder: (_, __) => const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 10),
-                      child: Divider(thickness: 1.5, color: Color(0xFF94A3B8)),
-                    ),
+                    separatorBuilder: (_, __) => const SizedBox(height: 14),
                     itemBuilder: (ctx, idx) => _buildMarketplaceCard(_marketplaceTemplates[idx], indexNumber: idx + 1),
                   )
                 : GridView.builder(

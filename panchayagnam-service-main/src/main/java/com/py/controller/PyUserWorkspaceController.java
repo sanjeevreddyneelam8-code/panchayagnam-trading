@@ -85,6 +85,25 @@ public class PyUserWorkspaceController {
         cleanState.remove("forceReset");
         cleanState.put("updatedAtMs", incomingTs);
 
+        if (!forceReset && existing != null && existing.getStateJson() != null && !existing.getStateJson().isBlank()) {
+            try {
+                Map<String, Object> prevMap = MAPPER.readValue(existing.getStateJson(), new TypeReference<>() {});
+                long prevArmedLiveTs = prevMap.get("armedLiveUpdatedAtMs") instanceof Number n ? n.longValue() : 0L;
+                long inArmedLiveTs = cleanState.get("armedLiveUpdatedAtMs") instanceof Number n ? n.longValue() : 0L;
+                if (prevArmedLiveTs > inArmedLiveTs && prevMap.containsKey("armedLive")) {
+                    cleanState.put("armedLive", prevMap.get("armedLive"));
+                    cleanState.put("armedLiveUpdatedAtMs", prevArmedLiveTs);
+                }
+                long prevArmedPaperTs = prevMap.get("armedPaperUpdatedAtMs") instanceof Number n ? n.longValue() : 0L;
+                long inArmedPaperTs = cleanState.get("armedPaperUpdatedAtMs") instanceof Number n ? n.longValue() : 0L;
+                if (prevArmedPaperTs > inArmedPaperTs && prevMap.containsKey("armedPaper")) {
+                    cleanState.put("armedPaper", prevMap.get("armedPaper"));
+                    cleanState.put("armedPaperUpdatedAtMs", prevArmedPaperTs);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
         PyUserAlgoWorkspace target = existing != null ? existing : new PyUserAlgoWorkspace();
         target.setPyUserId(user.getId());
         target.setUpdatedAtMs(incomingTs);

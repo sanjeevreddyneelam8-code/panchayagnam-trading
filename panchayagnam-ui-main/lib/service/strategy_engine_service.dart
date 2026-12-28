@@ -316,6 +316,22 @@ class StrategyEngineService {
     return 'py_algo_sync_ts_v1_${uid > 0 ? uid : 0}';
   }
 
+  static String get _armedLiveTsKey {
+    final uid = CopyTradingEngine.currentPyUserId();
+    return 'py_armed_live_ts_v1_${uid > 0 ? uid : 0}';
+  }
+
+  static String get _armedPaperTsKey {
+    final uid = CopyTradingEngine.currentPyUserId();
+    return 'py_armed_paper_ts_v1_${uid > 0 ? uid : 0}';
+  }
+
+  static int _lastKnownServerTs = 0;
+  static int _lastKnownServerArmedLiveTs = 0;
+  static int _lastKnownServerArmedPaperTs = 0;
+  static bool? _lastKnownServerArmedLive;
+  static bool? _lastKnownServerArmedPaper;
+
   static String get _storageKey {
     final uid = CopyTradingEngine.currentPyUserId();
     return 'py_user_algo_strategies_v3_${uid > 0 ? uid : 0}';
@@ -363,50 +379,86 @@ class StrategyEngineService {
 
   static String get _paperSanitizedKey {
     final uid = CopyTradingEngine.currentPyUserId();
-    return 'py_paper_sanitized_v4_${uid > 0 ? uid : 0}';
+    return 'py_paper_sanitized_v5_${uid > 0 ? uid : 0}';
+  }
+
+  static double? _parseInrFromReason(String reason) {
+    final m = RegExp(r'([+-])?\s*₹\s*([0-9][0-9,]*(?:\.[0-9]+)?)').firstMatch(reason);
+    if (m == null) return null;
+    final val = double.tryParse((m.group(2) ?? '').replaceAll(',', ''));
+    if (val == null) return null;
+    return m.group(1) == '-' ? -val : val;
   }
 
   static List<Map<String, dynamic>> loadPaperOrders() {
     final items = _loadOrderList(_paperOrdersKey);
-    if (items.isEmpty) return items;
     if (html.window.localStorage[_paperSanitizedKey] == '1') {
       return items;
     }
     try {
       final paperStrats = loadSavedStrategies(isPaper: true);
       final stratMap = {for (final s in paperStrats) s.id: s};
-      bool changed = false;
+      bool ordersChanged = false;
+      bool stratsChanged = false;
       final today = todayIstDate();
-      final Map<String, double> repairedTodayPnl = {};
+
+      // 1. Ensure DONE_TODAY strategies have consistent P&L sign matching dailyExitReason
+      for (int i = 0; i < paperStrats.length; i++) {
+        final s = paperStrats[i];
+        if (s.dailyCycleState != 'DONE_TODAY') continue;
+        final reasonUpper = s.dailyExitReason.toUpperCase();
+        final bool isSl = reasonUpper.contains('STOP LOSS') || reasonUpper.contains('SL HIT') || reasonUpper.contains('(-₹');
+        final bool isTgt = !isSl && (reasonUpper.contains('TARGET') || reasonUpper.contains('PROFIT-LOCK'));
+        if (isSl && s.realizedTodayPnl >= 0) {
+          final parsed = _parseInrFromReason(s.dailyExitReason);
+          final double fixedSl = (parsed != null && parsed < 0)
+              ? parsed
+              : -(s.dailyMaxLossInr > 0 ? s.dailyMaxLossInr : 750.0);
+          paperStrats[i] = s.copyWith(realizedTodayPnl: fixedSl);
+          stratsChanged = true;
+        } else if (isTgt && s.realizedTodayPnl <= 0) {
+          final parsed = _parseInrFromReason(s.dailyExitReason);
+          final double fixedTgt = (parsed != null && parsed > 0)
+              ? parsed
+              : (s.dailyTargetInr > 0 ? s.dailyTargetInr : 1500.0);
+          paperStrats[i] = s.copyWith(realizedTodayPnl: fixedTgt);
+          stratsChanged = true;
+        }
+      }
+
+      // 2. Clamp corrupted lakhs glitch orders AND align today's latest SL-exited order sign
+      final updatedStratMap = {for (final s in paperStrats) s.id: s};
       for (int i = 0; i < items.length; i++) {
         final o = items[i];
         final rawPnl = (o['pnl'] as num?)?.toDouble();
         if (rawPnl == null) continue;
         final sid = (o['strategyId'] ?? '').toString();
-        final s = stratMap[sid];
+        final s = updatedStratMap[sid];
         final double capTgt = (s != null && s.dailyTargetInr > 0) ? s.dailyTargetInr : 2000.0;
         final double capSl = (s != null && s.dailyMaxLossInr > 0) ? s.dailyMaxLossInr : 1000.0;
-        if (rawPnl > capTgt * 2.5 || rawPnl < -capSl * 2.5 || rawPnl.abs() > 15000.0) {
+        final bool stratDoneSlToday = s != null &&
+            s.dailyCycleState == 'DONE_TODAY' &&
+            s.lastTradeDate == today &&
+            (o['date'] ?? '').toString() == today &&
+            (s.dailyExitReason.toUpperCase().contains('STOP LOSS') || s.dailyExitReason.toUpperCase().contains('SL'));
+
+        if (stratDoneSlToday && rawPnl > 0 && s.realizedTodayPnl < 0) {
+          o['pnl'] = s.realizedTodayPnl;
+          o['remarks'] = '${s.dailyExitReason} • Normalized';
+          ordersChanged = true;
+        } else if (rawPnl > capTgt * 2.5 || rawPnl < -capSl * 2.5 || rawPnl.abs() > 15000.0) {
           final double clamped = rawPnl >= 0 ? capTgt : -capSl;
           o['pnl'] = clamped;
           o['remarks'] = '${rawPnl >= 0 ? "Target Reached" : "Stop Loss Reached"} (${clamped >= 0 ? "+" : "-"}₹${clamped.abs().toStringAsFixed(0)}) • Bracket Normalized';
-          changed = true;
-          if ((o['date'] ?? '').toString() == today && sid.isNotEmpty) {
-            repairedTodayPnl[sid] = (repairedTodayPnl[sid] ?? 0.0) + clamped;
-          }
+          ordersChanged = true;
         }
       }
-      if (changed) {
+
+      if (ordersChanged) {
         _writeOrderList(_paperOrdersKey, items);
-        if (repairedTodayPnl.isNotEmpty) {
-          for (int i = 0; i < paperStrats.length; i++) {
-            final rep = repairedTodayPnl[paperStrats[i].id];
-            if (rep != null) {
-              paperStrats[i] = paperStrats[i].copyWith(realizedTodayPnl: rep);
-            }
-          }
-          _writeStrategiesRaw(paperStrats, isPaper: true);
-        }
+      }
+      if (stratsChanged) {
+        _writeStrategiesRaw(paperStrats, isPaper: true);
       }
       html.window.localStorage[_paperSanitizedKey] = '1';
     } catch (_) {}
@@ -785,20 +837,131 @@ class StrategyEngineService {
   static void setAutoExecuteArmed(bool armed, {bool isPaper = false}) {
     try {
       final k = isPaper ? _paperArmedKey : _armedKey;
-      if (armed) {
-        html.window.localStorage[k] = 'true';
-        ensurePnlMonitorRunning();
+      final tsKey = isPaper ? _armedPaperTsKey : _armedLiveTsKey;
+      final int localTs = int.tryParse(html.window.localStorage[_syncTsKey] ?? '') ?? 0;
+      final int toggleTs = math.max(
+        DateTime.now().millisecondsSinceEpoch,
+        math.max(_lastKnownServerTs, localTs) + 10,
+      );
+      html.window.localStorage[k] = armed ? 'true' : 'false';
+      html.window.localStorage[tsKey] = toggleTs.toString();
+      if (isPaper) {
+        _lastKnownServerArmedPaper = armed;
+        _lastKnownServerArmedPaperTs = toggleTs;
       } else {
-        html.window.localStorage[k] = 'false';
+        _lastKnownServerArmedLive = armed;
+        _lastKnownServerArmedLiveTs = toggleTs;
       }
-      _scheduleServerPush();
+      if (armed) {
+        ensurePnlMonitorRunning();
+      }
+      _syncPushTimer?.cancel();
       _bumpRevision();
+      unawaited(_pushArmedToggleNow(isPaper: isPaper, armed: armed, toggleTs: toggleTs));
+    } catch (_) {}
+  }
+
+  static Future<void> _pushArmedToggleNow({
+    required bool isPaper,
+    required bool armed,
+    required int toggleTs,
+  }) async {
+    try {
+      final token = (html.window.sessionStorage['auth_token'] ?? '').trim();
+      if (token.isEmpty) return;
+
+      // Read current server workspace first so toggling ON/OFF on this laptop never overwrites
+      // strategies/orders changed on another laptop, and wins cleanly over clock skew.
+      Map<String, dynamic> merged = {
+        'liveStrategies': html.window.localStorage[_storageKey] ?? '[]',
+        'paperStrategies': html.window.localStorage[_paperStrategiesKey] ?? '[]',
+        'paperPositions': html.window.localStorage[_paperPositionsKey] ?? '[]',
+        'paperOrders': html.window.localStorage[_paperOrdersKey] ?? '[]',
+        'liveOrders': html.window.localStorage[_liveOrdersKey] ?? '[]',
+        'armedLive': html.window.localStorage[_armedKey] == 'true',
+        'armedPaper': html.window.localStorage[_paperArmedKey] == 'true',
+        'paperMode': html.window.localStorage[_paperModeKey] == 'true',
+      };
+      int srvTs = 0;
+      try {
+        final getResp = await http
+            .get(Uri.parse('${ApiUrls.baseUrl}/api/v1/user/algo-state'), headers: AuthHeaderHelper.getHeaders())
+            .timeout(const Duration(seconds: 6));
+        if (getResp.statusCode == 200) {
+          final dec = jsonDecode(getResp.body);
+          if (dec is Map && dec['status'] == 'SUCCESS') {
+            srvTs = (dec['updatedAtMs'] as num?)?.toInt() ?? 0;
+            if (dec['state'] is Map) {
+              merged.addAll(Map<String, dynamic>.from(dec['state'] as Map));
+            }
+          }
+        }
+      } catch (_) {}
+
+      final int effectiveTs = math.max(toggleTs, srvTs + 10);
+      final tsKey = isPaper ? _armedPaperTsKey : _armedLiveTsKey;
+      html.window.localStorage[tsKey] = effectiveTs.toString();
+      merged['updatedAtMs'] = effectiveTs;
+      if (isPaper) {
+        merged['armedPaper'] = armed;
+        merged['armedPaperUpdatedAtMs'] = effectiveTs;
+        _lastKnownServerArmedPaper = armed;
+        _lastKnownServerArmedPaperTs = effectiveTs;
+      } else {
+        merged['armedLive'] = armed;
+        merged['armedLiveUpdatedAtMs'] = effectiveTs;
+        _lastKnownServerArmedLive = armed;
+        _lastKnownServerArmedLiveTs = effectiveTs;
+      }
+
+      final putResp = await http
+          .put(
+            Uri.parse('${ApiUrls.baseUrl}/api/v1/user/algo-state'),
+            headers: AuthHeaderHelper.getHeaders(),
+            body: jsonEncode(merged),
+          )
+          .timeout(const Duration(seconds: 8));
+      if (putResp.statusCode == 200) {
+        final pDec = jsonDecode(putResp.body);
+        if (pDec is Map && pDec['ignoredStale'] == true) {
+          final int serverTopTs = (pDec['updatedAtMs'] as num?)?.toInt() ?? effectiveTs;
+          final int retryTs = serverTopTs + 15;
+          merged['updatedAtMs'] = retryTs;
+          if (isPaper) {
+            merged['armedPaperUpdatedAtMs'] = retryTs;
+            _lastKnownServerArmedPaperTs = retryTs;
+          } else {
+            merged['armedLiveUpdatedAtMs'] = retryTs;
+            _lastKnownServerArmedLiveTs = retryTs;
+          }
+          html.window.localStorage[tsKey] = retryTs.toString();
+          final retryResp = await http
+              .put(
+                Uri.parse('${ApiUrls.baseUrl}/api/v1/user/algo-state'),
+                headers: AuthHeaderHelper.getHeaders(),
+                body: jsonEncode(merged),
+              )
+              .timeout(const Duration(seconds: 8));
+          if (retryResp.statusCode == 200) {
+            _lastKnownServerTs = retryTs;
+            html.window.localStorage[_syncTsKey] = retryTs.toString();
+          }
+        } else {
+          _lastKnownServerTs = effectiveTs;
+          html.window.localStorage[_syncTsKey] = effectiveTs.toString();
+        }
+      }
     } catch (_) {}
   }
 
   static Future<void> syncForCurrentUser() async {
     _lastServerSyncAt = null;
     _syncFetchInFlight = false;
+    _lastKnownServerTs = 0;
+    _lastKnownServerArmedLiveTs = 0;
+    _lastKnownServerArmedPaperTs = 0;
+    _lastKnownServerArmedLive = null;
+    _lastKnownServerArmedPaper = null;
     await syncFromServer(force: true);
   }
 
@@ -806,6 +969,11 @@ class StrategyEngineService {
     _syncPushTimer?.cancel();
     _lastServerSyncAt = null;
     _syncFetchInFlight = false;
+    _lastKnownServerTs = 0;
+    _lastKnownServerArmedLiveTs = 0;
+    _lastKnownServerArmedPaperTs = 0;
+    _lastKnownServerArmedLive = null;
+    _lastKnownServerArmedPaper = null;
     _inFlightStrategyIds.clear();
     _inFlightExitStrategyIds.clear();
     _bumpRevision();
@@ -820,7 +988,7 @@ class StrategyEngineService {
     try {
       final token = (html.window.sessionStorage['auth_token'] ?? '').trim();
       if (token.isEmpty) return;
-      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final nowMs = math.max(DateTime.now().millisecondsSinceEpoch, _lastKnownServerTs + 5);
       _syncPushTimer?.cancel();
       if (immediate) {
         unawaited(pushStateToServer(updatedAtMs: nowMs, forceReset: forceReset));
@@ -836,7 +1004,12 @@ class StrategyEngineService {
     try {
       final token = (html.window.sessionStorage['auth_token'] ?? '').trim();
       if (token.isEmpty) return;
-      final ts = updatedAtMs ?? DateTime.now().millisecondsSinceEpoch;
+      final ts = updatedAtMs ?? math.max(DateTime.now().millisecondsSinceEpoch, _lastKnownServerTs + 5);
+      final int localArmedLiveTs = int.tryParse(html.window.localStorage[_armedLiveTsKey] ?? '') ?? 0;
+      final int localArmedPaperTs = int.tryParse(html.window.localStorage[_armedPaperTsKey] ?? '') ?? 0;
+      final bool useServerLiveArmed = !forceReset && _lastKnownServerArmedLive != null && _lastKnownServerArmedLiveTs > localArmedLiveTs;
+      final bool useServerPaperArmed = !forceReset && _lastKnownServerArmedPaper != null && _lastKnownServerArmedPaperTs > localArmedPaperTs;
+
       final payload = <String, dynamic>{
         'updatedAtMs': ts,
         if (forceReset) 'forceReset': true,
@@ -845,8 +1018,10 @@ class StrategyEngineService {
         'paperPositions': html.window.localStorage[_paperPositionsKey] ?? '[]',
         'paperOrders': html.window.localStorage[_paperOrdersKey] ?? '[]',
         'liveOrders': html.window.localStorage[_liveOrdersKey] ?? '[]',
-        'armedLive': html.window.localStorage[_armedKey] == 'true',
-        'armedPaper': html.window.localStorage[_paperArmedKey] == 'true',
+        'armedLive': useServerLiveArmed ? _lastKnownServerArmedLive! : (html.window.localStorage[_armedKey] == 'true'),
+        'armedPaper': useServerPaperArmed ? _lastKnownServerArmedPaper! : (html.window.localStorage[_paperArmedKey] == 'true'),
+        'armedLiveUpdatedAtMs': useServerLiveArmed ? _lastKnownServerArmedLiveTs : localArmedLiveTs,
+        'armedPaperUpdatedAtMs': useServerPaperArmed ? _lastKnownServerArmedPaperTs : localArmedPaperTs,
         'paperMode': html.window.localStorage[_paperModeKey] == 'true',
         if ((html.window.localStorage['py_custom_indicators_v1'] ?? '').isNotEmpty)
           'chartCustomIndicators': html.window.localStorage['py_custom_indicators_v1'],
@@ -861,6 +1036,23 @@ class StrategyEngineService {
           )
           .timeout(const Duration(seconds: 8));
       if (resp.statusCode == 200) {
+        final dec = jsonDecode(resp.body);
+        if (dec is Map && dec['ignoredStale'] == true) {
+          final int serverTopTs = (dec['updatedAtMs'] as num?)?.toInt() ?? ts;
+          _lastKnownServerTs = serverTopTs;
+          if (forceReset) {
+            payload['updatedAtMs'] = serverTopTs + 15;
+            await http.put(
+              Uri.parse('${ApiUrls.baseUrl}/api/v1/user/algo-state'),
+              headers: AuthHeaderHelper.getHeaders(),
+              body: jsonEncode(payload),
+            );
+          } else {
+            unawaited(syncFromServer(force: true));
+          }
+          return;
+        }
+        _lastKnownServerTs = ts;
         html.window.localStorage[_syncTsKey] = ts.toString();
       }
     } catch (_) {}
@@ -872,7 +1064,7 @@ class StrategyEngineService {
       final token = (html.window.sessionStorage['auth_token'] ?? '').trim();
       if (token.isEmpty) return;
       final now = DateTime.now();
-      if (!force && _lastServerSyncAt != null && now.difference(_lastServerSyncAt!).inSeconds < 10) {
+      if (!force && _lastServerSyncAt != null && now.difference(_lastServerSyncAt!).inMilliseconds < 2000) {
         return;
       }
       _syncFetchInFlight = true;
@@ -887,54 +1079,99 @@ class StrategyEngineService {
       final dec = jsonDecode(resp.body);
       if (dec is! Map || dec['status'] != 'SUCCESS') return;
       final int serverTs = (dec['updatedAtMs'] as num?)?.toInt() ?? 0;
+      if (serverTs > _lastKnownServerTs) _lastKnownServerTs = serverTs;
       final state = dec['state'];
       final int localTs = int.tryParse(html.window.localStorage[_syncTsKey] ?? '') ?? 0;
+      final int localArmedLiveTs = int.tryParse(html.window.localStorage[_armedLiveTsKey] ?? '') ?? 0;
+      final int localArmedPaperTs = int.tryParse(html.window.localStorage[_armedPaperTsKey] ?? '') ?? 0;
       final bool hasLocalData = loadSavedStrategies(isPaper: true).isNotEmpty ||
           loadSavedStrategies(isPaper: false).isNotEmpty ||
           loadPaperOrders().isNotEmpty ||
           loadLiveOrders().isNotEmpty ||
           loadPaperPositions().isNotEmpty;
 
-      if (state is Map && state.isNotEmpty && serverTs > 0 && (serverTs > localTs || !hasLocalData)) {
-        _isApplyingServerState = true;
-        try {
-          if (state['liveStrategies'] is String) {
-            html.window.localStorage[_storageKey] = state['liveStrategies'] as String;
-          }
-          if (state['paperStrategies'] is String) {
-            html.window.localStorage[_paperStrategiesKey] = state['paperStrategies'] as String;
-          }
-          if (state['paperPositions'] is String) {
-            html.window.localStorage[_paperPositionsKey] = state['paperPositions'] as String;
-          }
-          if (state['paperOrders'] is String) {
-            html.window.localStorage[_paperOrdersKey] = state['paperOrders'] as String;
-          }
-          if (state['liveOrders'] is String) {
-            html.window.localStorage[_liveOrdersKey] = state['liveOrders'] as String;
-          }
-          if (state['armedLive'] is bool) {
-            html.window.localStorage[_armedKey] = (state['armedLive'] as bool) ? 'true' : 'false';
-          }
-          if (state['armedPaper'] is bool) {
-            html.window.localStorage[_paperArmedKey] = (state['armedPaper'] as bool) ? 'true' : 'false';
-          }
-          if (state['paperMode'] is bool) {
-            html.window.localStorage[_paperModeKey] = (state['paperMode'] as bool) ? 'true' : 'false';
-          }
-          if (state['chartCustomIndicators'] is String) {
-            html.window.localStorage['py_custom_indicators_v1'] = state['chartCustomIndicators'] as String;
-          }
-          if (state['chartMarketplaceScripts'] is String) {
-            html.window.localStorage['py_marketplace_scripts_v1'] = state['chartMarketplaceScripts'] as String;
-          }
-          html.window.localStorage[_syncTsKey] = serverTs.toString();
-        } finally {
-          _isApplyingServerState = false;
+      if (state is Map && state.isNotEmpty) {
+        final int srvArmedLiveTs = (state['armedLiveUpdatedAtMs'] as num?)?.toInt() ?? serverTs;
+        final int srvArmedPaperTs = (state['armedPaperUpdatedAtMs'] as num?)?.toInt() ?? serverTs;
+        if (state['armedLive'] is bool && srvArmedLiveTs >= _lastKnownServerArmedLiveTs) {
+          _lastKnownServerArmedLive = state['armedLive'] as bool;
+          _lastKnownServerArmedLiveTs = srvArmedLiveTs;
         }
-        _bumpRevision();
-      } else if (hasLocalData && (serverTs == 0 || localTs == 0 || localTs > serverTs)) {
-        await pushStateToServer(updatedAtMs: localTs > 0 ? localTs : DateTime.now().millisecondsSinceEpoch);
+        if (state['armedPaper'] is bool && srvArmedPaperTs >= _lastKnownServerArmedPaperTs) {
+          _lastKnownServerArmedPaper = state['armedPaper'] as bool;
+          _lastKnownServerArmedPaperTs = srvArmedPaperTs;
+        }
+
+        final bool applyFullState = serverTs > 0 && (serverTs > localTs || !hasLocalData);
+        final bool applyArmedLive = state['armedLive'] is bool &&
+            srvArmedLiveTs > 0 &&
+            (srvArmedLiveTs > localArmedLiveTs || (applyFullState && localArmedLiveTs == 0));
+        final bool applyArmedPaper = state['armedPaper'] is bool &&
+            srvArmedPaperTs > 0 &&
+            (srvArmedPaperTs > localArmedPaperTs || (applyFullState && localArmedPaperTs == 0));
+
+        if (applyFullState || applyArmedLive || applyArmedPaper) {
+          bool changedAnything = applyFullState;
+          _isApplyingServerState = true;
+          try {
+            if (applyFullState) {
+              if (state['liveStrategies'] is String) {
+                html.window.localStorage[_storageKey] = state['liveStrategies'] as String;
+              }
+              if (state['paperStrategies'] is String) {
+                html.window.localStorage[_paperStrategiesKey] = state['paperStrategies'] as String;
+              }
+              if (state['paperPositions'] is String) {
+                html.window.localStorage[_paperPositionsKey] = state['paperPositions'] as String;
+              }
+              if (state['paperOrders'] is String) {
+                html.window.localStorage[_paperOrdersKey] = state['paperOrders'] as String;
+              }
+              if (state['liveOrders'] is String) {
+                html.window.localStorage[_liveOrdersKey] = state['liveOrders'] as String;
+              }
+              if (state['paperMode'] is bool) {
+                html.window.localStorage[_paperModeKey] = (state['paperMode'] as bool) ? 'true' : 'false';
+              }
+              if (state['chartCustomIndicators'] is String) {
+                html.window.localStorage['py_custom_indicators_v1'] = state['chartCustomIndicators'] as String;
+              }
+              if (state['chartMarketplaceScripts'] is String) {
+                html.window.localStorage['py_marketplace_scripts_v1'] = state['chartMarketplaceScripts'] as String;
+              }
+              html.window.localStorage[_syncTsKey] = serverTs.toString();
+            }
+            if (applyArmedLive) {
+              final nextVal = (state['armedLive'] as bool) ? 'true' : 'false';
+              if (html.window.localStorage[_armedKey] != nextVal) {
+                changedAnything = true;
+              }
+              html.window.localStorage[_armedKey] = nextVal;
+              html.window.localStorage[_armedLiveTsKey] = srvArmedLiveTs.toString();
+            }
+            if (applyArmedPaper) {
+              final nextVal = (state['armedPaper'] as bool) ? 'true' : 'false';
+              if (html.window.localStorage[_paperArmedKey] != nextVal) {
+                changedAnything = true;
+              }
+              html.window.localStorage[_paperArmedKey] = nextVal;
+              html.window.localStorage[_armedPaperTsKey] = srvArmedPaperTs.toString();
+            }
+          } finally {
+            _isApplyingServerState = false;
+          }
+          if (changedAnything) {
+            if ((html.window.localStorage[_armedKey] == 'true') ||
+                (html.window.localStorage[_paperArmedKey] == 'true')) {
+              ensurePnlMonitorRunning();
+            }
+            _bumpRevision();
+          }
+          return;
+        }
+      }
+      if (hasLocalData && (serverTs == 0 || localTs == 0 || localTs > serverTs)) {
+        await pushStateToServer(updatedAtMs: localTs > 0 ? localTs : math.max(DateTime.now().millisecondsSinceEpoch, serverTs + 5));
       }
     } catch (_) {
     } finally {
@@ -1278,13 +1515,26 @@ class StrategyEngineService {
     bool changed = false;
     for (int i = 0; i < existing.length; i++) {
       if (existing[i].id == id) {
+        double effPnl = pnl ?? existing[i].realizedTodayPnl;
+        final reasonUp = reason.toUpperCase();
+        final bool isSlReason = reasonUp.contains('STOP LOSS') || reasonUp.contains('SL HIT');
+        final bool isTgtReason = !isSlReason && (reasonUp.contains('TARGET') || reasonUp.contains('PROFIT-LOCK'));
+        if (isSlReason && effPnl >= 0) {
+          final parsed = _parseInrFromReason(reason);
+          final slCap = existing[i].dailyMaxLossInr > 0 ? existing[i].dailyMaxLossInr : 750.0;
+          effPnl = (parsed != null && parsed < 0) ? parsed : -slCap;
+        } else if (isTgtReason && effPnl <= 0) {
+          final parsed = _parseInrFromReason(reason);
+          final tgtCap = existing[i].dailyTargetInr > 0 ? existing[i].dailyTargetInr : 1500.0;
+          effPnl = (parsed != null && parsed > 0) ? parsed : tgtCap;
+        }
         existing[i] = existing[i].copyWith(
           status: alsoPause ? 'PAUSED' : existing[i].status,
           lastTradeDate: today,
           dailyCycleState: 'DONE_TODAY',
           dailyExitReason: reason,
           activeSymbol: '',
-          realizedTodayPnl: pnl ?? existing[i].realizedTodayPnl,
+          realizedTodayPnl: effPnl,
         );
         changed = true;
       }
