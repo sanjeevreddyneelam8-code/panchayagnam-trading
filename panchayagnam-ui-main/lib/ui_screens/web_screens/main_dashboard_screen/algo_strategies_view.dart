@@ -778,10 +778,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               ),
               isPaper: _isPaperView,
             );
-            if (_isPaperView) {
-              StrategyEngineService.upgradeUndersizedPaperPosition(s.id, resolvedQty);
-            }
           }
+        }
+        if (_isPaperView && resolvedQty > 1) {
+          StrategyEngineService.upgradeUndersizedPaperPosition(s.id, resolvedQty);
         }
         return AlgoStrategyModel(
             id: s.id,
@@ -5427,6 +5427,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   }
 
   Widget _buildTargetAndSlCompletedBoard() {
+    if (_activeFilter == 'RUNNING' || _activeFilter == 'PAUSED') {
+      return const SizedBox.shrink();
+    }
     final completedToday = _strategies
         .where((s) => s.dailyCycleState == 'DONE_TODAY')
         .toList();
@@ -5439,8 +5442,16 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
     final targets = completedToday.where(_isTargetHitStrategy).toList();
     final stops = completedToday.where(_isSlHitStrategy).toList();
+    final List<AlgoStrategyModel> visibleRows = switch (_activeFilter) {
+      'TARGET HIT' => targets,
+      'SL HIT' => stops,
+      _ => completedToday,
+    };
+    if (visibleRows.isEmpty && !showEmptyNotice) {
+      return const SizedBox.shrink();
+    }
     final double totalClosedPnl =
-        completedToday.fold<double>(0.0, (acc, s) => acc + s.todayPnl);
+        visibleRows.fold<double>(0.0, (acc, s) => acc + s.todayPnl);
     final isMobileW = MediaQuery.sizeOf(context).width < 760;
 
     return Container(
@@ -5541,15 +5552,19 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               ),
             ],
           ),
-          if (completedToday.isEmpty) ...[
+          if (visibleRows.isEmpty) ...[
             const SizedBox(height: 12),
-            const Text(
-              'No strategies have reached Target or Stop Loss yet today. Active trades appear in the Watch box above until Target (+2%) or Stop Loss (-1%) triggers.',
-              style: TextStyle(fontSize: 12, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+            Text(
+              _activeFilter == 'TARGET HIT'
+                  ? 'No strategies have reached Target yet today.'
+                  : (_activeFilter == 'SL HIT'
+                      ? 'No strategies have hit Stop Loss yet today.'
+                      : 'No strategies have reached Target or Stop Loss yet today. Active trades appear in the Watch box until Target (+2%) or Stop Loss (-1%) triggers.'),
+              style: const TextStyle(fontSize: 12, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
             ),
           ] else ...[
             const SizedBox(height: 12),
-            ...completedToday.map((s) {
+            ...visibleRows.map((s) {
               final bool isTgt = _isTargetHitStrategy(s);
               final bool isSl = _isSlHitStrategy(s);
               final Color badgeBg = isTgt
@@ -5853,7 +5868,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               ],
             ),
           ),
-          _buildActiveTradesWatchPanel(),
+          if (_activeFilter == 'ALL' || _activeFilter == 'RUNNING')
+            _buildActiveTradesWatchPanel(),
           _buildTargetAndSlCompletedBoard(),
           const SizedBox(height: 18),
 
