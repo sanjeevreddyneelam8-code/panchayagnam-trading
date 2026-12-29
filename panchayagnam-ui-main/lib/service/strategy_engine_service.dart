@@ -2022,24 +2022,64 @@ class StrategyEngineService {
     return out;
   }
 
+  static double _sanitizePaperOrderPnl(
+    Map<String, dynamic> po,
+    Map<String, SavedAlgoStrategyRecord> stratMap,
+  ) {
+    final raw = (po['pnl'] as num?)?.toDouble();
+    if (raw == null) return 0.0;
+    final sid = (po['strategyId'] ?? '').toString();
+    final s = stratMap[sid];
+    final double capTgt = (s != null && s.dailyTargetInr > 0) ? s.dailyTargetInr : 2500.0;
+    final double capSl = (s != null && s.dailyMaxLossInr > 0) ? s.dailyMaxLossInr : 1000.0;
+    if (raw > capTgt * 2.5 || raw < -capSl * 2.5 || raw.abs() > 15000.0) {
+      return raw >= 0 ? capTgt : -capSl;
+    }
+    return raw;
+  }
+
+  static double _computeSafeOpenPaperPnl(
+    Map<String, dynamic> p,
+    Map<String, SavedAlgoStrategyRecord> stratMap,
+    LiveMarketDataService quoteSvc,
+  ) {
+    final sid = (p['strategyId'] ?? '').toString();
+    final s = stratMap[sid];
+    final canon = canonicalSymbol((p['symbol'] ?? '').toString());
+    final q = quoteSvc.getQuote(canon);
+    final entry = (p['entryPrice'] as num?)?.toDouble() ?? 0.0;
+    final prevLtp = (p['ltp'] as num?)?.toDouble() ?? entry;
+    double ltp = (q != null && q.ltp > 0) ? q.ltp : prevLtp;
+    if (isAnomalousQuote(canon, ltp, entry, prevLtp: prevLtp)) {
+      ltp = isAnomalousQuote(canon, prevLtp, entry) ? entry : prevLtp;
+    }
+    final qty = (p['qty'] as num?)?.toInt() ?? 1;
+    final isBuy = (p['side'] ?? 'BUY').toString().toUpperCase() == 'BUY';
+    double pnl = (ltp > 0 && entry > 0)
+        ? ((isBuy ? (ltp - entry) : (entry - ltp)) * qty)
+        : ((p['pnl'] as num?)?.toDouble() ?? 0.0);
+    final double capTgt = (s != null && s.dailyTargetInr > 0) ? s.dailyTargetInr : 2500.0;
+    final double capSl = (s != null && s.dailyMaxLossInr > 0) ? s.dailyMaxLossInr : 1000.0;
+    if (pnl > capTgt * 1.25) pnl = capTgt;
+    if (pnl < -capSl * 1.25) pnl = -capSl;
+    return pnl;
+  }
+
   static List<DailyPaperPnlSummary> computePaperDailyPnlBreakdown() {
-    final orders = loadPaperOrders();
+    final paperStrats = loadSavedStrategies(isPaper: true);
+    final stratMap = {for (final s in paperStrats) s.id: s};
+    final orders = loadPaperOrders().map((po) {
+      final copy = Map<String, dynamic>.from(po);
+      if (copy['pnl'] != null) {
+        copy['pnl'] = _sanitizePaperOrderPnl(copy, stratMap);
+      }
+      return copy;
+    }).toList();
     final openPos = loadPaperPositions();
     final quoteSvc = LiveMarketDataService();
     double todayOpenM2m = 0.0;
     for (final p in openPos) {
-      final canon = canonicalSymbol((p['symbol'] ?? '').toString());
-      final q = quoteSvc.getQuote(canon);
-      final entry = (p['entryPrice'] as num?)?.toDouble() ?? 0.0;
-      double ltp = (q != null && q.ltp > 0) ? q.ltp : ((p['ltp'] as num?)?.toDouble() ?? entry);
-      if (entry > 0 && ltp > 0 && (ltp / entry < 0.55 || ltp / entry > 1.8)) {
-        ltp = (p['ltp'] as num?)?.toDouble() ?? entry;
-      }
-      final qty = (p['qty'] as num?)?.toInt() ?? 1;
-      final isBuy = (p['side'] ?? 'BUY').toString().toUpperCase() == 'BUY';
-      todayOpenM2m += (ltp > 0 && entry > 0)
-          ? ((isBuy ? (ltp - entry) : (entry - ltp)) * qty)
-          : ((p['pnl'] as num?)?.toDouble() ?? 0.0);
+      todayOpenM2m += _computeSafeOpenPaperPnl(p, stratMap, quoteSvc);
     }
     return _computeDailyPnlBreakdownFromOrders(
       orders,
@@ -2058,9 +2098,10 @@ class StrategyEngineService {
       final q = quoteSvc.getQuote(canon);
       final avg = (g['avgPrice'] as num?)?.toDouble() ?? 0.0;
       final totalQty = (g['totalQty'] as num?)?.toInt() ?? 0;
-      double ltp = (q != null && q.ltp > 0) ? q.ltp : ((g['ltp'] as num?)?.toDouble() ?? avg);
-      if (avg > 0 && ltp > 0 && (ltp / avg < 0.55 || ltp / avg > 1.8)) {
-        ltp = (g['ltp'] as num?)?.toDouble() ?? avg;
+      final prevLtp = (g['ltp'] as num?)?.toDouble() ?? avg;
+      double ltp = (q != null && q.ltp > 0) ? q.ltp : prevLtp;
+      if (isAnomalousQuote(canon, ltp, avg, prevLtp: prevLtp)) {
+        ltp = prevLtp;
       }
       todayOpenM2m += (ltp > 0 && avg > 0)
           ? ((ltp - avg) * totalQty)
@@ -2164,24 +2205,21 @@ class StrategyEngineService {
 
   static List<PaperStrategyPerformance> computePaperStrategyLeaderboard() {
     final paperStrats = loadSavedStrategies(isPaper: true);
-    final orders = loadPaperOrders();
+    final stratMap = {for (final s in paperStrats) s.id: s};
+    final orders = loadPaperOrders().map((po) {
+      final copy = Map<String, dynamic>.from(po);
+      if (copy['pnl'] != null) {
+        copy['pnl'] = _sanitizePaperOrderPnl(copy, stratMap);
+      }
+      return copy;
+    }).toList();
     final openPos = loadPaperPositions();
     final quoteSvc = LiveMarketDataService();
     final Map<String, ({double openPnl, bool inTrade, String sym, String name})> openById = {};
     for (final p in openPos) {
       final sid = (p['strategyId'] ?? '').toString();
       final canon = canonicalSymbol((p['symbol'] ?? '').toString());
-      final q = quoteSvc.getQuote(canon);
-      final entry = (p['entryPrice'] as num?)?.toDouble() ?? 0.0;
-      double ltp = (q != null && q.ltp > 0) ? q.ltp : ((p['ltp'] as num?)?.toDouble() ?? entry);
-      if (entry > 0 && ltp > 0 && (ltp / entry < 0.55 || ltp / entry > 1.8)) {
-        ltp = (p['ltp'] as num?)?.toDouble() ?? entry;
-      }
-      final qty = (p['qty'] as num?)?.toInt() ?? 1;
-      final isBuy = (p['side'] ?? 'BUY').toString().toUpperCase() == 'BUY';
-      final pnl = (ltp > 0 && entry > 0)
-          ? ((isBuy ? (ltp - entry) : (entry - ltp)) * qty)
-          : ((p['pnl'] as num?)?.toDouble() ?? 0.0);
+      final pnl = _computeSafeOpenPaperPnl(p, stratMap, quoteSvc);
       openById[sid] = (
         openPnl: pnl,
         inTrade: true,

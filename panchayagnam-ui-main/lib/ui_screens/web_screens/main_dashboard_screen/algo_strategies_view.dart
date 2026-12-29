@@ -454,8 +454,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       id: 'TMP-003',
       title: 'EMA 9/21 Dynamic Trend Scalper',
       category: 'Equity Momentum Scalping',
-      description: 'Dual EMA crossover scalper for liquid equities (RELIANCE, HDFCBANK, INFY) with +2.0% Target and -1.0% Stop Loss on investment capital.',
-      instrument: 'RELIANCE-EQ',
+      description: 'Dual EMA crossover scalper for liquid equities (BAJFINANCE, RELIANCE, HDFCBANK) with +2.0% Target and -1.0% Stop Loss on investment capital.',
+      instrument: 'BAJFINANCE-EQ',
       timeframe: '5m Scalp',
       indicators: 'EMA(9/21) + RSI(14) > 55 • 2.0% Target / 1.0% SL',
       winRate: 71.0,
@@ -502,8 +502,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       id: 'TMP-006',
       title: 'VWAP Heavyweight Reversion Scalper',
       category: 'Mean Reversion Equity',
-      description: 'Mean reversion algorithm on Nifty 50 stocks at VWAP ± 2σ. Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
-      instrument: 'HDFCBANK-EQ',
+      description: 'Mean reversion algorithm on ICICIBANK at VWAP ± 2σ. Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
+      instrument: 'ICICIBANK-EQ',
       timeframe: '5m Reversion',
       indicators: 'VWAP Bands 2σ + RSI • 2.0% Target / 1.0% SL',
       winRate: 76.8,
@@ -1602,8 +1602,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       final legs = List<Map<String, dynamic>>.from(group['legs'] as List);
       final (int okCount, List<String> failedMsgs) = await CopyTradingEngine().squareOffPositionLegs(legs);
       StrategyEngineService.markSymbolClosedManuallyToday(sym, reason: 'MANUAL_WATCH_EXIT');
+      final canon = StrategyEngineService.canonicalSymbol(sym);
       if (okCount > 0) {
-        final canon = StrategyEngineService.canonicalSymbol(sym);
         final matched = _strategies
             .where((s) => StrategyEngineService.canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument) == canon)
             .firstOrNull;
@@ -1619,7 +1619,13 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           remarks: 'MANUAL_WATCH_EXIT • P&L ${livePnl >= 0 ? "+" : "-"}₹${livePnl.abs().toStringAsFixed(2)}',
           pnl: livePnl,
         );
+        if (failedMsgs.isEmpty && mounted) {
+          setState(() {
+            _liveBrokerPositions.removeWhere((x) => (x['canon'] ?? '') == canon);
+          });
+        }
       }
+      await Future.delayed(const Duration(milliseconds: 900));
       await _refreshLiveBrokerPositions();
       if (!mounted) return;
       setState(() => _reloadStrategiesFromStorage());
@@ -1628,10 +1634,11 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           content: Text(
             failedMsgs.isEmpty
                 ? 'Exited $sym across $okCount/${legs.length} account(s).'
-                : 'Exited $okCount/${legs.length} legs for $sym. Issues: ${failedMsgs.join(" | ")}',
+                : 'Broker did not close $sym (${failedMsgs.join(" | ")}). Check if NSE/MCX is open or holding is CNC/T1.',
           ),
           backgroundColor: failedMsgs.isEmpty ? const Color(0xFF059669) : const Color(0xFFDC2626),
           behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: failedMsgs.isEmpty ? 3 : 6),
         ),
       );
     } finally {
@@ -1661,9 +1668,14 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           ),
         );
       } else {
-        if (_liveBrokerPositions.isNotEmpty) {
+        final algoLiveGroups = _filteredAlgoLivePositions();
+        if (algoLiveGroups.isNotEmpty) {
           StrategyEngineService.pauseAllRunningStrategies(reason: 'SQUARE_ALL_WATCH', isPaper: false);
-          await CopyTradingEngine().emergencySquareOffDetailed();
+          final legs = algoLiveGroups
+              .expand((g) => List<Map<String, dynamic>>.from(g['legs'] as List))
+              .toList();
+          await CopyTradingEngine().squareOffPositionLegs(legs);
+          await Future.delayed(const Duration(milliseconds: 900));
           await _refreshLiveBrokerPositions();
         }
         if (!mounted) return;
@@ -1704,16 +1716,18 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     });
   }
 
-  String _toTradableSymbol(String raw) {
+  String _toTradableSymbol(String raw, {bool isPaper = false}) {
     final up = raw.toUpperCase().replaceAll(' (ETF)', '').trim();
+    if (up == 'NIFTYBEES' || up == 'NIFTYBEES-EQ') return 'NIFTYBEES';
+    if (up == 'BANKBEES' || up == 'BANKBEES-EQ') return 'BANKBEES';
     if (up == 'NIFTY 50' || up == 'NIFTY50' || up == 'NIFTY' || up == 'NIFTY50-INDEX' || up == 'NIFTY50-OPT') {
-      return 'NIFTYBEES';
+      return isPaper ? 'NIFTY' : 'NIFTYBEES';
     }
     if (up == 'BANK NIFTY' || up == 'BANKNIFTY' || up == 'BANKNIFTY-OPT') {
-      return 'BANKBEES';
+      return isPaper ? 'BANKNIFTY' : 'BANKBEES';
     }
     if (up == 'SENSEX' || up == 'SENSEX-OPT' || up == 'SENSEX-INDEX') {
-      return 'NIFTYBEES';
+      return isPaper ? 'SENSEX' : 'NIFTYBEES';
     }
     if (up.startsWith('CRUDEOIL') || up.startsWith('GOLD') || up.startsWith('SILVER') || up.startsWith('NATURALGAS')) {
       final base = up.split(RegExp(r'[- ]')).first;
@@ -1802,7 +1816,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
         final String underlying = _strategyUnderlying(s);
         final String exch = _resolveStrategyExchange(s);
-        final String tradableSymbol = exch == 'MCX' ? underlying : _toTradableSymbol(underlying);
+        final String tradableSymbol = exch == 'MCX' ? underlying : _toTradableSymbol(underlying, isPaper: _effectivePaperMode);
         if (!LiveMarketDataService.isExchangeOpenForSymbol(tradableSymbol, exchange: exch)) {
           continue;
         }
@@ -2241,7 +2255,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
     final String underlying = _strategyUnderlying(strategy);
     final String exch = _resolveStrategyExchange(strategy);
-    final String tradableSymbol = exch == 'MCX' ? underlying : _toTradableSymbol(underlying);
+    final String tradableSymbol = exch == 'MCX' ? underlying : _toTradableSymbol(underlying, isPaper: isPaper);
     if (!LiveMarketDataService.isExchangeOpenForSymbol(tradableSymbol, exchange: exch)) {
       if (showDialogPopup && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -2261,7 +2275,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         ? (_defaultQtyForInstrument(strategy.instrument, strategy.capitalRequired, templateId: strategy.id) *
             strategy.lotMultiplier.clamp(1, 25))
         : strategy.qty;
-    final int qty = baseResolvedQty > 0 ? baseResolvedQty : 1;
+    final int mult = strategy.lotMultiplier.clamp(1, 25);
+    final int qty = isPaper && (tradableSymbol == 'NIFTY' || tradableSymbol == 'BANKNIFTY' || tradableSymbol == 'SENSEX')
+        ? (tradableSymbol == 'NIFTY' ? 2 * mult : 1 * mult)
+        : (baseResolvedQty > 0 ? baseResolvedQty : 1);
     final String prodType = strategy.strategyType.toUpperCase().contains('DELIVERY')
         ? 'DELIVERY'
         : (strategy.strategyType.toUpperCase().contains('CARRY') ? 'CARRYFORWARD' : 'INTRADAY');
@@ -4932,9 +4949,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                       ),
                     ];
                   } else {
-                    final liveDailyList = StrategyEngineService.computeLiveDailyPnlBreakdown(_liveBrokerPositions);
-                    final liveMonthlyList = StrategyEngineService.computePeriodPnlBreakdown('MONTHLY', isPaper: false, liveBrokerPositions: _liveBrokerPositions);
-                    final liveYearlyList = StrategyEngineService.computePeriodPnlBreakdown('YEARLY', isPaper: false, liveBrokerPositions: _liveBrokerPositions);
+                    final algoLivePos = _filteredAlgoLivePositions();
+                    final liveDailyList = StrategyEngineService.computeLiveDailyPnlBreakdown(algoLivePos);
+                    final liveMonthlyList = StrategyEngineService.computePeriodPnlBreakdown('MONTHLY', isPaper: false, liveBrokerPositions: algoLivePos);
+                    final liveYearlyList = StrategyEngineService.computePeriodPnlBreakdown('YEARLY', isPaper: false, liveBrokerPositions: algoLivePos);
                     final todayLiveStr = StrategyEngineService.todayIstDate();
                     final todayLiveRow = liveDailyList.where((d) => d.date == todayLiveStr).firstOrNull;
                     final double todayLivePnl = todayLiveRow?.netPnl ?? totalPnl;
@@ -6112,15 +6130,23 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               ),
             )
           else
-            ListView.separated(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: filtered.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 16),
-              itemBuilder: (ctx, idx) {
-                final s = filtered[idx];
-                return _buildPanchayagnamStrategyCard(s);
-              },
+            Container(
+              padding: EdgeInsets.all(isMobileW ? 12 : 16),
+              decoration: BoxDecoration(
+                color: const Color(0xFF064E3B),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: const Color(0xFF047857), width: 1.5),
+              ),
+              child: ListView.separated(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: filtered.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 16),
+                itemBuilder: (ctx, idx) {
+                  final s = filtered[idx];
+                  return _buildPanchayagnamStrategyCard(s);
+                },
+              ),
             ),
         ],
       ),
@@ -6190,9 +6216,26 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     lossCtrl.dispose();
   }
 
+  List<Map<String, dynamic>> _filteredAlgoLivePositions() {
+    if (_isPaperView) return const <Map<String, dynamic>>[];
+    final today = StrategyEngineService.todayIstDate();
+    final algoSyms = <String>{
+      for (final s in _strategies) ...[
+        StrategyEngineService.canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument),
+        StrategyEngineService.canonicalSymbol(_toTradableSymbol(_strategyUnderlying(s))),
+      ],
+      for (final lo in StrategyEngineService.loadLiveOrders())
+        if ((lo['date'] ?? '').toString() == today && !(lo['status'] ?? '').toString().toUpperCase().contains('REJECT'))
+          StrategyEngineService.canonicalSymbol((lo['symbol'] ?? '').toString()),
+    }..removeWhere((e) => e.isEmpty);
+    return _liveBrokerPositions
+        .where((g) => algoSyms.contains((g['canon'] ?? '').toString()))
+        .toList();
+  }
+
   Widget _buildActiveTradesWatchPanel() {
     final papers = _isPaperView ? StrategyEngineService.loadPaperPositions() : const <Map<String, dynamic>>[];
-    final liveGroups = _isPaperView ? const <Map<String, dynamic>>[] : _liveBrokerPositions;
+    final liveGroups = _filteredAlgoLivePositions();
     final hasLive = liveGroups.isNotEmpty;
     final hasPaper = papers.isNotEmpty;
     if (!hasLive && !hasPaper) return const SizedBox.shrink();

@@ -299,6 +299,7 @@ class _OrdersViewState extends State<OrdersView> {
     final filtered = _orders.where((o) {
       final st = (o['status'] ?? '').toString().toUpperCase();
       final isPaper = o['isPaper'] == true || st.contains('PAPER');
+      if (_filter == 'LIVE' && isPaper) return false;
       if (_filter == 'PAPER' && !isPaper) return false;
       if (_filter == 'COMPLETED' && st != 'COMPLETE' && st != 'COMPLETED' && !isPaper) return false;
       if (_filter == 'REJECTED' && st != 'REJECTED' && st != 'FAILED' && st != 'CANCELLED') return false;
@@ -396,11 +397,15 @@ class _OrdersViewState extends State<OrdersView> {
                 // Filter chips
                 Wrap(
                   spacing: 8,
-                  children: ['ALL', 'PAPER', 'COMPLETED', 'REJECTED', 'BUY', 'SELL'].map((f) {
+                  runSpacing: 6,
+                  children: ['ALL', 'LIVE', 'PAPER', 'COMPLETED', 'REJECTED', 'BUY', 'SELL'].map((f) {
                     final isSel = _filter == f;
+                    final label = f == 'LIVE'
+                        ? '🔴 LIVE ORDERS'
+                        : (f == 'PAPER' ? '🧪 PAPER ORDERS' : f);
                     return ChoiceChip(
                       label: Text(
-                        f == 'PAPER' ? '🧪 PAPER ORDERS' : f,
+                        label,
                         style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: isSel ? Colors.white : const Color(0xFF475569)),
                       ),
                       selected: isSel,
