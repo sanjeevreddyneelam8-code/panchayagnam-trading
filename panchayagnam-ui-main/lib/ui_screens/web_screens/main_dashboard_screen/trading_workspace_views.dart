@@ -2112,7 +2112,7 @@ class _HoldingsViewState extends State<HoldingsView> {
                       Row(
                         children: [
                           const Text(
-                            'Client Data — Portfolio & Demat Holdings',
+                            'Clients Portfolio & Demat Holdings',
                             style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
                           ),
                           const SizedBox(width: 10),

@@ -817,8 +817,8 @@ class StrategyEngineService {
         .replaceFirst(RegExp(r'-(EQ|BE|FUT|OPT|INDEX)$'), '')
         .replaceFirst(RegExp(r'\d{1,2}[A-Z]{3}\d{2,4}FUT$'), '')
         .replaceFirst(RegExp(r'FUT$'), '');
-    if (clean == 'NIFTY50' || clean == 'NIFTY') return 'NIFTYBEES';
-    if (clean == 'BANKNIFTY') return 'BANKBEES';
+    if (clean == 'NIFTY50' || clean == 'NIFTY') return 'NIFTY';
+    if (clean == 'BANKNIFTY') return 'BANKNIFTY';
     return clean.trim();
   }
 

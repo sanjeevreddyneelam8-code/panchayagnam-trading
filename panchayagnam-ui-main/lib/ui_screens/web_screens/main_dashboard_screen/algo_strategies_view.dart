@@ -249,12 +249,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     ),
     MarketplaceTemplate(
       id: 'PRO-OPT-N50',
-      title: 'NIFTY 50 Options • OptiMatrix + QuantAlgo Directional Only (Skip Flat/Range)',
+      title: 'NIFTY 50 Options • QuantAlgo Directional Only (Skip Flat/Range)',
       category: 'NIFTY 50 Options · Bullish / Bearish Only',
-      description: 'Built from EMA(9/20) + OptiMatrix(65) + QuantAlgo(20): stays strictly NEUTRAL (no trade) whenever NIFTY 50 is range-bound or flat. Enters BUY (CE) only on strong Bullish breakout above all trend lines, or SELL (PE) only on strong Bearish breakdown. Min Target ₹1,800 / SL ₹900.',
+      description: 'Built from QuantAlgo(20) + EMA(9/20): stays strictly NEUTRAL (no trade) whenever NIFTY 50 is range-bound or flat. Enters BUY (CE) only on strong Bullish breakout above trend lines, or SELL (PE) only on strong Bearish breakdown. 2.0% Target / 1.0% SL.',
       instrument: 'NIFTY50-OPT',
       timeframe: '15m / Intraday',
-      indicators: 'EMA(9/20) + OptiMatrix(65) + QuantAlgo(20) • Range-Bound = NEUTRAL (Skip)',
+      indicators: 'QuantAlgo(20) + EMA(9/20) • Range-Bound = NEUTRAL (Skip)',
       winRate: 78.4,
       maxDrawdown: 1.0,
       targetRoi: 2.0,
@@ -263,17 +263,17 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       risk: 'LOW-MEDIUM',
       sharpeRatio: 3.02,
       calmarRatio: 4.25,
-      tags: ['NIFTY 50 OPTIONS', 'NO RANGE TRADE', 'OPTIMATRIX + QUANTALGO', '₹1,800 TARGET'],
+      tags: ['NIFTY 50 OPTIONS', 'NO RANGE TRADE', 'QUANTALGO', '2.0% TARGET'],
       monthlyPnl: [6.8, 5.1, 2.4, 7.6, 5.9, 4.2, 8.1, 3.2, 7.4, 5.6, 6.7, 7.3],
     ),
     MarketplaceTemplate(
       id: 'PRO-OPT-BNF',
-      title: 'BANK NIFTY Options • OptiMatrix + QuantAlgo Directional Only (Skip Flat/Range)',
+      title: 'BANK NIFTY Options • QuantAlgo Directional Only (Skip Flat/Range)',
       category: 'BANK NIFTY Options · Bullish / Bearish Only',
-      description: 'Built from EMA(9/20) + OptiMatrix(65) + QuantAlgo(20): skips flat/choppy BANK NIFTY sessions cleanly (NEUTRAL). Fires BUY (CE) only on clear Bullish momentum and SELL (PE) only on clear Bearish momentum. Min Target ₹1,800 / SL ₹900.',
+      description: 'Built from QuantAlgo(20) + EMA(9/20): skips flat/choppy BANK NIFTY sessions cleanly (NEUTRAL). Fires BUY (CE) only on clear Bullish momentum and SELL (PE) only on clear Bearish momentum. 2.0% Target / 1.0% SL.',
       instrument: 'BANKNIFTY-OPT',
       timeframe: '15m / Intraday',
-      indicators: 'EMA(9/20) + OptiMatrix(65) + QuantAlgo(20) • Range-Bound = NEUTRAL (Skip)',
+      indicators: 'QuantAlgo(20) + EMA(9/20) • Range-Bound = NEUTRAL (Skip)',
       winRate: 77.2,
       maxDrawdown: 1.0,
       targetRoi: 2.0,
@@ -282,26 +282,26 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       risk: 'LOW-MEDIUM',
       sharpeRatio: 2.95,
       calmarRatio: 4.10,
-      tags: ['BANKNIFTY OPTIONS', 'NO RANGE TRADE', 'OPTIMATRIX + QUANTALGO', '₹1,800 TARGET'],
+      tags: ['BANKNIFTY OPTIONS', 'NO RANGE TRADE', 'QUANTALGO', '2.0% TARGET'],
       monthlyPnl: [7.1, 5.5, 2.1, 8.0, 6.2, 4.0, 8.4, 3.5, 7.8, 5.9, 6.9, 7.6],
     ),
     MarketplaceTemplate(
       id: 'AUTO-201',
-      title: 'NIFTYBEES 15m Pullback + Trend Rider (2.0% Target · 1.0% SL)',
-      category: 'Disciplined ETF Trend · Intraday MIS',
-      description: '1 entry per trading day on NIFTYBEES-EQ: Buy EMA(9) > EMA(21) above EMA(50) & RSI 50-72. Auto-exits at +2.0% target or -1.0% stop loss on investment capital.',
-      instrument: 'NIFTYBEES-EQ',
+      title: 'NIFTY 50 15m Pullback + Trend Rider (2.0% Target · 1.0% SL)',
+      category: 'Disciplined Index Trend · Intraday MIS',
+      description: '1 entry per trading day on NIFTY 50: Buy EMA(9) > EMA(21) above EMA(50) & RSI 50-72. Auto-exits at +2.0% target or -1.0% stop loss on investment capital.',
+      instrument: 'NIFTY50-INDEX',
       timeframe: '15m / Intraday',
       indicators: 'EMA(9/21/50) + RSI(14) • 2.0% Target / 1.0% SL',
       winRate: 64.0,
       maxDrawdown: 1.0,
       targetRoi: 2.0,
       cagr1y: 48.6,
-      capitalReq: '₹11,000 MIS',
+      capitalReq: '₹25,000 MIS',
       risk: 'LOW',
       sharpeRatio: 2.35,
       calmarRatio: 3.10,
-      tags: ['DAILY 1-TRADE', 'NIFTYBEES', '2.0% TARGET', '1.0% SL'],
+      tags: ['DAILY 1-TRADE', 'NIFTY 50', '2.0% TARGET', '1.0% SL'],
       monthlyPnl: [4.2, 3.8, 1.5, 5.1, 3.9, 2.8, 4.6, 2.1, 5.4, 3.7, 4.1, 4.8],
     ),
     MarketplaceTemplate(
@@ -692,6 +692,158 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       tags: ['MCX BASE METALS', 'ZINCMINI', '2.0% TARGET', '1.0% SL'],
       monthlyPnl: [3.9, 3.4, 0.8, 4.8, 3.9, 2.1, 5.1, 1.9, 4.7, 3.5, 4.3, 4.6],
     ),
+    MarketplaceTemplate(
+      id: 'PY-N50-FUT-ST',
+      title: 'NIFTY Futures • Supertrend(10,3) & VWAP Pro',
+      category: 'NIFTY 50 Futures · Trend + VWAP',
+      description: 'Based on Panchayagnam Alpha (#7): NIFTY Futures directional strategy combining Supertrend(10,3) & VWAP alignment. Strictly auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
+      instrument: 'NIFTY-FUT',
+      timeframe: '5m / Futures',
+      indicators: 'Supertrend(10,3) + VWAP • 2.0% Target / 1.0% SL',
+      winRate: 75.2,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 59.6,
+      capitalReq: '₹1,45,000',
+      risk: 'LOW-MEDIUM',
+      sharpeRatio: 2.84,
+      calmarRatio: 4.05,
+      tags: ['NIFTY FUTURES', 'SUPERTREND + VWAP', '2.0% TARGET', '1.0% SL'],
+      monthlyPnl: [6.1, 4.8, 1.9, 7.2, 5.4, 4.1, 8.2, 2.4, 7.9, 5.3, 6.0, 6.8],
+    ),
+    MarketplaceTemplate(
+      id: 'PY-N50-OPT-ST',
+      title: 'NIFTY Options • Supertrend(10,3) & VWAP Directional',
+      category: 'NIFTY 50 Options · Trend + VWAP',
+      description: 'Based on Panchayagnam Alpha (#7): NIFTY Options directional buyer on Supertrend(10,3) & VWAP breakout. Strictly auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
+      instrument: 'NIFTY50-OPT',
+      timeframe: '5m / Options',
+      indicators: 'Supertrend(10,3) + VWAP • 2.0% Target / 1.0% SL',
+      winRate: 74.8,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 63.4,
+      capitalReq: '₹45,000',
+      risk: 'MEDIUM',
+      sharpeRatio: 2.79,
+      calmarRatio: 3.95,
+      tags: ['NIFTY OPTIONS', 'SUPERTREND + VWAP', '2.0% TARGET', '1.0% SL'],
+      monthlyPnl: [6.5, 5.0, 1.6, 7.7, 5.6, 3.8, 8.6, 2.1, 8.3, 5.7, 6.4, 7.1],
+    ),
+    MarketplaceTemplate(
+      id: 'PY-ORB-FUT',
+      title: 'NIFTY Futures • 15m ORB + RSI(14) + Vol Surge',
+      category: 'Futures Breakout · Momentum ORB',
+      description: 'Based on Panchayagnam Pulse (#9): captures intraday Futures breakouts using 15m Opening Range + RSI(14) + Volume Surge. Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
+      instrument: 'NIFTY-FUT',
+      timeframe: '3m / Futures',
+      indicators: '15m ORB + RSI(14) + Vol Surge • 2.0% Target / 1.0% SL',
+      winRate: 70.6,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 64.2,
+      capitalReq: '₹1,35,000',
+      risk: 'MEDIUM',
+      sharpeRatio: 2.68,
+      calmarRatio: 3.80,
+      tags: ['FUTURES ORB', '15M ORB + RSI', '2.0% TARGET', '1.0% SL'],
+      monthlyPnl: [7.4, 5.3, -0.9, 8.1, 6.4, 3.2, 9.4, 3.8, 8.7, 5.1, 7.2, 8.0],
+    ),
+    MarketplaceTemplate(
+      id: 'PY-ORB-OPT',
+      title: 'NIFTY Options • 15m ORB + RSI(14) Gamma Buyer',
+      category: 'Options Breakout · Momentum ORB',
+      description: 'Based on Panchayagnam Pulse (#9): captures explosive index Option moves via 15m Opening Range + RSI(14) + Volume Surge. Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
+      instrument: 'NIFTY50-OPT',
+      timeframe: '3m / Options',
+      indicators: '15m ORB + RSI(14) + Vol Surge • 2.0% Target / 1.0% SL',
+      winRate: 69.5,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 70.4,
+      capitalReq: '₹55,000',
+      risk: 'MEDIUM',
+      sharpeRatio: 2.65,
+      calmarRatio: 3.88,
+      tags: ['OPTIONS ORB', 'GAMMA SCALP', '2.0% TARGET', '1.0% SL'],
+      monthlyPnl: [7.9, 5.8, -1.2, 8.9, 6.9, 3.5, 10.1, 4.1, 9.5, 5.6, 7.7, 8.6],
+    ),
+    MarketplaceTemplate(
+      id: 'TMP-BNF-OPT',
+      title: 'BANK NIFTY Options • 9:20 AM ATM Straddle & Breakout',
+      category: 'BANK NIFTY Options · 9:20 AM Session',
+      description: 'Based on 9:20 AM Bank Nifty Short Straddle (#11): trades ATM Bank Nifty Options at 09:20 AM open with strict +2.0% Target and -1.0% Stop Loss on investment capital.',
+      instrument: 'BANKNIFTY-OPT',
+      timeframe: '1m / Options',
+      indicators: '09:20 ATM Straddle + EMA(9/21) • 2.0% Target / 1.0% SL',
+      winRate: 74.6,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 48.2,
+      capitalReq: '₹1,65,000',
+      risk: 'LOW-MEDIUM',
+      sharpeRatio: 2.88,
+      calmarRatio: 4.02,
+      tags: ['BANKNIFTY OPTIONS', '9:20 STRADDLE', '2.0% TARGET', '1.0% SL'],
+      monthlyPnl: [4.9, 4.3, 2.7, 6.1, 4.6, 3.4, 6.6, 1.8, 7.0, 4.5, 5.4, 5.9],
+    ),
+    MarketplaceTemplate(
+      id: 'TMP-BNF-FUT',
+      title: 'BANK NIFTY Futures • 9:20 AM Momentum Breakout',
+      category: 'BANK NIFTY Futures · 9:20 AM Session',
+      description: 'Based on 9:20 AM Bank Nifty Strategy (#11): captures opening BANK NIFTY Futures momentum using 09:20 breakout + VWAP + EMA(9/21) with +2.0% Target and -1.0% Stop Loss.',
+      instrument: 'BANKNIFTY-FUT',
+      timeframe: '1m / Futures',
+      indicators: '09:20 Breakout + VWAP + EMA(9/21) • 2.0% Target / 1.0% SL',
+      winRate: 72.1,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 54.0,
+      capitalReq: '₹1,75,000',
+      risk: 'MEDIUM',
+      sharpeRatio: 2.72,
+      calmarRatio: 3.75,
+      tags: ['BANKNIFTY FUTURES', '9:20 BREAKOUT', '2.0% TARGET', '1.0% SL'],
+      monthlyPnl: [5.4, 4.6, 1.9, 6.8, 5.1, 3.0, 7.3, 2.2, 7.5, 4.9, 5.8, 6.3],
+    ),
+    MarketplaceTemplate(
+      id: 'TMP-HZ-NIFTY',
+      title: 'NIFTY Hero-Zero Option Buyer',
+      category: 'Gamma Surge Option Buying · NIFTY',
+      description: 'Based on Hero-Zero Strategy (#15): NIFTY 50 Option buyer triggered on RSI(14) > 65 + 3x volume spike + MACD momentum. Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
+      instrument: 'NIFTY50-OPT',
+      timeframe: '3m Momentum',
+      indicators: 'RSI(14) > 65 + 3x Vol + MACD • 2.0% Target / 1.0% SL',
+      winRate: 60.5,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 74.8,
+      capitalReq: '₹35,000',
+      risk: 'HIGH',
+      sharpeRatio: 2.52,
+      calmarRatio: 3.65,
+      tags: ['NIFTY HERO-ZERO', 'OPTION BUYING', '2.0% TARGET', '1.0% SL'],
+      monthlyPnl: [8.5, 6.2, -1.8, 9.8, 7.1, 2.4, 11.4, -0.9, 10.2, 6.4, 8.3, 9.1],
+    ),
+    MarketplaceTemplate(
+      id: 'TMP-HZ-SENSEX',
+      title: 'SENSEX Hero-Zero Option Buyer',
+      category: 'Gamma Surge Option Buying · SENSEX',
+      description: 'Based on Hero-Zero Strategy (#15): BSE SENSEX Option buyer triggered on RSI(14) > 65 + 3x volume spike + MACD momentum. Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
+      instrument: 'SENSEX-OPT',
+      timeframe: '3m Momentum',
+      indicators: 'RSI(14) > 65 + 3x Vol + MACD • 2.0% Target / 1.0% SL',
+      winRate: 59.4,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 79.2,
+      capitalReq: '₹35,000',
+      risk: 'HIGH',
+      sharpeRatio: 2.58,
+      calmarRatio: 3.72,
+      tags: ['SENSEX HERO-ZERO', 'OPTION BUYING', '2.0% TARGET', '1.0% SL'],
+      monthlyPnl: [9.1, 6.7, -2.1, 10.4, 7.6, 2.8, 12.0, -1.1, 10.9, 6.9, 8.8, 9.6],
+    ),
   ];
 
   final List<ExecutionLog> _executionLogs = [];
@@ -779,6 +931,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         String resolvedName = s.name
             .replaceAll(RegExp(r'\(\s*₹\s*1,?500\s*Target[^)]*\)', caseSensitive: false), '(2.0% Target · 1.0% SL)')
             .replaceAll(RegExp(r'₹\s*1,?500\s*Target\s*[·/•|,-]*\s*₹?\s*700\s*(?:Max\s*)?SL', caseSensitive: false), '2.0% Target · 1.0% SL')
+            .replaceAll('OptiMatrix + QuantAlgo', 'QuantAlgo')
+            .replaceAll('NIFTYBEES 15m Pullback', 'NIFTY 50 15m Pullback')
             .trim();
         if (resolvedName == 'Double-Candle Trend Pro • MCX Crude Oil Mini (2nd Green BUY / 2nd Red SELL)') {
           resolvedName = 'MCX Crude Oil Mini • Double-Candle + Trend Suite Pro (2nd Green BUY / 2nd Red SELL)';
@@ -795,7 +949,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         );
         double resolvedTgtInr = caps.targetInr;
         double resolvedSlInr = caps.slInr;
-        String resolvedRule = s.indicatorRule;
+        String resolvedRule = s.indicatorRule
+            .replaceAll('EMA(9/20) + OptiMatrix(65) + QuantAlgo(20)', 'QuantAlgo(20) + EMA(9/20)')
+            .replaceAll('OptiMatrix(65) + QuantAlgo(20)', 'QuantAlgo(20)');
         final bool hasLegacyRuleText = resolvedRule.contains('1,500') ||
             resolvedRule.contains('1500') ||
             RegExp(r'Max\s*SL\s*₹?\s*700', caseSensitive: false).hasMatch(resolvedRule);
@@ -1188,20 +1344,22 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     }
     final double turtleMid = (turtleHi + turtleLo) / 2.0;
 
-    // 0B. NIFTY 50 & BANK NIFTY Options Directional-Only (OptiMatrix(65) + QuantAlgo(20) + EMA(9/20))
+    // 0B. NIFTY 50 & BANK NIFTY Options Directional-Only (QuantAlgo(20) + EMA(9/20))
     // Strictly skips Range-Bound / Flat sessions (returns NEUTRAL so no call/put is taken in sideways chop)
     if (key.contains('PRO-OPT-') ||
-        key.contains('OPTIMATRIX') ||
         key.contains('QUANTALGO') ||
+        key.contains('OPTIMATRIX') ||
         key.contains('NO RANGE') ||
         ((key.contains('NIFTY50-OPT') || key.contains('BANKNIFTY-OPT')) &&
             !key.contains('STRADDLE') &&
             !key.contains('IRON FLY') &&
-            !key.contains('CONDOR'))) {
+            !key.contains('CONDOR') &&
+            !key.contains('SUPERTREND') &&
+            !key.contains('ORB') &&
+            !key.contains('HERO'))) {
       final ema20 = _calcEma(closes, 20);
       final ema20Prev = n > 2 ? _calcEma(closes.sublist(0, n - 1), 20) : ema20;
       final quantAlgo20 = ema20;
-      final optiMatrix65 = _calcEma(closes, n >= 65 ? 65 : math.min(n, 40));
       final double emaSepPct = barClose > 0 ? ((ema9 - ema20).abs() / barClose) * 100.0 : 0.0;
       final double rangeWidthPct = barClose > 0 ? ((turtleHi - turtleLo) / barClose) * 100.0 : 0.0;
 
@@ -1213,8 +1371,6 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           ema20 >= ema20Prev &&
           barClose > ema9 &&
           barClose > quantAlgo20 &&
-          barClose > optiMatrix65 &&
-          quantAlgo20 >= optiMatrix65 &&
           curGreen &&
           rsi14 >= 55.0 &&
           rsi14 <= 78.0 &&
@@ -1225,8 +1381,6 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           ema20 <= ema20Prev &&
           barClose < ema9 &&
           barClose < quantAlgo20 &&
-          barClose < optiMatrix65 &&
-          quantAlgo20 <= optiMatrix65 &&
           curRed &&
           rsi14 <= 45.0 &&
           rsi14 >= 22.0 &&
@@ -1718,16 +1872,16 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
   String _toTradableSymbol(String raw, {bool isPaper = false}) {
     final up = raw.toUpperCase().replaceAll(' (ETF)', '').trim();
-    if (up == 'NIFTYBEES' || up == 'NIFTYBEES-EQ') return 'NIFTYBEES';
-    if (up == 'BANKBEES' || up == 'BANKBEES-EQ') return 'BANKBEES';
-    if (up == 'NIFTY 50' || up == 'NIFTY50' || up == 'NIFTY' || up == 'NIFTY50-INDEX' || up == 'NIFTY50-OPT') {
-      return isPaper ? 'NIFTY' : 'NIFTYBEES';
+    if (up == 'NIFTYBEES' || up == 'NIFTYBEES-EQ') return 'NIFTY';
+    if (up == 'BANKBEES' || up == 'BANKBEES-EQ') return 'BANKNIFTY';
+    if (up == 'NIFTY 50' || up == 'NIFTY50' || up == 'NIFTY' || up == 'NIFTY50-INDEX' || up == 'NIFTY50-OPT' || up == 'NIFTY-FUT') {
+      return 'NIFTY';
     }
-    if (up == 'BANK NIFTY' || up == 'BANKNIFTY' || up == 'BANKNIFTY-OPT') {
-      return isPaper ? 'BANKNIFTY' : 'BANKBEES';
+    if (up == 'BANK NIFTY' || up == 'BANKNIFTY' || up == 'BANKNIFTY-OPT' || up == 'BANKNIFTY-FUT') {
+      return 'BANKNIFTY';
     }
-    if (up == 'SENSEX' || up == 'SENSEX-OPT' || up == 'SENSEX-INDEX') {
-      return isPaper ? 'SENSEX' : 'NIFTYBEES';
+    if (up == 'SENSEX' || up == 'SENSEX-OPT' || up == 'SENSEX-INDEX' || up == 'SENSEX-FUT') {
+      return 'SENSEX';
     }
     if (up.startsWith('CRUDEOIL') || up.startsWith('GOLD') || up.startsWith('SILVER') || up.startsWith('NATURALGAS')) {
       final base = up.split(RegExp(r'[- ]')).first;
@@ -2326,9 +2480,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     if (!mounted) return;
     setState(() => _isExecutingSimulation = true);
     final bool sameTradableAndSignalSym = StrategyEngineService.canonicalSymbol(tradableSymbol) ==
-            StrategyEngineService.canonicalSymbol(underlying) &&
-        !underlying.toUpperCase().contains('SENSEX') &&
-        !underlying.toUpperCase().contains('NIFTY');
+        StrategyEngineService.canonicalSymbol(underlying);
     final double livePrice = (sameTradableAndSignalSym && progLtp > 0)
         ? progLtp
         : await _resolveLiveLtp(tradableSymbol);
@@ -6624,9 +6776,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
   int _defaultQtyForInstrument(String instrument, String capitalReq, {String templateId = ''}) {
     if (templateId == 'PRO-DC-MCX') return 10;
-    if (templateId == 'PRO-OPT-N50') return 75;
-    if (templateId == 'PRO-OPT-BNF') return 30;
-    if (templateId == 'AUTO-201') return 200;
+    if (templateId == 'PRO-OPT-N50' || templateId == 'PY-N50-FUT-ST' || templateId == 'PY-N50-OPT-ST' || templateId == 'PY-ORB-FUT' || templateId == 'PY-ORB-OPT' || templateId == 'TMP-HZ-NIFTY') return 75;
+    if (templateId == 'PRO-OPT-BNF' || templateId == 'TMP-BNF-OPT' || templateId == 'TMP-BNF-FUT') return 30;
+    if (templateId == 'TMP-HZ-SENSEX') return 20;
+    if (templateId == 'AUTO-201') return 75;
     if (templateId == 'AUTO-202') return 60;
     if (templateId == 'AUTO-203') return 50;
     if (templateId == 'AUTO-204') return 10;

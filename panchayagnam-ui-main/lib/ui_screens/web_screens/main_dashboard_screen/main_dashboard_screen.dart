@@ -620,17 +620,16 @@ class _MainDashboardState extends State<MainDashboard> {
         ],
       ),
 
-      // 5. Clients Data (Home, Watchlist, Orders, Positions, Portfolio)
+      // 5. Clients Data (Clients Portfolio, Home, Orders, Positions)
       const _NavItem(
         icon: Icons.people_alt_rounded,
         label: 'Clients Data',
         type: _NavItemType.group,
         children: [
+          _SubNavItem(icon: Icons.account_balance_wallet_rounded, label: 'Clients Portfolio'),
           _SubNavItem(icon: Icons.home_rounded, label: 'Home'),
-          _SubNavItem(icon: Icons.bookmark_added_rounded, label: 'Watchlist'),
           _SubNavItem(icon: Icons.receipt_long_rounded, label: 'Orders'),
           _SubNavItem(icon: Icons.pie_chart_outline_rounded, label: 'Positions'),
-          _SubNavItem(icon: Icons.account_balance_wallet_rounded, label: 'Portfolio'),
         ],
       ),
 
@@ -810,26 +809,21 @@ class _MainDashboardState extends State<MainDashboard> {
             return const ChartsView();
         }
 
-      case 4: // 5. Clients Data (Home, Watchlist, Orders, Positions, Portfolio)
+      case 4: // 5. Clients Data (Clients Portfolio, Home, Orders, Positions)
         switch (subIdx) {
           case 0:
+            return const HoldingsView(); // Clients Portfolio
+          case 1:
             return DashboardTab(
               userRole: role,
               onNavigateToBrokers: _navigateToBrokers,
             );
-          case 1:
-            return const MarketWatchView();
           case 2:
             return const OrdersView();
           case 3:
             return const PositionsView();
-          case 4:
-            return const HoldingsView(); // Portfolio
           default:
-            return DashboardTab(
-              userRole: role,
-              onNavigateToBrokers: _navigateToBrokers,
-            );
+            return const HoldingsView();
         }
 
       case 5: // 6. Commodity (All 24 MCX, NCDEX & NSE Commodities)
