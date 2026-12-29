@@ -2809,15 +2809,14 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
                 setState(() {
                   _reloadStrategiesFromStorage();
-                  _tabController.animateTo(0); // Switch to deployed strategies tab
                 });
 
                 Navigator.of(ctx).pop();
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
                     content: Text(_isPaperView
-                        ? '🧪 Strategy "${template.title}" added to Paper Trading!'
-                        : '🚀 Strategy "${template.title}" deployed successfully across ${selectedBrokers.length} brokers!'),
+                        ? '✓ Deployed "${template.title}" to Paper Trading!'
+                        : '✓ Deployed "${template.title}" across ${selectedBrokers.length} brokers!'),
                     backgroundColor: const Color(0xFF059669),
                     behavior: SnackBarBehavior.floating,
                   ),
@@ -6739,19 +6738,18 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
     setState(() {
       _reloadStrategiesFromStorage();
-      if (!forceReal) _tabController.animateTo(0);
     });
     _refreshLiveSignals();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
           forceReal
-              ? '🚀 Deployed "${t.title}" to Real Auto Trading!'
+              ? '✓ Deployed "${t.title}" to Real Auto Trading!'
               : (targetPaper
-                  ? '🧪 Added "${t.title}" to Paper Trading Strategies!'
+                  ? '✓ Deployed "${t.title}" to Paper Trading Strategies!'
                   : (initialStatus == 'PAUSED'
-                      ? 'Added "${t.title}" to Deployed Strategies (PAUSED because Auto-Execute is ON — check BUY/SELL signal & click Resume).'
-                      : 'Added "${t.title}" to Deployed Strategies (No order placed). Check live BUY/SELL signal & execute or arm Auto-Execute.')),
+                      ? '✓ Deployed "${t.title}" (PAUSED because Auto-Execute is ON — check BUY/SELL signal & Resume in Deployed tab).'
+                      : '✓ Deployed "${t.title}" to Deployed Strategies.')),
         ),
         backgroundColor: const Color(0xFF059669),
         behavior: SnackBarBehavior.floating,
@@ -6764,29 +6762,42 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     final isRunning = s.status == 'RUNNING';
     final isInTrade = s.dailyCycleState == 'IN_TRADE';
     final isDoneToday = s.dailyCycleState == 'DONE_TODAY';
+    final isTgtDone = isDoneToday && _isTargetHitStrategy(s);
+    final isSlDone = isDoneToday && _isSlHitStrategy(s);
     final String statusLabel = !isRunning
         ? (s.dailyExitReason.isNotEmpty ? 'PAUSED • ${s.dailyExitReason}' : 'PAUSED')
         : (isInTrade
             ? 'IN TRADE (${s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument} · Monitoring +${s.targetPct.toStringAsFixed(1)}% / -${s.stopLossPct.toStringAsFixed(1)}%)'
             : (isDoneToday
-                ? 'TODAY COMPLETED • Auto-Exited (Works Tomorrow)'
+                ? (isTgtDone
+                    ? '🎯 TARGET REACHED · TOMORROW EXECUTES AUTO'
+                    : (isSlDone
+                        ? '🛑 STOP LOSS HIT · TOMORROW EXECUTES AUTO'
+                        : '✓ COMPLETED TODAY · TOMORROW EXECUTES AUTO'))
                 : 'RUNNING • 1 ENTRY/DAY READY'));
     final Color statusBg = !isRunning
         ? const Color(0xFFFEF3C7)
         : (isInTrade
             ? const Color(0xFFDBEAFE)
-            : (isDoneToday ? const Color(0xFFF3E8FF) : const Color(0xFFD1FAE5)));
+            : (isDoneToday
+                ? (isTgtDone ? const Color(0xFF059669) : (isSlDone ? const Color(0xFFDC2626) : const Color(0xFF475569)))
+                : const Color(0xFFD1FAE5)));
     final Color statusFg = !isRunning
         ? const Color(0xFF92400E)
         : (isInTrade
             ? const Color(0xFF1D4ED8)
-            : (isDoneToday ? const Color(0xFF6B21A8) : const Color(0xFF065F46)));
+            : (isDoneToday ? Colors.white : const Color(0xFF065F46)));
 
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(
+          color: isDoneToday
+              ? (isTgtDone ? const Color(0xFF10B981) : (isSlDone ? const Color(0xFFEF4444) : Colors.grey.shade300))
+              : Colors.grey.shade200,
+          width: isDoneToday ? 2.0 : 1.0,
+        ),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withOpacity(0.03),
@@ -6982,42 +6993,76 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                         ],
                       ),
                 if (isDoneToday) ...[
-                  const SizedBox(height: 12),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                    decoration: BoxDecoration(
-                      color: s.todayPnl >= 0 ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: s.todayPnl >= 0 ? const Color(0xFFA7F3D0) : const Color(0xFFFECACA),
+                  const SizedBox(height: 14),
+                  Builder(builder: (_) {
+                    final double donePnl = _effectiveCompletedPnl(s);
+                    final Color bannerBg = isTgtDone
+                        ? const Color(0xFF065F46)
+                        : (isSlDone ? const Color(0xFF991B1B) : const Color(0xFF334155));
+                    final Color bannerBorder = isTgtDone
+                        ? const Color(0xFF10B981)
+                        : (isSlDone ? const Color(0xFFEF4444) : const Color(0xFF64748B));
+                    final String headline = isTgtDone
+                        ? '🎯 TARGET REACHED (+₹${donePnl.abs().toStringAsFixed(0)}) — TOMORROW IT WILL EXECUTE AUTOMATICALLY'
+                        : (isSlDone
+                            ? '🛑 STOP LOSS HIT (-₹${donePnl.abs().toStringAsFixed(0)}) — TOMORROW IT WILL EXECUTE AUTOMATICALLY'
+                            : '✓ EXITED FOR TODAY — TOMORROW IT WILL EXECUTE AUTOMATICALLY');
+                    return Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: bannerBg,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: bannerBorder, width: 1.6),
+                        boxShadow: [
+                          BoxShadow(
+                            color: bannerBg.withValues(alpha: 0.25),
+                            blurRadius: 8,
+                            offset: const Offset(0, 3),
+                          ),
+                        ],
                       ),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          s.todayPnl >= 0 ? Icons.check_circle_rounded : Icons.shield_rounded,
-                          size: 16,
-                          color: s.todayPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            s.dailyExitReason.isNotEmpty
-                                ? s.dailyExitReason
-                                : (s.todayPnl >= 0
-                                    ? 'Today Target Reached & Auto-Exited — Tomorrow it will work automatically.'
-                                    : 'Today Stop Loss Reached & Auto-Exited — Tomorrow it will work automatically.'),
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w800,
-                              color: s.todayPnl >= 0 ? const Color(0xFF065F46) : const Color(0xFF991B1B),
+                      child: Row(
+                        children: [
+                          Icon(
+                            isTgtDone
+                                ? Icons.verified_rounded
+                                : (isSlDone ? Icons.shield_rounded : Icons.check_circle_rounded),
+                            size: 22,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  headline,
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w900,
+                                    color: Colors.white,
+                                    letterSpacing: 0.2,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  s.dailyExitReason.isNotEmpty
+                                      ? '${s.dailyExitReason} • Locked for today; auto-resumes tomorrow morning.'
+                                      : 'Locked for today; automatically resumes tomorrow at market open.',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFFE2E8F0),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                  ),
+                        ],
+                      ),
+                    );
+                  }),
                 ],
                 const SizedBox(height: 16),
                 const Divider(height: 1),
@@ -7663,7 +7708,17 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     );
   }
 
+  bool _isTemplateDeployed(MarketplaceTemplate t) {
+    final normTitle = t.title.trim().toLowerCase();
+    final paperId = 'PPR-${t.id}';
+    return _strategies.any((s) =>
+        s.id == t.id ||
+        s.id == paperId ||
+        s.name.trim().toLowerCase() == normTitle);
+  }
+
   Widget _buildMarketplaceCard(MarketplaceTemplate t, {int indexNumber = 0}) {
+    final bool alreadyDeployed = _isTemplateDeployed(t);
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -7883,18 +7938,40 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        OutlinedButton(
-                          onPressed: () => _showDeployModal(t),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: const Color(0xFF0F172A),
-                            side: const BorderSide(color: Color(0xFFCBD5E1)),
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                        if (!alreadyDeployed) ...[
+                          OutlinedButton(
+                            onPressed: () => _showDeployModal(t),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFF0F172A),
+                              side: const BorderSide(color: Color(0xFFCBD5E1)),
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                            ),
+                            child: const Text('Configure', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
                           ),
-                          child: const Text('Configure', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
-                        ),
-                        const SizedBox(width: 6),
-                        if (_isPaperView)
+                          const SizedBox(width: 6),
+                        ],
+                        if (alreadyDeployed)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF065F46),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: const Color(0xFF10B981)),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.check_circle_rounded, size: 14, color: Colors.white),
+                                SizedBox(width: 5),
+                                Text(
+                                  'Deployed',
+                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Colors.white),
+                                ),
+                              ],
+                            ),
+                          )
+                        else if (_isPaperView)
                           ElevatedButton.icon(
                             onPressed: () => _deployMarketplaceTemplate(t, multiplier: selMult),
                             style: ElevatedButton.styleFrom(
