@@ -1324,6 +1324,7 @@ class CopyTradingEngine extends ChangeNotifier {
           resolvedSymbol.startsWith('GOLD') ||
           resolvedSymbol.startsWith('SILVER') ||
           resolvedSymbol.startsWith('NATURALGAS') ||
+          resolvedSymbol.startsWith('NATGAS') ||
           resolvedSymbol.startsWith('COPPER') ||
           resolvedSymbol.startsWith('ZINC') ||
           resolvedSymbol.startsWith('ALUMINIUM') ||

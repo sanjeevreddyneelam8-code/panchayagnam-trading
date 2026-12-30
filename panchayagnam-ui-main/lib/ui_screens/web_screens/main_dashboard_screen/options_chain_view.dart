@@ -2696,19 +2696,17 @@ class _OptionsChainViewState extends State<OptionsChainView> {
     Future<void> deployAndExecuteLive(
       Map<String, dynamic> st,
       String targetSym,
-      String execSym,
       int mult,
-      int baseQty,
-    ) async {
+      int baseQty, {
+      List<({String symbol, String side, double price})> multiLegs = const [],
+    }) async {
       final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
       final double baseCap = (st['cap'] as num?)?.toDouble() ?? 45000.0;
       final double capScaled = baseCap * mult;
       final double tgtInr = double.parse((capScaled * 0.02).toStringAsFixed(0));
       final double slInr = double.parse((capScaled * 0.01).toStringAsFixed(0));
       final int qtyScaled = baseQty * mult;
-      final double price = (st['price'] as num).toDouble();
-      final String side = st['side'] as String;
-      final String useExch = (targetSym.contains('SENSEX') || execSym.contains('SENSEX')) ? 'BFO' : 'NFO';
+      final String useExch = targetSym.contains('SENSEX') ? 'BFO' : 'NFO';
       final liveRec = SavedAlgoStrategyRecord(
         id: 'LIVE-${st['id']}',
         name: st['name'] as String,
@@ -2732,35 +2730,99 @@ class _OptionsChainViewState extends State<OptionsChainView> {
       StrategyEngineService.setAutoExecuteArmed(true, isPaper: false);
 
       final engine = CopyTradingEngine()..syncWithStorage();
-      final receipt = await engine.replicateTrade(
-        symbol: execSym,
-        side: side,
-        baseQty: qtyScaled,
-        price: price,
-        exchange: useExch,
-        lotSize: baseQty,
-      );
-      if (!mounted) return;
-      if (receipt.tradeId == 'ERR-NO-BROKER') {
+      if (!engine.hasConnectedAccount) {
+        await engine.fetchServerChildAccountsAndBalances();
+      }
+
+      if (multiLegs.isEmpty) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              engine.hasConnectedAccount
+                  ? '⚡ "${st['name']}" (${mult}x) saved to Auto Trading (RUNNING · Auto Execution ON)! Will execute ONLY when live BUY/SELL signal confirms (+₹${tgtInr.round()} / -₹${slInr.round()}).'
+                  : '⚡ "${st['name']}" (${mult}x) saved to Auto Trading (RUNNING)! Connect a Broker in Parent Children Trading to auto-execute live.',
+            ),
+            backgroundColor: const Color(0xFF059669),
+            duration: const Duration(seconds: 4),
+          ),
+        );
+        return;
+      }
+
+      if (!engine.hasConnectedAccount) {
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('⚡ Saved "${st['name']}" (${mult}x) to Auto Trading (RUNNING)! Connect a broker or place Live order below.'),
             backgroundColor: const Color(0xFF059669),
           ),
         );
-        OrderPlacementTicketDialog.show(context, symbol: execSym, side: side, ltp: price, lotSize: qtyScaled, category: 'OPTIONS');
+        OrderPlacementTicketDialog.show(
+          context,
+          symbol: multiLegs.first.symbol,
+          side: multiLegs.first.side,
+          ltp: multiLegs.first.price,
+          lotSize: qtyScaled,
+          category: 'OPTIONS',
+        );
         return;
       }
-      if (receipt.totalAccountsFilled > 0) {
-        StrategyEngineService.markStrategyInTrade(liveRec.id, symbol: execSym, side: side);
+
+      CopyExecutionReceipt? lastReceipt;
+      final List<String> filledLegs = [];
+      final List<String> failedLegs = [];
+      for (final leg in multiLegs) {
+        final r = await engine.replicateTrade(
+          symbol: leg.symbol,
+          side: leg.side,
+          baseQty: qtyScaled,
+          price: leg.price,
+          exchange: useExch,
+          lotSize: baseQty,
+        );
+        lastReceipt = r;
+        if (r.totalAccountsFilled > 0) {
+          filledLegs.add('${leg.side} ${leg.symbol}');
+          StrategyEngineService.recordLiveOrder(
+            strategyId: liveRec.id,
+            strategyName: liveRec.name,
+            symbol: leg.symbol,
+            side: leg.side,
+            qty: qtyScaled,
+            price: leg.price,
+            status: 'FILLED',
+            broker: '${engine.masterAccount.broker} (${engine.masterAccount.clientId})',
+            orderId: r.legs.isNotEmpty ? r.legs.first.orderId : '',
+          );
+        } else {
+          final reason = r.legs.isNotEmpty ? r.legs.first.message : 'Rejected';
+          failedLegs.add('${leg.symbol}: $reason');
+        }
+      }
+
+      if (!mounted) return;
+      if (filledLegs.isNotEmpty) {
+        StrategyEngineService.markStrategyInTrade(
+          liveRec.id,
+          symbol: multiLegs.first.symbol,
+          side: multiLegs.first.side,
+        );
       }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('⚡ LIVE EXECUTED "${st['name']}" ($execSym × $qtyScaled · ${mult}x) on ${receipt.totalAccountsFilled}/${receipt.totalAccountsTargeted} brokers & added to Auto Trading!'),
-          backgroundColor: const Color(0xFF059669),
+          content: Text(
+            failedLegs.isEmpty
+                ? '⚡ LIVE EXECUTED ALL LEGS: ${filledLegs.join(" + ")} (${mult}x · SL -₹${slInr.round()} / Tgt +₹${tgtInr.round()})!'
+                : '⚡ ${filledLegs.isEmpty ? "Broker Rejected" : "Executed: ${filledLegs.join(" + ")}"} | Failed: ${failedLegs.join("; ")}',
+          ),
+          backgroundColor: failedLegs.isEmpty ? const Color(0xFF059669) : const Color(0xFFD97706),
+          duration: const Duration(seconds: 5),
         ),
       );
-      CopyTradeReceiptDialog.show(context, receipt);
+      if (lastReceipt != null && lastReceipt.tradeId != 'ERR-NO-BROKER') {
+        CopyTradeReceiptDialog.show(context, lastReceipt);
+      }
     }
 
     void saveAndNotifyPaper(Map<String, dynamic> st, String targetSym, int mult, int baseQty) {
@@ -2854,7 +2916,26 @@ class _OptionsChainViewState extends State<OptionsChainView> {
                               ),
                               const SizedBox(width: 5),
                               InkWell(
-                                onTap: () => deployAndExecuteLive(st, targetSym, '$_underlying ${atmStrike}CE', mult, lotSize),
+                                onTap: () {
+                                  final List<({String symbol, String side, double price})> legsToPlace;
+                                  if (sid.startsWith('OPT-BULL-SPREAD')) {
+                                    legsToPlace = [
+                                      (symbol: '$_underlying ${atmStrike}CE', side: 'BUY', price: atmCePx),
+                                      (symbol: '$_underlying ${atmStrike + step}CE', side: 'SELL', price: math.max(5.0, atmCePx * 0.55)),
+                                    ];
+                                  } else if (sid.startsWith('OPT-BEAR-HEDGE')) {
+                                    legsToPlace = [
+                                      (symbol: '$_underlying ${atmStrike}PE', side: 'BUY', price: atmPePx),
+                                      (symbol: '$_underlying ${atmStrike - step}PE', side: 'SELL', price: math.max(5.0, atmPePx * 0.55)),
+                                    ];
+                                  } else {
+                                    legsToPlace = [
+                                      (symbol: '$_underlying ${atmStrike}CE', side: 'SELL', price: atmCePx),
+                                      (symbol: '$_underlying ${atmStrike}PE', side: 'SELL', price: atmPePx),
+                                    ];
+                                  }
+                                  deployAndExecuteLive(st, targetSym, mult, lotSize, multiLegs: legsToPlace);
+                                },
                                 borderRadius: BorderRadius.circular(5),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -2959,7 +3040,15 @@ class _OptionsChainViewState extends State<OptionsChainView> {
                               ),
                               const SizedBox(width: 5),
                               InkWell(
-                                onTap: () => deployAndExecuteLive(st, targetSym, '$_underlying ${atmStrike}CE', mult, baseQty),
+                                onTap: () {
+                                  final legsToPlace = sid.endsWith('-IRON')
+                                      ? <({String symbol, String side, double price})>[
+                                          (symbol: '$_underlying ${atmStrike + step * 2}CE', side: 'SELL', price: math.max(5.0, atmCePx * 0.45)),
+                                          (symbol: '$_underlying ${atmStrike - step * 2}PE', side: 'SELL', price: math.max(5.0, atmPePx * 0.45)),
+                                        ]
+                                      : const <({String symbol, String side, double price})>[];
+                                  deployAndExecuteLive(st, targetSym, mult, baseQty, multiLegs: legsToPlace);
+                                },
                                 borderRadius: BorderRadius.circular(5),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),

@@ -1794,7 +1794,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       final double liveLtp = (group['ltp'] as num?)?.toDouble() ?? 0.0;
       final legs = List<Map<String, dynamic>>.from(group['legs'] as List);
       final (int okCount, List<String> failedMsgs) = await CopyTradingEngine().squareOffPositionLegs(legs);
-      StrategyEngineService.markSymbolClosedManuallyToday(sym, reason: 'MANUAL_WATCH_EXIT');
+      StrategyEngineService.markSymbolClosedManuallyToday(sym, reason: 'MANUAL_WATCH_EXIT', pnl: livePnl);
       final canon = StrategyEngineService.canonicalSymbol(sym);
       if (okCount > 0) {
         final matched = _strategies
@@ -6434,9 +6434,19 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     return _liveBrokerPositions
         .where((g) {
           final c = (g['canon'] ?? '').toString();
-          return algoSyms.contains(c) && !(!activeStrategies.any((s) =>
-            StrategyEngineService.canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument) == c ||
-            StrategyEngineService.canonicalSymbol(_toTradableSymbol(_strategyUnderlying(s))) == c) && doneSyms.contains(c));
+          bool symMatches(String a) =>
+              c == a ||
+              (c.startsWith(a) &&
+                  c.length > a.length &&
+                  RegExp(r'^\d').hasMatch(c.substring(a.length)));
+          final isAlgoSym = algoSyms.any(symMatches);
+          final hasActive = activeStrategies.any((s) {
+            final s1 = StrategyEngineService.canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument);
+            final s2 = StrategyEngineService.canonicalSymbol(_toTradableSymbol(_strategyUnderlying(s)));
+            return symMatches(s1) || symMatches(s2);
+          });
+          final isDoneOnly = !hasActive && doneSyms.any(symMatches);
+          return isAlgoSym && !isDoneOnly;
         })
         .toList();
   }
@@ -6562,8 +6572,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               targetPct: tgtPct,
               stopLossPct: slPct,
             );
-            final double tgtInr = (matched != null && matched.dailyTargetInr >= 1500.0) ? matched.dailyTargetInr : caps.targetInr;
-            final double slInr = (matched != null && matched.dailyMaxLossInr >= 750.0) ? matched.dailyMaxLossInr : caps.slInr;
+            final double tgtInr = (matched != null && matched.dailyTargetInr > 0) ? matched.dailyTargetInr : caps.targetInr;
+            final double slInr = (matched != null && matched.dailyMaxLossInr > 0) ? matched.dailyMaxLossInr : caps.slInr;
             return _buildWatchTradeRow(
               isPaper: false,
               title: matched?.name ?? sym,
@@ -6610,8 +6620,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               targetPct: tgtPct,
               stopLossPct: slPct,
             );
-            final double tgtInr = (matched != null && matched.dailyTargetInr >= 1500.0) ? matched.dailyTargetInr : caps.targetInr;
-            final double slInr = (matched != null && matched.dailyMaxLossInr >= 750.0) ? matched.dailyMaxLossInr : caps.slInr;
+            final double tgtInr = (matched != null && matched.dailyTargetInr > 0) ? matched.dailyTargetInr : caps.targetInr;
+            final double slInr = (matched != null && matched.dailyMaxLossInr > 0) ? matched.dailyMaxLossInr : caps.slInr;
             return _buildWatchTradeRow(
               isPaper: true,
               title: sName,

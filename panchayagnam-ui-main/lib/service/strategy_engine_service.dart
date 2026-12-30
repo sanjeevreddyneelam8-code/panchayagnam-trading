@@ -1564,7 +1564,7 @@ class StrategyEngineService {
     }
   }
 
-  static void markSymbolClosedManuallyToday(String symbol, {String reason = 'MANUAL_SQUARE_OFF', bool isPaper = false}) {
+  static void markSymbolClosedManuallyToday(String symbol, {String reason = 'MANUAL_SQUARE_OFF', double? pnl, bool isPaper = false}) {
     final canon = canonicalSymbol(symbol);
     if (canon.isEmpty) return;
     final today = todayIstDate();
@@ -1573,12 +1573,13 @@ class StrategyEngineService {
     for (int i = 0; i < existing.length; i++) {
       final s = existing[i];
       final sCanon = canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument);
-      if (sCanon == canon && (s.dailyCycleState == 'IN_TRADE' || s.status == 'RUNNING')) {
+      if (sCanon == canon && s.dailyCycleState == 'IN_TRADE') {
         existing[i] = s.copyWith(
           lastTradeDate: today,
           dailyCycleState: 'DONE_TODAY',
           dailyExitReason: reason,
           activeSymbol: '',
+          realizedTodayPnl: pnl ?? s.realizedTodayPnl,
         );
         changed = true;
       }
@@ -1742,8 +1743,8 @@ class StrategyEngineService {
           stopLossPct: slPct,
         );
         final double effCap = caps.capital > 0 ? caps.capital : paperNotional;
-        final double tgtInr = (s != null && s.dailyTargetInr >= 1500.0) ? s.dailyTargetInr : caps.targetInr;
-        final double slInr = (s != null && s.dailyMaxLossInr >= 750.0) ? s.dailyMaxLossInr : caps.slInr;
+        final double tgtInr = (s != null && s.dailyTargetInr > 0) ? s.dailyTargetInr : caps.targetInr;
+        final double slInr = (s != null && s.dailyMaxLossInr > 0) ? s.dailyMaxLossInr : caps.slInr;
         final double prevPeakPnl = (p['peakPnl'] as num?)?.toDouble() ?? 0.0;
         final double bestPnl = paperPnl > prevPeakPnl ? paperPnl : prevPeakPnl;
         if (bestPnl > prevPeakPnl) {
@@ -1921,8 +1922,8 @@ class StrategyEngineService {
           targetPct: tgtPct,
           stopLossPct: slPct,
         );
-        final double tgtInr = s.dailyTargetInr >= 1500.0 ? s.dailyTargetInr : caps.targetInr;
-        final double slInr = s.dailyMaxLossInr >= 750.0 ? s.dailyMaxLossInr : caps.slInr;
+        final double tgtInr = s.dailyTargetInr > 0 ? s.dailyTargetInr : caps.targetInr;
+        final double slInr = s.dailyMaxLossInr > 0 ? s.dailyMaxLossInr : caps.slInr;
         final bool targetHit = tgtInr > 0 ? livePnl >= tgtInr : (tgtPct > 0 && livePnlPct >= tgtPct);
         final bool slHit = !targetHit && (slInr > 0 ? livePnl <= -slInr : (slPct > 0 && livePnlPct <= -slPct));
         if ((targetHit || slHit) && !_inFlightExitStrategyIds.contains(s.id)) {

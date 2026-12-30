@@ -1713,8 +1713,6 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
       final double tgtInr = double.parse((capScaled * 0.02).toStringAsFixed(0));
       final double slInr = double.parse((capScaled * 0.01).toStringAsFixed(0));
       final int qtyScaled = baseQty * mult;
-      final double price = (st['price'] as num).toDouble();
-      final String side = st['side'] as String;
       final isMcx = targetSym.contains('CRUDE') || targetSym.contains('GOLD') || targetSym.contains('SILVER');
       final String useExch = isMcx ? 'MCX' : 'NFO';
       final liveRec = SavedAlgoStrategyRecord(
@@ -1740,35 +1738,21 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
       StrategyEngineService.setAutoExecuteArmed(true, isPaper: false);
 
       final engine = CopyTradingEngine()..syncWithStorage();
-      final receipt = await engine.replicateTrade(
-        symbol: targetSym,
-        side: side,
-        baseQty: qtyScaled,
-        price: price,
-        exchange: useExch,
-        lotSize: baseQty,
-      );
+      if (!engine.hasConnectedAccount) {
+        await engine.fetchServerChildAccountsAndBalances();
+      }
       if (!mounted) return;
-      if (receipt.tradeId == 'ERR-NO-BROKER') {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('⚡ Saved "${st['name']}" (${mult}x) to Auto Trading (RUNNING)! Connect a broker or place Live order below.'),
-            backgroundColor: const Color(0xFF059669),
-          ),
-        );
-        OrderPlacementTicketDialog.show(context, symbol: targetSym, side: side, ltp: price, lotSize: qtyScaled, category: 'FUTURES');
-        return;
-      }
-      if (receipt.totalAccountsFilled > 0) {
-        StrategyEngineService.markStrategyInTrade(liveRec.id, symbol: targetSym, side: side);
-      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('⚡ LIVE EXECUTED "${st['name']}" ($targetSym × $qtyScaled · ${mult}x) on ${receipt.totalAccountsFilled}/${receipt.totalAccountsTargeted} brokers & added to Auto Trading!'),
+          content: Text(
+            engine.hasConnectedAccount
+                ? '⚡ "${st['name']}" (${mult}x) saved to Auto Trading (RUNNING · Auto Execution ON)! Will execute ONLY when live BUY/SELL signal confirms (+₹${tgtInr.round()} / -₹${slInr.round()}).'
+                : '⚡ "${st['name']}" (${mult}x) saved to Auto Trading (RUNNING)! Connect a Broker in Parent Children Trading to auto-execute live.',
+          ),
           backgroundColor: const Color(0xFF059669),
+          duration: const Duration(seconds: 4),
         ),
       );
-      CopyTradeReceiptDialog.show(context, receipt);
     }
 
     void saveAndNotifyPaper(Map<String, dynamic> st, String targetSym, int mult, int baseQty) {
