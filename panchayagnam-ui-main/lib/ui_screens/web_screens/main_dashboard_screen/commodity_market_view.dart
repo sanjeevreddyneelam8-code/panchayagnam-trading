@@ -2616,23 +2616,77 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                               ),
                               const SizedBox(width: 5),
                               InkWell(
-                                onTap: () {
-                                  final List<({String symbol, String side, double price})> legsToPlace;
-                                  if (sid.endsWith('-HDG')) {
-                                    legsToPlace = [
-                                      (symbol: '$sym-FUT', side: 'BUY', price: spot),
-                                      (symbol: '$sym ${atmStrike}PE', side: 'BUY', price: peLtp),
-                                    ];
-                                  } else if (sid.endsWith('-SPRD')) {
-                                    legsToPlace = [
-                                      (symbol: '$sym ${atmStrike}CE', side: 'BUY', price: ceLtp),
-                                      (symbol: '$sym ${otmRow['strike']}CE', side: 'SELL', price: otmCeLtp),
-                                    ];
-                                  } else {
-                                    legsToPlace = [
+                                onTap: () async {
+                                  if (sid.endsWith('-STRD')) {
+                                    deployAndExecuteLive(st, sym, mult, multiLegs: [
                                       (symbol: '$sym ${atmStrike}CE', side: 'SELL', price: ceLtp),
                                       (symbol: '$sym ${atmStrike}PE', side: 'SELL', price: peLtp),
-                                    ];
+                                    ]);
+                                    return;
+                                  }
+                                  // Check live 5m trend signal BEFORE firing directional FUT/Spread legs (matches Paper Trading!)
+                                  String trendDir = 'NEUTRAL';
+                                  try {
+                                    final candles = await LiveMarketDataService().fetchCandles(symbol: sym, exchange: 'MCX', timeframe: '5m');
+                                    if (candles.length >= 21) {
+                                      final closes = candles.map((c) => (c['close'] as num?)?.toDouble() ?? 0.0).toList();
+                                      final highs = candles.map((c) => (c['high'] as num?)?.toDouble() ?? 0.0).toList();
+                                      final lows = candles.map((c) => (c['low'] as num?)?.toDouble() ?? 0.0).toList();
+                                      final vols = candles.map((c) => (c['volume'] as num?)?.toDouble() ?? 1.0).toList();
+                                      double ema(int p) {
+                                        final k = 2.0 / (p + 1);
+                                        var v = closes.first;
+                                        for (final x in closes.skip(1)) {
+                                          v = x * k + v * (1 - k);
+                                        }
+                                        return v;
+                                      }
+                                      final e9 = ema(9);
+                                      final e21 = ema(21);
+                                      double pv = 0.0, tv = 0.0;
+                                      for (int i = math.max(0, closes.length - 18); i < closes.length; i++) {
+                                        final tp = (highs[i] + lows[i] + closes[i]) / 3.0;
+                                        final vv = vols[i] > 0 ? vols[i] : 1.0;
+                                        pv += tp * vv;
+                                        tv += vv;
+                                      }
+                                      final vwap = tv > 0 ? pv / tv : closes.last;
+                                      if (e9 > e21 && closes.last >= vwap) {
+                                        trendDir = 'BUY';
+                                      } else if (e9 < e21 && closes.last <= vwap) {
+                                        trendDir = 'SELL';
+                                      }
+                                    }
+                                  } catch (_) {}
+                                  if (trendDir == 'NEUTRAL') {
+                                    // Signal is sideways/neutral -> deploy into Auto Trading RUNNING & wait cleanly like Paper Trading!
+                                    deployAndExecuteLive(st, sym, mult);
+                                    return;
+                                  }
+                                  final List<({String symbol, String side, double price})> legsToPlace;
+                                  if (sid.endsWith('-HDG')) {
+                                    legsToPlace = trendDir == 'SELL'
+                                        ? [
+                                            (symbol: '$sym-FUT', side: 'SELL', price: spot),
+                                            (symbol: '$sym ${atmStrike}CE', side: 'BUY', price: ceLtp),
+                                          ]
+                                        : [
+                                            (symbol: '$sym-FUT', side: 'BUY', price: spot),
+                                            (symbol: '$sym ${atmStrike}PE', side: 'BUY', price: peLtp),
+                                          ];
+                                  } else {
+                                    // Bull Call Spread when BUY trend, Bear Put Spread when SELL trend
+                                    final peOtmRow = allStrikes[(atmIdx - 1).clamp(0, allStrikes.length - 1)];
+                                    final peOtmLtp = (peOtmRow['peLtp'] as num?)?.toDouble() ?? peLtp * 0.55;
+                                    legsToPlace = trendDir == 'SELL'
+                                        ? [
+                                            (symbol: '$sym ${atmStrike}PE', side: 'BUY', price: peLtp),
+                                            (symbol: '$sym ${peOtmRow['strike']}PE', side: 'SELL', price: peOtmLtp),
+                                          ]
+                                        : [
+                                            (symbol: '$sym ${atmStrike}CE', side: 'BUY', price: ceLtp),
+                                            (symbol: '$sym ${otmRow['strike']}CE', side: 'SELL', price: otmCeLtp),
+                                          ];
                                   }
                                   deployAndExecuteLive(st, sym, mult, multiLegs: legsToPlace);
                                 },

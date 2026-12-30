@@ -1884,8 +1884,17 @@ class StrategyEngineService {
         }
         _emptyLegMissCounts.remove(s.id);
 
-        // Auto-promote matching IDLE RUNNING strategy to IN_TRADE if user placed its trade via Desk/Scanner/Prompt
+        // Auto-promote matching IDLE RUNNING strategy to IN_TRADE ONLY if NO other strategy already owns this symbol today
         if (s.dailyCycleState == 'IDLE') {
+          final bool anotherOwnsSymbol = liveStrategies.any((other) {
+            if (other.id == s.id || other.lastTradeDate != today) return false;
+            if (other.dailyCycleState != 'IN_TRADE' && other.dailyCycleState != 'DONE_TODAY') return false;
+            final oCanon = canonicalSymbol(other.activeSymbol.isNotEmpty ? other.activeSymbol : other.instrument);
+            return oCanon == targetCanon;
+          });
+          if (anotherOwnsSymbol) {
+            continue;
+          }
           final firstNet = (matchingLegs.first['netQty'] as num?)?.toInt() ?? 0;
           if (firstNet != 0) {
             markStrategyInTrade(s.id, symbol: targetCanon, side: firstNet > 0 ? 'BUY' : 'SELL', isPaper: false);

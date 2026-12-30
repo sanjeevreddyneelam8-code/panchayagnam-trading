@@ -975,14 +975,14 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           targetPct: effTgtPct,
           stopLossPct: effSlPct,
         );
-        double resolvedTgtInr = caps.targetInr;
-        double resolvedSlInr = caps.slInr;
         String resolvedRule = s.indicatorRule
             .replaceAll('EMA(9/20) + OptiMatrix(65) + QuantAlgo(20)', 'QuantAlgo(20) + EMA(9/20)')
             .replaceAll('OptiMatrix(65) + QuantAlgo(20)', 'QuantAlgo(20)');
         final bool hasLegacyRuleText = resolvedRule.contains('1,500') ||
             resolvedRule.contains('1500') ||
             RegExp(r'Max\s*SL\s*₹?\s*700', caseSensitive: false).hasMatch(resolvedRule);
+        double resolvedTgtInr = (!hasLegacyRuleText && s.dailyTargetInr > 0) ? s.dailyTargetInr : caps.targetInr;
+        double resolvedSlInr = (!hasLegacyRuleText && s.dailyMaxLossInr > 0) ? s.dailyMaxLossInr : caps.slInr;
         if (hasLegacyRuleText) {
           final cleanBaseRule = resolvedRule
               .replaceAll(RegExp(r'[•·|,-]*\s*Strictly exits on Target[^•\n]*', caseSensitive: false), '')
