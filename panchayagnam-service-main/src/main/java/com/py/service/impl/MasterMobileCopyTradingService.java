@@ -25,6 +25,7 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
 @Service
@@ -67,7 +68,7 @@ public class MasterMobileCopyTradingService {
 
     // Parent-to-Child Position-Sync Auto-Exit tracking (closes orphaned child positions whenever Master closes)
     private record MasterPosSnapshot(String canonicalKey, String rawSymbol, String exchange, int netQty, String productType) {}
-    private record PendingMasterExit(Long masterAccId, Long pyUserId, MasterPosSnapshot closedPos, long detectedAtMs) {}
+    private record PendingMasterExit(Long masterAccId, Long pyUserId, MasterPosSnapshot closedPos, long detectedAtMs, int attempts) {}
 
     private final Map<Long, Map<String, MasterPosSnapshot>> prevMasterOpenPositions = new ConcurrentHashMap<>();
     private final Set<Long> initializedPositionMasters = ConcurrentHashMap.newKeySet();
@@ -151,8 +152,7 @@ public class MasterMobileCopyTradingService {
             List<PyBrokerAccountEntity> masterAccounts = new ArrayList<>();
             for (List<PyBrokerAccountEntity> userAccs : byUser.values()) {
                 List<PyBrokerAccountEntity> ownList = userAccs.stream()
-                        .filter(a -> Boolean.TRUE.equals(a.getIsOwn())
-                                && (a.getBrokerType() == BrokerType.ANGELONE || a.getBrokerType() == BrokerType.PROFITMART))
+                        .filter(a -> Boolean.TRUE.equals(a.getIsOwn()) && a.getBrokerType() != null)
                         .toList();
                 if (!ownList.isEmpty()) {
                     masterAccounts.addAll(ownList);
@@ -160,7 +160,8 @@ public class MasterMobileCopyTradingService {
                     userAccs.stream()
                             .filter(a -> a.getBrokerType() == BrokerType.ANGELONE || a.getBrokerType() == BrokerType.PROFITMART)
                             .findFirst()
-                            .ifPresent(masterAccounts::add);
+                            .ifPresentOrElse(masterAccounts::add, () ->
+                                    userAccs.stream().filter(a -> a.getBrokerType() != null).findFirst().ifPresent(masterAccounts::add));
                 }
             }
 
@@ -179,15 +180,18 @@ public class MasterMobileCopyTradingService {
                 }
 
                 JSONArray data = null;
-                boolean isProfitmartMaster = master.getBrokerType() == BrokerType.PROFITMART;
+                boolean isProfitmartMaster = master.getBrokerType() == BrokerType.PROFITMART
+                        || master.getBrokerType() == BrokerType.SHOONYA
+                        || master.getBrokerType() == BrokerType.FLATTRADE;
+                boolean isAngelMaster = master.getBrokerType() == BrokerType.ANGELONE;
                 if (isProfitmartMaster) {
                     if (profitmartMicroserviceClient == null) continue;
                     try {
-                        data = profitmartMicroserviceClient.getOrderBook(BrokerType.PROFITMART, master.getClientId(), token.trim()).get();
+                        data = profitmartMicroserviceClient.getOrderBook(master.getBrokerType(), master.getClientId(), token.trim()).get();
                     } catch (Exception ex) {
                         continue;
                     }
-                } else {
+                } else if (isAngelMaster) {
                     if (angelOneApisService == null || master.getSecret() == null
                             || master.getSecret().getApiKey() == null || master.getSecret().getApiKey().isBlank()) {
                         continue;
@@ -227,6 +231,17 @@ public class MasterMobileCopyTradingService {
                     if (orderHistory != null) {
                         data = orderHistory.optJSONArray("data");
                     }
+                } else if (pyBrokerAccountService != null) {
+                    try {
+                        JSONObject orderHistory = pyBrokerAccountService.getOrderHistory(master.getId());
+                        if (orderHistory != null) {
+                            data = orderHistory.optJSONArray("data");
+                        }
+                    } catch (Exception ex) {
+                        continue;
+                    }
+                } else {
+                    continue;
                 }
 
                 // On first poll for this master account, seed existing historical orders
@@ -374,51 +389,97 @@ public class MasterMobileCopyTradingService {
                         }
                     }
 
+                    boolean masterFilled = "COMPLETE".equals(orderStatus) || "COMPLETED".equals(orderStatus)
+                            || "FILLED".equals(orderStatus) || "TRADED".equals(orderStatus)
+                            || "EXECUTED".equals(orderStatus);
+                    boolean isOptionOrder = isOptionSymbol(tradingSymbol);
+                    int masterLotSize = parseIntSafe(orderObj.opt("lotsize"),
+                            parseIntSafe(orderObj.opt("ls"), inferContractLotSize(tradingSymbol, exchange)));
+
                     if (children.isEmpty()) {
                         log.info("[Master Mobile Copy] No active follower child accounts configured for pyUserId={}", pyUserId);
                         continue;
                     }
 
-                    // Replicate trade across each active child account
-                    for (PyCopyTradingChildAccountEntity child : children) {
-                        try {
-                            if (child.getClientId().trim().equalsIgnoreCase(master.getClientId().trim())) continue;
-                            double multiplier = child.getMultiplier() != null && child.getMultiplier() > 0 ? child.getMultiplier() : 1.0;
-                            int childQty = (int) Math.max(1, Math.round(masterQty * multiplier));
-                            String childSide = transactionType;
-                            if ("INVERSE".equalsIgnoreCase(child.getCopyMode())) {
-                                childSide = "BUY".equalsIgnoreCase(transactionType) ? "SELL" : "BUY";
-                            }
+                    Map<String, PyBrokerAccountEntity> userBrokerByCid = new HashMap<>();
+                    for (PyBrokerAccountEntity ub : userBrokers) {
+                        if (ub.getClientId() != null && !ub.getClientId().isBlank()) {
+                            userBrokerByCid.putIfAbsent(ub.getClientId().trim().toUpperCase(), ub);
+                        }
+                    }
 
-                            log.info("🚀 [Master Mobile Copy] Replicating to Child [{}] ({}x multiplier) -> {} {} Qty {}",
-                                    child.getClientId(), multiplier, childSide, childQty, tradingSymbol);
+                    // Replicate trade across all active child accounts in parallel with lot snapping & retry
+                    List<CompletableFuture<Void>> childTasks = new ArrayList<>();
+                    for (int cIdx = 0; cIdx < children.size(); cIdx++) {
+                        final PyCopyTradingChildAccountEntity child = children.get(cIdx);
+                        final int staggerIdx = cIdx;
+                        final double finalPrice = price;
+                        final String finalOrderType = orderType;
+                        childTasks.add(CompletableFuture.runAsync(() -> {
+                            try {
+                                String cUpper = child.getClientId() != null ? child.getClientId().trim().toUpperCase() : "";
+                                if (cUpper.isEmpty() || cUpper.equals(master.getClientId().trim().toUpperCase())) return;
+                                PyBrokerAccountEntity childAcc = userBrokerByCid.get(cUpper);
+                                if (childAcc == null || pyBrokerAccountService == null) return;
+                                if ("DISCONNECTED".equalsIgnoreCase(childAcc.getLastLoginStatus())) {
+                                    log.warn("[Master Mobile Copy] Child {} is DISCONNECTED, attempting auto-resync during copy...", cUpper);
+                                }
 
-                            Optional<PyBrokerAccountEntity> childAccOpt = pyBrokerAccountRepository.findByClientIdIgnoreCase(child.getClientId().trim());
-                            if (childAccOpt.isPresent()
-                                    && childAccOpt.get().getPyUser() != null
-                                    && pyUserId.equals(childAccOpt.get().getPyUser().getId())
-                                    && pyBrokerAccountService != null) {
+                                if (staggerIdx > 0) {
+                                    try { Thread.sleep(Math.min(500L, staggerIdx * 60L)); } catch (InterruptedException ignored) {}
+                                }
+
+                                double multiplier = child.getMultiplier() != null && child.getMultiplier() > 0 ? child.getMultiplier() : 1.0;
+                                int childQty = snapChildQtyToLot(masterQty, multiplier, masterLotSize, tradingSymbol);
+                                String childSide = transactionType;
+                                if ("INVERSE".equalsIgnoreCase(child.getCopyMode())) {
+                                    childSide = "BUY".equalsIgnoreCase(transactionType) ? "SELL" : "BUY";
+                                }
+
+                                boolean sameBroker = childAcc.getBrokerType() != null && childAcc.getBrokerType() == master.getBrokerType();
+                                boolean childIsMotilal = childAcc.getBrokerType() == BrokerType.MOTILAL;
+                                String childOrderType = (isOptionOrder || childIsMotilal)
+                                        ? ((masterFilled || "MARKET".equals(finalOrderType)) && finalPrice > 0 ? "LIMIT" : finalOrderType)
+                                        : (masterFilled ? "MARKET" : finalOrderType);
+                                double childPrice = 0.0;
+                                if ("LIMIT".equals(childOrderType)) {
+                                    double refPx = finalPrice > 0 ? finalPrice : 0.0;
+                                    if (refPx > 0 && (masterFilled || isOptionOrder)) {
+                                        double rawBuf = "SELL".equals(childSide) ? Math.max(0.05, refPx * 0.975) : (refPx * 1.025);
+                                        childPrice = snapTick(rawBuf);
+                                    } else {
+                                        childPrice = refPx;
+                                    }
+                                }
+
                                 IndividualOrderRequest childReq = new IndividualOrderRequest();
-                                childReq.setAccId(childAccOpt.get().getId());
-                                childReq.setClientId(child.getClientId());
+                                childReq.setAccId(childAcc.getId());
+                                childReq.setClientId(childAcc.getClientId());
                                 childReq.setTradingSymbol(tradingSymbol);
-                                childReq.setSymbolToken(isProfitmartMaster ? "" : symbolToken);
+                                childReq.setSymbolToken(sameBroker ? symbolToken : "");
                                 childReq.setExchange(exchange);
                                 childReq.setQuantity(childQty);
-                                childReq.setOrderType(orderType);
-                                childReq.setPrice(price);
+                                childReq.setOrderType(childOrderType);
+                                childReq.setPrice(childPrice);
                                 childReq.setProductType(productType);
                                 childReq.setVariety(isAmo ? "AMO" : "NORMAL");
                                 childReq.setAmo(isAmo ? "Y" : "N");
-                                childReq.setIdempotencyKey("MOBILE-COPY-" + child.getClientId().trim().toUpperCase() + "-" + orderId);
+                                childReq.setIdempotencyKey("MOBILE-COPY-" + cUpper + "-" + orderId);
 
-                                pyBrokerAccountService.placeIndividualOrder(childReq, childSide);
-                                log.info("✅ [Master Mobile Copy] Order placed successfully for child {}", child.getClientId());
+                                log.info("🚀 [Master Mobile Copy] Replicating to Child [{}] ({}x) -> {} {} {} @ {} ({})",
+                                        cUpper, multiplier, childSide, childQty, tradingSymbol, childPrice, childOrderType);
+                                boolean ok = placeChildOrderWithRetry(childAcc, childReq, childSide);
+                                if (ok) {
+                                    log.info("✅ [Master Mobile Copy] Child {} filled/submitted for {}", cUpper, tradingSymbol);
+                                }
+                            } catch (Exception childEx) {
+                                log.error("❌ [Master Mobile Copy] Failed to replicate order for child {}: {}", child.getClientId(), childEx.getMessage());
                             }
-                        } catch (Exception childEx) {
-                            log.error("❌ [Master Mobile Copy] Failed to replicate order for child {}: {}", child.getClientId(), childEx.getMessage());
-                        }
+                        }));
                     }
+                    try {
+                        CompletableFuture.allOf(childTasks.toArray(new CompletableFuture[0])).join();
+                    } catch (Exception ignored) {}
                 }
 
                 // Always run Parent-to-Child Position-Sync check so any closed Master position guarantees child exit
@@ -498,7 +559,7 @@ public class MasterMobileCopyTradingService {
                 if (closedOrFlipped) {
                     String pendingKey = masterId + ":" + canon;
                     pendingMasterExits.putIfAbsent(pendingKey,
-                            new PendingMasterExit(masterId, pyUserId, prevSnap, now));
+                            new PendingMasterExit(masterId, pyUserId, prevSnap, now, 0));
                 }
             }
 
@@ -516,17 +577,21 @@ public class MasterMobileCopyTradingService {
 
             prevMasterOpenPositions.put(masterId, currOpen);
 
-            // 2. Process confirmed Master exits (>= 2800ms after flatten so parallel website exits settle first)
+            // 2. Process confirmed Master exits (>= 2500ms after flatten so parallel website exits settle first)
             List<String> keysToCheck = new ArrayList<>();
             for (Map.Entry<String, PendingMasterExit> pe : pendingMasterExits.entrySet()) {
-                if (masterId.equals(pe.getValue().masterAccId()) && (now - pe.getValue().detectedAtMs()) >= 2800L) {
+                if (masterId.equals(pe.getValue().masterAccId()) && (now - pe.getValue().detectedAtMs()) >= 2500L) {
                     keysToCheck.add(pe.getKey());
                 }
             }
             for (String pendingKey : keysToCheck) {
                 PendingMasterExit exitEvent = pendingMasterExits.remove(pendingKey);
                 if (exitEvent != null) {
-                    exitOpenChildPositionsForSymbol(master, exitEvent.pyUserId(), exitEvent.closedPos());
+                    boolean allChildrenFlat = exitOpenChildPositionsForSymbol(master, exitEvent.pyUserId(), exitEvent.closedPos());
+                    if (!allChildrenFlat && exitEvent.attempts() < 3) {
+                        pendingMasterExits.putIfAbsent(pendingKey,
+                                new PendingMasterExit(masterId, exitEvent.pyUserId(), exitEvent.closedPos(), now, exitEvent.attempts() + 1));
+                    }
                 }
             }
         } catch (Exception ex) {
@@ -534,7 +599,7 @@ public class MasterMobileCopyTradingService {
         }
     }
 
-    private void exitOpenChildPositionsForSymbol(
+    private boolean exitOpenChildPositionsForSymbol(
             PyBrokerAccountEntity master,
             Long pyUserId,
             MasterPosSnapshot closedMasterPos) {
@@ -543,7 +608,7 @@ public class MasterMobileCopyTradingService {
                 subscriptionLifecycleService.assertTradingAllowedForUser(pyUserId, master);
             }
         } catch (Exception blocked) {
-            return;
+            return true;
         }
         String masterCid = master.getClientId() != null ? master.getClientId().trim().toUpperCase() : "";
         String targetCanon = closedMasterPos.canonicalKey();
@@ -559,78 +624,186 @@ public class MasterMobileCopyTradingService {
         }
 
         List<PyBrokerAccountEntity> userBrokers = pyBrokerAccountRepository.findByPyUserIdOrderByIsOwnDesc(pyUserId);
-        long now = System.currentTimeMillis();
-
+        List<PyBrokerAccountEntity> candidateChildren = new ArrayList<>();
         for (PyBrokerAccountEntity childAcc : userBrokers) {
             if (childAcc.getClientId() == null || childAcc.getClientId().isBlank()) continue;
             String childCid = childAcc.getClientId().trim().toUpperCase();
             if (childCid.equals(masterCid)) continue;
             if (childAcc.getActive() != null && !Boolean.TRUE.equals(childAcc.getActive())) continue;
-            if ("DISCONNECTED".equalsIgnoreCase(childAcc.getLastLoginStatus())) continue;
-
             PyCopyTradingChildAccountEntity cfg = cfgByCid.get(childCid);
             if (cfg != null && !Boolean.TRUE.equals(cfg.getActive())) continue;
-            boolean isInverse = cfg != null && "INVERSE".equalsIgnoreCase(cfg.getCopyMode());
+            candidateChildren.add(childAcc);
+        }
+        if (candidateChildren.isEmpty()) return true;
 
-            try {
-                JSONObject childPosResp = pyBrokerAccountService.getPositions(childAcc.getId());
-                JSONArray arr = childPosResp != null ? childPosResp.optJSONArray("data") : null;
-                if (arr == null || arr.length() == 0) continue;
+        long now = System.currentTimeMillis();
+        List<CompletableFuture<Boolean>> futures = new ArrayList<>();
+        for (int idx = 0; idx < candidateChildren.size(); idx++) {
+            final PyBrokerAccountEntity childAcc = candidateChildren.get(idx);
+            final int staggerIdx = idx;
+            futures.add(CompletableFuture.supplyAsync(() -> {
+                String childCid = childAcc.getClientId().trim().toUpperCase();
+                PyCopyTradingChildAccountEntity cfg = cfgByCid.get(childCid);
+                boolean isInverse = cfg != null && "INVERSE".equalsIgnoreCase(cfg.getCopyMode());
+                try {
+                    if (staggerIdx > 0) {
+                        try { Thread.sleep(Math.min(450L, staggerIdx * 60L)); } catch (InterruptedException ignored) {}
+                    }
+                    JSONObject childPosResp = pyBrokerAccountService.getPositions(childAcc.getId());
+                    JSONArray arr = childPosResp != null ? childPosResp.optJSONArray("data") : null;
+                    if (arr == null || arr.length() == 0) return true;
 
-                for (int i = 0; i < arr.length(); i++) {
-                    JSONObject p = arr.optJSONObject(i);
-                    if (p == null) continue;
-                    String childSym = p.optString("tradingsymbol", p.optString("tsym", "")).trim();
-                    if (childSym.isBlank()) continue;
-                    String childExch = p.optString("exchange", p.optString("exch", "NSE")).trim().toUpperCase();
-                    if (!targetCanon.equals(canonicalSymbolKey(childSym, childExch))) continue;
+                    boolean allLegsExited = true;
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject p = arr.optJSONObject(i);
+                        if (p == null) continue;
+                        String childSym = p.optString("tradingsymbol", p.optString("tsym", "")).trim();
+                        if (childSym.isBlank()) continue;
+                        String childExch = p.optString("exchange", p.optString("exch", "NSE")).trim().toUpperCase();
+                        if (!targetCanon.equals(canonicalSymbolKey(childSym, childExch))) continue;
 
-                    int childNetQty = parseIntSafe(p.opt("netqty"), 0);
-                    if (childNetQty == 0) continue;
+                        int childNetQty = parseIntSafe(p.opt("netqty"), 0);
+                        if (childNetQty == 0) {
+                            int bq = parseIntSafe(p.opt("buyqty"), parseIntSafe(p.opt("daybuyqty"), 0));
+                            int sq = parseIntSafe(p.opt("sellqty"), parseIntSafe(p.opt("daysellqty"), 0));
+                            childNetQty = bq - sq;
+                        }
+                        if (childNetQty == 0) continue;
 
-                    // Verify same trade orientation as Master's closed leg (or opposite for INVERSE copy mode)
-                    boolean expectsLongChild = isInverse ? (closedMasterPos.netQty() < 0) : (closedMasterPos.netQty() > 0);
-                    if (expectsLongChild && childNetQty < 0) continue;
-                    if (!expectsLongChild && childNetQty > 0) continue;
+                        // Verify same trade orientation as Master's closed leg (or opposite for INVERSE copy mode)
+                        boolean expectsLongChild = isInverse ? (closedMasterPos.netQty() < 0) : (closedMasterPos.netQty() > 0);
+                        if (expectsLongChild && childNetQty < 0) continue;
+                        if (!expectsLongChild && childNetQty > 0) continue;
 
-                    String coolKey = childAcc.getId() + ":" + targetCanon;
-                    Long prevCool = childAutoExitCooldownMs.get(coolKey);
-                    if (prevCool != null && (now - prevCool) < 25_000L) continue;
-                    childAutoExitCooldownMs.put(coolKey, now);
+                        String coolKey = childAcc.getId() + ":" + targetCanon;
+                        Long prevCool = childAutoExitCooldownMs.get(coolKey);
+                        if (prevCool != null && (now - prevCool) < 12_000L) continue;
 
-                    String exitSide = childNetQty > 0 ? "SELL" : "BUY";
-                    String childTok = p.optString("symboltoken", p.optString("token", "")).trim();
-                    String childProd = p.optString("producttype", p.optString("prd", "INTRADAY")).trim().toUpperCase();
-                    String normProd = switch (childProd) {
-                        case "I" -> "INTRADAY";
-                        case "C" -> "DELIVERY";
-                        case "M" -> "CARRYFORWARD";
-                        default -> childProd;
-                    };
-                    double childLtp = parseDoubleSafe(p.opt("ltp") != null ? p.opt("ltp") : p.opt("lp"));
+                        String exitSide = childNetQty > 0 ? "SELL" : "BUY";
+                        String childTok = p.optString("symboltoken", p.optString("token", "")).trim();
+                        String childProd = p.optString("producttype", p.optString("prd", "INTRADAY")).trim().toUpperCase();
+                        String normProd = switch (childProd) {
+                            case "I" -> "INTRADAY";
+                            case "C" -> "DELIVERY";
+                            case "M" -> "CARRYFORWARD";
+                            default -> childProd;
+                        };
+                        double childLtp = parseDoubleSafe(p.opt("ltp") != null ? p.opt("ltp") : p.opt("lp"));
+                        boolean isOptExit = isOptionSymbol(childSym);
+                        boolean isMotilalExit = childAcc.getBrokerType() == BrokerType.MOTILAL;
+                        String exitOrdType = (isOptExit || isMotilalExit) && childLtp > 0 ? "LIMIT" : "MARKET";
+                        double exitPrice = "LIMIT".equals(exitOrdType) && childLtp > 0
+                                ? snapTick("SELL".equals(exitSide) ? Math.max(0.05, childLtp * 0.975) : (childLtp * 1.025))
+                                : 0.0;
 
-                    IndividualOrderRequest exitReq = new IndividualOrderRequest();
-                    exitReq.setAccId(childAcc.getId());
-                    exitReq.setClientId(childAcc.getClientId());
-                    exitReq.setTradingSymbol(childSym.toUpperCase());
-                    exitReq.setSymbolToken(childTok);
-                    exitReq.setExchange(childExch);
-                    exitReq.setQuantity(Math.abs(childNetQty));
-                    exitReq.setOrderType("MARKET");
-                    exitReq.setPrice(childLtp);
-                    exitReq.setProductType(normProd);
-                    exitReq.setVariety("NORMAL");
-                    exitReq.setAmo("N");
-                    exitReq.setIdempotencyKey("AUTO-EXIT-" + childCid + "-" + targetCanon.hashCode() + "-" + (now / 5000));
+                        IndividualOrderRequest exitReq = new IndividualOrderRequest();
+                        exitReq.setAccId(childAcc.getId());
+                        exitReq.setClientId(childAcc.getClientId());
+                        exitReq.setTradingSymbol(childSym.toUpperCase());
+                        exitReq.setSymbolToken(childTok);
+                        exitReq.setExchange(childExch);
+                        exitReq.setQuantity(Math.abs(childNetQty));
+                        exitReq.setOrderType(exitOrdType);
+                        exitReq.setPrice(exitPrice);
+                        exitReq.setProductType(normProd);
+                        exitReq.setVariety("NORMAL");
+                        exitReq.setAmo("N");
+                        exitReq.setIdempotencyKey("AUTO-EXIT-" + childCid + "-" + targetCanon.hashCode() + "-" + (now / 4000));
 
-                    log.info("🔄 [Parent-Child Position Exit Sync] Master {} closed {} -> auto-exiting Child {} ({} {} Qty {})",
-                            masterCid, closedMasterPos.rawSymbol(), childCid, exitSide, childSym, Math.abs(childNetQty));
-                    pyBrokerAccountService.placeIndividualOrder(exitReq, exitSide);
+                        log.info("🔄 [Parent-Child Position Exit Sync] Master {} closed {} -> auto-exiting Child {} ({} {} Qty {} @ {} {})",
+                                masterCid, closedMasterPos.rawSymbol(), childCid, exitSide, childSym, Math.abs(childNetQty), exitOrdType, exitPrice);
+                        boolean exited = placeChildOrderWithRetry(childAcc, exitReq, exitSide);
+                        if (exited) {
+                            childAutoExitCooldownMs.put(coolKey, System.currentTimeMillis());
+                        } else {
+                            allLegsExited = false;
+                        }
+                    }
+                    return allLegsExited;
+                } catch (Exception ex) {
+                    log.warn("[Parent-Child Position Exit Sync] Failed checking/exiting child {}: {}", childCid, ex.getMessage());
+                    return false;
                 }
-            } catch (Exception ex) {
-                log.warn("[Parent-Child Position Exit Sync] Failed checking/exiting child {}: {}", childCid, ex.getMessage());
+            }));
+        }
+        boolean allOk = true;
+        for (CompletableFuture<Boolean> f : futures) {
+            try {
+                if (!Boolean.TRUE.equals(f.join())) allOk = false;
+            } catch (Exception e) {
+                allOk = false;
             }
         }
+        return allOk;
+    }
+
+    private boolean placeChildOrderWithRetry(PyBrokerAccountEntity childAcc, IndividualOrderRequest req, String side) {
+        for (int attempt = 0; attempt < 3; attempt++) {
+            try {
+                com.py.angel.dto.Order ord = pyBrokerAccountService.placeIndividualOrder(req, side);
+                if (ord != null && ord.orderId != null && !ord.orderId.isBlank()) {
+                    return true;
+                }
+            } catch (Exception ex) {
+                String msg = ex.getMessage() != null ? ex.getMessage().toLowerCase() : "";
+                boolean isSessionErr = msg.contains("session") || msg.contains("token") || msg.contains("ag800")
+                        || msg.contains("ab1010") || msg.contains("mo800") || msg.contains("unauthorized");
+                boolean isTransient = isSessionErr || msg.contains("429") || msg.contains("rate")
+                        || msg.contains("limit") || msg.contains("timeout") || msg.contains("ab1004")
+                        || msg.contains("temporarily");
+                if (isSessionErr && pyTokenValidationService != null) {
+                    try { pyTokenValidationService.refreshTokenInNewTransaction(childAcc); } catch (Exception ignored) {}
+                }
+                if (!isTransient || attempt >= 2) {
+                    log.warn("❌ [Parent-Child Order] Failed on child {} ({} {} attempt {}): {}",
+                            childAcc.getClientId(), side, req.getTradingSymbol(), attempt + 1, ex.getMessage());
+                    return false;
+                }
+                try { Thread.sleep(250L * (attempt + 1)); } catch (InterruptedException ignored) {}
+            }
+        }
+        return false;
+    }
+
+    private static boolean isOptionSymbol(String rawSym) {
+        if (rawSym == null) return false;
+        String s = rawSym.trim().toUpperCase().replaceAll("\\s+", "");
+        return s.matches(".*\\d+(CE|PE)$") || s.matches("^([A-Z&-]+?)(\\d{1,2}[A-Z]{3}\\d{2,4})([CP])(\\d+(?:\\.\\d+)?)$");
+    }
+
+    private static int inferContractLotSize(String rawSym, String exchange) {
+        if (rawSym == null) return 1;
+        String s = rawSym.trim().toUpperCase().replaceAll("\\s+", "");
+        boolean isDeriv = isOptionSymbol(s) || s.endsWith("FUT") || "NFO".equalsIgnoreCase(exchange)
+                || "BFO".equalsIgnoreCase(exchange) || "MCX".equalsIgnoreCase(exchange);
+        if (!isDeriv) return 1;
+        if (s.startsWith("BANKNIFTY")) return 30;
+        if (s.startsWith("FINNIFTY")) return 65;
+        if (s.startsWith("MIDCPNIFTY")) return 120;
+        if (s.startsWith("NIFTY")) return 75;
+        if (s.startsWith("SENSEX")) return 20;
+        if (s.startsWith("BANKEX")) return 15;
+        if (s.startsWith("CRUDEOILM")) return 10;
+        if (s.startsWith("CRUDEOIL")) return 100;
+        if (s.startsWith("NATGASMINI")) return 250;
+        if (s.startsWith("NATURALGAS")) return 1250;
+        if (s.startsWith("GOLDM")) return 1;
+        if (s.startsWith("SILVERM")) return 5;
+        return 1;
+    }
+
+    private static int snapChildQtyToLot(int masterQty, double multiplier, int lotSize, String sym) {
+        int effLot = lotSize > 1 ? lotSize : inferContractLotSize(sym, "");
+        if (effLot <= 1) {
+            return (int) Math.max(1, Math.round(masterQty * multiplier));
+        }
+        double raw = masterQty * multiplier;
+        int lots = (int) Math.max(1, Math.round(raw / effLot));
+        return lots * effLot;
+    }
+
+    private static double snapTick(double px) {
+        return Math.round(px * 20.0) / 20.0;
     }
 
     private static String canonicalSymbolKey(String rawSym, String exchange) {
@@ -651,8 +824,14 @@ public class MasterMobileCopyTradingService {
             return "OPT:" + mNoren.group(1) + ":" + mNoren.group(2) + ":"
                     + Math.round(Double.parseDouble(mNoren.group(4))) + ":" + cp;
         }
+        java.util.regex.Matcher mFut = java.util.regex.Pattern
+                .compile("^([A-Z&-]+?)(\\d{1,2}[A-Z]{3}\\d{2,4})FUT$")
+                .matcher(compact);
+        if (mFut.find()) {
+            return "FUT:" + mFut.group(1) + ":" + mFut.group(2);
+        }
         String eq = compact.replaceFirst("-(EQ|BE)$", "");
-        if ("RELIANCE".equals(eq) || !eq.isEmpty()) {
+        if (!eq.isEmpty()) {
             return "EQ:" + eq;
         }
         return (exchange != null ? exchange : "") + ":" + compact;

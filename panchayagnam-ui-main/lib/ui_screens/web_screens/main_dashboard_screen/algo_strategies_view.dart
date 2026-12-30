@@ -1673,8 +1673,14 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     return 'NEUTRAL';
   }
 
+  DateTime? _lastQuoteUiSyncAt;
+
   void _onLiveMarketQuotesUpdated() {
     if (!mounted) return;
+    final now = DateTime.now();
+    if (_lastQuoteUiSyncAt != null && now.difference(_lastQuoteUiSyncAt!).inMilliseconds < 1200) {
+      return;
+    }
     final svc = LiveMarketDataService();
     final key = _terminalSymbol == 'NIFTY 50 (ETF)' || _terminalSymbol == 'NIFTY 50'
         ? 'NIFTY'
@@ -1684,11 +1690,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                 ? 'FINNIFTY'
                 : (_terminalSymbol == 'MIDCAP NIFTY' ? 'MIDCPNIFTY' : _terminalSymbol)));
     final q = svc.getQuote(key);
-    setState(() {
-      if (q != null && q.ltp > 0) {
+    if (q != null && q.ltp > 0 && (q.ltp - _terminalPrice).abs() >= 0.05) {
+      _lastQuoteUiSyncAt = now;
+      setState(() {
         _terminalPrice = q.ltp;
-      }
-    });
+      });
+    }
   }
 
   Future<void> _refreshLiveBrokerPositions() async {

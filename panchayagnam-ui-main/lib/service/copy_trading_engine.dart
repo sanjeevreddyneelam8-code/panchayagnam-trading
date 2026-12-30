@@ -916,6 +916,29 @@ class CopyTradingEngine extends ChangeNotifier {
     notifyListeners();
   }
 
+  int _inferContractLotSize(String symbol, int providedLotSize) {
+    if (providedLotSize > 1) return providedLotSize;
+    final up = symbol.toUpperCase().replaceAll(' ', '');
+    final isDeriv = RegExp(r'(?:CE|PE|FUT)$').hasMatch(up) ||
+        RegExp(r'\d+[CP]\d+$').hasMatch(up) ||
+        up.contains('-OPT') ||
+        up.contains('-FUT');
+    if (!isDeriv) return 1;
+    if (up.startsWith('BANKNIFTY')) return 30;
+    if (up.startsWith('FINNIFTY')) return 65;
+    if (up.startsWith('MIDCPNIFTY')) return 120;
+    if (up.startsWith('NIFTY')) return 75;
+    if (up.startsWith('SENSEX')) return 20;
+    if (up.startsWith('BANKEX')) return 15;
+    if (up.startsWith('CRUDEOILM')) return 10;
+    if (up.startsWith('CRUDEOIL')) return 100;
+    if (up.startsWith('NATGASMINI')) return 250;
+    if (up.startsWith('NATURALGAS')) return 1250;
+    if (up.startsWith('GOLDM')) return 1;
+    if (up.startsWith('SILVERM')) return 5;
+    return 1;
+  }
+
   int calculateLotSnappedQty(int baseQty, double multiplier, int lotSize) {
     if (lotSize <= 1) {
       return math.max(1, (baseQty * multiplier).round());
@@ -943,6 +966,9 @@ class CopyTradingEngine extends ChangeNotifier {
     bool isAmo = false,
   }) async {
     final tradeId = 'ORD-${DateTime.now().millisecondsSinceEpoch % 1000000}';
+    if (_accounts.length <= 1 || _accounts.any((a) => a.isActive && (resolveNumericAccId(a) ?? 0) <= 0)) {
+      await fetchServerChildAccountsAndBalances();
+    }
     if (!hasConnectedAccount && specificAccount == null) {
       return CopyExecutionReceipt(
         tradeId: 'ERR-NO-BROKER',
@@ -979,7 +1005,7 @@ class CopyTradingEngine extends ChangeNotifier {
         message: 'Executed on Master (${master.broker})',
       );
     } else {
-      masterResult = await _dispatchLiveOrder(
+      masterResult = await _dispatchLiveOrderWithRetry(
         account: master,
         symbol: symbol,
         side: side,
@@ -1048,18 +1074,24 @@ class CopyTradingEngine extends ChangeNotifier {
         .where((c) => c.clientId.trim().toUpperCase() != master.clientId.trim().toUpperCase())
         .toList();
 
+    final effLotSize = _inferContractLotSize(symbol, lotSize);
+
     if (_isCopyTradingActive && replicateToChildren && childrenToCopy.isNotEmpty) {
-      final childFutures = childrenToCopy.map((child) async {
+      final childFutures = List.generate(childrenToCopy.length, (idx) async {
+        if (idx > 0) {
+          await Future.delayed(Duration(milliseconds: idx * 60));
+        }
+        final child = childrenToCopy[idx];
         String childSide = side;
         if (child.copyMode == 'INVERSE') {
           childSide = (side == 'BUY') ? 'SELL' : 'BUY';
         }
 
-        final childQty = calculateLotSnappedQty(baseQty, child.multiplier, lotSize);
+        final childQty = calculateLotSnappedQty(baseQty, child.multiplier, effLotSize);
         final childAmount = childQty * price;
         final childSw = Stopwatch()..start();
 
-        final childResult = await _dispatchLiveOrder(
+        final childResult = await _dispatchLiveOrderWithRetry(
           account: child,
           symbol: symbol,
           side: childSide,
@@ -1068,7 +1100,7 @@ class CopyTradingEngine extends ChangeNotifier {
           orderType: orderType,
           productType: productType,
           exchangeOverride: exchange,
-          symbolTokenOverride: symbolToken,
+          symbolTokenOverride: child.broker.toUpperCase() == master.broker.toUpperCase() ? symbolToken : null,
           isAmo: isAmo,
         );
         childSw.stop();
@@ -1076,7 +1108,7 @@ class CopyTradingEngine extends ChangeNotifier {
         final resolvedChildOrderId = childResult.success ? childResult.orderId : '';
 
         return (child, childSide, childQty, childAmount, childLatency, childResult, resolvedChildOrderId);
-      }).toList();
+      });
 
       final childOutcomes = await Future.wait(childFutures);
       for (final o in childOutcomes) {
@@ -1185,6 +1217,65 @@ class CopyTradingEngine extends ChangeNotifier {
       }
     } catch (_) {}
     return null;
+  }
+
+  Future<LiveOrderResult> _dispatchLiveOrderWithRetry({
+    required ChildAccountConfig account,
+    required String symbol,
+    required String side,
+    required int qty,
+    required double price,
+    required String orderType,
+    required String productType,
+    String? exchangeOverride,
+    String? symbolTokenOverride,
+    bool isAmo = false,
+  }) async {
+    LiveOrderResult res = await _dispatchLiveOrder(
+      account: account,
+      symbol: symbol,
+      side: side,
+      qty: qty,
+      price: price,
+      orderType: orderType,
+      productType: productType,
+      exchangeOverride: exchangeOverride,
+      symbolTokenOverride: symbolTokenOverride,
+      isAmo: isAmo,
+    );
+    if (res.success) return res;
+
+    for (int attempt = 1; attempt <= 2; attempt++) {
+      final err = res.message.toLowerCase();
+      final isTransient = err.contains('429') ||
+          err.contains('rate') ||
+          err.contains('limit') ||
+          err.contains('timeout') ||
+          err.contains('timed out') ||
+          err.contains('ab1004') ||
+          err.contains('too many') ||
+          err.contains('socket') ||
+          err.contains('http 5') ||
+          err.contains('temporarily') ||
+          err.contains('session') ||
+          err.contains('token');
+      if (!isTransient) break;
+      await Future.delayed(Duration(milliseconds: 250 * attempt));
+      res = await _dispatchLiveOrder(
+        account: account,
+        symbol: symbol,
+        side: side,
+        qty: qty,
+        price: price,
+        orderType: orderType,
+        productType: productType,
+        exchangeOverride: exchangeOverride,
+        symbolTokenOverride: symbolTokenOverride,
+        isAmo: isAmo,
+      );
+      if (res.success) return res;
+    }
+    return res;
   }
 
   Future<LiveOrderResult> _dispatchLiveOrder({
@@ -1434,12 +1525,16 @@ class CopyTradingEngine extends ChangeNotifier {
     return nested.expand((e) => e).toList();
   }
 
-  /// Squares off a list of open broker position legs cleanly in parallel.
+  /// Squares off a list of open broker position legs cleanly in parallel with retry & marketable price buffers.
   Future<(int okCount, List<String> failedMessages)> squareOffPositionLegs(
     List<Map<String, dynamic>> legs,
   ) async {
     if (legs.isEmpty) return (0, <String>[]);
-    final outcomes = await Future.wait(legs.map((leg) async {
+    final outcomes = await Future.wait(List.generate(legs.length, (idx) async {
+      if (idx > 0) {
+        await Future.delayed(Duration(milliseconds: idx * 60));
+      }
+      final leg = legs[idx];
       final int netQty = (leg['netQty'] as num).toInt();
       if (netQty == 0) return (true, '');
       ChildAccountConfig? acc = leg['account'] is ChildAccountConfig ? leg['account'] as ChildAccountConfig : null;
@@ -1458,15 +1553,19 @@ class CopyTradingEngine extends ChangeNotifier {
       final ex = (leg['exchange'] ?? 'NSE').toString();
       final prod = (leg['productType'] ?? 'INTRADAY').toString();
       final symTok = (leg['symbolToken'] ?? '').toString();
-      final ltp = (leg['ltp'] as num?)?.toDouble() ?? 0.0;
+      double ltp = (leg['ltp'] as num?)?.toDouble() ?? 0.0;
+      if (ltp <= 0) {
+        final q = LiveMarketDataService().getQuote(tsym);
+        if (q != null && q.ltp > 0) ltp = q.ltp;
+      }
       final exitSide = netQty > 0 ? 'SELL' : 'BUY';
       final upperTsym = tsym.toUpperCase().replaceAll(' ', '');
       final isOpt = RegExp(r'(?:^|\s|\d)(CE|PE)$').hasMatch(upperTsym) ||
           RegExp(r'^([A-Z&-]+?)(\d{1,2}[A-Z]{3}\d{2,4})?([CP])(\d+(?:\.\d+)?)$').hasMatch(upperTsym);
       final double bufferedOptPrice = isOpt && ltp > 0
-          ? (((exitSide == 'SELL' ? math.max(0.05, ltp * 0.985) : ltp * 1.015) * 20.0).round() / 20.0)
+          ? (((exitSide == 'SELL' ? math.max(0.05, ltp * 0.975) : ltp * 1.025) * 20.0).round() / 20.0)
           : 0.0;
-      final res = await _dispatchLiveOrder(
+      final res = await _dispatchLiveOrderWithRetry(
         account: acc,
         symbol: tsym,
         side: exitSide,
@@ -1482,7 +1581,7 @@ class CopyTradingEngine extends ChangeNotifier {
         return (true, '');
       }
       return (false, '${acc.broker} ${acc.clientId} ($tsym): ${res.message}');
-    }).toList());
+    }));
 
     int okCount = 0;
     final failed = <String>[];

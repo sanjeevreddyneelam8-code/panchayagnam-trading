@@ -688,6 +688,9 @@ class _OrderPlacementTicketDialogState extends State<OrderPlacementTicketDialog>
 
         // ── Auto Copy-Replication across Child Accounts ─────────────────
         final copyEngine = CopyTradingEngine()..syncWithStorage(notify: false);
+        if (copyEngine.accounts.length <= 1) {
+          await copyEngine.fetchServerChildAccountsAndBalances();
+        }
         CopyExecutionReceipt? copyReceipt;
         final childTargets = copyEngine.activeChildAccounts
             .where((c) => c.clientId.trim().toUpperCase() != selectedAcc.clientId.trim().toUpperCase())

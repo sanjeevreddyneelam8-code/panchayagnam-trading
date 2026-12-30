@@ -39,19 +39,30 @@ class _OrdersViewState extends State<OrdersView> {
   @override
   void initState() {
     super.initState();
-    StrategyEngineService.revision.addListener(_onPaperOrdersUpdated);
-    _fetchRealOrders();
-    _orderTimer = Timer.periodic(const Duration(seconds: 10), (_) => _fetchRealOrders());
+    StrategyEngineService.orderRevision.addListener(_onPaperOrdersUpdated);
+    _fetchRealOrders(showLoading: true);
+    _orderTimer = Timer.periodic(const Duration(seconds: 15), (_) => _fetchRealOrders(showLoading: false));
   }
 
   void _onPaperOrdersUpdated() {
     if (!mounted) return;
-    _fetchRealOrders();
+    final paperOrders = StrategyEngineService.loadPaperOrders();
+    final liveOnly = _orders.where((o) => o['isPaper'] != true && !(o['status'] ?? '').toString().toUpperCase().contains('PAPER')).toList();
+    final merged = <Map<String, dynamic>>[
+      ...liveOnly,
+      ...paperOrders.map((e) => Map<String, dynamic>.from(e)),
+    ];
+    merged.sort((a, b) => ((b['sortTs'] as int?) ?? 0).compareTo((a['sortTs'] as int?) ?? 0));
+    setState(() {
+      _orders
+        ..clear()
+        ..addAll(merged);
+    });
   }
 
   @override
   void dispose() {
-    StrategyEngineService.revision.removeListener(_onPaperOrdersUpdated);
+    StrategyEngineService.orderRevision.removeListener(_onPaperOrdersUpdated);
     _orderTimer?.cancel();
     super.dispose();
   }
@@ -123,7 +134,7 @@ class _OrdersViewState extends State<OrdersView> {
     return 0;
   }
 
-  Future<void> _fetchRealOrders() async {
+  Future<void> _fetchRealOrders({bool showLoading = false}) async {
     if (_isLoadingOrders) return;
     final engine = CopyTradingEngine()..syncWithStorage();
     final accounts = engine.accounts.where((a) => a.isActive).toList();
@@ -140,8 +151,9 @@ class _OrdersViewState extends State<OrdersView> {
     }
 
     _lastOrdersFetch = DateTime.now();
-    if (mounted) {
-      setState(() => _isLoadingOrders = true);
+    _isLoadingOrders = true;
+    if (showLoading && _orders.isEmpty && mounted) {
+      setState(() {});
     }
 
     try {
@@ -288,8 +300,9 @@ class _OrdersViewState extends State<OrdersView> {
     } catch (e) {
       debugPrint('Error fetching broker order history: $e');
     } finally {
-      if (mounted) {
-        setState(() => _isLoadingOrders = false);
+      _isLoadingOrders = false;
+      if (mounted && _orders.isEmpty) {
+        setState(() {});
       }
     }
   }
@@ -340,7 +353,7 @@ class _OrdersViewState extends State<OrdersView> {
                   children: [
                     IconButton(
                       tooltip: 'Refresh Orders',
-                      onPressed: _isLoadingOrders ? null : _fetchRealOrders,
+                      onPressed: _isLoadingOrders ? null : () => _fetchRealOrders(showLoading: true),
                       icon: const Icon(Icons.refresh_rounded, size: 18, color: Color(0xFF059669)),
                     ),
                     Container(
@@ -735,6 +748,7 @@ class _PositionsViewState extends State<PositionsView> {
   bool _isLoadingPositions = false;
   bool _killSwitchBusy = false;
   DateTime? _lastPositionsFetch;
+  DateTime? _lastPosUiSyncAt;
 
   @override
   void initState() {
@@ -742,13 +756,13 @@ class _PositionsViewState extends State<PositionsView> {
     LiveMarketDataService().addListener(_syncLivePositions);
     LiveMarketDataService().start();
     _fetchRealPositions();
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+    _ticker = Timer.periodic(const Duration(seconds: 2), (_) {
       final svc = LiveMarketDataService();
-      svc.setExtraWatchSymbols(_positions.map((p) => StrategyEngineService.canonicalSymbol((p['symbol'] ?? '').toString())));
-      svc.fetchPriorityNow();
-      svc.fetchCommoditiesNow();
-      _syncLivePositions();
-      if (_lastPositionsFetch == null || DateTime.now().difference(_lastPositionsFetch!).inSeconds >= 4) {
+      if (_positions.isNotEmpty) {
+        svc.setExtraWatchSymbols(_positions.map((p) => StrategyEngineService.canonicalSymbol((p['symbol'] ?? '').toString())));
+        _syncLivePositions();
+      }
+      if (_lastPositionsFetch == null || DateTime.now().difference(_lastPositionsFetch!).inSeconds >= 6) {
         _fetchRealPositions();
       }
     });
@@ -895,13 +909,19 @@ class _PositionsViewState extends State<PositionsView> {
   }
 
   void _syncLivePositions() {
-    if (!mounted) return;
+    if (!mounted || _positions.isEmpty) return;
+    final now = DateTime.now();
+    if (_lastPosUiSyncAt != null && now.difference(_lastPosUiSyncAt!).inMilliseconds < 1200) {
+      return;
+    }
     final svc = LiveMarketDataService();
     bool changed = false;
     for (var p in _positions) {
       final sym = StrategyEngineService.canonicalSymbol((p['symbol'] ?? '').toString());
       final q = svc.getQuote(sym);
       if (q != null && q.ltp > 0) {
+        final prevLtp = (p['ltp'] as num?)?.toDouble() ?? 0.0;
+        if ((q.ltp - prevLtp).abs() < 0.05) continue;
         p['ltp'] = q.ltp;
         final qty = p['totalQty'] as int;
         final avg = p['avgPrice'] as double;
@@ -927,7 +947,10 @@ class _PositionsViewState extends State<PositionsView> {
         changed = true;
       }
     }
-    if (changed && mounted) setState(() {});
+    if (changed && mounted) {
+      _lastPosUiSyncAt = now;
+      setState(() {});
+    }
   }
 
   @override
@@ -986,66 +1009,9 @@ class _PositionsViewState extends State<PositionsView> {
       ),
     );
 
-    final headersBase = Map<String, String>.from(AuthHeaderHelper.getHeaders());
-    final upperSym = sym.toUpperCase().replaceAll(' ', '');
-    final isOption = RegExp(r'(?:^|\s|\d)(CE|PE)$').hasMatch(upperSym) ||
-        RegExp(r'^([A-Z&-]+?)(\d{1,2}[A-Z]{3}\d{2,4})?([CP])(\d+(?:\.\d+)?)$').hasMatch(upperSym);
-
-    final outcomes = await Future.wait(legs.map((leg) async {
-      final int netQty = (leg['netQty'] as num).toInt();
-      if (netQty == 0) return (true, '${leg['broker']} ${leg['clientId']}', 'Already flat');
-      final side = netQty > 0 ? 'SELL' : 'BUY';
-      final endpoint = side == 'BUY'
-          ? '${ApiUrls.baseUrl}/pyBrokerApi/order/buy'
-          : '${ApiUrls.baseUrl}/pyBrokerApi/order/sell';
-      final legLtp = (leg['ltp'] as num?)?.toDouble() ?? (pos['ltp'] as num?)?.toDouble() ?? 0.0;
-      final orderType = isOption ? 'LIMIT' : 'MARKET';
-      final double rawPrice = orderType == 'MARKET'
-          ? 0.0
-          : (legLtp > 0 ? (side == 'SELL' ? (legLtp * 0.985).clamp(0.05, double.infinity) : legLtp * 1.015) : 0.0);
-      final double price = (orderType == 'LIMIT' && rawPrice > 0)
-          ? ((rawPrice * 20.0).round() / 20.0)
-          : rawPrice;
-      final headers = Map<String, String>.from(headersBase);
-      final idemKey = 'SQOFF-${leg['clientId']}-${DateTime.now().millisecondsSinceEpoch}';
-      headers['Idempotency-Key'] = idemKey;
-
-      try {
-        final resp = await http.post(
-          Uri.parse(endpoint),
-          headers: headers,
-          body: jsonEncode({
-            'accId': leg['accId'],
-            'clientId': leg['clientId'],
-            'tradingSymbol': leg['symbol'],
-            if ((leg['symbolToken'] ?? '').toString().isNotEmpty) 'symbolToken': leg['symbolToken'],
-            'exchange': leg['exchange'] ?? 'NSE',
-            'quantity': netQty.abs(),
-            'orderType': orderType,
-            'price': price,
-            'productType': leg['productType'] ?? 'INTRADAY',
-            'variety': 'NORMAL',
-            'amo': 'N',
-            'idempotencyKey': idemKey,
-          }),
-        ).timeout(const Duration(seconds: 30));
-
-        if (resp.statusCode == 200 || resp.statusCode == 201) {
-          return (true, '${leg['broker']} ${leg['clientId']}', 'Exited');
-        }
-        String err = 'HTTP ${resp.statusCode}';
-        try {
-          final dec = jsonDecode(resp.body);
-          if (dec is Map && dec['message'] != null) err = dec['message'].toString();
-        } catch (_) {}
-        return (false, '${leg['broker']} ${leg['clientId']}', err);
-      } catch (e) {
-        return (false, '${leg['broker']} ${leg['clientId']}', e.toString());
-      }
-    }).toList());
-
-    final okCount = outcomes.where((o) => o.$1).length;
-    final failedList = outcomes.where((o) => !o.$1).map((o) => '${o.$2}: ${o.$3}').toList();
+    final outcomes = await CopyTradingEngine().squareOffPositionLegs(legs);
+    final okCount = outcomes.$1;
+    final failedList = outcomes.$2;
 
     // Lock any deployed auto-strategy on this symbol so it NEVER re-enters again today after manual square off
     StrategyEngineService.markSymbolClosedManuallyToday(sym, reason: 'MANUAL_SQUARE_OFF');
@@ -2036,20 +2002,31 @@ class _HoldingsViewState extends State<HoldingsView> {
     if (mounted) setState(() {});
   }
 
+  DateTime? _lastHoldingsUiSyncAt;
+
   void _syncLiveHoldings() {
-    if (!mounted) return;
+    if (!mounted || _allHoldings.isEmpty) return;
+    final now = DateTime.now();
+    if (_lastHoldingsUiSyncAt != null && now.difference(_lastHoldingsUiSyncAt!).inMilliseconds < 1500) {
+      return;
+    }
     final svc = LiveMarketDataService();
     bool changed = false;
     for (final h in _allHoldings) {
       final sym = (h['symbol'] ?? '').toString().trim().toUpperCase();
       final q = svc.getQuote(sym);
       if (q != null && q.ltp > 0) {
+        final prevLtp = _toDoubleVal(h['ltp']);
+        if ((q.ltp - prevLtp).abs() < 0.05) continue;
         h['ltp'] = q.ltp;
         h['dayChange'] = q.changePct;
         changed = true;
       }
     }
-    if (changed && mounted) setState(() {});
+    if (changed && mounted) {
+      _lastHoldingsUiSyncAt = now;
+      setState(() {});
+    }
   }
 
   void _exportPortfolioCsv(List<Map<String, dynamic>> rows) {

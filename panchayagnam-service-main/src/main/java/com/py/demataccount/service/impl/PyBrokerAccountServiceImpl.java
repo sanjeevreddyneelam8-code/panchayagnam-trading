@@ -1848,11 +1848,32 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                     String accessToken = pyTokenValidationService.getValidAccessToken(accId);
                     if (accessToken == null) throw new RuntimeException(
                             "Token unavailable for clientId: " + dematAccount.getClientId());
-                    JSONObject result = angelOneClient.getOrderHistory(
-                            getBaseUrl(dematAccount),
-                            dematAccount.getClientId(),
-                            dematAccount.getSecret().getApiKey(),
-                            accessToken).get();
+                    JSONObject result;
+                    try {
+                        result = angelOneClient.getOrderHistory(
+                                getBaseUrl(dematAccount),
+                                dematAccount.getClientId(),
+                                dematAccount.getSecret().getApiKey(),
+                                accessToken).get();
+                    } catch (Exception angelEx) {
+                        String em = angelEx.getMessage() != null ? angelEx.getMessage().toLowerCase() : "";
+                        if (em.contains("ag8001") || em.contains("ag8002") || em.contains("ab1010")
+                                || em.contains("invalid token") || em.contains("token expired")
+                                || em.contains("unauthorized")) {
+                            String refreshed = pyTokenValidationService.refreshTokenInNewTransaction(dematAccount);
+                            if (refreshed != null && !refreshed.isBlank()) {
+                                result = angelOneClient.getOrderHistory(
+                                        getBaseUrl(dematAccount),
+                                        dematAccount.getClientId(),
+                                        dematAccount.getSecret().getApiKey(),
+                                        refreshed).get();
+                            } else {
+                                throw angelEx;
+                            }
+                        } else {
+                            throw angelEx;
+                        }
+                    }
                     yield normalizeAngelOneOrders(result);
                 } catch (Exception e) {
                     throw new RuntimeException("Failed to fetch order history: " + e.getMessage(), e);
@@ -2542,9 +2563,34 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
         JSONObject rawPositions = switch (account.getBrokerType()) {
 
             case ANGELONE -> {
-                SmartConnect smartConnect = new SmartConnect(account.getSecret().getApiKey());
-                smartConnect.setAccessToken(accessToken);
-                yield smartConnect.getPosition();
+                try {
+                    SmartConnect smartConnect = new SmartConnect(account.getSecret().getApiKey());
+                    smartConnect.setAccessToken(accessToken);
+                    JSONObject pos = smartConnect.getPosition();
+                    if (pos == null || (!pos.optBoolean("status", true)
+                            && (pos.optString("errorcode", "").startsWith("AG800")
+                            || pos.optString("message", "").toLowerCase().contains("token")
+                            || pos.optString("message", "").toLowerCase().contains("unauthorized")))) {
+                        String refreshed = pyTokenValidationService.refreshTokenInNewTransaction(account);
+                        if (refreshed != null && !refreshed.isBlank()) {
+                            SmartConnect retrySc = new SmartConnect(account.getSecret().getApiKey());
+                            retrySc.setAccessToken(refreshed);
+                            pos = retrySc.getPosition();
+                        }
+                    }
+                    yield pos;
+                } catch (Exception ex) {
+                    String em = ex.getMessage() != null ? ex.getMessage().toLowerCase() : "";
+                    if (em.contains("ag800") || em.contains("ab1010") || em.contains("token") || em.contains("unauthorized")) {
+                        String refreshed = pyTokenValidationService.refreshTokenInNewTransaction(account);
+                        if (refreshed != null && !refreshed.isBlank()) {
+                            SmartConnect retrySc = new SmartConnect(account.getSecret().getApiKey());
+                            retrySc.setAccessToken(refreshed);
+                            yield retrySc.getPosition();
+                        }
+                    }
+                    throw ex;
+                }
             }
 
             case PROFITMART, SHOONYA, FLATTRADE -> {

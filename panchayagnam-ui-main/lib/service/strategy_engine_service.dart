@@ -296,12 +296,14 @@ class PaperStrategyPerformance {
 
 class StrategyEngineService {
   static final ValueNotifier<int> revision = ValueNotifier<int>(0);
+  static final ValueNotifier<int> orderRevision = ValueNotifier<int>(0);
   static final ValueNotifier<String?> lastAutoExitAlert = ValueNotifier<String?>(null);
   static Timer? _pnlMonitorTimer;
   static bool _pnlMonitorBusy = false;
   static bool _quoteListenerAttached = false;
   static bool _liveLegsSyncBusy = false;
   static DateTime? _lastLiveLegsSyncAt;
+  static DateTime? _lastMtmRevisionAt;
   static List<Map<String, dynamic>> _cachedLiveLegs = [];
   static final Set<String> _inFlightStrategyIds = <String>{};
   static final Set<String> _inFlightExitStrategyIds = <String>{};
@@ -599,12 +601,14 @@ class StrategyEngineService {
       'isPaper': isPaper,
     });
     _writeOrderList(key, orders);
+    _bumpOrderRevision();
     _bumpRevision();
   }
 
   static void clearPaperOrders() {
     _writeOrderList(_paperOrdersKey, []);
     _scheduleServerPush(forceReset: true, immediate: true);
+    _bumpOrderRevision();
     _bumpRevision();
   }
 
@@ -626,12 +630,14 @@ class StrategyEngineService {
     _writeStrategiesRaw(resetList, isPaper: true);
     _inFlightStrategyIds.clear();
     _scheduleServerPush(forceReset: true, immediate: true);
+    _bumpOrderRevision();
     _bumpRevision();
   }
 
   static void clearLiveOrders() {
     _writeOrderList(_liveOrdersKey, []);
     _scheduleServerPush(forceReset: true, immediate: true);
+    _bumpOrderRevision();
     _bumpRevision();
   }
 
@@ -823,6 +829,19 @@ class StrategyEngineService {
   }
 
   static void _bumpRevision() {
+    revision.value = revision.value + 1;
+  }
+
+  static void _bumpOrderRevision() {
+    orderRevision.value = orderRevision.value + 1;
+  }
+
+  static void _bumpMtmRevisionThrottled() {
+    final now = DateTime.now();
+    if (_lastMtmRevisionAt != null && now.difference(_lastMtmRevisionAt!).inMilliseconds < 2000) {
+      return;
+    }
+    _lastMtmRevisionAt = now;
     revision.value = revision.value + 1;
   }
 
@@ -1191,7 +1210,7 @@ class StrategyEngineService {
       LiveMarketDataService().addListener(_onLiveMarketTickEvaluateTargets);
     }
     if (_pnlMonitorTimer != null && _pnlMonitorTimer!.isActive) return;
-    _pnlMonitorTimer = Timer.periodic(const Duration(milliseconds: 600), (_) {
+    _pnlMonitorTimer = Timer.periodic(const Duration(milliseconds: 1200), (_) {
       checkOpenStrategyTargetsAndManualCloses();
       syncFromServer();
     });
@@ -1795,7 +1814,11 @@ class StrategyEngineService {
         return s.status == 'RUNNING' && s.dailyCycleState == 'IDLE';
       }).toList();
       if (liveCandidates.isEmpty) {
-        if (anyUpdated) _bumpRevision();
+        if (exitedPaperStrategies.isNotEmpty) {
+          _bumpRevision();
+        } else if (anyUpdated) {
+          _bumpMtmRevisionThrottled();
+        }
         return;
       }
 
@@ -1928,8 +1951,10 @@ class StrategyEngineService {
         }
       }
 
-      if (anyUpdated) {
+      if (exitedPaperStrategies.isNotEmpty) {
         _bumpRevision();
+      } else if (anyUpdated) {
+        _bumpMtmRevisionThrottled();
       }
     } catch (_) {
     } finally {
