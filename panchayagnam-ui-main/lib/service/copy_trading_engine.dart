@@ -1457,8 +1457,12 @@ class CopyTradingEngine extends ChangeNotifier {
     }
   }
 
+  final Map<int, List<Map<String, dynamic>>> _lastGoodLegsByAcc = {};
+  bool lastAnyAccountFailed = false;
+
   /// Fetches every active account's non-zero open broker position legs.
   Future<List<Map<String, dynamic>>> fetchAllOpenPositionLegs() async {
+    lastAnyAccountFailed = false;
     final headers = Map<String, String>.from(AuthHeaderHelper.getHeaders());
     if (_accounts.isEmpty || _accounts.any((a) => a.isActive && (resolveNumericAccId(a) ?? 0) <= 0)) {
       await fetchServerChildAccountsAndBalances();
@@ -1466,13 +1470,26 @@ class CopyTradingEngine extends ChangeNotifier {
     final activeAccs = _accounts.where((a) => a.isActive && a.clientId.isNotEmpty).toList();
     final perAccFutures = activeAccs.map((acc) async {
       final int? accId = resolveNumericAccId(acc);
-      if (accId == null || accId <= 0) return <Map<String, dynamic>>[];
+      if (accId == null || accId <= 0) {
+        lastAnyAccountFailed = true;
+        return <Map<String, dynamic>>[];
+      }
       try {
         final posResp = await http
             .get(Uri.parse('${ApiUrls.baseUrl}/pyBrokerApi/order/positions?accId=$accId'), headers: headers)
             .timeout(const Duration(seconds: 15));
-        if (posResp.statusCode != 200) return <Map<String, dynamic>>[];
+        if (posResp.statusCode != 200) {
+          lastAnyAccountFailed = true;
+          return List<Map<String, dynamic>>.from(_lastGoodLegsByAcc[accId] ?? const []);
+        }
         final decoded = jsonDecode(posResp.body);
+        if (decoded is Map) {
+          final st = (decoded['status'] ?? '').toString().toUpperCase();
+          if (st == 'ERROR' || st == 'FAILED') {
+            lastAnyAccountFailed = true;
+            return List<Map<String, dynamic>>.from(_lastGoodLegsByAcc[accId] ?? const []);
+          }
+        }
         final List<dynamic> list = decoded is Map && decoded['data'] is List
             ? decoded['data'] as List
             : (decoded is List ? decoded : const []);
@@ -1515,9 +1532,11 @@ class CopyTradingEngine extends ChangeNotifier {
             'pnl': pnl,
           });
         }
+        _lastGoodLegsByAcc[accId] = List<Map<String, dynamic>>.from(out);
         return out;
       } catch (_) {
-        return <Map<String, dynamic>>[];
+        lastAnyAccountFailed = true;
+        return List<Map<String, dynamic>>.from(_lastGoodLegsByAcc[accId] ?? const []);
       }
     }).toList();
 

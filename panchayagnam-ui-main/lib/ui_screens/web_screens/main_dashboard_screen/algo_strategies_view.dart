@@ -1773,6 +1773,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         next.add(entry);
       }
       if (!mounted) return;
+      if (engine.lastAnyAccountFailed && next.isEmpty && _liveBrokerPositions.isNotEmpty) {
+        _lastBrokerPosSyncAt = DateTime.now();
+        return;
+      }
       setState(() {
         _liveBrokerPositions = next;
         _lastBrokerPosSyncAt = DateTime.now();
@@ -1898,7 +1902,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           (_lastSignalScanAt == null || DateTime.now().difference(_lastSignalScanAt!).inSeconds >= scanInterval)) {
         _refreshLiveSignals();
       }
-      if (!_isPaperView && (_lastBrokerPosSyncAt == null || DateTime.now().difference(_lastBrokerPosSyncAt!).inSeconds >= 2)) {
+      if (!_isPaperView && (_lastBrokerPosSyncAt == null || DateTime.now().difference(_lastBrokerPosSyncAt!).inSeconds >= 4)) {
         _refreshLiveBrokerPositions();
       }
       setState(() {});
@@ -6406,17 +6410,34 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   List<Map<String, dynamic>> _filteredAlgoLivePositions() {
     if (_isPaperView) return const <Map<String, dynamic>>[];
     final today = StrategyEngineService.todayIstDate();
+    final activeStrategies = _strategies.where((s) => s.dailyCycleState != 'DONE_TODAY').toList();
+    final activeIds = {for (final s in activeStrategies) s.id};
+    final doneSyms = <String>{
+      for (final s in _strategies)
+        if (s.dailyCycleState == 'DONE_TODAY') ...[
+          StrategyEngineService.canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument),
+          StrategyEngineService.canonicalSymbol(_toTradableSymbol(_strategyUnderlying(s))),
+        ],
+    }..removeWhere((e) => e.isEmpty);
     final algoSyms = <String>{
-      for (final s in _strategies) ...[
+      for (final s in activeStrategies) ...[
         StrategyEngineService.canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument),
         StrategyEngineService.canonicalSymbol(_toTradableSymbol(_strategyUnderlying(s))),
       ],
       for (final lo in StrategyEngineService.loadLiveOrders())
-        if ((lo['date'] ?? '').toString() == today && !(lo['status'] ?? '').toString().toUpperCase().contains('REJECT'))
+        if ((lo['date'] ?? '').toString() == today &&
+            !(lo['status'] ?? '').toString().toUpperCase().contains('REJECT') &&
+            !(lo['status'] ?? '').toString().toUpperCase().contains('EXIT') &&
+            activeIds.contains((lo['strategyId'] ?? '').toString()))
           StrategyEngineService.canonicalSymbol((lo['symbol'] ?? '').toString()),
     }..removeWhere((e) => e.isEmpty);
     return _liveBrokerPositions
-        .where((g) => algoSyms.contains((g['canon'] ?? '').toString()))
+        .where((g) {
+          final c = (g['canon'] ?? '').toString();
+          return algoSyms.contains(c) && !(!activeStrategies.any((s) =>
+            StrategyEngineService.canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument) == c ||
+            StrategyEngineService.canonicalSymbol(_toTradableSymbol(_strategyUnderlying(s))) == c) && doneSyms.contains(c));
+        })
         .toList();
   }
 
@@ -6523,7 +6544,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             final avg = (g['avgPrice'] as num?)?.toDouble() ?? 0.0;
             final ltp = (q != null && q.ltp > 0) ? q.ltp : ((g['ltp'] as num?)?.toDouble() ?? avg);
             final pnl = (ltp > 0 && avg > 0) ? ((ltp - avg) * totalQty) : ((g['livePnl'] as num?)?.toDouble() ?? 0.0);
-            final matched = _strategies.where((st) => StrategyEngineService.canonicalSymbol(st.activeSymbol.isNotEmpty ? st.activeSymbol : st.instrument) == canon).firstOrNull;
+            final matched = _strategies
+                .where((st) =>
+                    st.dailyCycleState != 'DONE_TODAY' &&
+                    (StrategyEngineService.canonicalSymbol(st.activeSymbol.isNotEmpty ? st.activeSymbol : st.instrument) == canon ||
+                        StrategyEngineService.canonicalSymbol(_toTradableSymbol(_strategyUnderlying(st))) == canon))
+                .firstOrNull;
             final double tgtPct = (matched != null && matched.targetPct > 0 && matched.targetPct <= 25.0)
                 ? matched.targetPct
                 : 2.0;

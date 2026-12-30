@@ -1633,11 +1633,16 @@ class StrategyEngineService {
   /// 1) Exits automatically the millisecond P&L >= dailyTargetInr (default ₹1,500) or <= -dailyMaxLossInr (default ₹700)
   /// 2) Handles BOTH saved strategy positions AND standalone Desk Paper positions cleanly
   /// 3) Syncs live broker legs in the background (~1.8s) so tick checks NEVER stall behind slow HTTP calls
+  static final Map<String, int> _emptyLegMissCounts = {};
+
   static Future<void> _refreshLiveLegsInBackground(CopyTradingEngine engine) async {
     if (_liveLegsSyncBusy) return;
     _liveLegsSyncBusy = true;
     try {
-      _cachedLiveLegs = await engine.fetchAllOpenPositionLegs();
+      final fetched = await engine.fetchAllOpenPositionLegs();
+      if (!(engine.lastAnyAccountFailed && fetched.isEmpty && _cachedLiveLegs.isNotEmpty)) {
+        _cachedLiveLegs = fetched;
+      }
       _lastLiveLegsSyncAt = DateTime.now();
     } catch (_) {
     } finally {
@@ -1826,7 +1831,7 @@ class StrategyEngineService {
       final now = DateTime.now();
       if (_lastLiveLegsSyncAt == null) {
         await _refreshLiveLegsInBackground(engine);
-      } else if (now.difference(_lastLiveLegsSyncAt!).inMilliseconds >= 1800) {
+      } else if (now.difference(_lastLiveLegsSyncAt!).inMilliseconds >= 4000) {
         _refreshLiveLegsInBackground(engine); // Non-blocking background sync!
       }
       final openLegs = List<Map<String, dynamic>>.from(_cachedLiveLegs);
@@ -1840,24 +1845,31 @@ class StrategyEngineService {
 
         if (matchingLegs.isEmpty) {
           if (s.dailyCycleState != 'IN_TRADE') continue;
+          if (engine.lastAnyAccountFailed) continue;
           DateTime? enteredAt;
           try {
             if (s.entryAtIso.isNotEmpty) enteredAt = DateTime.parse(s.entryAtIso);
           } catch (_) {}
           if (enteredAt != null && now.difference(enteredAt).inSeconds < 18) {
-            if (now.difference(_lastLiveLegsSyncAt ?? DateTime(2000)).inMilliseconds >= 1000) {
+            if (now.difference(_lastLiveLegsSyncAt ?? DateTime(2000)).inMilliseconds >= 1500) {
               _refreshLiveLegsInBackground(engine);
             }
             continue;
           }
-          // Only mark manually closed if cached legs were freshly synced after entry grace period
+          // Only mark manually closed after 3 consecutive clean 200 OK broker polls confirm 0 open legs
           if (_lastLiveLegsSyncAt != null &&
               (enteredAt == null || _lastLiveLegsSyncAt!.isAfter(enteredAt.add(const Duration(seconds: 12))))) {
-            markStrategyDoneToday(s.id, reason: 'MANUAL_CLOSE (Accepted)', isPaper: false);
-            anyUpdated = true;
+            final int misses = (_emptyLegMissCounts[s.id] ?? 0) + 1;
+            _emptyLegMissCounts[s.id] = misses;
+            if (misses >= 3) {
+              _emptyLegMissCounts.remove(s.id);
+              markStrategyDoneToday(s.id, reason: 'MANUAL_CLOSE (Accepted)', isPaper: false);
+              anyUpdated = true;
+            }
           }
           continue;
         }
+        _emptyLegMissCounts.remove(s.id);
 
         // Auto-promote matching IDLE RUNNING strategy to IN_TRADE if user placed its trade via Desk/Scanner/Prompt
         if (s.dailyCycleState == 'IDLE') {
