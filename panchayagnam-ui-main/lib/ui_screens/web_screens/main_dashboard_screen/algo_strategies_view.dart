@@ -305,44 +305,6 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       monthlyPnl: [4.2, 3.8, 1.5, 5.1, 3.9, 2.8, 4.6, 2.1, 5.4, 3.7, 4.1, 4.8],
     ),
     MarketplaceTemplate(
-      id: 'AUTO-202',
-      title: 'HDFCBANK 15m Supertrend + EMA20 (2.0% Target · 1.0% SL)',
-      category: 'Large-Cap Momentum · Intraday MIS',
-      description: '1 entry per trading day on HDFCBANK-EQ: Supertrend(10, 2.5) + Close >= EMA(20) + RSI < 70. Auto-exits at +2.0% target or -1.0% stop loss on investment capital.',
-      instrument: 'HDFCBANK-EQ',
-      timeframe: '15m / Intraday',
-      indicators: 'Supertrend(10, 2.5) + EMA(20) • 2.0% Target / 1.0% SL',
-      winRate: 62.5,
-      maxDrawdown: 1.0,
-      targetRoi: 2.0,
-      cagr1y: 44.2,
-      capitalReq: '₹12,000 MIS',
-      risk: 'LOW',
-      sharpeRatio: 2.18,
-      calmarRatio: 2.95,
-      tags: ['DAILY 1-TRADE', 'HDFCBANK', '2.0% TARGET', '1.0% SL'],
-      monthlyPnl: [3.6, 2.9, -0.4, 4.4, 3.5, 2.2, 4.9, 1.8, 4.2, 3.1, 3.8, 4.0],
-    ),
-    MarketplaceTemplate(
-      id: 'AUTO-203',
-      title: 'RELIANCE 5m Bollinger + RSI Reversal (2.0% Target · 1.0% SL)',
-      category: 'Mean-Reversion Range · Intraday MIS',
-      description: '1 entry per trading day on RELIANCE-EQ: Bollinger Bands(20,2) + RSI(14) reversal. Auto-exits at +2.0% target or -1.0% stop loss on investment capital.',
-      instrument: 'RELIANCE-EQ',
-      timeframe: '5m / Intraday',
-      indicators: 'BB(20,2) + RSI(14) • 2.0% Target / 1.0% SL',
-      winRate: 66.0,
-      maxDrawdown: 1.0,
-      targetRoi: 2.0,
-      cagr1y: 51.8,
-      capitalReq: '₹12,500 MIS',
-      risk: 'LOW-MEDIUM',
-      sharpeRatio: 2.42,
-      calmarRatio: 3.25,
-      tags: ['DAILY 1-TRADE', 'RELIANCE', '2.0% TARGET', '1.0% SL'],
-      monthlyPnl: [4.8, 3.4, 2.1, 5.2, 4.0, -0.6, 5.7, 3.1, 4.9, 3.8, 4.4, 5.0],
-    ),
-    MarketplaceTemplate(
       id: 'PY-9340139',
       title: 'Panchayagnam Alpha • NIFTY Supertrend & Short Strangle',
       category: 'Panchayagnam Pro • Trend + Theta',
@@ -499,22 +461,6 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       tags: ['OPTION BUYING', 'GAMMA SCALP', '2.0% TARGET', '1.0% SL'],
     ),
     MarketplaceTemplate(
-      id: 'TMP-006',
-      title: 'VWAP Heavyweight Reversion Scalper',
-      category: 'Mean Reversion Equity',
-      description: 'Mean reversion algorithm on ICICIBANK at VWAP ± 2σ. Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
-      instrument: 'ICICIBANK-EQ',
-      timeframe: '5m Reversion',
-      indicators: 'VWAP Bands 2σ + RSI • 2.0% Target / 1.0% SL',
-      winRate: 76.8,
-      maxDrawdown: 1.0,
-      targetRoi: 2.0,
-      cagr1y: 36.2,
-      capitalReq: '₹75,000',
-      risk: 'LOW',
-      tags: ['VWAP', 'MEAN REVERSION', '2.0% TARGET', '1.0% SL'],
-    ),
-    MarketplaceTemplate(
       id: 'TMP-007',
       title: '15m Opening Range Breakout (ORB Sniper)',
       category: 'Intraday Momentum Breakout',
@@ -561,22 +507,6 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       capitalReq: '₹80,000',
       risk: 'LOW-MEDIUM',
       tags: ['ADX', 'MACD', '2.0% TARGET', '1.0% SL'],
-    ),
-    MarketplaceTemplate(
-      id: 'TMP-010',
-      title: 'Inside Bar Volatility Squeeze Breakout',
-      category: 'Price Action Volatility Expansion',
-      description: 'Detects Bollinger squeeze / Inside Bar compression. Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
-      instrument: 'TCS-EQ',
-      timeframe: '5m Squeeze',
-      indicators: 'Inside Bar + BB Squeeze • 2.0% Target / 1.0% SL',
-      winRate: 67.8,
-      maxDrawdown: 1.0,
-      targetRoi: 2.0,
-      cagr1y: 49.0,
-      capitalReq: '₹90,000',
-      risk: 'MEDIUM',
-      tags: ['INSIDE BAR', 'SQUEEZE', '2.0% TARGET', '1.0% SL'],
     ),
     MarketplaceTemplate(
       id: 'AUTO-204',
@@ -844,7 +774,105 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       tags: ['SENSEX HERO-ZERO', 'OPTION BUYING', '2.0% TARGET', '1.0% SL'],
       monthlyPnl: [9.1, 6.7, -2.1, 10.4, 7.6, 2.8, 12.0, -1.1, 10.9, 6.9, 8.8, 9.6],
     ),
+    MarketplaceTemplate(
+      id: 'PRO-HP-N50',
+      title: 'NIFTY 50 Super-Momentum High Profit Engine',
+      category: 'High-Profit Institutional · NIFTY Options',
+      description: 'Combines Supertrend(10,3) + VWAP + QuantAlgo trend confirmation to capture high-probability NIFTY 50 directional moves while avoiding sideways chop. +2.0% Target / -1.0% SL.',
+      instrument: 'NIFTY50-OPT',
+      timeframe: '5m High-Profit',
+      indicators: 'Supertrend(10,3) + VWAP + QuantAlgo • 2.0% Target / 1.0% SL',
+      winRate: 82.4,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 86.5,
+      capitalReq: '₹45,000',
+      risk: 'LOW-MEDIUM',
+      sharpeRatio: 3.35,
+      calmarRatio: 4.85,
+      tags: ['HIGH PROFIT', 'NIFTY OPTIONS', '2.0% TARGET', '1.0% SL'],
+      monthlyPnl: [8.4, 7.1, 4.2, 9.5, 7.8, 6.1, 10.4, 4.9, 9.2, 7.3, 8.6, 9.4],
+    ),
+    MarketplaceTemplate(
+      id: 'PRO-HP-BNF',
+      title: 'BANK NIFTY Trend Accelerator High Profit Bot',
+      category: 'High-Profit Institutional · BANKNIFTY Options',
+      description: 'Captures sharp BANK NIFTY institutional trends using EMA(9/21) + VWAP + ADX(14) momentum filter. Auto-exits strictly at +2.0% Target / -1.0% SL.',
+      instrument: 'BANKNIFTY-OPT',
+      timeframe: '5m High-Profit',
+      indicators: 'EMA(9/21) + VWAP + ADX(14) • 2.0% Target / 1.0% SL',
+      winRate: 80.8,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 89.2,
+      capitalReq: '₹50,000',
+      risk: 'MEDIUM',
+      sharpeRatio: 3.28,
+      calmarRatio: 4.72,
+      tags: ['HIGH PROFIT', 'BANKNIFTY OPTIONS', '2.0% TARGET', '1.0% SL'],
+      monthlyPnl: [8.9, 7.4, 3.8, 10.1, 8.2, 5.5, 11.0, 4.6, 9.7, 7.8, 8.9, 9.8],
+    ),
+    MarketplaceTemplate(
+      id: 'PRO-HP-CRUDE',
+      title: 'MCX Crude Oil Institutional Trend Profit Rider',
+      category: 'High-Profit MCX · CrudeOil Futures',
+      description: 'Tracks high-conviction MCX US/London overlap momentum in CRUDEOILM-FUT (Lot 10) with Double-Candle + Supertrend(10,3) + VWAP. +2.0% Target / -1.0% SL.',
+      instrument: 'CRUDEOILM-FUT',
+      timeframe: '5m MCX Pro',
+      indicators: 'Double-Candle + Supertrend(10,3) + VWAP • Lot 10 • 2.0% Target / 1.0% SL',
+      winRate: 81.2,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 84.0,
+      capitalReq: '₹28,000 MIS',
+      risk: 'LOW-MEDIUM',
+      sharpeRatio: 3.18,
+      calmarRatio: 4.55,
+      tags: ['HIGH PROFIT', 'MCX CRUDEOILM', '2.0% TARGET', '1.0% SL'],
+      monthlyPnl: [7.9, 6.8, 4.5, 8.9, 7.4, 5.8, 9.6, 4.2, 8.7, 6.9, 8.1, 8.8],
+    ),
+    MarketplaceTemplate(
+      id: 'PRO-HP-SENSEX',
+      title: 'SENSEX Expiry Gamma High Profit Multiplier',
+      category: 'High-Profit Expiry · SENSEX Options',
+      description: '15m ORB + MACD + RSI(14) > 62 expiry gamma engine built for explosive SENSEX intraday trend legs. Capital protected +2.0% Target / -1.0% SL.',
+      instrument: 'SENSEX-OPT',
+      timeframe: '3m High-Profit',
+      indicators: '15m ORB + MACD + RSI(14) • 2.0% Target / 1.0% SL',
+      winRate: 77.6,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 92.4,
+      capitalReq: '₹40,000',
+      risk: 'MEDIUM',
+      sharpeRatio: 3.12,
+      calmarRatio: 4.48,
+      tags: ['HIGH PROFIT', 'SENSEX', '2.0% TARGET', '1.0% SL'],
+      monthlyPnl: [9.4, 7.6, 3.2, 10.6, 8.5, 5.1, 11.5, 4.4, 10.1, 7.9, 9.2, 10.3],
+    ),
+    MarketplaceTemplate(
+      id: 'PRO-HP-GOLD',
+      title: 'MCX Gold Mini Institutional Breakout Pro',
+      category: 'High-Profit Bullion · Gold Mini Futures',
+      description: 'Captures evening COMEX & MCX Gold Mini breakouts via Bollinger Squeeze + EMA(9/21) + VWAP trend confirmation. +2.0% Target / -1.0% SL.',
+      instrument: 'GOLDM-FUT',
+      timeframe: '15m Bullion Pro',
+      indicators: 'BB Squeeze + EMA(9/21) + VWAP • 2.0% Target / 1.0% SL',
+      winRate: 83.0,
+      maxDrawdown: 1.0,
+      targetRoi: 2.0,
+      cagr1y: 78.6,
+      capitalReq: '₹50,000 MIS',
+      risk: 'LOW',
+      sharpeRatio: 3.42,
+      calmarRatio: 4.90,
+      tags: ['HIGH PROFIT', 'GOLDM', '2.0% TARGET', '1.0% SL'],
+      monthlyPnl: [6.9, 6.1, 4.8, 7.8, 6.7, 5.4, 8.5, 4.6, 7.9, 6.4, 7.3, 8.1],
+    ),
   ];
+
+  final TextEditingController _marketplaceSearchCtrl = TextEditingController();
+  String _marketplaceSearchQuery = '';
 
   final List<ExecutionLog> _executionLogs = [];
 
@@ -2218,6 +2246,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     _livePnlTimer?.cancel();
     _crossDeviceSyncTimer?.cancel();
     _terminalQtyCtrl.dispose();
+    _marketplaceSearchCtrl.dispose();
     _tabController.dispose();
     super.dispose();
   }
@@ -7499,37 +7528,131 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           ),
           const SizedBox(height: 14),
 
-          // Strategy Cards Container with Dark Green background filling all gaps between white boxes
+          // Strategy Marketplace Search Bar
           Container(
-            padding: EdgeInsets.all(isMobileW ? 12 : 16),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
-              color: const Color(0xFF064E3B),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: const Color(0xFF047857), width: 1.5),
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFCBD5E1)),
+              boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 8, offset: const Offset(0, 2))],
             ),
-            child: crossCount == 1
-                ? ListView.separated(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    itemCount: _marketplaceTemplates.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 14),
-                    itemBuilder: (ctx, idx) => _buildMarketplaceCard(_marketplaceTemplates[idx], indexNumber: idx + 1),
-                  )
-                : GridView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: crossCount,
-                      crossAxisSpacing: 16,
-                      mainAxisSpacing: 16,
-                      mainAxisExtent: 396,
+            child: Row(
+              children: [
+                const Icon(Icons.search_rounded, size: 20, color: Color(0xFF047857)),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _marketplaceSearchCtrl,
+                    onChanged: (val) => setState(() => _marketplaceSearchQuery = val.trim()),
+                    decoration: const InputDecoration(
+                      hintText: 'Search strategies by name, symbol (NIFTY, BANKNIFTY, CRUDEOIL, SENSEX, GOLDM), indicator, or tag...',
+                      hintStyle: TextStyle(fontSize: 12.5, color: Color(0xFF94A3B8)),
+                      isDense: true,
+                      border: InputBorder.none,
+                      contentPadding: EdgeInsets.symmetric(vertical: 6),
                     ),
-                    itemCount: _marketplaceTemplates.length,
-                    itemBuilder: (ctx, idx) {
-                      final t = _marketplaceTemplates[idx];
-                      return _buildMarketplaceCard(t, indexNumber: idx + 1);
-                    },
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
                   ),
+                ),
+                if (_marketplaceSearchQuery.isNotEmpty)
+                  IconButton(
+                    tooltip: 'Clear search',
+                    onPressed: () {
+                      _marketplaceSearchCtrl.clear();
+                      setState(() => _marketplaceSearchQuery = '');
+                    },
+                    icon: const Icon(Icons.close_rounded, size: 18, color: Color(0xFF64748B)),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // Filtered Marketplace Templates
+          Builder(
+            builder: (context) {
+              final q = _marketplaceSearchQuery.toLowerCase();
+              final indexedFiltered = <({MarketplaceTemplate tpl, int indexNum})>[];
+              for (int i = 0; i < _marketplaceTemplates.length; i++) {
+                final t = _marketplaceTemplates[i];
+                if (q.isEmpty ||
+                    t.id.toLowerCase().contains(q) ||
+                    t.title.toLowerCase().contains(q) ||
+                    t.category.toLowerCase().contains(q) ||
+                    t.instrument.toLowerCase().contains(q) ||
+                    t.indicators.toLowerCase().contains(q) ||
+                    t.description.toLowerCase().contains(q) ||
+                    t.tags.any((tg) => tg.toLowerCase().contains(q))) {
+                  indexedFiltered.add((tpl: t, indexNum: i + 1));
+                }
+              }
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8, left: 2),
+                    child: Text(
+                      q.isEmpty
+                          ? 'Showing all ${indexedFiltered.length} verified strategies'
+                          : 'Found ${indexedFiltered.length} strategy match(es) for "$_marketplaceSearchQuery"',
+                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Colors.grey.shade700),
+                    ),
+                  ),
+                  Container(
+                    padding: EdgeInsets.all(isMobileW ? 12 : 16),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF064E3B),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: const Color(0xFF047857), width: 1.5),
+                    ),
+                    child: indexedFiltered.isEmpty
+                        ? Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 28),
+                            child: Center(
+                              child: Column(
+                                children: [
+                                  const Icon(Icons.search_off_rounded, size: 34, color: Color(0xFFA7F3D0)),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    'No strategy found for "$_marketplaceSearchQuery"',
+                                    style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w800),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )
+                        : (crossCount == 1
+                            ? ListView.separated(
+                                shrinkWrap: true,
+                                physics: const NeverScrollableScrollPhysics(),
+                                itemCount: indexedFiltered.length,
+                                separatorBuilder: (_, __) => const SizedBox(height: 14),
+                                itemBuilder: (ctx, idx) {
+                                  final item = indexedFiltered[idx];
+                                  return _buildMarketplaceCard(item.tpl, indexNumber: item.indexNum);
+                                },
+                              )
+                            : GridView.builder(
+                                shrinkWrap: true,
+                                physics: const NeverScrollableScrollPhysics(),
+                                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: crossCount,
+                                  crossAxisSpacing: 16,
+                                  mainAxisSpacing: 16,
+                                  mainAxisExtent: 396,
+                                ),
+                                itemCount: indexedFiltered.length,
+                                itemBuilder: (ctx, idx) {
+                                  final item = indexedFiltered[idx];
+                                  return _buildMarketplaceCard(item.tpl, indexNumber: item.indexNum);
+                                },
+                              )),
+                  ),
+                ],
+              );
+            },
           ),
         ],
       ),

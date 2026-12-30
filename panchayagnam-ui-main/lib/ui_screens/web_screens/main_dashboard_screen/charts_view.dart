@@ -2035,10 +2035,33 @@ class _ChartsViewState extends State<ChartsView> {
     border:none; border-radius:5px; padding:3px 8px; font-size:11px; font-weight:700;
     cursor:pointer; display:inline-flex; align-items:center; gap:4px;
   }
-  .sel-pill-edit { background:rgba(41,98,255,0.14); color:#2962FF; }
-  .sel-pill-erase { background:rgba(239,68,68,0.14); color:#ef4444; }
-  .sel-pill-save { background:rgba(5,150,105,0.15); color:#059669; }
+  .sel-pill-edit { background:rgba(41,98,255,0.22); color:#60a5fa; border:1px solid rgba(41,98,255,0.65); }
+  .sel-pill-erase { background:rgba(239,68,68,0.22); color:#f87171; border:1px solid rgba(239,68,68,0.65); }
+  .sel-pill-save { background:rgba(5,150,105,0.24); color:#34d399; border:1px solid rgba(5,150,105,0.7); }
   .sel-pill-close { background:transparent; color:$subHex; padding:3px 5px; }
+  .draw-btn-hi-edit { background:rgba(41,98,255,0.16) !important; border-color:rgba(41,98,255,0.7) !important; color:#60a5fa !important; }
+  .draw-btn-hi-erase { background:rgba(245,158,11,0.16) !important; border-color:rgba(245,158,11,0.7) !important; color:#fbbf24 !important; }
+  .draw-btn-hi-save { background:rgba(5,150,105,0.18) !important; border-color:rgba(5,150,105,0.75) !important; color:#34d399 !important; }
+  .color-dot-btn {
+    width:16px; height:16px; border-radius:50%; border:2px solid #ffffff; cursor:pointer; padding:0;
+    box-shadow:0 0 0 1px rgba(0,0,0,0.28); flex-shrink:0;
+  }
+  #tv-action-bar {
+    position:absolute; bottom:34px; right:82px; z-index:34;
+    display:flex; align-items:center; gap:5px; padding:4px 8px; border-radius:8px;
+    background:${dark ? 'rgba(19,23,34,0.92)' : 'rgba(255,255,255,0.94)'};
+    border:1px solid ${dark ? '#334155' : '#cbd5e1'}; box-shadow:0 4px 14px rgba(0,0,0,0.18);
+    pointer-events:auto;
+  }
+  #tv-color-pop {
+    position:absolute; bottom:74px; right:82px; z-index:38; display:none; align-items:center; gap:6px;
+    padding:6px 9px; border-radius:8px;
+    background:${dark ? 'rgba(30,34,45,0.98)' : 'rgba(255,255,255,0.98)'};
+    border:1px solid #2962FF; box-shadow:0 8px 22px rgba(0,0,0,0.26); pointer-events:auto;
+  }
+  .swatch-dot {
+    width:16px; height:16px; border-radius:50%; border:1.5px solid rgba(255,255,255,0.85); cursor:pointer; padding:0;
+  }
   #tv-draw-toast {
     position:absolute; top:14px; left:50%; transform:translateX(-50%); z-index:45;
     display:none; padding:5px 12px; border-radius:999px; background:#059669; color:#ffffff;
@@ -2146,7 +2169,7 @@ class _ChartsViewState extends State<ChartsView> {
 <div id="tv-shell">
   <div id="tv-draw-bar">
     <button class="draw-btn active" id="tool-cursor" title="Crosshair, Pan & Drag Lines" onclick="setDrawTool('cursor')">✛</button>
-    <button class="draw-btn" id="tool-edit" title="Edit / Move Drawn Lines" onclick="setDrawTool('edit')">✎</button>
+    <button class="draw-btn draw-btn-hi-edit" id="tool-edit" title="Edit / Move Drawn Lines" onclick="setDrawTool('edit')">✎</button>
     <button class="draw-btn" id="tool-trend" title="Trend Line" onclick="setDrawTool('trend')">╱</button>
     <button class="draw-btn" id="tool-hline" title="Horizontal Line" onclick="setDrawTool('hline')">―</button>
     <button class="draw-btn" id="tool-vline" title="Vertical Line" onclick="setDrawTool('vline')">│</button>
@@ -2155,10 +2178,11 @@ class _ChartsViewState extends State<ChartsView> {
     <button class="draw-btn" id="tool-short" title="Short Position (Risk:Reward)" onclick="setDrawTool('short')" style="color:#ef5350;">▼</button>
     <button class="draw-btn" id="tool-rect" title="Zone / Rectangle" onclick="setDrawTool('rect')">▭</button>
     <button class="draw-btn" id="tool-measure" title="Price Range / Measure (% & ₹)" onclick="setDrawTool('measure')">📏</button>
-    <button class="draw-btn" id="tool-erase" title="Erase Line (Click any line to delete)" onclick="eraseSelectedOrToggle()" style="color:#f59e0b;">⌫</button>
+    <button class="draw-btn draw-btn-hi-erase" id="tool-erase" title="Erase Line (Click any line to delete)" onclick="eraseSelectedOrToggle()">⌫</button>
     <div class="draw-sep"></div>
+    <button class="draw-btn" id="btn-color-pick" title="Line Color" onclick="toggleColorPop()"><span id="btn-color-dot" style="width:14px;height:14px;border-radius:50%;background:#38bdf8;border:2px solid #fff;display:inline-block;"></span></button>
     <button class="draw-btn" id="btn-magnet" title="Snap Magnet to OHLC" onclick="toggleMagnet()">🧲</button>
-    <button class="draw-btn" id="btn-save-drawings" title="Save Drawings" onclick="saveDrawings(true)" style="color:#10b981;">💾</button>
+    <button class="draw-btn draw-btn-hi-save" id="btn-save-drawings" title="Save Drawings" onclick="saveDrawings(true)">💾</button>
     <button class="draw-btn" title="Undo Last Drawing" onclick="undoDrawing()">↩</button>
     <button class="draw-btn" title="Pan Left (Older)" onclick="panChartBy(-40)">◀</button>
     <button class="draw-btn" title="Zoom In" onclick="zoomChart(0.75)">＋</button>
@@ -2212,9 +2236,33 @@ class _ChartsViewState extends State<ChartsView> {
       </div>
       <canvas id="tv-draw-canvas"></canvas>
       <div id="tv-draw-toast">✓ Drawings Saved</div>
+      <div id="tv-action-bar">
+        <button class="sel-pill-btn sel-pill-edit" onclick="setDrawTool(activeTool === 'edit' ? 'cursor' : 'edit')" title="Edit / Move Drawn Lines">✎ Edit</button>
+        <button class="sel-pill-btn sel-pill-erase" onclick="eraseSelectedOrToggle()" title="Erase Selected or Click Line to Erase">⌫ Erase</button>
+        <button class="sel-pill-btn sel-pill-save" onclick="saveDrawings(true)" title="Save Drawings to Chart">💾 Save</button>
+        <button class="color-dot-btn" id="quick-color-dot" style="background:#38bdf8;" onclick="toggleColorPop()" title="Choose Line Color"></button>
+      </div>
+      <div id="tv-color-pop">
+        <span style="font-size:10.5px;font-weight:800;">Line Color:</span>
+        <button class="swatch-dot" style="background:#38bdf8;" onclick="setActiveLineColor('#38bdf8')"></button>
+        <button class="swatch-dot" style="background:#22c55e;" onclick="setActiveLineColor('#22c55e')"></button>
+        <button class="swatch-dot" style="background:#ef4444;" onclick="setActiveLineColor('#ef4444')"></button>
+        <button class="swatch-dot" style="background:#f59e0b;" onclick="setActiveLineColor('#f59e0b')"></button>
+        <button class="swatch-dot" style="background:#a855f7;" onclick="setActiveLineColor('#a855f7')"></button>
+        <button class="swatch-dot" style="background:#ec4899;" onclick="setActiveLineColor('#ec4899')"></button>
+        <button class="swatch-dot" style="background:#f97316;" onclick="setActiveLineColor('#f97316')"></button>
+        <button class="swatch-dot" style="background:#ffffff;" onclick="setActiveLineColor('#ffffff')"></button>
+        <input type="color" id="draw-color-input" value="#38bdf8" oninput="setActiveLineColor(this.value)" title="Pick Any Custom Color" style="width:24px;height:20px;border:none;background:transparent;cursor:pointer;padding:0;">
+      </div>
       <div id="tv-sel-bar">
         <span id="tv-sel-label">Line Selected</span>
-        <button class="sel-pill-btn sel-pill-edit" onclick="setDrawTool('edit')" title="Drag endpoints or line to move">✎ Move / Edit</button>
+        <button class="swatch-dot" style="background:#38bdf8;" onclick="setActiveLineColor('#38bdf8')" title="Sky Blue"></button>
+        <button class="swatch-dot" style="background:#22c55e;" onclick="setActiveLineColor('#22c55e')" title="Green"></button>
+        <button class="swatch-dot" style="background:#ef4444;" onclick="setActiveLineColor('#ef4444')" title="Red"></button>
+        <button class="swatch-dot" style="background:#f59e0b;" onclick="setActiveLineColor('#f59e0b')" title="Yellow/Amber"></button>
+        <button class="swatch-dot" style="background:#a855f7;" onclick="setActiveLineColor('#a855f7')" title="Purple"></button>
+        <input type="color" id="sel-color-input" value="#38bdf8" oninput="setActiveLineColor(this.value)" title="Custom Line Color" style="width:22px;height:18px;border:none;background:transparent;cursor:pointer;padding:0;">
+        <button class="sel-pill-btn sel-pill-edit" onclick="setDrawTool('edit')" title="Drag endpoints or line to move">✎ Edit</button>
         <button class="sel-pill-btn sel-pill-erase" onclick="deleteSelectedDrawing()">⌫ Erase</button>
         <button class="sel-pill-btn sel-pill-save" onclick="saveDrawings(true)">💾 Save</button>
         <button class="sel-pill-btn sel-pill-close" onclick="clearSelection()" title="Deselect">✕</button>
@@ -2761,10 +2809,48 @@ class _ChartsViewState extends State<ChartsView> {
     // ── Pro Drawing Overlay (Trend, HLine, VLine, Fib, Long/Short RR, Rect, Measure + Edit/Erase/Save) ──
     var activeTool = 'cursor';
     var magnetOn = false;
+    var activeLineColor = '#38bdf8';
     var drawings = Array.isArray(initialDrawings) ? initialDrawings.slice() : [];
     var draft = null;
     var selectedIdx = -1;
     var dragState = null;
+
+    function hexToRgba(hex, alpha) {
+      try {
+        var h = (hex || '#38bdf8').replace('#', '');
+        if (h.length === 3) h = h[0]+h[0]+h[1]+h[1]+h[2]+h[2];
+        var r = parseInt(h.substring(0, 2), 16);
+        var g = parseInt(h.substring(2, 4), 16);
+        var b = parseInt(h.substring(4, 6), 16);
+        return 'rgba(' + r + ',' + g + ',' + b + ',' + alpha + ')';
+      } catch (_) { return 'rgba(56,189,248,' + alpha + ')'; }
+    }
+
+    window.toggleColorPop = function() {
+      var pop = document.getElementById('tv-color-pop');
+      if (!pop) return;
+      pop.style.display = pop.style.display === 'flex' ? 'none' : 'flex';
+    };
+
+    window.setActiveLineColor = function(hex) {
+      if (!hex) return;
+      activeLineColor = hex;
+      var dot = document.getElementById('btn-color-dot');
+      var qdot = document.getElementById('quick-color-dot');
+      var inp = document.getElementById('draw-color-input');
+      var sinp = document.getElementById('sel-color-input');
+      if (dot) dot.style.background = hex;
+      if (qdot) qdot.style.background = hex;
+      if (inp) inp.value = hex;
+      if (sinp) sinp.value = hex;
+      if (selectedIdx >= 0 && selectedIdx < drawings.length) {
+        drawings[selectedIdx].color = hex;
+        window.saveDrawings(true);
+        redraw();
+      }
+      var pop = document.getElementById('tv-color-pop');
+      if (pop) pop.style.display = 'none';
+    };
 
     function getDrawLabel(t) {
       if (t === 'trend') return 'Trend Line';
@@ -2785,6 +2871,9 @@ class _ChartsViewState extends State<ChartsView> {
       if (selectedIdx >= 0 && selectedIdx < drawings.length) {
         bar.style.display = 'flex';
         if (lbl) lbl.textContent = getDrawLabel(drawings[selectedIdx].type);
+        var sinp = document.getElementById('sel-color-input');
+        var curCol = drawings[selectedIdx].color || activeLineColor;
+        if (sinp && curCol) sinp.value = curCol;
       } else {
         bar.style.display = 'none';
       }
@@ -2865,8 +2954,9 @@ class _ChartsViewState extends State<ChartsView> {
         var d = all[i];
         var p1 = toScreenPoint(d.p1);
         var p2 = toScreenPoint(d.p2);
-        ctx.strokeStyle = d.type === 'hline' ? '#f59e0b' : (d.type === 'vline' ? '#a855f7' : '#38bdf8');
-        ctx.lineWidth = 1.8;
+        var lineCol = d.color || (d.type === 'hline' ? '#f59e0b' : (d.type === 'vline' ? '#a855f7' : '#38bdf8'));
+        ctx.strokeStyle = lineCol;
+        ctx.lineWidth = (i === selectedIdx && !draft) ? 2.6 : 1.9;
         ctx.setLineDash([]);
         ctx.beginPath();
         if (d.type === 'hline') {
@@ -2874,7 +2964,7 @@ class _ChartsViewState extends State<ChartsView> {
           ctx.lineTo(canvas.width, p1.y);
           ctx.stroke();
           if (d.p1.price !== null && d.p1.price !== undefined) {
-            ctx.fillStyle = '#f59e0b';
+            ctx.fillStyle = lineCol;
             ctx.font = 'bold 11px sans-serif';
             ctx.fillText('₹' + d.p1.price.toFixed(2), 14, p1.y - 5);
           }
@@ -2883,7 +2973,7 @@ class _ChartsViewState extends State<ChartsView> {
           ctx.lineTo(p1.x, canvas.height);
           ctx.stroke();
         } else if (d.type === 'rect') {
-          ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+          ctx.fillStyle = hexToRgba(lineCol, 0.14);
           ctx.fillRect(p1.x, p1.y, p2.x - p1.x, p2.y - p1.y);
           ctx.strokeRect(p1.x, p1.y, p2.x - p1.x, p2.y - p1.y);
         } else if (d.type === 'fib') {
@@ -3269,7 +3359,7 @@ class _ChartsViewState extends State<ChartsView> {
 
     wrap.addEventListener('mousedown', function(e) {
       var targetEl = e.target;
-      if (targetEl && targetEl.closest && (targetEl.closest('#tv-sel-bar') || targetEl.closest('#tv-ind-rows'))) return;
+      if (targetEl && targetEl.closest && (targetEl.closest('#tv-sel-bar') || targetEl.closest('#tv-action-bar') || targetEl.closest('#tv-color-pop') || targetEl.closest('#tv-ind-rows'))) return;
       var r = canvas.getBoundingClientRect();
       var x = e.clientX - r.left;
       var y = e.clientY - r.top;
@@ -3292,7 +3382,7 @@ class _ChartsViewState extends State<ChartsView> {
       }
       var pt = toChartPoint(x, y);
       if (activeTool === 'hline' || activeTool === 'vline') {
-        drawings.push({ type: activeTool, p1: pt, p2: pt });
+        drawings.push({ type: activeTool, p1: pt, p2: pt, color: activeLineColor });
         selectedIdx = drawings.length - 1;
         updateSelBar();
         window.saveDrawings(false);
@@ -3300,7 +3390,7 @@ class _ChartsViewState extends State<ChartsView> {
         redraw();
         return;
       }
-      draft = { type: activeTool, p1: pt, p2: pt };
+      draft = { type: activeTool, p1: pt, p2: pt, color: activeLineColor };
       redraw();
     });
 
@@ -3324,7 +3414,7 @@ class _ChartsViewState extends State<ChartsView> {
     wrap.addEventListener('touchstart', function(e) {
       if (!e.touches || e.touches.length !== 1) return;
       var targetEl = e.target;
-      if (targetEl && targetEl.closest && (targetEl.closest('#tv-sel-bar') || targetEl.closest('#tv-ind-rows'))) return;
+      if (targetEl && targetEl.closest && (targetEl.closest('#tv-sel-bar') || targetEl.closest('#tv-action-bar') || targetEl.closest('#tv-color-pop') || targetEl.closest('#tv-ind-rows'))) return;
       var t = e.touches[0];
       var r = canvas.getBoundingClientRect();
       var x = t.clientX - r.left;
@@ -3338,14 +3428,14 @@ class _ChartsViewState extends State<ChartsView> {
       }
       var pt = toChartPoint(x, y);
       if (activeTool === 'hline' || activeTool === 'vline') {
-        drawings.push({ type: activeTool, p1: pt, p2: pt });
+        drawings.push({ type: activeTool, p1: pt, p2: pt, color: activeLineColor });
         selectedIdx = drawings.length - 1;
         updateSelBar();
         window.saveDrawings(false);
         window.setDrawTool('cursor');
         redraw();
       } else {
-        draft = { type: activeTool, p1: pt, p2: pt };
+        draft = { type: activeTool, p1: pt, p2: pt, color: activeLineColor };
         redraw();
       }
       e.preventDefault();

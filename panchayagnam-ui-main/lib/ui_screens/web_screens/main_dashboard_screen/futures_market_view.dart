@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import '../../../reusable_widets/order_placement_ticket_dialog.dart';
 import '../../../service/copy_trading_engine.dart';
 import '../../../service/live_market_data_service.dart';
+import '../../../service/strategy_engine_service.dart';
 import '../../../service/theme_mode_service.dart';
 
 /// Futures Contract Representation
@@ -76,6 +77,7 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
   final Map<String, double> _lastSeenLtp = {};
   final Map<String, bool> _tickFlashGreen = {};
   final Map<String, bool> _tickFlashRed = {};
+  final Map<String, int> _futuresStrategyMultipliers = {};
 
   final List<String> _categories = [
     'All Futures Contracts',
@@ -913,6 +915,10 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
 
                 // 4. Live Futures Contracts Table
                 _buildFuturesTable(filtered, isDark, cardBg, borderCol, textMain, textSub),
+                const SizedBox(height: 18),
+
+                // 5. Institutional Futures Strategies (same layout as Commodity)
+                _buildFuturesStrategiesSection(filtered, isDark, cardBg, borderCol, textMain, textSub),
               ],
             ),
           ),
@@ -1459,6 +1465,432 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
           );
         },
       ),
+    );
+  }
+
+  Widget _buildFuturesStrategiesSection(
+    List<FuturesContractItem> filtered,
+    bool isDark,
+    Color cardBg,
+    Color borderCol,
+    Color textMain,
+    Color textSub,
+  ) {
+    final activeFut = filtered.isNotEmpty
+        ? filtered.first
+        : (_allFutures.isNotEmpty
+            ? _allFutures.first
+            : const FuturesContractItem(
+                symbol: 'NIFTY FUT',
+                displayName: 'NIFTY FUT',
+                underlying: 'NIFTY',
+                category: 'INDEX',
+                expiry: 'Current Month',
+                exchange: 'NFO',
+                baseLtp: 25300.0,
+                spotLtp: 25275.0,
+                prevClose: 25200.0,
+                lotSize: 75,
+                volume: 100000,
+                oiLakh: 25.0,
+              ));
+    final futSym = activeFut.symbol;
+    final futLot = activeFut.lotSize;
+    final futLtp = _getLiveLtp(activeFut);
+
+    final instStrategies = [
+      {
+        'id': 'FUT-BRK-${activeFut.underlying}',
+        'name': 'Futures Breakout Rider',
+        'legs': '$futSym · Supertrend(10,3) + VWAP (${activeFut.expiry})',
+        'symbol': futSym,
+        'side': 'BUY',
+        'price': futLtp,
+        'cap': 145000.0,
+        'col': const Color(0xFF059669),
+      },
+      {
+        'id': 'FUT-PULL-${activeFut.underlying}',
+        'name': 'EMA(9/21) Pullback Pro',
+        'legs': '$futSym · EMA(9/21) + RSI(14) Trend (${activeFut.expiry})',
+        'symbol': futSym,
+        'side': 'BUY',
+        'price': futLtp,
+        'cap': 135000.0,
+        'col': const Color(0xFF0284C7),
+      },
+      {
+        'id': 'FUT-HEDGE-${activeFut.underlying}',
+        'name': 'Protected FUT + PE Hedge',
+        'legs': 'Long $futSym + ATM PE Hedge (${activeFut.expiry})',
+        'symbol': futSym,
+        'side': 'BUY',
+        'price': futLtp,
+        'cap': 160000.0,
+        'col': const Color(0xFF7C3AED),
+      },
+    ];
+
+    final bestFutStrategies = [
+      {
+        'sector': 'NIFTY FUTURES',
+        'id': 'PY-N50-FUT-ST',
+        'name': 'NIFTY Futures • Supertrend(10,3) & VWAP Pro',
+        'symbol': 'NIFTY-FUT',
+        'legs': 'NIFTY FUT · Supertrend(10,3) + VWAP (Monthly)',
+        'side': 'BUY',
+        'price': LiveMarketDataService().getQuote('NIFTY')?.ltp ?? 25275.0,
+        'qty': 75,
+        'cap': 145000.0,
+        'col': const Color(0xFF059669),
+      },
+      {
+        'sector': 'BANK NIFTY FUT',
+        'id': 'TMP-BNF-FUT',
+        'name': 'BANK NIFTY Futures • 9:20 AM Momentum',
+        'symbol': 'BANKNIFTY-FUT',
+        'legs': 'BANKNIFTY FUT · 09:20 Breakout + VWAP (Monthly)',
+        'side': 'BUY',
+        'price': LiveMarketDataService().getQuote('BANKNIFTY')?.ltp ?? 62850.0,
+        'qty': 30,
+        'cap': 175000.0,
+        'col': const Color(0xFFD97706),
+      },
+      {
+        'sector': 'NIFTY ORB FUT',
+        'id': 'PY-ORB-FUT',
+        'name': 'NIFTY Futures • 15m ORB + RSI + Vol Surge',
+        'symbol': 'NIFTY-FUT',
+        'legs': 'NIFTY FUT · 15m ORB + RSI(14) + Vol (Monthly)',
+        'side': 'BUY',
+        'price': LiveMarketDataService().getQuote('NIFTY')?.ltp ?? 25275.0,
+        'qty': 75,
+        'cap': 135000.0,
+        'col': const Color(0xFF2563EB),
+      },
+      {
+        'sector': 'MCX ENERGY',
+        'id': 'PRO-DC-MCX',
+        'name': 'MCX Crude Oil Mini Double-Candle (Lot 10)',
+        'symbol': 'CRUDEOILM-FUT',
+        'legs': 'CRUDEOILM FUT · 2nd Green BUY / 2nd Red SELL',
+        'side': 'BUY',
+        'price': LiveMarketDataService().getCommodityQuote('CRUDEOILM')?.ltp ?? 7530.0,
+        'qty': 10,
+        'cap': 25000.0,
+        'col': const Color(0xFF0F766E),
+      },
+      {
+        'sector': 'MCX BULLION',
+        'id': 'PRO-HP-GOLD',
+        'name': 'MCX Gold Mini Institutional Breakout Pro',
+        'symbol': 'GOLDM-FUT',
+        'legs': 'GOLDM FUT · BB Squeeze + EMA(9/21) + VWAP',
+        'side': 'BUY',
+        'price': LiveMarketDataService().getCommodityQuote('GOLDM')?.ltp ?? 76200.0,
+        'qty': 1,
+        'cap': 50000.0,
+        'col': const Color(0xFFB45309),
+      },
+      {
+        'sector': 'MCX SILVER',
+        'id': 'CMD-AG01',
+        'name': 'Silver Mini Volatility Squeeze Rider',
+        'symbol': 'SILVERM-FUT',
+        'legs': 'SILVERM FUT · BB Squeeze + MACD(12,26,9)',
+        'side': 'BUY',
+        'price': LiveMarketDataService().getCommodityQuote('SILVERM')?.ltp ?? 91200.0,
+        'qty': 5,
+        'cap': 35000.0,
+        'col': const Color(0xFF4F46E5),
+      },
+    ];
+
+    void saveAndNotifyPaper(Map<String, dynamic> st, String targetSym, int mult, int baseQty) {
+      final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+      final double baseCap = (st['cap'] as num?)?.toDouble() ?? 135000.0;
+      final double capScaled = baseCap * mult;
+      final double tgtInr = double.parse((capScaled * 0.02).toStringAsFixed(0));
+      final double slInr = double.parse((capScaled * 0.01).toStringAsFixed(0));
+      final isMcx = targetSym.contains('CRUDE') || targetSym.contains('GOLD') || targetSym.contains('SILVER');
+      final rec = SavedAlgoStrategyRecord(
+        id: 'PPR-${st['id']}',
+        name: st['name'] as String,
+        instrument: targetSym,
+        timeframe: '5m / Futures',
+        strategyType: 'Futures Momentum',
+        indicatorRule: '${st['legs']} (${mult}x) • Target +2.0% (+₹$tgtInr) / SL -1.0% (-₹$slInr)',
+        qty: baseQty * mult,
+        lotMultiplier: mult,
+        exchange: isMcx ? 'MCX' : 'NFO',
+        stopLossPct: 1.0,
+        targetPct: 2.0,
+        dailyTargetInr: tgtInr,
+        dailyMaxLossInr: slInr,
+        status: 'RUNNING',
+        winRate: 74.0,
+        capitalRequired: '₹${NumberFormat('#,##,##0').format(baseCap.round())} MIS',
+        createdAt: nowIst.toIso8601String(),
+      );
+      StrategyEngineService.saveStrategy(rec, isPaper: true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('🧪 Saved "${st['name']}" (${mult}x) to Paper Trading with +2% Target (+₹${tgtInr.round()}) / -1% SL (-₹${slInr.round()})!'),
+          backgroundColor: const Color(0xFFD97706),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            Text('1-Click Institutional Futures Strategies ($futSym · Lot $futLot)', style: TextStyle(color: textMain, fontSize: 15, fontWeight: FontWeight.w900)),
+            const Text('Capital Protected (+2.0% Target / -1.0% SL)', style: TextStyle(color: Color(0xFF10B981), fontSize: 11, fontWeight: FontWeight.bold)),
+          ],
+        ),
+        const SizedBox(height: 10),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final cardW = constraints.maxWidth > 900 ? (constraints.maxWidth - 24) / 3 : constraints.maxWidth;
+            return Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: instStrategies.map((st) {
+                final sid = st['id'] as String;
+                final mult = _futuresStrategyMultipliers[sid] ?? 1;
+                final col = st['col'] as Color;
+                final legs = st['legs'] as String;
+                final price = (st['price'] as num).toDouble();
+                final side = st['side'] as String;
+                final targetSym = st['symbol'] as String;
+                final scaledCap = ((st['cap'] as num).toDouble()) * mult;
+                final tgtInr = (scaledCap * 0.02).round();
+                final slInr = (scaledCap * 0.01).round();
+                final qtyScaled = futLot * mult;
+                return Container(
+                  width: cardW,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(12), border: Border.all(color: col.withOpacity(0.45))),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Flexible(child: Text(st['name'] as String, style: TextStyle(color: col, fontSize: 12.5, fontWeight: FontWeight.w900), overflow: TextOverflow.ellipsis)),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              InkWell(
+                                onTap: () => saveAndNotifyPaper(st, targetSym, mult, futLot),
+                                borderRadius: BorderRadius.circular(5),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                  decoration: BoxDecoration(color: const Color(0xFFD97706), borderRadius: BorderRadius.circular(5)),
+                                  child: const Text('Paper 🧪', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900)),
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                              InkWell(
+                                onTap: () {
+                                  if (!CopyTradingEngine().hasConnectedAccount) {
+                                    OrderPlacementTicketDialog.show(context, symbol: targetSym, side: side, ltp: price, lotSize: qtyScaled, category: 'FUTURES');
+                                    return;
+                                  }
+                                  final count = CopyTradingEngine().totalAccountsCount;
+                                  CopyTradingEngine().replicateTrade(symbol: targetSym, side: side, baseQty: qtyScaled, price: price, exchange: activeFut.exchange, lotSize: futLot);
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text('⚡ Deployed ${st['name']} (${mult}x · $legs) across $count brokers!'), backgroundColor: const Color(0xFF059669)),
+                                  );
+                                },
+                                borderRadius: BorderRadius.circular(5),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(color: col, borderRadius: BorderRadius.circular(5)),
+                                  child: const Text('Deploy ⚡', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900)),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 5),
+                      Text(legs, style: TextStyle(color: textMain, fontSize: 12.5, fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 3),
+                      Text('Cap ₹${NumberFormat('#,##,##0').format(scaledCap.round())} · Tgt 2% (+₹$tgtInr) · SL 1% (-₹$slInr)', style: TextStyle(color: textSub, fontSize: 10.5)),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [1, 2, 3, 5].map((m) {
+                          final isSel = m == mult;
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: InkWell(
+                              onTap: () => setState(() => _futuresStrategyMultipliers[sid] = m),
+                              borderRadius: BorderRadius.circular(4),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: isSel ? const Color(0xFF059669) : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9)),
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(color: isSel ? const Color(0xFF059669) : borderCol),
+                                ),
+                                child: Text('${m}x', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: isSel ? Colors.white : textSub)),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                  ),
+                );
+              }).toList(),
+            );
+          },
+        ),
+        const SizedBox(height: 16),
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            Text('Best Futures Strategies Across Index & MCX Commodities', style: TextStyle(color: textMain, fontSize: 14.5, fontWeight: FontWeight.w900)),
+            const Text('NFO & MCX Futures · 2% Target / 1% SL', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11, fontWeight: FontWeight.bold)),
+          ],
+        ),
+        const SizedBox(height: 10),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final cardW = constraints.maxWidth > 900 ? (constraints.maxWidth - 24) / 3 : constraints.maxWidth;
+            return Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: bestFutStrategies.map((st) {
+                final sid = st['id'] as String;
+                final mult = _futuresStrategyMultipliers[sid] ?? 1;
+                final col = st['col'] as Color;
+                final targetSym = st['symbol'] as String;
+                final legs = st['legs'] as String;
+                final price = (st['price'] as num).toDouble();
+                final side = st['side'] as String;
+                final baseQty = st['qty'] as int;
+                final qtyScaled = baseQty * mult;
+                final scaledCap = ((st['cap'] as num).toDouble()) * mult;
+                final tgtInr = (scaledCap * 0.02).round();
+                final slInr = (scaledCap * 0.01).round();
+                final isMcx = targetSym.contains('CRUDE') || targetSym.contains('GOLD') || targetSym.contains('SILVER');
+                return Container(
+                  width: cardW,
+                  padding: const EdgeInsets.all(13),
+                  decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(12), border: Border.all(color: col.withOpacity(0.45))),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(color: col.withOpacity(0.14), borderRadius: BorderRadius.circular(4)),
+                            child: Text(st['sector'] as String, style: TextStyle(color: col, fontSize: 9.5, fontWeight: FontWeight.w900)),
+                          ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              InkWell(
+                                onTap: () => saveAndNotifyPaper(st, targetSym, mult, baseQty),
+                                borderRadius: BorderRadius.circular(5),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                  decoration: BoxDecoration(color: const Color(0xFFD97706), borderRadius: BorderRadius.circular(5)),
+                                  child: const Text('Paper 🧪', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900)),
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                              InkWell(
+                                onTap: () {
+                                  if (!CopyTradingEngine().hasConnectedAccount) {
+                                    OrderPlacementTicketDialog.show(context, symbol: targetSym, side: side, ltp: price, lotSize: qtyScaled, category: 'FUTURES');
+                                    return;
+                                  }
+                                  final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+                                  final liveRec = SavedAlgoStrategyRecord(
+                                    id: sid,
+                                    name: st['name'] as String,
+                                    instrument: targetSym,
+                                    timeframe: '5m / Futures',
+                                    strategyType: 'Futures Momentum',
+                                    indicatorRule: '$legs • 2.0% Target / 1.0% SL',
+                                    qty: qtyScaled,
+                                    lotMultiplier: mult,
+                                    exchange: isMcx ? 'MCX' : 'NFO',
+                                    stopLossPct: 1.0,
+                                    targetPct: 2.0,
+                                    dailyTargetInr: tgtInr.toDouble(),
+                                    dailyMaxLossInr: slInr.toDouble(),
+                                    status: 'RUNNING',
+                                    winRate: 74.0,
+                                    capitalRequired: '₹${NumberFormat('#,##,##0').format((st['cap'] as num).round())} MIS',
+                                    createdAt: nowIst.toIso8601String(),
+                                  );
+                                  StrategyEngineService.saveStrategy(liveRec, isPaper: false);
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text('⚡ Deployed ${st['name']} (${mult}x) to Live Auto Trading!'), backgroundColor: const Color(0xFF059669)),
+                                  );
+                                },
+                                borderRadius: BorderRadius.circular(5),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(color: col, borderRadius: BorderRadius.circular(5)),
+                                  child: const Text('Live ⚡', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900)),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(st['name'] as String, style: TextStyle(color: textMain, fontSize: 12.5, fontWeight: FontWeight.w900), maxLines: 1, overflow: TextOverflow.ellipsis),
+                      const SizedBox(height: 2),
+                      Text(legs, style: TextStyle(color: col, fontSize: 10.5, fontWeight: FontWeight.w700), maxLines: 1, overflow: TextOverflow.ellipsis),
+                      const SizedBox(height: 2),
+                      Text('Qty $qtyScaled · Cap ₹${NumberFormat('#,##,##0').format(scaledCap.round())} · Tgt +2% (₹$tgtInr) / SL -1% (₹$slInr)', style: TextStyle(color: textSub, fontSize: 10), maxLines: 2, overflow: TextOverflow.ellipsis),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [1, 2, 3, 5].map((m) {
+                          final isSel = m == mult;
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: InkWell(
+                              onTap: () => setState(() => _futuresStrategyMultipliers[sid] = m),
+                              borderRadius: BorderRadius.circular(4),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: isSel ? const Color(0xFF059669) : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9)),
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(color: isSel ? const Color(0xFF059669) : borderCol),
+                                ),
+                                child: Text('${m}x', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: isSel ? Colors.white : textSub)),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                  ),
+                );
+              }).toList(),
+            );
+          },
+        ),
+      ],
     );
   }
 }

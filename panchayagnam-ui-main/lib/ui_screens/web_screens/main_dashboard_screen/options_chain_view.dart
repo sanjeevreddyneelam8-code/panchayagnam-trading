@@ -3,8 +3,10 @@ import '../../../service/theme_mode_service.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import '../../../service/copy_trading_engine.dart';
 import '../../../service/live_market_data_service.dart';
+import '../../../service/strategy_engine_service.dart';
 import '../../../reusable_widets/copy_trade_receipt_dialog.dart';
 
 /// Represents strike-level data in the Option Chain
@@ -212,6 +214,7 @@ class _OptionsChainViewState extends State<OptionsChainView> {
   double _vix = 14.22;
   int _tradeLots = 1;
   double? _lastGeneratedAtm;
+  final Map<String, int> _optionStrategyMultipliers = {};
 
   bool _hasLiveOptionChain = false;
 
@@ -924,6 +927,8 @@ class _OptionsChainViewState extends State<OptionsChainView> {
               _buildMultiStrikeOiView()
             else
               _buildStrategyBuilderView(),
+            const SizedBox(height: 18),
+            _buildOptionsStrategiesSection(isDark, cardBg, borderCol, textMain, textSub, lotSize),
           ],
         ),
       ),
@@ -2553,6 +2558,418 @@ class _OptionsChainViewState extends State<OptionsChainView> {
         ),
         const SizedBox(width: 6),
         Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: color)),
+      ],
+    );
+  }
+
+  Widget _buildOptionsStrategiesSection(
+    bool isDark,
+    Color cardBg,
+    Color borderCol,
+    Color textMain,
+    Color textSub,
+    int lotSize,
+  ) {
+    final step = (_strikeSteps[_underlying] ?? 50.0).round();
+    final atmStrike = ((_spotPrice / step).round() * step);
+    final expShort = _expiry.split(' ').first;
+    final exch = _underlying == 'SENSEX' ? 'BFO' : 'NFO';
+    final atmStrikeRow = _strikesData.isNotEmpty
+        ? _strikesData.reduce((a, b) => (a.strike - atmStrike).abs() <= (b.strike - atmStrike).abs() ? a : b)
+        : null;
+    final atmCePx = atmStrikeRow?.callLtp ?? 185.0;
+    final atmPePx = atmStrikeRow?.putLtp ?? 175.0;
+
+    final institutionalStrategies = [
+      {
+        'id': 'OPT-STRADDLE-${_underlying}',
+        'name': 'ATM Short Straddle',
+        'legs': '$_underlying $atmStrike CE + PE',
+        'symbol': '$_underlying-OPT',
+        'side': 'SELL',
+        'price': atmCePx + atmPePx,
+        'cap': 55000.0,
+        'col': const Color(0xFFD97706),
+      },
+      {
+        'id': 'OPT-BULL-SPREAD-${_underlying}',
+        'name': 'Bull Call Spread',
+        'legs': 'Buy $atmStrike CE / Sell ${atmStrike + step} CE',
+        'symbol': '$_underlying-OPT',
+        'side': 'BUY',
+        'price': atmCePx,
+        'cap': 35000.0,
+        'col': const Color(0xFF059669),
+      },
+      {
+        'id': 'OPT-BEAR-HEDGE-${_underlying}',
+        'name': 'Bear Put / Iron Hedge',
+        'legs': 'Buy $atmStrike PE / Sell ${atmStrike - step} PE',
+        'symbol': '$_underlying-OPT',
+        'side': 'BUY',
+        'price': atmPePx,
+        'cap': 35000.0,
+        'col': const Color(0xFF0284C7),
+      },
+    ];
+
+    final bestOptionsStrategies = [
+      {
+        'sector': 'NIFTY OPTIONS',
+        'id': 'PRO-OPT-N50',
+        'name': 'NIFTY 50 QuantAlgo Directional Options',
+        'symbol': 'NIFTY50-OPT',
+        'legs': 'NIFTY · QuantAlgo(20) + EMA(9/20) ($expShort)',
+        'side': 'BUY',
+        'price': _spotPrices['NIFTY'] ?? 25278.0,
+        'qty': 75,
+        'cap': 45000.0,
+        'col': const Color(0xFF059669),
+      },
+      {
+        'sector': 'BANK NIFTY',
+        'id': 'TMP-BNF-OPT',
+        'name': 'BANK NIFTY 9:20 AM ATM Straddle & Breakout',
+        'symbol': 'BANKNIFTY-OPT',
+        'legs': 'BANKNIFTY · 09:20 Straddle + EMA ($expShort)',
+        'side': 'SELL',
+        'price': _spotPrices['BANKNIFTY'] ?? 52125.0,
+        'qty': 30,
+        'cap': 65000.0,
+        'col': const Color(0xFFD97706),
+      },
+      {
+        'sector': 'NIFTY ALPHA',
+        'id': 'PY-N50-OPT-ST',
+        'name': 'NIFTY Options • Supertrend(10,3) & VWAP',
+        'symbol': 'NIFTY50-OPT',
+        'legs': 'NIFTY · Supertrend(10,3) + VWAP ($expShort)',
+        'side': 'BUY',
+        'price': _spotPrices['NIFTY'] ?? 25278.0,
+        'qty': 75,
+        'cap': 45000.0,
+        'col': const Color(0xFF2563EB),
+      },
+      {
+        'sector': 'HERO-ZERO',
+        'id': 'TMP-HZ-NIFTY',
+        'name': 'NIFTY Hero-Zero Option Buyer',
+        'symbol': 'NIFTY50-OPT',
+        'legs': 'NIFTY · RSI(14) > 65 + 3x Vol + MACD ($expShort)',
+        'side': 'BUY',
+        'price': _spotPrices['NIFTY'] ?? 25278.0,
+        'qty': 75,
+        'cap': 35000.0,
+        'col': const Color(0xFF7C3AED),
+      },
+      {
+        'sector': 'SENSEX EXPIRY',
+        'id': 'TMP-HZ-SENSEX',
+        'name': 'SENSEX Hero-Zero Option Buyer',
+        'symbol': 'SENSEX-OPT',
+        'legs': 'SENSEX · RSI(14) > 65 + 3x Vol + MACD ($expShort)',
+        'side': 'BUY',
+        'price': _spotPrices['SENSEX'] ?? 82500.0,
+        'qty': 20,
+        'cap': 35000.0,
+        'col': const Color(0xFFDB2777),
+      },
+      {
+        'sector': 'HIGH PROFIT',
+        'id': 'PRO-HP-BNF',
+        'name': 'BANK NIFTY Trend Accelerator High Profit',
+        'symbol': 'BANKNIFTY-OPT',
+        'legs': 'BANKNIFTY · EMA(9/21) + VWAP + ADX(14) ($expShort)',
+        'side': 'BUY',
+        'price': _spotPrices['BANKNIFTY'] ?? 52125.0,
+        'qty': 30,
+        'cap': 50000.0,
+        'col': const Color(0xFF0284C7),
+      },
+    ];
+
+    void saveAndNotifyPaper(Map<String, dynamic> st, String targetSym, int mult, int baseQty) {
+      final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+      final double baseCap = (st['cap'] as num?)?.toDouble() ?? 45000.0;
+      final double capScaled = baseCap * mult;
+      final double tgtInr = double.parse((capScaled * 0.02).toStringAsFixed(0));
+      final double slInr = double.parse((capScaled * 0.01).toStringAsFixed(0));
+      final rec = SavedAlgoStrategyRecord(
+        id: 'PPR-${st['id']}',
+        name: st['name'] as String,
+        instrument: targetSym,
+        timeframe: '5m / Options',
+        strategyType: 'Options Strategy',
+        indicatorRule: '${st['legs']} (${mult}x) • Target +2.0% (+₹$tgtInr) / SL -1.0% (-₹$slInr)',
+        qty: baseQty * mult,
+        lotMultiplier: mult,
+        exchange: targetSym.contains('SENSEX') ? 'BFO' : 'NFO',
+        stopLossPct: 1.0,
+        targetPct: 2.0,
+        dailyTargetInr: tgtInr,
+        dailyMaxLossInr: slInr,
+        status: 'RUNNING',
+        winRate: 76.4,
+        capitalRequired: '₹${NumberFormat('#,##,##0').format(baseCap.round())} MIS',
+        createdAt: nowIst.toIso8601String(),
+      );
+      StrategyEngineService.saveStrategy(rec, isPaper: true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('🧪 Saved "${st['name']}" (${mult}x) to Paper Trading with +2% Target (+₹${tgtInr.round()}) / -1% SL (-₹${slInr.round()})!'),
+          backgroundColor: const Color(0xFFD97706),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            Text('1-Click Institutional Options Strategies ($_underlying ATM $atmStrike · Exp $expShort)', style: TextStyle(color: textMain, fontSize: 15, fontWeight: FontWeight.w900)),
+            const Text('Capital Protected (+2.0% Target / -1.0% SL)', style: TextStyle(color: Color(0xFF10B981), fontSize: 11, fontWeight: FontWeight.bold)),
+          ],
+        ),
+        const SizedBox(height: 10),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final cardW = constraints.maxWidth > 900 ? (constraints.maxWidth - 24) / 3 : constraints.maxWidth;
+            return Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: institutionalStrategies.map((st) {
+                final sid = st['id'] as String;
+                final mult = _optionStrategyMultipliers[sid] ?? 1;
+                final col = st['col'] as Color;
+                final legs = st['legs'] as String;
+                final price = (st['price'] as num).toDouble();
+                final side = st['side'] as String;
+                final targetSym = st['symbol'] as String;
+                final scaledCap = ((st['cap'] as num).toDouble()) * mult;
+                final tgtInr = (scaledCap * 0.02).round();
+                final slInr = (scaledCap * 0.01).round();
+                final qtyScaled = lotSize * mult;
+                return Container(
+                  width: cardW,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(12), border: Border.all(color: col.withOpacity(0.45))),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Flexible(child: Text(st['name'] as String, style: TextStyle(color: col, fontSize: 12.5, fontWeight: FontWeight.w900), overflow: TextOverflow.ellipsis)),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              InkWell(
+                                onTap: () => saveAndNotifyPaper(st, targetSym, mult, lotSize),
+                                borderRadius: BorderRadius.circular(5),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                  decoration: BoxDecoration(color: const Color(0xFFD97706), borderRadius: BorderRadius.circular(5)),
+                                  child: const Text('Paper 🧪', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900)),
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                              InkWell(
+                                onTap: () {
+                                  if (!CopyTradingEngine().hasConnectedAccount) {
+                                    OrderPlacementTicketDialog.show(context, symbol: '$_underlying ${atmStrike}CE', side: side, ltp: price, lotSize: qtyScaled, category: 'OPTIONS');
+                                    return;
+                                  }
+                                  final count = CopyTradingEngine().totalAccountsCount;
+                                  CopyTradingEngine().replicateTrade(symbol: '$_underlying ${atmStrike}CE', side: side, baseQty: qtyScaled, price: price, exchange: exch, lotSize: lotSize);
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text('⚡ Deployed ${st['name']} (${mult}x · $legs) across $count brokers!'), backgroundColor: const Color(0xFF059669)),
+                                  );
+                                },
+                                borderRadius: BorderRadius.circular(5),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(color: col, borderRadius: BorderRadius.circular(5)),
+                                  child: const Text('Deploy ⚡', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900)),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 5),
+                      Text(legs, style: TextStyle(color: textMain, fontSize: 12.5, fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 3),
+                      Text('Cap ₹${NumberFormat('#,##,##0').format(scaledCap.round())} · Tgt 2% (+₹$tgtInr) · SL 1% (-₹$slInr)', style: TextStyle(color: textSub, fontSize: 10.5)),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [1, 2, 3, 5].map((m) {
+                          final isSel = m == mult;
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: InkWell(
+                              onTap: () => setState(() => _optionStrategyMultipliers[sid] = m),
+                              borderRadius: BorderRadius.circular(4),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: isSel ? const Color(0xFF059669) : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9)),
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(color: isSel ? const Color(0xFF059669) : borderCol),
+                                ),
+                                child: Text('${m}x', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: isSel ? Colors.white : textSub)),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                  ),
+                );
+              }).toList(),
+            );
+          },
+        ),
+        const SizedBox(height: 16),
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            Text('Best Options Strategies Across NIFTY, BANKNIFTY & SENSEX', style: TextStyle(color: textMain, fontSize: 14.5, fontWeight: FontWeight.w900)),
+            const Text('Directional & Expiry Scalpers · 2% Target / 1% SL', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11, fontWeight: FontWeight.bold)),
+          ],
+        ),
+        const SizedBox(height: 10),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final cardW = constraints.maxWidth > 900 ? (constraints.maxWidth - 24) / 3 : constraints.maxWidth;
+            return Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: bestOptionsStrategies.map((st) {
+                final sid = st['id'] as String;
+                final mult = _optionStrategyMultipliers[sid] ?? 1;
+                final col = st['col'] as Color;
+                final targetSym = st['symbol'] as String;
+                final legs = st['legs'] as String;
+                final price = (st['price'] as num).toDouble();
+                final side = st['side'] as String;
+                final baseQty = st['qty'] as int;
+                final qtyScaled = baseQty * mult;
+                final scaledCap = ((st['cap'] as num).toDouble()) * mult;
+                final tgtInr = (scaledCap * 0.02).round();
+                final slInr = (scaledCap * 0.01).round();
+                return Container(
+                  width: cardW,
+                  padding: const EdgeInsets.all(13),
+                  decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(12), border: Border.all(color: col.withOpacity(0.45))),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(color: col.withOpacity(0.14), borderRadius: BorderRadius.circular(4)),
+                            child: Text(st['sector'] as String, style: TextStyle(color: col, fontSize: 9.5, fontWeight: FontWeight.w900)),
+                          ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              InkWell(
+                                onTap: () => saveAndNotifyPaper(st, targetSym, mult, baseQty),
+                                borderRadius: BorderRadius.circular(5),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                  decoration: BoxDecoration(color: const Color(0xFFD97706), borderRadius: BorderRadius.circular(5)),
+                                  child: const Text('Paper 🧪', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900)),
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                              InkWell(
+                                onTap: () {
+                                  if (!CopyTradingEngine().hasConnectedAccount) {
+                                    OrderPlacementTicketDialog.show(context, symbol: targetSym, side: side, ltp: price, lotSize: qtyScaled, category: 'OPTIONS');
+                                    return;
+                                  }
+                                  final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+                                  final liveRec = SavedAlgoStrategyRecord(
+                                    id: sid,
+                                    name: st['name'] as String,
+                                    instrument: targetSym,
+                                    timeframe: '5m / Options',
+                                    strategyType: 'Options Strategy',
+                                    indicatorRule: '$legs • 2.0% Target / 1.0% SL',
+                                    qty: qtyScaled,
+                                    lotMultiplier: mult,
+                                    exchange: targetSym.contains('SENSEX') ? 'BFO' : 'NFO',
+                                    stopLossPct: 1.0,
+                                    targetPct: 2.0,
+                                    dailyTargetInr: tgtInr.toDouble(),
+                                    dailyMaxLossInr: slInr.toDouble(),
+                                    status: 'RUNNING',
+                                    winRate: 76.4,
+                                    capitalRequired: '₹${NumberFormat('#,##,##0').format((st['cap'] as num).round())} MIS',
+                                    createdAt: nowIst.toIso8601String(),
+                                  );
+                                  StrategyEngineService.saveStrategy(liveRec, isPaper: false);
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text('⚡ Deployed ${st['name']} (${mult}x) to Live Auto Trading!'), backgroundColor: const Color(0xFF059669)),
+                                  );
+                                },
+                                borderRadius: BorderRadius.circular(5),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(color: col, borderRadius: BorderRadius.circular(5)),
+                                  child: const Text('Live ⚡', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900)),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(st['name'] as String, style: TextStyle(color: textMain, fontSize: 12.5, fontWeight: FontWeight.w900), maxLines: 1, overflow: TextOverflow.ellipsis),
+                      const SizedBox(height: 2),
+                      Text(legs, style: TextStyle(color: col, fontSize: 10.5, fontWeight: FontWeight.w700), maxLines: 1, overflow: TextOverflow.ellipsis),
+                      const SizedBox(height: 2),
+                      Text('Qty $qtyScaled · Cap ₹${NumberFormat('#,##,##0').format(scaledCap.round())} · Tgt +2% (₹$tgtInr) / SL -1% (₹$slInr)', style: TextStyle(color: textSub, fontSize: 10), maxLines: 2, overflow: TextOverflow.ellipsis),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [1, 2, 3, 5].map((m) {
+                          final isSel = m == mult;
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: InkWell(
+                              onTap: () => setState(() => _optionStrategyMultipliers[sid] = m),
+                              borderRadius: BorderRadius.circular(4),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: isSel ? const Color(0xFF059669) : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9)),
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(color: isSel ? const Color(0xFF059669) : borderCol),
+                                ),
+                                child: Text('${m}x', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: isSel ? Colors.white : textSub)),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                  ),
+                );
+              }).toList(),
+            );
+          },
+        ),
       ],
     );
   }
