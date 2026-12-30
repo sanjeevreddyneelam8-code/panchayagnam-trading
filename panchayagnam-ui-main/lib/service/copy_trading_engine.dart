@@ -1516,8 +1516,23 @@ class CopyTradingEngine extends ChangeNotifier {
           final avg = netQty < 0
               ? (sellAvg > 0 ? sellAvg : (genAvg > 0 ? genAvg : buyAvg))
               : (buyAvg > 0 ? buyAvg : (genAvg > 0 ? genAvg : sellAvg));
-          final ltp = double.tryParse((item['ltp'] ?? item['lp'] ?? '0').toString()) ?? avg;
-          final pnl = double.tryParse((item['pnl'] ?? item['m2m'] ?? item['unrealised'] ?? '0').toString()) ?? ((ltp - avg) * netQty);
+          final ltp = double.tryParse((item['ltp'] ?? item['lp'] ?? '0').toString()) ?? 0.0;
+          final rawPnl = double.tryParse((item['pnl'] ?? '').toString());
+          final rawM2m = double.tryParse((item['m2m'] ?? '').toString());
+          final rawUnrealised = double.tryParse((item['unrealised'] ?? item['urmtom'] ?? '').toString());
+          final rawRealised = double.tryParse((item['realised'] ?? item['rpnl'] ?? '').toString());
+          final bool hasBrokerPnl = (rawUnrealised != null) ||
+              (rawPnl != null && rawPnl != 0.0) ||
+              (rawM2m != null && rawM2m != 0.0);
+          final double effectiveLtp = ltp > 0 ? ltp : avg;
+          final double fallbackCalc = (effectiveLtp > 0 && avg > 0) ? ((effectiveLtp - avg) * netQty) : 0.0;
+          final double pnl = (rawPnl != null && rawPnl != 0.0)
+              ? rawPnl
+              : ((rawUnrealised != null && rawUnrealised != 0.0)
+                  ? (rawUnrealised + (rawRealised ?? 0.0))
+                  : ((rawM2m != null && rawM2m != 0.0)
+                      ? rawM2m
+                      : (hasBrokerPnl ? ((rawUnrealised ?? 0.0) + (rawRealised ?? 0.0)) : fallbackCalc)));
           out.add({
             'account': acc,
             'accId': accId,
@@ -1529,8 +1544,9 @@ class CopyTradingEngine extends ChangeNotifier {
             'productType': prod,
             'netQty': netQty,
             'avgPrice': avg,
-            'ltp': ltp > 0 ? ltp : avg,
+            'ltp': effectiveLtp,
             'pnl': pnl,
+            'hasBrokerPnl': hasBrokerPnl,
           });
         }
         _lastGoodLegsByAcc[accId] = List<Map<String, dynamic>>.from(out);
@@ -1590,8 +1606,8 @@ class CopyTradingEngine extends ChangeNotifier {
         symbol: tsym,
         side: exitSide,
         qty: netQty.abs(),
-        price: isOpt ? bufferedOptPrice : 0.0,
-        orderType: isOpt ? 'LIMIT' : 'MARKET',
+        price: (isOpt && bufferedOptPrice > 0) ? bufferedOptPrice : 0.0,
+        orderType: (isOpt && bufferedOptPrice > 0) ? 'LIMIT' : 'MARKET',
         productType: prod,
         exchangeOverride: ex,
         symbolTokenOverride: symTok,

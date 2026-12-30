@@ -1441,7 +1441,7 @@ class StrategyEngineService {
       targetPct: paperRecord.targetPct,
       dailyTargetInr: paperRecord.dailyTargetInr,
       dailyMaxLossInr: paperRecord.dailyMaxLossInr,
-      status: isAutoExecuteArmed(isPaper: false) ? 'PAUSED' : 'RUNNING',
+      status: 'RUNNING',
       lastTradeDate: '',
       dailyCycleState: 'IDLE',
       dailyExitReason: '',
@@ -1635,6 +1635,7 @@ class StrategyEngineService {
   /// 2) Handles BOTH saved strategy positions AND standalone Desk Paper positions cleanly
   /// 3) Syncs live broker legs in the background (~1.8s) so tick checks NEVER stall behind slow HTTP calls
   static final Map<String, int> _emptyLegMissCounts = {};
+  static final Map<String, double> _livePeakPnlByStrategy = {};
 
   static Future<void> _refreshLiveLegsInBackground(CopyTradingEngine engine) async {
     if (_liveLegsSyncBusy) return;
@@ -1839,9 +1840,20 @@ class StrategyEngineService {
 
       for (final s in liveCandidates) {
         final targetCanon = canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument);
+        final bool isMultiOrHedge = s.name.toUpperCase().contains('HEDGE') ||
+            s.name.toUpperCase().contains('STRADDLE') ||
+            s.name.toUpperCase().contains('SPREAD') ||
+            s.name.toUpperCase().contains('CONDOR') ||
+            s.strategyType.toUpperCase().contains('OPTIONS');
         final matchingLegs = openLegs.where((leg) {
           final legCanon = canonicalSymbol((leg['symbol'] ?? '').toString());
-          return legCanon == targetCanon && ((leg['netQty'] as num?)?.toInt() ?? 0) != 0;
+          if (((leg['netQty'] as num?)?.toInt() ?? 0) == 0) return false;
+          if (legCanon == targetCanon) return true;
+          return isMultiOrHedge &&
+              targetCanon.isNotEmpty &&
+              legCanon.startsWith(targetCanon) &&
+              legCanon.length > targetCanon.length &&
+              RegExp(r'^\d').hasMatch(legCanon.substring(targetCanon.length));
         }).toList();
 
         if (matchingLegs.isEmpty) {
@@ -1888,17 +1900,26 @@ class StrategyEngineService {
           final netQty = (leg['netQty'] as num).toInt();
           final avgPrice = (leg['avgPrice'] as num).toDouble();
           final brokerLtp = (leg['ltp'] as num).toDouble();
-          double useLtp = (q != null && q.ltp > 0) ? q.ltp : brokerLtp;
-          if (isAnomalousQuote(targetCanon, useLtp, avgPrice, prevLtp: brokerLtp)) {
-            useLtp = brokerLtp > 0 ? brokerLtp : avgPrice;
-          }
+          final bool hasBrokerPnl = leg['hasBrokerPnl'] == true;
+          final double brokerPnl = (leg['pnl'] as num?)?.toDouble() ?? 0.0;
           if (avgPrice > 0) {
             liveNotional += avgPrice * netQty.abs();
           }
-          if (useLtp > 0 && avgPrice > 0) {
-            livePnl += (useLtp - avgPrice) * netQty;
+          // ALWAYS prefer authoritative broker M2M & LTP over mismatched/spot feed quotes!
+          if (hasBrokerPnl || brokerPnl != 0.0) {
+            livePnl += brokerPnl;
           } else {
-            livePnl += (leg['pnl'] as num?)?.toDouble() ?? 0.0;
+            double useLtp = brokerLtp > 0
+                ? brokerLtp
+                : ((q != null && q.ltp > 0) ? q.ltp : avgPrice);
+            if (isAnomalousQuote(targetCanon, useLtp, avgPrice, prevLtp: brokerLtp)) {
+              useLtp = brokerLtp > 0 ? brokerLtp : avgPrice;
+            }
+            if (useLtp > 0 && avgPrice > 0) {
+              livePnl += (useLtp - avgPrice) * netQty;
+            } else {
+              livePnl += brokerPnl;
+            }
           }
         }
         final double livePnlPct = liveNotional > 0 ? (livePnl / liveNotional) * 100.0 : 0.0;
@@ -1924,23 +1945,41 @@ class StrategyEngineService {
         );
         final double tgtInr = s.dailyTargetInr > 0 ? s.dailyTargetInr : caps.targetInr;
         final double slInr = s.dailyMaxLossInr > 0 ? s.dailyMaxLossInr : caps.slInr;
-        final bool targetHit = tgtInr > 0 ? livePnl >= tgtInr : (tgtPct > 0 && livePnlPct >= tgtPct);
+        final double prevPeakPnl = _livePeakPnlByStrategy[s.id] ?? 0.0;
+        final double bestPnl = livePnl > prevPeakPnl ? livePnl : prevPeakPnl;
+        if (bestPnl > prevPeakPnl) {
+          _livePeakPnlByStrategy[s.id] = bestPnl;
+        }
+        // Match Paper Trading: Trailing profit lock activates once >=80% of Target reached and secures >=65% profit
+        final bool trailLockHit = tgtInr > 0 && bestPnl >= (tgtInr * 0.80) && livePnl <= (tgtInr * 0.65) && livePnl >= (tgtInr * 0.55);
+        final bool targetHit = (tgtInr > 0 ? livePnl >= tgtInr : (tgtPct > 0 && livePnlPct >= tgtPct)) || trailLockHit;
         final bool slHit = !targetHit && (slInr > 0 ? livePnl <= -slInr : (slPct > 0 && livePnlPct <= -slPct));
         if ((targetHit || slHit) && !_inFlightExitStrategyIds.contains(s.id)) {
           _inFlightExitStrategyIds.add(s.id);
           try {
             final exitRes = await engine.squareOffPositionLegs(matchingLegs);
             if (exitRes.$1 > 0 || exitRes.$2.isEmpty) {
-              _cachedLiveLegs.removeWhere((leg) => canonicalSymbol((leg['symbol'] ?? '').toString()) == targetCanon);
-              final label = targetHit
-                  ? 'Today Target Reached (+${livePnlPct.toStringAsFixed(2)}% / +₹${livePnl.toStringAsFixed(0)}) • Auto-Exited (Next day will work)'
-                  : 'Today Stop Loss Reached (-${livePnlPct.abs().toStringAsFixed(2)}% / -₹${livePnl.abs().toStringAsFixed(0)}) • Auto-Exited (Next day will work)';
+              _livePeakPnlByStrategy.remove(s.id);
+              _cachedLiveLegs.removeWhere((leg) {
+                final lc = canonicalSymbol((leg['symbol'] ?? '').toString());
+                return lc == targetCanon ||
+                    (isMultiOrHedge &&
+                        targetCanon.isNotEmpty &&
+                        lc.startsWith(targetCanon) &&
+                        lc.length > targetCanon.length &&
+                        RegExp(r'^\d').hasMatch(lc.substring(targetCanon.length)));
+              });
+              final label = trailLockHit
+                  ? 'Profit-Lock Secured (+${livePnlPct.toStringAsFixed(2)}% / +₹${livePnl.toStringAsFixed(0)}) • Auto-Exited (Next day will work)'
+                  : (targetHit
+                      ? 'Today Target Reached (+${livePnlPct.toStringAsFixed(2)}% / +₹${livePnl.toStringAsFixed(0)}) • Auto-Exited (Next day will work)'
+                      : 'Today Stop Loss Reached (-${livePnlPct.abs().toStringAsFixed(2)}% / -₹${livePnl.abs().toStringAsFixed(0)}) • Auto-Exited (Next day will work)');
               markStrategyDoneToday(s.id, reason: label, pnl: livePnl, isPaper: false);
               final int netQtySum = matchingLegs.fold<int>(0, (acc, l) => acc + ((l['netQty'] as num?)?.toInt() ?? 0).abs());
               final int firstQty = matchingLegs.isNotEmpty ? ((matchingLegs.first['netQty'] as num?)?.toInt() ?? 1) : 1;
-              final double lastPx = (q != null && q.ltp > 0)
-                  ? q.ltp
-                  : (matchingLegs.isNotEmpty ? ((matchingLegs.first['ltp'] as num?)?.toDouble() ?? 0.0) : 0.0);
+              final double lastPx = matchingLegs.isNotEmpty && ((matchingLegs.first['ltp'] as num?)?.toDouble() ?? 0.0) > 0
+                  ? ((matchingLegs.first['ltp'] as num).toDouble())
+                  : ((q != null && q.ltp > 0) ? q.ltp : 0.0);
               recordLiveOrder(
                 strategyId: s.id,
                 strategyName: s.name,
@@ -1954,9 +1993,11 @@ class StrategyEngineService {
                 pnl: livePnl,
               );
               lastAutoExitAlert.value = targetHit
-                  ? '🎯 ${s.name}: Today Target Reached (+${livePnlPct.toStringAsFixed(2)}%) & Auto-Exited! Tomorrow it will work automatically.'
-                  : '🛑 ${s.name}: Today Stop Loss Reached (-${livePnlPct.abs().toStringAsFixed(2)}%) & Auto-Exited! Tomorrow it will work automatically.';
+                  ? '🎯 ${s.name}: ${trailLockHit ? "Profit-Lock Secured" : "Today Target Reached"} (+₹${livePnl.toStringAsFixed(0)}) & Auto-Exited! Tomorrow it will work automatically.'
+                  : '🛑 ${s.name}: Today Stop Loss Reached (-₹${livePnl.abs().toStringAsFixed(0)}) & Auto-Exited! Tomorrow it will work automatically.';
               anyUpdated = true;
+            } else {
+              lastAutoExitAlert.value = '⚠️ Auto-Exit Retry Failed for ${s.name}: ${exitRes.$2.join(" | ")}';
             }
           } finally {
             _inFlightExitStrategyIds.remove(s.id);

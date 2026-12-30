@@ -1739,6 +1739,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         final canon = StrategyEngineService.canonicalSymbol(sym);
         final avg = (leg['avgPrice'] as num?)?.toDouble() ?? 0.0;
         final ltp = (leg['ltp'] as num?)?.toDouble() ?? avg;
+        final bool hasBrokerPnl = leg['hasBrokerPnl'] == true;
         final pnl = (leg['pnl'] as num?)?.toDouble() ?? ((ltp - avg) * netQty);
         final g = grouped.putIfAbsent(canon, () => {
               'canon': canon,
@@ -1748,12 +1749,14 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               'weightedCost': 0.0,
               'ltp': ltp,
               'pnl': 0.0,
+              'hasBrokerPnl': hasBrokerPnl,
               'legs': <Map<String, dynamic>>[],
             });
         final prevQty = g['totalQty'] as int;
         g['totalQty'] = prevQty + netQty;
         g['weightedCost'] = (g['weightedCost'] as double) + (avg * netQty.abs());
         if (ltp > 0) g['ltp'] = ltp;
+        g['hasBrokerPnl'] = (g['hasBrokerPnl'] == true) || hasBrokerPnl;
         g['pnl'] = (g['pnl'] as double) + pnl;
         (g['legs'] as List<Map<String, dynamic>>).add(leg);
       }
@@ -1764,9 +1767,14 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         final absQty = totalQty.abs();
         final avg = absQty > 0 ? ((entry['weightedCost'] as double) / absQty) : 0.0;
         final canon = entry['canon'] as String;
+        final brokerLtp = (entry['ltp'] as num?)?.toDouble() ?? 0.0;
+        final bool hasBrokerPnl = entry['hasBrokerPnl'] == true;
+        final double brokerPnl = (entry['pnl'] as num?)?.toDouble() ?? 0.0;
         final q = LiveMarketDataService().getQuote(canon);
-        final liveLtp = (q != null && q.ltp > 0) ? q.ltp : ((entry['ltp'] as num?)?.toDouble() ?? avg);
-        final livePnl = (liveLtp > 0 && avg > 0) ? ((liveLtp - avg) * totalQty) : ((entry['pnl'] as num?)?.toDouble() ?? 0.0);
+        final liveLtp = brokerLtp > 0 ? brokerLtp : ((q != null && q.ltp > 0) ? q.ltp : avg);
+        final livePnl = (hasBrokerPnl || brokerPnl != 0.0)
+            ? brokerPnl
+            : ((liveLtp > 0 && avg > 0) ? ((liveLtp - avg) * totalQty) : brokerPnl);
         entry['avgPrice'] = avg;
         entry['ltp'] = liveLtp;
         entry['livePnl'] = livePnl;
@@ -1922,7 +1930,16 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     if (up == 'SENSEX' || up == 'SENSEX-OPT' || up == 'SENSEX-INDEX' || up == 'SENSEX-FUT') {
       return 'SENSEX';
     }
-    if (up.startsWith('CRUDEOIL') || up.startsWith('GOLD') || up.startsWith('SILVER') || up.startsWith('NATURALGAS')) {
+    if (up.startsWith('CRUDEOIL') ||
+        up.startsWith('GOLD') ||
+        up.startsWith('SILVER') ||
+        up.startsWith('NATURALGAS') ||
+        up.startsWith('NATGAS') ||
+        up.startsWith('COPPER') ||
+        up.startsWith('ZINC') ||
+        up.startsWith('ALUMINIUM') ||
+        up.startsWith('LEAD') ||
+        up.startsWith('NICKEL')) {
       final base = up.split(RegExp(r'[- ]')).first;
       return '$base FUT';
     }
@@ -6474,17 +6491,23 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       totalWatchPnl += pnl;
     }
     for (final g in liveGroups) {
-      final canon = (g['canon'] ?? '').toString();
-      final q = LiveMarketDataService().getQuote(canon);
-      final avg = (g['avgPrice'] as num?)?.toDouble() ?? 0.0;
-      final totalQty = (g['totalQty'] as num?)?.toInt() ?? 0;
-      final prevLtp = (g['ltp'] as num?)?.toDouble() ?? avg;
-      double ltp = (q != null && q.ltp > 0) ? q.ltp : prevLtp;
-      if (StrategyEngineService.isAnomalousQuote(canon, ltp, avg, prevLtp: prevLtp)) {
-        ltp = prevLtp;
+      final brokerPnl = (g['livePnl'] as num?)?.toDouble() ?? 0.0;
+      final bool hasBrokerPnl = g['hasBrokerPnl'] == true;
+      if (hasBrokerPnl || brokerPnl != 0.0) {
+        totalWatchPnl += brokerPnl;
+      } else {
+        final canon = (g['canon'] ?? '').toString();
+        final q = LiveMarketDataService().getQuote(canon);
+        final avg = (g['avgPrice'] as num?)?.toDouble() ?? 0.0;
+        final totalQty = (g['totalQty'] as num?)?.toInt() ?? 0;
+        final prevLtp = (g['ltp'] as num?)?.toDouble() ?? avg;
+        double ltp = prevLtp > 0 ? prevLtp : ((q != null && q.ltp > 0) ? q.ltp : avg);
+        if (StrategyEngineService.isAnomalousQuote(canon, ltp, avg, prevLtp: prevLtp)) {
+          ltp = prevLtp;
+        }
+        final pnl = (ltp > 0 && avg > 0) ? ((ltp - avg) * totalQty) : brokerPnl;
+        totalWatchPnl += pnl;
       }
-      final pnl = (ltp > 0 && avg > 0) ? ((ltp - avg) * totalQty) : ((g['livePnl'] as num?)?.toDouble() ?? 0.0);
-      totalWatchPnl += pnl;
     }
 
     final totalActiveCount = liveGroups.length + papers.length;
@@ -6552,8 +6575,13 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             final isBuy = totalQty >= 0;
             final side = isBuy ? 'BUY' : 'SELL';
             final avg = (g['avgPrice'] as num?)?.toDouble() ?? 0.0;
-            final ltp = (q != null && q.ltp > 0) ? q.ltp : ((g['ltp'] as num?)?.toDouble() ?? avg);
-            final pnl = (ltp > 0 && avg > 0) ? ((ltp - avg) * totalQty) : ((g['livePnl'] as num?)?.toDouble() ?? 0.0);
+            final brokerLtp = (g['ltp'] as num?)?.toDouble() ?? 0.0;
+            final ltp = brokerLtp > 0 ? brokerLtp : ((q != null && q.ltp > 0) ? q.ltp : avg);
+            final bool hasBrokerPnl = g['hasBrokerPnl'] == true;
+            final double brokerPnl = (g['livePnl'] as num?)?.toDouble() ?? 0.0;
+            final pnl = (hasBrokerPnl || brokerPnl != 0.0)
+                ? brokerPnl
+                : ((ltp > 0 && avg > 0) ? ((ltp - avg) * totalQty) : brokerPnl);
             final matched = _strategies
                 .where((st) =>
                     st.dailyCycleState != 'DONE_TODAY' &&
@@ -6955,9 +6983,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
     final int useMult = (multiplier ?? _templateMultipliers[t.id] ?? 1).clamp(1, 25);
     final bool targetPaper = _isPaperView && !forceReal;
-    final String initialStatus = targetPaper
-        ? 'RUNNING'
-        : (StrategyEngineService.isAutoExecuteArmed(isPaper: false) ? 'PAUSED' : 'RUNNING');
+    const String initialStatus = 'RUNNING';
     final rec = _recordFromTemplate(t, status: initialStatus, multiplier: useMult);
     StrategyEngineService.saveStrategy(rec, isPaper: targetPaper);
 
