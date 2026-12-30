@@ -1531,13 +1531,13 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
       },
     ];
 
-    final bestFutStrategies = [
+    final indexFutStrategies = [
       {
-        'sector': 'NIFTY FUTURES',
-        'id': 'PY-N50-FUT-ST',
-        'name': 'NIFTY Futures • Supertrend(10,3) & VWAP Pro',
+        'sector': 'NIFTY FUT',
+        'id': 'FM-IDX-NIFTY-ST',
+        'name': 'NIFTY FUT Institutional VWAP + EMA(9/21) Rider',
         'symbol': 'NIFTY-FUT',
-        'legs': 'NIFTY FUT · Supertrend(10,3) + VWAP (Monthly)',
+        'legs': 'NIFTY FUT · VWAP + EMA(9/21) + Vol Surge (Monthly)',
         'side': 'BUY',
         'price': LiveMarketDataService().getQuote('NIFTY')?.ltp ?? 25275.0,
         'qty': 75,
@@ -1545,11 +1545,11 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
         'col': const Color(0xFF059669),
       },
       {
-        'sector': 'BANK NIFTY FUT',
-        'id': 'TMP-BNF-FUT',
-        'name': 'BANK NIFTY Futures • 9:20 AM Momentum',
+        'sector': 'BANKNIFTY FUT',
+        'id': 'FM-IDX-BNF-ORB',
+        'name': 'BANKNIFTY FUT 9:20 ORB + ADX(14) Breakout',
         'symbol': 'BANKNIFTY-FUT',
-        'legs': 'BANKNIFTY FUT · 09:20 Breakout + VWAP (Monthly)',
+        'legs': 'BANKNIFTY FUT · 15m ORB High/Low + ADX > 25 (Monthly)',
         'side': 'BUY',
         'price': LiveMarketDataService().getQuote('BANKNIFTY')?.ltp ?? 62850.0,
         'qty': 30,
@@ -1557,54 +1557,148 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
         'col': const Color(0xFFD97706),
       },
       {
-        'sector': 'NIFTY ORB FUT',
-        'id': 'PY-ORB-FUT',
-        'name': 'NIFTY Futures • 15m ORB + RSI + Vol Surge',
-        'symbol': 'NIFTY-FUT',
-        'legs': 'NIFTY FUT · 15m ORB + RSI(14) + Vol (Monthly)',
+        'sector': 'FINNIFTY FUT',
+        'id': 'FM-IDX-FIN-SCALP',
+        'name': 'FINNIFTY FUT Double-Candle Trend Momentum',
+        'symbol': 'FINNIFTY-FUT',
+        'legs': 'FINNIFTY FUT · 2nd Green Higher Close + RSI > 58',
         'side': 'BUY',
-        'price': LiveMarketDataService().getQuote('NIFTY')?.ltp ?? 25275.0,
-        'qty': 75,
+        'price': LiveMarketDataService().getQuote('FINNIFTY')?.ltp ?? 24800.0,
+        'qty': 65,
         'cap': 135000.0,
         'col': const Color(0xFF2563EB),
       },
       {
-        'sector': 'MCX ENERGY',
-        'id': 'PRO-DC-MCX',
-        'name': 'MCX Crude Oil Mini Double-Candle (Lot 10)',
-        'symbol': 'CRUDEOILM-FUT',
-        'legs': 'CRUDEOILM FUT · 2nd Green BUY / 2nd Red SELL',
+        'sector': 'MIDCPNIFTY FUT',
+        'id': 'FM-IDX-MID-SQZ',
+        'name': 'MIDCPNIFTY FUT Bollinger Squeeze + Volume Pro',
+        'symbol': 'MIDCPNIFTY-FUT',
+        'legs': 'MIDCPNIFTY FUT · BB Squeeze Breakout + 2x Vol',
         'side': 'BUY',
-        'price': LiveMarketDataService().getCommodityQuote('CRUDEOILM')?.ltp ?? 7530.0,
-        'qty': 10,
-        'cap': 25000.0,
+        'price': LiveMarketDataService().getQuote('MIDCPNIFTY')?.ltp ?? 12950.0,
+        'qty': 120,
+        'cap': 125000.0,
+        'col': const Color(0xFF7C3AED),
+      },
+      {
+        'sector': 'NIFTY FUT',
+        'id': 'FM-IDX-NIFTY-PB',
+        'name': 'NIFTY FUT Smart Money VWAP Pullback + MACD',
+        'symbol': 'NIFTY-FUT',
+        'legs': 'NIFTY FUT · VWAP Bounce + MACD Cross (Monthly)',
+        'side': 'BUY',
+        'price': LiveMarketDataService().getQuote('NIFTY')?.ltp ?? 25275.0,
+        'qty': 75,
+        'cap': 140000.0,
+        'col': const Color(0xFF0284C7),
+      },
+      {
+        'sector': 'BANKNIFTY FUT',
+        'id': 'FM-IDX-BNF-TREND',
+        'name': 'BANKNIFTY FUT Supertrend(10,3) High-Profit',
+        'symbol': 'BANKNIFTY-FUT',
+        'legs': 'BANKNIFTY FUT · Supertrend Flip + VWAP Align',
+        'side': 'BUY',
+        'price': LiveMarketDataService().getQuote('BANKNIFTY')?.ltp ?? 62850.0,
+        'qty': 30,
+        'cap': 165000.0,
         'col': const Color(0xFF0F766E),
       },
+    ];
+
+    final stockFutStrategies = [
       {
-        'sector': 'MCX BULLION',
-        'id': 'PRO-HP-GOLD',
-        'name': 'MCX Gold Mini Institutional Breakout Pro',
-        'symbol': 'GOLDM-FUT',
-        'legs': 'GOLDM FUT · BB Squeeze + EMA(9/21) + VWAP',
+        'sector': 'RELIANCE FUT',
+        'id': 'FM-STK-REL',
+        'name': 'RELIANCE FUT Institutional VWAP + 2x Vol Pro',
+        'symbol': 'RELIANCE-FUT',
+        'legs': 'RELIANCE FUT · VWAP + EMA(9/21) Breakout (Monthly)',
         'side': 'BUY',
-        'price': LiveMarketDataService().getCommodityQuote('GOLDM')?.ltp ?? 76200.0,
-        'qty': 1,
-        'cap': 50000.0,
-        'col': const Color(0xFFB45309),
+        'price': LiveMarketDataService().getQuote('RELIANCE')?.ltp ?? 1235.0,
+        'qty': 500,
+        'cap': 165000.0,
+        'col': const Color(0xFF059669),
       },
       {
-        'sector': 'MCX SILVER',
-        'id': 'CMD-AG01',
-        'name': 'Silver Mini Volatility Squeeze Rider',
-        'symbol': 'SILVERM-FUT',
-        'legs': 'SILVERM FUT · BB Squeeze + MACD(12,26,9)',
+        'sector': 'SBIN FUT',
+        'id': 'FM-STK-SBIN',
+        'name': 'SBIN FUT 15m ORB + Supertrend(10,3) Rider',
+        'symbol': 'SBIN-FUT',
+        'legs': 'SBIN FUT · 15m ORB + Supertrend(10,3) + ADX > 25',
         'side': 'BUY',
-        'price': LiveMarketDataService().getCommodityQuote('SILVERM')?.ltp ?? 91200.0,
-        'qty': 5,
-        'cap': 35000.0,
-        'col': const Color(0xFF4F46E5),
+        'price': LiveMarketDataService().getQuote('SBIN')?.ltp ?? 785.0,
+        'qty': 750,
+        'cap': 135000.0,
+        'col': const Color(0xFF0284C7),
+      },
+      {
+        'sector': 'HDFCBANK FUT',
+        'id': 'FM-STK-HDFC',
+        'name': 'HDFCBANK FUT EMA(9/21) + ADX Momentum',
+        'symbol': 'HDFCBANK-FUT',
+        'legs': 'HDFCBANK FUT · EMA(9>21) + RSI(14) > 58 (Monthly)',
+        'side': 'BUY',
+        'price': LiveMarketDataService().getQuote('HDFCBANK')?.ltp ?? 1720.0,
+        'qty': 550,
+        'cap': 155000.0,
+        'col': const Color(0xFFD97706),
+      },
+      {
+        'sector': 'TCS FUT',
+        'id': 'FM-STK-TCS',
+        'name': 'TCS FUT Opening Range Breakout + RSI Pro',
+        'symbol': 'TCS-FUT',
+        'legs': 'TCS FUT · ORB High/Low + Vol Surge (Monthly)',
+        'side': 'BUY',
+        'price': LiveMarketDataService().getQuote('TCS')?.ltp ?? 4120.0,
+        'qty': 175,
+        'cap': 145000.0,
+        'col': const Color(0xFF2563EB),
+      },
+      {
+        'sector': 'INFY FUT',
+        'id': 'FM-STK-INFY',
+        'name': 'INFY FUT Double-Candle Smart Money Scalper',
+        'symbol': 'INFY-FUT',
+        'legs': 'INFY FUT · 2nd Green Higher Close + MACD Cross',
+        'side': 'BUY',
+        'price': LiveMarketDataService().getQuote('INFY')?.ltp ?? 1860.0,
+        'qty': 400,
+        'cap': 140000.0,
+        'col': const Color(0xFF7C3AED),
+      },
+      {
+        'sector': 'ICICIBANK FUT',
+        'id': 'FM-STK-ICICI',
+        'name': 'ICICIBANK FUT VWAP Bounce + Trend Accelerator',
+        'symbol': 'ICICIBANK-FUT',
+        'legs': 'ICICIBANK FUT · VWAP Pullback + ADX(14) > 25',
+        'side': 'BUY',
+        'price': LiveMarketDataService().getQuote('ICICIBANK')?.ltp ?? 1295.0,
+        'qty': 700,
+        'cap': 150000.0,
+        'col': const Color(0xFF0F766E),
       },
     ];
+
+    final bestFutStrategies = _activeCategoryIndex == 1
+        ? indexFutStrategies
+        : (_activeCategoryIndex == 2
+            ? stockFutStrategies
+            : [
+                ...indexFutStrategies.take(3),
+                ...stockFutStrategies.take(3),
+              ]);
+    final String bestFutHeading = _activeCategoryIndex == 1
+        ? 'Best Index Futures Profit Strategies (NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY)'
+        : (_activeCategoryIndex == 2
+            ? 'Best Stock Futures Profit Strategies (Top Liquid NSE Stock Futures)'
+            : 'Best Futures Strategies Across Index & Stock Futures');
+    final String bestFutSub = _activeCategoryIndex == 1
+        ? 'Dedicated Index Futures Engine · +2% Target / -1% SL'
+        : (_activeCategoryIndex == 2
+            ? 'Dedicated Stock Futures Engine · +2% Target / -1% SL'
+            : 'Index & Stock Futures · +2% Target / -1% SL');
 
     void saveAndNotifyPaper(Map<String, dynamic> st, String targetSym, int mult, int baseQty) {
       final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
@@ -1760,8 +1854,8 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
           spacing: 8,
           runSpacing: 4,
           children: [
-            Text('Best Futures Strategies Across Index & MCX Commodities', style: TextStyle(color: textMain, fontSize: 14.5, fontWeight: FontWeight.w900)),
-            const Text('NFO & MCX Futures · 2% Target / 1% SL', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11, fontWeight: FontWeight.bold)),
+            Text(bestFutHeading, style: TextStyle(color: textMain, fontSize: 14.5, fontWeight: FontWeight.w900)),
+            Text(bestFutSub, style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 11, fontWeight: FontWeight.bold)),
           ],
         ),
         const SizedBox(height: 10),

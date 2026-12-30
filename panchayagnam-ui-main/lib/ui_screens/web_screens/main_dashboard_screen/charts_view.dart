@@ -2035,26 +2035,26 @@ class _ChartsViewState extends State<ChartsView> {
     border:none; border-radius:5px; padding:3px 8px; font-size:11px; font-weight:700;
     cursor:pointer; display:inline-flex; align-items:center; gap:4px;
   }
-  .sel-pill-edit { background:rgba(41,98,255,0.22); color:#60a5fa; border:1px solid rgba(41,98,255,0.65); }
-  .sel-pill-erase { background:rgba(239,68,68,0.22); color:#f87171; border:1px solid rgba(239,68,68,0.65); }
-  .sel-pill-save { background:rgba(5,150,105,0.24); color:#34d399; border:1px solid rgba(5,150,105,0.7); }
+  .sel-pill-edit { background:rgba(37,99,235,0.34); color:#93c5fd; border:1.5px solid #3b82f6; box-shadow:0 0 10px rgba(59,130,246,0.3); }
+  .sel-pill-erase { background:rgba(220,38,38,0.34); color:#fca5a5; border:1.5px solid #ef4444; box-shadow:0 0 10px rgba(239,68,68,0.3); }
+  .sel-pill-save { background:rgba(5,150,105,0.36); color:#6ee7b7; border:1.5px solid #10b981; box-shadow:0 0 10px rgba(16,185,129,0.32); }
   .sel-pill-close { background:transparent; color:$subHex; padding:3px 5px; }
-  .draw-btn-hi-edit { background:rgba(41,98,255,0.16) !important; border-color:rgba(41,98,255,0.7) !important; color:#60a5fa !important; }
-  .draw-btn-hi-erase { background:rgba(245,158,11,0.16) !important; border-color:rgba(245,158,11,0.7) !important; color:#fbbf24 !important; }
-  .draw-btn-hi-save { background:rgba(5,150,105,0.18) !important; border-color:rgba(5,150,105,0.75) !important; color:#34d399 !important; }
+  .draw-btn-hi-edit { background:rgba(37,99,235,0.26) !important; border:1.5px solid #3b82f6 !important; color:#60a5fa !important; box-shadow:0 0 8px rgba(59,130,246,0.28); }
+  .draw-btn-hi-erase { background:rgba(220,38,38,0.24) !important; border:1.5px solid #ef4444 !important; color:#f87171 !important; box-shadow:0 0 8px rgba(239,68,68,0.26); }
+  .draw-btn-hi-save { background:rgba(5,150,105,0.28) !important; border:1.5px solid #10b981 !important; color:#34d399 !important; box-shadow:0 0 8px rgba(16,185,129,0.32); }
   .color-dot-btn {
-    width:16px; height:16px; border-radius:50%; border:2px solid #ffffff; cursor:pointer; padding:0;
-    box-shadow:0 0 0 1px rgba(0,0,0,0.28); flex-shrink:0;
+    width:18px; height:18px; border-radius:50%; border:2px solid #ffffff; cursor:pointer; padding:0;
+    box-shadow:0 0 0 1.5px rgba(56,189,248,0.65); flex-shrink:0;
   }
   #tv-action-bar {
-    position:absolute; bottom:34px; right:82px; z-index:34;
-    display:flex; align-items:center; gap:5px; padding:4px 8px; border-radius:8px;
-    background:${dark ? 'rgba(19,23,34,0.92)' : 'rgba(255,255,255,0.94)'};
-    border:1px solid ${dark ? '#334155' : '#cbd5e1'}; box-shadow:0 4px 14px rgba(0,0,0,0.18);
+    position:absolute; top:10px; right:82px; z-index:36;
+    display:flex; align-items:center; gap:6px; padding:5px 10px; border-radius:10px;
+    background:${dark ? 'rgba(15,23,42,0.96)' : 'rgba(255,255,255,0.98)'};
+    border:1.5px solid ${dark ? '#38bdf8' : '#059669'}; box-shadow:0 6px 18px rgba(0,0,0,0.24);
     pointer-events:auto;
   }
   #tv-color-pop {
-    position:absolute; bottom:74px; right:82px; z-index:38; display:none; align-items:center; gap:6px;
+    position:absolute; top:52px; right:82px; z-index:38; display:none; align-items:center; gap:6px;
     padding:6px 9px; border-radius:8px;
     background:${dark ? 'rgba(30,34,45,0.98)' : 'rgba(255,255,255,0.98)'};
     border:1px solid #2962FF; box-shadow:0 8px 22px rgba(0,0,0,0.26); pointer-events:auto;
@@ -2081,7 +2081,7 @@ class _ChartsViewState extends State<ChartsView> {
   #py-brand-badge svg { width:18px; height:18px; flex-shrink:0; }
   #py-brand-badge span { font-size:14px; font-weight:900; color:$textHex; letter-spacing:-0.2px; }
   #py-fundamentals-card {
-    position:absolute; top:10px; right:82px; z-index:21; pointer-events:none;
+    position:absolute; top:50px; right:82px; z-index:21; pointer-events:none;
     display:${_showFundamentals ? 'flex' : 'none'}; gap:12px; align-items:center;
     background:$legendBg; border:1px solid $borderHex; border-radius:6px; padding:5px 10px; font-size:10.5px; color:$textHex;
   }
@@ -2168,8 +2168,11 @@ class _ChartsViewState extends State<ChartsView> {
 <body>
 <div id="tv-shell">
   <div id="tv-draw-bar">
-    <button class="draw-btn active" id="tool-cursor" title="Crosshair, Pan & Drag Lines" onclick="setDrawTool('cursor')">✛</button>
+    <button class="draw-btn draw-btn-hi-save" id="btn-save-drawings" title="Save Drawings" onclick="saveDrawings(true)">💾</button>
     <button class="draw-btn draw-btn-hi-edit" id="tool-edit" title="Edit / Move Drawn Lines" onclick="setDrawTool('edit')">✎</button>
+    <button class="draw-btn draw-btn-hi-erase" id="tool-erase" title="Delete Line (Click any line to delete)" onclick="eraseSelectedOrToggle()">⌫</button>
+    <div class="draw-sep"></div>
+    <button class="draw-btn active" id="tool-cursor" title="Crosshair, Pan & Drag Lines" onclick="setDrawTool('cursor')">✛</button>
     <button class="draw-btn" id="tool-trend" title="Trend Line" onclick="setDrawTool('trend')">╱</button>
     <button class="draw-btn" id="tool-hline" title="Horizontal Line" onclick="setDrawTool('hline')">―</button>
     <button class="draw-btn" id="tool-vline" title="Vertical Line" onclick="setDrawTool('vline')">│</button>
@@ -2178,11 +2181,9 @@ class _ChartsViewState extends State<ChartsView> {
     <button class="draw-btn" id="tool-short" title="Short Position (Risk:Reward)" onclick="setDrawTool('short')" style="color:#ef5350;">▼</button>
     <button class="draw-btn" id="tool-rect" title="Zone / Rectangle" onclick="setDrawTool('rect')">▭</button>
     <button class="draw-btn" id="tool-measure" title="Price Range / Measure (% & ₹)" onclick="setDrawTool('measure')">📏</button>
-    <button class="draw-btn draw-btn-hi-erase" id="tool-erase" title="Erase Line (Click any line to delete)" onclick="eraseSelectedOrToggle()">⌫</button>
     <div class="draw-sep"></div>
     <button class="draw-btn" id="btn-color-pick" title="Line Color" onclick="toggleColorPop()"><span id="btn-color-dot" style="width:14px;height:14px;border-radius:50%;background:#38bdf8;border:2px solid #fff;display:inline-block;"></span></button>
     <button class="draw-btn" id="btn-magnet" title="Snap Magnet to OHLC" onclick="toggleMagnet()">🧲</button>
-    <button class="draw-btn draw-btn-hi-save" id="btn-save-drawings" title="Save Drawings" onclick="saveDrawings(true)">💾</button>
     <button class="draw-btn" title="Undo Last Drawing" onclick="undoDrawing()">↩</button>
     <button class="draw-btn" title="Pan Left (Older)" onclick="panChartBy(-40)">◀</button>
     <button class="draw-btn" title="Zoom In" onclick="zoomChart(0.75)">＋</button>
@@ -2237,9 +2238,9 @@ class _ChartsViewState extends State<ChartsView> {
       <canvas id="tv-draw-canvas"></canvas>
       <div id="tv-draw-toast">✓ Drawings Saved</div>
       <div id="tv-action-bar">
-        <button class="sel-pill-btn sel-pill-edit" onclick="setDrawTool(activeTool === 'edit' ? 'cursor' : 'edit')" title="Edit / Move Drawn Lines">✎ Edit</button>
-        <button class="sel-pill-btn sel-pill-erase" onclick="eraseSelectedOrToggle()" title="Erase Selected or Click Line to Erase">⌫ Erase</button>
         <button class="sel-pill-btn sel-pill-save" onclick="saveDrawings(true)" title="Save Drawings to Chart">💾 Save</button>
+        <button class="sel-pill-btn sel-pill-edit" onclick="setDrawTool(activeTool === 'edit' ? 'cursor' : 'edit')" title="Edit / Move Drawn Lines">✎ Edit</button>
+        <button class="sel-pill-btn sel-pill-erase" onclick="eraseSelectedOrToggle()" title="Delete Selected or Click Line to Delete">⌫ Delete</button>
         <button class="color-dot-btn" id="quick-color-dot" style="background:#38bdf8;" onclick="toggleColorPop()" title="Choose Line Color"></button>
       </div>
       <div id="tv-color-pop">
@@ -2262,9 +2263,9 @@ class _ChartsViewState extends State<ChartsView> {
         <button class="swatch-dot" style="background:#f59e0b;" onclick="setActiveLineColor('#f59e0b')" title="Yellow/Amber"></button>
         <button class="swatch-dot" style="background:#a855f7;" onclick="setActiveLineColor('#a855f7')" title="Purple"></button>
         <input type="color" id="sel-color-input" value="#38bdf8" oninput="setActiveLineColor(this.value)" title="Custom Line Color" style="width:22px;height:18px;border:none;background:transparent;cursor:pointer;padding:0;">
-        <button class="sel-pill-btn sel-pill-edit" onclick="setDrawTool('edit')" title="Drag endpoints or line to move">✎ Edit</button>
-        <button class="sel-pill-btn sel-pill-erase" onclick="deleteSelectedDrawing()">⌫ Erase</button>
         <button class="sel-pill-btn sel-pill-save" onclick="saveDrawings(true)">💾 Save</button>
+        <button class="sel-pill-btn sel-pill-edit" onclick="setDrawTool('edit')" title="Drag endpoints or line to move">✎ Edit</button>
+        <button class="sel-pill-btn sel-pill-erase" onclick="deleteSelectedDrawing()">⌫ Delete</button>
         <button class="sel-pill-btn sel-pill-close" onclick="clearSelection()" title="Deselect">✕</button>
       </div>
       <div id="tv-chart"></div>
@@ -2323,7 +2324,7 @@ class _ChartsViewState extends State<ChartsView> {
     var chart = LightweightCharts.createChart(container, {
       autoSize: true,
       layout: { background: { type: 'solid', color: '$bgHex' }, textColor: '$textHex', fontSize: isCompactChart ? 10 : 12, attributionLogo: false },
-      grid: { vertLines: { color: '$gridHex' }, horzLines: { color: '$gridHex' } },
+      grid: { vertLines: { visible: false }, horzLines: { visible: false } },
       crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
       rightPriceScale: {
         borderColor: '$borderHex',
@@ -2585,7 +2586,7 @@ class _ChartsViewState extends State<ChartsView> {
       var coContainer = document.getElementById('tv-custom-osc-chart');
       customOscChart = LightweightCharts.createChart(coContainer, {
         layout: { background: { type: 'solid', color: '$bgHex' }, textColor: '$subHex', attributionLogo: false },
-        grid: { vertLines: { color: '$gridHex' }, horzLines: { color: '$gridHex' } },
+        grid: { vertLines: { visible: false }, horzLines: { visible: false } },
         crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
         rightPriceScale: { borderColor: '$borderHex', autoScale: true },
         timeScale: { borderColor: '$borderHex', visible: false, rightOffset: 8, barSpacing: 9 },
@@ -2625,7 +2626,7 @@ class _ChartsViewState extends State<ChartsView> {
       var rsiContainer = document.getElementById('tv-rsi-chart');
       rsiChart = LightweightCharts.createChart(rsiContainer, {
         layout: { background: { type: 'solid', color: '$bgHex' }, textColor: '$subHex', attributionLogo: false },
-        grid: { vertLines: { color: '$gridHex' }, horzLines: { color: '$gridHex' } },
+        grid: { vertLines: { visible: false }, horzLines: { visible: false } },
         crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
         rightPriceScale: { borderColor: '$borderHex', autoScale: false },
         timeScale: { borderColor: '$borderHex', visible: false, rightOffset: 8, barSpacing: 9 },
@@ -2649,7 +2650,7 @@ class _ChartsViewState extends State<ChartsView> {
       var macdContainer = document.getElementById('tv-macd-chart');
       macdChart = LightweightCharts.createChart(macdContainer, {
         layout: { background: { type: 'solid', color: '$bgHex' }, textColor: '$subHex', attributionLogo: false },
-        grid: { vertLines: { color: '$gridHex' }, horzLines: { color: '$gridHex' } },
+        grid: { vertLines: { visible: false }, horzLines: { visible: false } },
         crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
         rightPriceScale: { borderColor: '$borderHex', autoScale: true },
         timeScale: { borderColor: '$borderHex', visible: false, rightOffset: 8, barSpacing: 9 },
@@ -6066,16 +6067,11 @@ class _PanchayagnamCandlestickPainter extends CustomPainter {
     }
 
     // 1. Grid Lines & Right Price Scale
-    final gridPaint = Paint()
-      ..color = const Color(0xFFF1F5F9)
-      ..strokeWidth = 1.0;
-
     final axisTextStyle = const TextStyle(color: Color(0xFF94A3B8), fontSize: 10, fontWeight: FontWeight.w500);
 
     for (int step = 0; step <= 5; step++) {
       final p = minPrice + (priceRange * (step / 5.0));
       final y = toY(p);
-      canvas.drawLine(Offset(0, y), Offset(chartWidth, y), gridPaint);
 
       final span = TextSpan(text: '₹${p.toStringAsFixed(1)}', style: axisTextStyle);
       final tp = TextPainter(text: span, textDirection: TextDirection.ltr)..layout();
