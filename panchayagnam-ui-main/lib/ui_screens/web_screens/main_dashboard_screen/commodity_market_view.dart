@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import '../../../reusable_widets/copy_trade_receipt_dialog.dart';
 import '../../../reusable_widets/order_placement_ticket_dialog.dart';
 import '../../../service/copy_trading_engine.dart';
 import '../../../service/live_market_data_service.dart';
@@ -2392,6 +2393,75 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
       },
     ];
 
+    Future<void> deployAndExecuteLive(
+      Map<String, dynamic> st,
+      String targetSym,
+      String execSym,
+      int mult,
+    ) async {
+      final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+      final double baseCap = (st['cap'] as num?)?.toDouble() ?? 35000.0;
+      final double capScaled = baseCap * mult;
+      final double tgtInr = double.parse((capScaled * 0.02).toStringAsFixed(0));
+      final double slInr = double.parse((capScaled * 0.01).toStringAsFixed(0));
+      final int baseQty = st['qty'] as int;
+      final int qtyScaled = baseQty * mult;
+      final double price = (st['price'] as num).toDouble();
+      final String side = st['side'] as String;
+      final liveRec = SavedAlgoStrategyRecord(
+        id: 'LIVE-${st['id']}',
+        name: st['name'] as String,
+        instrument: '$targetSym-FUT',
+        timeframe: '5m Intraday',
+        strategyType: 'MCX ${st['sector']}',
+        indicatorRule: '${st['legs']} (${mult}x) • Target +2.0% (+₹$tgtInr) / SL -1.0% (-₹$slInr)',
+        qty: qtyScaled,
+        lotMultiplier: mult,
+        exchange: 'MCX',
+        stopLossPct: 1.0,
+        targetPct: 2.0,
+        dailyTargetInr: tgtInr,
+        dailyMaxLossInr: slInr,
+        status: 'RUNNING',
+        winRate: 74.5,
+        capitalRequired: '₹${NumberFormat('#,##,##0').format(baseCap.round())} MIS',
+        createdAt: nowIst.toIso8601String(),
+      );
+      StrategyEngineService.saveStrategy(liveRec, isPaper: false);
+      StrategyEngineService.setAutoExecuteArmed(true, isPaper: false);
+
+      final engine = CopyTradingEngine()..syncWithStorage();
+      final receipt = await engine.replicateTrade(
+        symbol: execSym,
+        side: side,
+        baseQty: qtyScaled,
+        price: price,
+        exchange: 'MCX',
+        lotSize: baseQty,
+      );
+      if (!mounted) return;
+      if (receipt.tradeId == 'ERR-NO-BROKER') {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('⚡ Saved "${st['name']}" (${mult}x) to Auto Trading (RUNNING)! Connect a broker or place Live order below.'),
+            backgroundColor: const Color(0xFF059669),
+          ),
+        );
+        OrderPlacementTicketDialog.show(context, symbol: execSym, side: side, ltp: price, lotSize: qtyScaled, category: 'COMMODITY');
+        return;
+      }
+      if (receipt.totalAccountsFilled > 0) {
+        StrategyEngineService.markStrategyInTrade(liveRec.id, symbol: execSym, side: side);
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('⚡ LIVE EXECUTED "${st['name']}" ($execSym × $qtyScaled · ${mult}x) on ${receipt.totalAccountsFilled}/${receipt.totalAccountsTargeted} brokers & added to Auto Trading!'),
+          backgroundColor: const Color(0xFF059669),
+        ),
+      );
+      CopyTradeReceiptDialog.show(context, receipt);
+    }
+
     void saveAndNotifyPaper(Map<String, dynamic> st, String targetSym, int mult) {
       final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
       final double baseCap = (st['cap'] as num?)?.toDouble() ?? 35000.0;
@@ -2485,21 +2555,14 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                               const SizedBox(width: 5),
                               InkWell(
                                 onTap: () {
-                                  if (!CopyTradingEngine().hasConnectedAccount) {
-                                    OrderPlacementTicketDialog.show(context, symbol: legs, side: side, ltp: price, lotSize: qtyScaled, category: 'COMMODITY');
-                                    return;
-                                  }
-                                  final count = CopyTradingEngine().totalAccountsCount;
-                                  CopyTradingEngine().replicateTrade(symbol: legs, side: side, baseQty: qtyScaled, price: price);
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('⚡ Deployed ${st['name']} (${mult}x · $legs) across $count brokers!'), backgroundColor: const Color(0xFF059669)),
-                                  );
+                                  final execSym = sid.endsWith('-HDG') ? '$sym-FUT' : '$sym ${atmStrike}CE';
+                                  deployAndExecuteLive(st, sym, execSym, mult);
                                 },
                                 borderRadius: BorderRadius.circular(5),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                   decoration: BoxDecoration(color: col, borderRadius: BorderRadius.circular(5)),
-                                  child: const Text('Deploy ⚡', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900)),
+                                  child: const Text('Live ⚡', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900)),
                                 ),
                               ),
                             ],
@@ -2599,17 +2662,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                               ),
                               const SizedBox(width: 5),
                               InkWell(
-                                onTap: () {
-                                  if (!CopyTradingEngine().hasConnectedAccount) {
-                                    OrderPlacementTicketDialog.show(context, symbol: targetSym, side: side, ltp: price, lotSize: qtyScaled, category: 'COMMODITY');
-                                    return;
-                                  }
-                                  final count = CopyTradingEngine().totalAccountsCount;
-                                  CopyTradingEngine().replicateTrade(symbol: targetSym, side: side, baseQty: qtyScaled, price: price);
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('⚡ Deployed ${st['name']} ($targetSym × $qtyScaled · ${mult}x) across $count brokers!'), backgroundColor: const Color(0xFF059669)),
-                                  );
-                                },
+                                onTap: () => deployAndExecuteLive(st, targetSym, '$targetSym-FUT', mult),
                                 borderRadius: BorderRadius.circular(5),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),

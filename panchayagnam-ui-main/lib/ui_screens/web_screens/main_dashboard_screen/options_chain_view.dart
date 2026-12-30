@@ -2693,6 +2693,76 @@ class _OptionsChainViewState extends State<OptionsChainView> {
       },
     ];
 
+    Future<void> deployAndExecuteLive(
+      Map<String, dynamic> st,
+      String targetSym,
+      String execSym,
+      int mult,
+      int baseQty,
+    ) async {
+      final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+      final double baseCap = (st['cap'] as num?)?.toDouble() ?? 45000.0;
+      final double capScaled = baseCap * mult;
+      final double tgtInr = double.parse((capScaled * 0.02).toStringAsFixed(0));
+      final double slInr = double.parse((capScaled * 0.01).toStringAsFixed(0));
+      final int qtyScaled = baseQty * mult;
+      final double price = (st['price'] as num).toDouble();
+      final String side = st['side'] as String;
+      final String useExch = (targetSym.contains('SENSEX') || execSym.contains('SENSEX')) ? 'BFO' : 'NFO';
+      final liveRec = SavedAlgoStrategyRecord(
+        id: 'LIVE-${st['id']}',
+        name: st['name'] as String,
+        instrument: targetSym,
+        timeframe: '5m / Options',
+        strategyType: 'Options Strategy',
+        indicatorRule: '${st['legs']} (${mult}x) • Target +2.0% (+₹$tgtInr) / SL -1.0% (-₹$slInr)',
+        qty: qtyScaled,
+        lotMultiplier: mult,
+        exchange: useExch,
+        stopLossPct: 1.0,
+        targetPct: 2.0,
+        dailyTargetInr: tgtInr,
+        dailyMaxLossInr: slInr,
+        status: 'RUNNING',
+        winRate: 76.4,
+        capitalRequired: '₹${NumberFormat('#,##,##0').format(baseCap.round())} MIS',
+        createdAt: nowIst.toIso8601String(),
+      );
+      StrategyEngineService.saveStrategy(liveRec, isPaper: false);
+      StrategyEngineService.setAutoExecuteArmed(true, isPaper: false);
+
+      final engine = CopyTradingEngine()..syncWithStorage();
+      final receipt = await engine.replicateTrade(
+        symbol: execSym,
+        side: side,
+        baseQty: qtyScaled,
+        price: price,
+        exchange: useExch,
+        lotSize: baseQty,
+      );
+      if (!mounted) return;
+      if (receipt.tradeId == 'ERR-NO-BROKER') {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('⚡ Saved "${st['name']}" (${mult}x) to Auto Trading (RUNNING)! Connect a broker or place Live order below.'),
+            backgroundColor: const Color(0xFF059669),
+          ),
+        );
+        OrderPlacementTicketDialog.show(context, symbol: execSym, side: side, ltp: price, lotSize: qtyScaled, category: 'OPTIONS');
+        return;
+      }
+      if (receipt.totalAccountsFilled > 0) {
+        StrategyEngineService.markStrategyInTrade(liveRec.id, symbol: execSym, side: side);
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('⚡ LIVE EXECUTED "${st['name']}" ($execSym × $qtyScaled · ${mult}x) on ${receipt.totalAccountsFilled}/${receipt.totalAccountsTargeted} brokers & added to Auto Trading!'),
+          backgroundColor: const Color(0xFF059669),
+        ),
+      );
+      CopyTradeReceiptDialog.show(context, receipt);
+    }
+
     void saveAndNotifyPaper(Map<String, dynamic> st, String targetSym, int mult, int baseQty) {
       final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
       final double baseCap = (st['cap'] as num?)?.toDouble() ?? 45000.0;
@@ -2784,22 +2854,12 @@ class _OptionsChainViewState extends State<OptionsChainView> {
                               ),
                               const SizedBox(width: 5),
                               InkWell(
-                                onTap: () {
-                                  if (!CopyTradingEngine().hasConnectedAccount) {
-                                    OrderPlacementTicketDialog.show(context, symbol: '$_underlying ${atmStrike}CE', side: side, ltp: price, lotSize: qtyScaled, category: 'OPTIONS');
-                                    return;
-                                  }
-                                  final count = CopyTradingEngine().totalAccountsCount;
-                                  CopyTradingEngine().replicateTrade(symbol: '$_underlying ${atmStrike}CE', side: side, baseQty: qtyScaled, price: price, exchange: exch, lotSize: lotSize);
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('⚡ Deployed ${st['name']} (${mult}x · $legs) across $count brokers!'), backgroundColor: const Color(0xFF059669)),
-                                  );
-                                },
+                                onTap: () => deployAndExecuteLive(st, targetSym, '$_underlying ${atmStrike}CE', mult, lotSize),
                                 borderRadius: BorderRadius.circular(5),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                   decoration: BoxDecoration(color: col, borderRadius: BorderRadius.circular(5)),
-                                  child: const Text('Deploy ⚡', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900)),
+                                  child: const Text('Live ⚡', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900)),
                                 ),
                               ),
                             ],
@@ -2899,36 +2959,7 @@ class _OptionsChainViewState extends State<OptionsChainView> {
                               ),
                               const SizedBox(width: 5),
                               InkWell(
-                                onTap: () {
-                                  if (!CopyTradingEngine().hasConnectedAccount) {
-                                    OrderPlacementTicketDialog.show(context, symbol: targetSym, side: side, ltp: price, lotSize: qtyScaled, category: 'OPTIONS');
-                                    return;
-                                  }
-                                  final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
-                                  final liveRec = SavedAlgoStrategyRecord(
-                                    id: sid,
-                                    name: st['name'] as String,
-                                    instrument: targetSym,
-                                    timeframe: '5m / Options',
-                                    strategyType: 'Options Strategy',
-                                    indicatorRule: '$legs • 2.0% Target / 1.0% SL',
-                                    qty: qtyScaled,
-                                    lotMultiplier: mult,
-                                    exchange: targetSym.contains('SENSEX') ? 'BFO' : 'NFO',
-                                    stopLossPct: 1.0,
-                                    targetPct: 2.0,
-                                    dailyTargetInr: tgtInr.toDouble(),
-                                    dailyMaxLossInr: slInr.toDouble(),
-                                    status: 'RUNNING',
-                                    winRate: 76.4,
-                                    capitalRequired: '₹${NumberFormat('#,##,##0').format((st['cap'] as num).round())} MIS',
-                                    createdAt: nowIst.toIso8601String(),
-                                  );
-                                  StrategyEngineService.saveStrategy(liveRec, isPaper: false);
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('⚡ Deployed ${st['name']} (${mult}x) to Live Auto Trading!'), backgroundColor: const Color(0xFF059669)),
-                                  );
-                                },
+                                onTap: () => deployAndExecuteLive(st, targetSym, '$_underlying ${atmStrike}CE', mult, baseQty),
                                 borderRadius: BorderRadius.circular(5),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),

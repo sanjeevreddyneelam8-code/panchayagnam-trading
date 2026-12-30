@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../../../reusable_widets/copy_trade_receipt_dialog.dart';
 import '../../../reusable_widets/order_placement_ticket_dialog.dart';
 import '../../../service/copy_trading_engine.dart';
 import '../../../service/live_market_data_service.dart';
@@ -1700,6 +1701,76 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
             ? 'Dedicated Stock Futures Engine · +2% Target / -1% SL'
             : 'Index & Stock Futures · +2% Target / -1% SL');
 
+    Future<void> deployAndExecuteLive(
+      Map<String, dynamic> st,
+      String targetSym,
+      int mult,
+      int baseQty,
+    ) async {
+      final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+      final double baseCap = (st['cap'] as num?)?.toDouble() ?? 135000.0;
+      final double capScaled = baseCap * mult;
+      final double tgtInr = double.parse((capScaled * 0.02).toStringAsFixed(0));
+      final double slInr = double.parse((capScaled * 0.01).toStringAsFixed(0));
+      final int qtyScaled = baseQty * mult;
+      final double price = (st['price'] as num).toDouble();
+      final String side = st['side'] as String;
+      final isMcx = targetSym.contains('CRUDE') || targetSym.contains('GOLD') || targetSym.contains('SILVER');
+      final String useExch = isMcx ? 'MCX' : 'NFO';
+      final liveRec = SavedAlgoStrategyRecord(
+        id: 'LIVE-${st['id']}',
+        name: st['name'] as String,
+        instrument: targetSym,
+        timeframe: '5m / Futures',
+        strategyType: 'Futures Momentum',
+        indicatorRule: '${st['legs']} (${mult}x) • Target +2.0% (+₹$tgtInr) / SL -1.0% (-₹$slInr)',
+        qty: qtyScaled,
+        lotMultiplier: mult,
+        exchange: useExch,
+        stopLossPct: 1.0,
+        targetPct: 2.0,
+        dailyTargetInr: tgtInr,
+        dailyMaxLossInr: slInr,
+        status: 'RUNNING',
+        winRate: 74.0,
+        capitalRequired: '₹${NumberFormat('#,##,##0').format(baseCap.round())} MIS',
+        createdAt: nowIst.toIso8601String(),
+      );
+      StrategyEngineService.saveStrategy(liveRec, isPaper: false);
+      StrategyEngineService.setAutoExecuteArmed(true, isPaper: false);
+
+      final engine = CopyTradingEngine()..syncWithStorage();
+      final receipt = await engine.replicateTrade(
+        symbol: targetSym,
+        side: side,
+        baseQty: qtyScaled,
+        price: price,
+        exchange: useExch,
+        lotSize: baseQty,
+      );
+      if (!mounted) return;
+      if (receipt.tradeId == 'ERR-NO-BROKER') {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('⚡ Saved "${st['name']}" (${mult}x) to Auto Trading (RUNNING)! Connect a broker or place Live order below.'),
+            backgroundColor: const Color(0xFF059669),
+          ),
+        );
+        OrderPlacementTicketDialog.show(context, symbol: targetSym, side: side, ltp: price, lotSize: qtyScaled, category: 'FUTURES');
+        return;
+      }
+      if (receipt.totalAccountsFilled > 0) {
+        StrategyEngineService.markStrategyInTrade(liveRec.id, symbol: targetSym, side: side);
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('⚡ LIVE EXECUTED "${st['name']}" ($targetSym × $qtyScaled · ${mult}x) on ${receipt.totalAccountsFilled}/${receipt.totalAccountsTargeted} brokers & added to Auto Trading!'),
+          backgroundColor: const Color(0xFF059669),
+        ),
+      );
+      CopyTradeReceiptDialog.show(context, receipt);
+    }
+
     void saveAndNotifyPaper(Map<String, dynamic> st, String targetSym, int mult, int baseQty) {
       final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
       final double baseCap = (st['cap'] as num?)?.toDouble() ?? 135000.0;
@@ -1792,22 +1863,12 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
                               ),
                               const SizedBox(width: 5),
                               InkWell(
-                                onTap: () {
-                                  if (!CopyTradingEngine().hasConnectedAccount) {
-                                    OrderPlacementTicketDialog.show(context, symbol: targetSym, side: side, ltp: price, lotSize: qtyScaled, category: 'FUTURES');
-                                    return;
-                                  }
-                                  final count = CopyTradingEngine().totalAccountsCount;
-                                  CopyTradingEngine().replicateTrade(symbol: targetSym, side: side, baseQty: qtyScaled, price: price, exchange: activeFut.exchange, lotSize: futLot);
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('⚡ Deployed ${st['name']} (${mult}x · $legs) across $count brokers!'), backgroundColor: const Color(0xFF059669)),
-                                  );
-                                },
+                                onTap: () => deployAndExecuteLive(st, targetSym, mult, futLot),
                                 borderRadius: BorderRadius.circular(5),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                   decoration: BoxDecoration(color: col, borderRadius: BorderRadius.circular(5)),
-                                  child: const Text('Deploy ⚡', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900)),
+                                  child: const Text('Live ⚡', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900)),
                                 ),
                               ),
                             ],
@@ -1908,36 +1969,7 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
                               ),
                               const SizedBox(width: 5),
                               InkWell(
-                                onTap: () {
-                                  if (!CopyTradingEngine().hasConnectedAccount) {
-                                    OrderPlacementTicketDialog.show(context, symbol: targetSym, side: side, ltp: price, lotSize: qtyScaled, category: 'FUTURES');
-                                    return;
-                                  }
-                                  final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
-                                  final liveRec = SavedAlgoStrategyRecord(
-                                    id: sid,
-                                    name: st['name'] as String,
-                                    instrument: targetSym,
-                                    timeframe: '5m / Futures',
-                                    strategyType: 'Futures Momentum',
-                                    indicatorRule: '$legs • 2.0% Target / 1.0% SL',
-                                    qty: qtyScaled,
-                                    lotMultiplier: mult,
-                                    exchange: isMcx ? 'MCX' : 'NFO',
-                                    stopLossPct: 1.0,
-                                    targetPct: 2.0,
-                                    dailyTargetInr: tgtInr.toDouble(),
-                                    dailyMaxLossInr: slInr.toDouble(),
-                                    status: 'RUNNING',
-                                    winRate: 74.0,
-                                    capitalRequired: '₹${NumberFormat('#,##,##0').format((st['cap'] as num).round())} MIS',
-                                    createdAt: nowIst.toIso8601String(),
-                                  );
-                                  StrategyEngineService.saveStrategy(liveRec, isPaper: false);
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('⚡ Deployed ${st['name']} (${mult}x) to Live Auto Trading!'), backgroundColor: const Color(0xFF059669)),
-                                  );
-                                },
+                                onTap: () => deployAndExecuteLive(st, targetSym, mult, baseQty),
                                 borderRadius: BorderRadius.circular(5),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
