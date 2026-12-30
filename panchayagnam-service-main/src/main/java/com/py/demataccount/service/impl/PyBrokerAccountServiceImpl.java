@@ -2589,7 +2589,9 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
                             yield retrySc.getPosition();
                         }
                     }
-                    throw ex;
+                    throw (ex instanceof RuntimeException re)
+                            ? re
+                            : new RuntimeException("Failed to fetch AngelOne positions: " + ex.getMessage(), ex);
                 }
             }
 

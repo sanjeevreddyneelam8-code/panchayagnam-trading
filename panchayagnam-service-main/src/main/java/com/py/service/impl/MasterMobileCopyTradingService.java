@@ -740,7 +740,7 @@ public class MasterMobileCopyTradingService {
     private boolean placeChildOrderWithRetry(PyBrokerAccountEntity childAcc, IndividualOrderRequest req, String side) {
         for (int attempt = 0; attempt < 3; attempt++) {
             try {
-                com.py.angel.dto.Order ord = pyBrokerAccountService.placeIndividualOrder(req, side);
+                com.py.brokers.angel.dto.Order ord = pyBrokerAccountService.placeIndividualOrder(req, side);
                 if (ord != null && ord.orderId != null && !ord.orderId.isBlank()) {
                     return true;
                 }
