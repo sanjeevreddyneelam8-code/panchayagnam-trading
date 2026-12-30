@@ -1833,7 +1833,7 @@ class StrategyEngineService {
       final now = DateTime.now();
       if (_lastLiveLegsSyncAt == null) {
         await _refreshLiveLegsInBackground(engine);
-      } else if (now.difference(_lastLiveLegsSyncAt!).inMilliseconds >= 4000) {
+      } else if (now.difference(_lastLiveLegsSyncAt!).inMilliseconds >= 2500) {
         _refreshLiveLegsInBackground(engine); // Non-blocking background sync!
       }
       final openLegs = List<Map<String, dynamic>>.from(_cachedLiveLegs);
@@ -1967,7 +1967,7 @@ class StrategyEngineService {
           _inFlightExitStrategyIds.add(s.id);
           try {
             final exitRes = await engine.squareOffPositionLegs(matchingLegs);
-            if (exitRes.$1 > 0 || exitRes.$2.isEmpty) {
+            if (exitRes.$2.isEmpty) {
               _livePeakPnlByStrategy.remove(s.id);
               _cachedLiveLegs.removeWhere((leg) {
                 final lc = canonicalSymbol((leg['symbol'] ?? '').toString());
@@ -2006,7 +2006,9 @@ class StrategyEngineService {
                   : '🛑 ${s.name}: Today Stop Loss Reached (-₹${livePnl.abs().toStringAsFixed(0)}) & Auto-Exited! Tomorrow it will work automatically.';
               anyUpdated = true;
             } else {
-              lastAutoExitAlert.value = '⚠️ Auto-Exit Retry Failed for ${s.name}: ${exitRes.$2.join(" | ")}';
+              // At least one broker leg failed to square off -> refresh open legs immediately and retry next cycle!
+              _lastLiveLegsSyncAt = DateTime.now().subtract(const Duration(seconds: 5));
+              lastAutoExitAlert.value = '⚠️ Auto-Exit Retry Needed for ${s.name}: ${exitRes.$2.join(" | ")}';
             }
           } finally {
             _inFlightExitStrategyIds.remove(s.id);
@@ -2182,18 +2184,22 @@ class StrategyEngineService {
     final quoteSvc = LiveMarketDataService();
     double todayOpenM2m = 0.0;
     for (final g in liveBrokerPositions) {
-      final canon = (g['canon'] ?? '').toString();
-      final q = quoteSvc.getQuote(canon);
-      final avg = (g['avgPrice'] as num?)?.toDouble() ?? 0.0;
-      final totalQty = (g['totalQty'] as num?)?.toInt() ?? 0;
-      final prevLtp = (g['ltp'] as num?)?.toDouble() ?? avg;
-      double ltp = (q != null && q.ltp > 0) ? q.ltp : prevLtp;
-      if (isAnomalousQuote(canon, ltp, avg, prevLtp: prevLtp)) {
-        ltp = prevLtp;
+      final bool hasBrokerPnl = g['hasBrokerPnl'] == true;
+      final double brokerPnl = (g['livePnl'] as num?)?.toDouble() ?? 0.0;
+      if (hasBrokerPnl || brokerPnl != 0.0) {
+        todayOpenM2m += brokerPnl;
+      } else {
+        final canon = (g['canon'] ?? '').toString();
+        final q = quoteSvc.getQuote(canon);
+        final avg = (g['avgPrice'] as num?)?.toDouble() ?? 0.0;
+        final totalQty = (g['totalQty'] as num?)?.toInt() ?? 0;
+        final prevLtp = (g['ltp'] as num?)?.toDouble() ?? avg;
+        double ltp = prevLtp > 0 ? prevLtp : ((q != null && q.ltp > 0) ? q.ltp : avg);
+        if (isAnomalousQuote(canon, ltp, avg, prevLtp: prevLtp)) {
+          ltp = prevLtp;
+        }
+        todayOpenM2m += (ltp > 0 && avg > 0) ? ((ltp - avg) * totalQty) : brokerPnl;
       }
-      todayOpenM2m += (ltp > 0 && avg > 0)
-          ? ((ltp - avg) * totalQty)
-          : ((g['livePnl'] as num?)?.toDouble() ?? 0.0);
     }
     return _computeDailyPnlBreakdownFromOrders(
       orders,
@@ -2272,14 +2278,22 @@ class StrategyEngineService {
       final canon = canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument);
       final match = liveBrokerPositions.where((g) => (g['canon'] ?? '').toString() == canon).firstOrNull;
       if (match != null) {
-        final q = quoteSvc.getQuote(canon);
-        final avg = (match['avgPrice'] as num?)?.toDouble() ?? 0.0;
-        final totalQty = (match['totalQty'] as num?)?.toInt() ?? 0;
-        double ltp = (q != null && q.ltp > 0) ? q.ltp : ((match['ltp'] as num?)?.toDouble() ?? avg);
-        if (avg > 0 && ltp > 0 && (ltp / avg < 0.55 || ltp / avg > 1.8)) {
-          ltp = (match['ltp'] as num?)?.toDouble() ?? avg;
+        final bool hasBrokerPnl = match['hasBrokerPnl'] == true;
+        final double brokerPnl = (match['livePnl'] as num?)?.toDouble() ?? 0.0;
+        final double pnl;
+        if (hasBrokerPnl || brokerPnl != 0.0) {
+          pnl = brokerPnl;
+        } else {
+          final q = quoteSvc.getQuote(canon);
+          final avg = (match['avgPrice'] as num?)?.toDouble() ?? 0.0;
+          final totalQty = (match['totalQty'] as num?)?.toInt() ?? 0;
+          final brokerLtp = (match['ltp'] as num?)?.toDouble() ?? 0.0;
+          double ltp = brokerLtp > 0 ? brokerLtp : ((q != null && q.ltp > 0) ? q.ltp : avg);
+          if (avg > 0 && ltp > 0 && (ltp / avg < 0.55 || ltp / avg > 1.8)) {
+            ltp = brokerLtp > 0 ? brokerLtp : avg;
+          }
+          pnl = (ltp > 0 && avg > 0) ? ((ltp - avg) * totalQty) : brokerPnl;
         }
-        final pnl = (ltp > 0 && avg > 0) ? ((ltp - avg) * totalQty) : ((match['livePnl'] as num?)?.toDouble() ?? 0.0);
         openById[s.id] = (openPnl: pnl, inTrade: true, sym: canon, name: s.name);
       } else if (s.dailyCycleState == 'DONE_TODAY' && orders.where((o) => o['strategyId'] == s.id).isEmpty) {
         // Reflect today's completed live strategy P&L if exited before live order logger

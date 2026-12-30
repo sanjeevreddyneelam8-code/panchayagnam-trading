@@ -1870,22 +1870,38 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         );
       } else {
         final algoLiveGroups = _filteredAlgoLivePositions();
+        int okCount = 0;
+        List<String> failedMsgs = const [];
         if (algoLiveGroups.isNotEmpty) {
-          StrategyEngineService.pauseAllRunningStrategies(reason: 'SQUARE_ALL_WATCH', isPaper: false);
           final legs = algoLiveGroups
               .expand((g) => List<Map<String, dynamic>>.from(g['legs'] as List))
               .toList();
-          await CopyTradingEngine().squareOffPositionLegs(legs);
+          final res = await CopyTradingEngine().squareOffPositionLegs(legs);
+          okCount = res.$1;
+          failedMsgs = res.$2;
+          if (failedMsgs.isEmpty && okCount > 0) {
+            StrategyEngineService.pauseAllRunningStrategies(reason: 'SQUARE_ALL_WATCH', isPaper: false);
+            for (final g in algoLiveGroups) {
+              final s = (g['symbol'] ?? '').toString();
+              final p = (g['livePnl'] as num?)?.toDouble() ?? 0.0;
+              StrategyEngineService.markSymbolClosedManuallyToday(s, reason: 'SQUARE_ALL_WATCH', pnl: p);
+            }
+          }
           await Future.delayed(const Duration(milliseconds: 900));
           await _refreshLiveBrokerPositions();
         }
         if (!mounted) return;
         setState(() => _reloadStrategiesFromStorage());
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('All active Live open positions squared off safely.'),
-            backgroundColor: Color(0xFFDC2626),
+          SnackBar(
+            content: Text(
+              failedMsgs.isEmpty
+                  ? 'All active Live open positions squared off safely.'
+                  : 'Broker did not close all positions (${failedMsgs.join(" | ")}).',
+            ),
+            backgroundColor: failedMsgs.isEmpty ? const Color(0xFF059669) : const Color(0xFFDC2626),
             behavior: SnackBarBehavior.floating,
+            duration: Duration(seconds: failedMsgs.isEmpty ? 3 : 6),
           ),
         );
       }
@@ -1977,17 +1993,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         await engine.fetchServerChildAccountsAndBalances();
       }
       if (!engine.hasConnectedAccount) {
-        if (mounted) {
-          StrategyEngineService.setAutoExecuteArmed(false, isPaper: false);
-          setState(() => _autoExecuteArmed = false);
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Auto-Execute disarmed: connect at least one Broker Demat account.'),
-              backgroundColor: Color(0xFFD97706),
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
-        }
+        // Never turn off user's Auto-Execute switch on transient broker/network timeout!
         return;
       }
     }
@@ -2581,20 +2587,63 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       return;
     }
 
+    // Resolve proper Live derivative contract for Futures/Options/Protected-Hedge strategies
+    final instUp = strategy.instrument.toUpperCase();
+    String liveExecSym = tradableSymbol;
+    String liveExecSide = side;
+    String? liveHedgeOptSym;
+    double liveExecPrice = livePrice;
+    if (!isPaper) {
+      final isExplicitFut = instUp.contains('-FUT') || instUp.endsWith(' FUT');
+      final isExplicitOpt = instUp.contains('-OPT') ||
+          strategy.strategyType.toUpperCase().contains('OPTION');
+      if (isExplicitFut) {
+        final base = StrategyEngineService.canonicalSymbol(strategy.instrument);
+        liveExecSym = '$base-FUT';
+      } else if (isExplicitOpt) {
+        final base = StrategyEngineService.canonicalSymbol(strategy.instrument);
+        final step = base == 'BANKNIFTY' || base == 'SENSEX' ? 100 : 50;
+        final atm = (livePrice / step).round() * step;
+        // Option Buyers buy CE on BUY signal and buy PE on SELL signal (defined risk!)
+        liveExecSym = '$base $atm${side == 'SELL' ? 'PE' : 'CE'}';
+        liveExecSide = 'BUY';
+        liveExecPrice = 0.0;
+      }
+      if (strategy.id.endsWith('-HDG')) {
+        final base = StrategyEngineService.canonicalSymbol(strategy.instrument);
+        final step = base.startsWith('SILVER') ? 1000 : (base.startsWith('GOLD') ? 500 : 50);
+        final atm = (livePrice / step).round() * step;
+        liveHedgeOptSym = '$base $atm${side == 'SELL' ? 'CE' : 'PE'}';
+      }
+    }
+
     CopyExecutionReceipt? copyReceipt;
     String? execError;
     try {
       copyReceipt = await engine.replicateTrade(
-        symbol: tradableSymbol,
-        side: side,
+        symbol: liveExecSym,
+        side: liveExecSide,
         baseQty: qty,
-        price: livePrice,
-        orderType: 'MARKET',
+        price: liveExecPrice,
+        orderType: liveExecSym.endsWith('CE') || liveExecSym.endsWith('PE') ? 'LIMIT' : 'MARKET',
         productType: prodType,
         lotSize: 1,
         exchange: exch,
         replicateToChildren: true,
       );
+      if (copyReceipt.totalAccountsFilled > 0 && liveHedgeOptSym != null) {
+        await engine.replicateTrade(
+          symbol: liveHedgeOptSym,
+          side: 'BUY',
+          baseQty: qty,
+          price: 0.0,
+          orderType: 'MARKET',
+          productType: prodType,
+          lotSize: 1,
+          exchange: exch,
+          replicateToChildren: true,
+        );
+      }
     } catch (e) {
       execError = e.toString();
     }
@@ -2608,8 +2657,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       id: 'LOG-${DateTime.now().millisecondsSinceEpoch % 100000}',
       timestamp: timeStr,
       strategyName: strategy.name,
-      instrument: '$tradableSymbol (${strategy.id})',
-      action: side,
+      instrument: '$liveExecSym (${strategy.id})',
+      action: liveExecSide,
       quantity: qty,
       price: livePrice,
       broker: '${engine.masterAccount.broker} (${engine.masterAccount.clientId})',
@@ -2626,18 +2675,18 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         strategy.dailyCycleState = 'IN_TRADE';
         strategy.lastTradeDate = StrategyEngineService.todayIstDate();
         strategy.activeSymbol = StrategyEngineService.canonicalSymbol(tradableSymbol);
-        strategy.entrySide = side;
+        strategy.entrySide = liveExecSide;
       }
       _executionLogs.insert(0, newLog);
     });
 
     if (filled) {
-      StrategyEngineService.markStrategyInTrade(strategy.id, symbol: tradableSymbol, side: side, isPaper: false);
+      StrategyEngineService.markStrategyInTrade(strategy.id, symbol: tradableSymbol, side: liveExecSide, isPaper: false);
       StrategyEngineService.recordLiveOrder(
         strategyId: strategy.id,
         strategyName: strategy.name,
-        symbol: tradableSymbol,
-        side: side,
+        symbol: liveExecSym,
+        side: liveExecSide,
         qty: qty,
         price: livePrice,
         status: 'FILLED',
