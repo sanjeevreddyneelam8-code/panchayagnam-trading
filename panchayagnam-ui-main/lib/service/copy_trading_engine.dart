@@ -934,8 +934,9 @@ class CopyTradingEngine extends ChangeNotifier {
     if (up.startsWith('CRUDEOIL')) return 100;
     if (up.startsWith('NATGASMINI')) return 250;
     if (up.startsWith('NATURALGAS')) return 1250;
-    if (up.startsWith('GOLDM')) return 1;
+    if (up.startsWith('GOLDM')) return 100;
     if (up.startsWith('SILVERM')) return 5;
+    if (up.startsWith('COPPER')) return 2500;
     return 1;
   }
 
@@ -1459,10 +1460,52 @@ class CopyTradingEngine extends ChangeNotifier {
   }
 
   final Map<int, List<Map<String, dynamic>>> _lastGoodLegsByAcc = {};
+  final Map<int, List<Map<String, dynamic>>> _lastGoodAllLegsByAcc = {};
   bool lastAnyAccountFailed = false;
 
+  static double _inferMcxPnlFactor(
+    String tsym,
+    String exchange,
+    int absQty,
+    double buyAmt,
+    double sellAmt,
+    int buyQty,
+    int sellQty,
+    double buyAvg,
+    double sellAvg,
+    Map item,
+  ) {
+    final explicitMult = double.tryParse((item['multiplier'] ?? '0').toString()) ?? 0.0;
+    if (explicitMult > 1.0 && absQty > 0 && absQty < explicitMult) {
+      // Broker reports qty in lots (e.g. GOLDM qty=1, multiplier=10)
+      return explicitMult;
+    }
+    if (buyQty > 0 && buyAvg > 0 && buyAmt > 0) {
+      final ratio = buyAmt / (buyQty * buyAvg);
+      if (ratio >= 1.5 && ratio <= 5000.0) return ratio;
+    }
+    if (sellQty > 0 && sellAvg > 0 && sellAmt > 0) {
+      final ratio = sellAmt / (sellQty * sellAvg);
+      if (ratio >= 1.5 && ratio <= 5000.0) return ratio;
+    }
+    final up = tsym.toUpperCase().replaceAll(' ', '');
+    if (exchange == 'MCX' || up.startsWith('GOLD') || up.startsWith('SILVER')) {
+      // GOLDM 1 lot = 100g, quoted per 10g -> 0.1x of gram qty (e.g. qty=100 -> factor=0.1, total=10) or qty=1 -> 10
+      if (up.startsWith('GOLDM')) {
+        return absQty >= 100 ? 0.1 : (absQty == 1 ? 10.0 : 1.0);
+      }
+      if (up.startsWith('SILVERM') && absQty == 1) return 5.0;
+    }
+    return 1.0;
+  }
+
   /// Fetches every active account's non-zero open broker position legs.
-  Future<List<Map<String, dynamic>>> fetchAllOpenPositionLegs() async {
+  Future<List<Map<String, dynamic>>> fetchAllOpenPositionLegs() =>
+      fetchAllPositionLegs(includeClosed: false);
+
+  /// Fetches active account broker positions; when [includeClosed] is true,
+  /// includes today's closed (netQty == 0) rows with broker-settled realised P&L.
+  Future<List<Map<String, dynamic>>> fetchAllPositionLegs({bool includeClosed = false}) async {
     lastAnyAccountFailed = false;
     final headers = Map<String, String>.from(AuthHeaderHelper.getHeaders());
     if (_accounts.isEmpty || _accounts.any((a) => a.isActive && (resolveNumericAccId(a) ?? 0) <= 0)) {
@@ -1473,7 +1516,8 @@ class CopyTradingEngine extends ChangeNotifier {
       final int? accId = resolveNumericAccId(acc);
       if (accId == null || accId <= 0) {
         lastAnyAccountFailed = true;
-        return <Map<String, dynamic>>[];
+        final cached = includeClosed ? _lastGoodAllLegsByAcc[accId ?? -1] : _lastGoodLegsByAcc[accId ?? -1];
+        return List<Map<String, dynamic>>.from(cached ?? const []);
       }
       try {
         final posResp = await http
@@ -1481,27 +1525,32 @@ class CopyTradingEngine extends ChangeNotifier {
             .timeout(const Duration(seconds: 15));
         if (posResp.statusCode != 200) {
           lastAnyAccountFailed = true;
-          return List<Map<String, dynamic>>.from(_lastGoodLegsByAcc[accId] ?? const []);
+          final cached = includeClosed ? _lastGoodAllLegsByAcc[accId] : _lastGoodLegsByAcc[accId];
+          return List<Map<String, dynamic>>.from(cached ?? const []);
         }
         final decoded = jsonDecode(posResp.body);
         if (decoded is Map) {
           final st = (decoded['status'] ?? '').toString().toUpperCase();
           if (st == 'ERROR' || st == 'FAILED') {
             lastAnyAccountFailed = true;
-            return List<Map<String, dynamic>>.from(_lastGoodLegsByAcc[accId] ?? const []);
+            final cached = includeClosed ? _lastGoodAllLegsByAcc[accId] : _lastGoodLegsByAcc[accId];
+            return List<Map<String, dynamic>>.from(cached ?? const []);
           }
         }
         final List<dynamic> list = decoded is Map && decoded['data'] is List
             ? decoded['data'] as List
             : (decoded is List ? decoded : const []);
-        final out = <Map<String, dynamic>>[];
+        final openOut = <Map<String, dynamic>>[];
+        final allOut = <Map<String, dynamic>>[];
         for (final item in list) {
           if (item is! Map) continue;
           final rawNet = int.tryParse((item['netqty'] ?? item['netQty'] ?? '0').toString()) ?? 0;
-          final buyQty = int.tryParse((item['buyqty'] ?? item['cfbuyqty'] ?? '0').toString()) ?? 0;
-          final sellQty = int.tryParse((item['sellqty'] ?? item['cfsellqty'] ?? '0').toString()) ?? 0;
+          final buyQty = int.tryParse((item['buyqty'] ?? item['daybuyqty'] ?? item['cfbuyqty'] ?? '0').toString()) ?? 0;
+          final sellQty = int.tryParse((item['sellqty'] ?? item['daysellqty'] ?? item['cfsellqty'] ?? '0').toString()) ?? 0;
           final netQty = rawNet != 0 ? rawNet : (buyQty - sellQty);
-          if (netQty == 0) continue;
+          final bool isClosed = netQty == 0;
+          if (isClosed && buyQty == 0 && sellQty == 0) continue;
+          if (isClosed && !includeClosed) continue;
           final tsym = (item['tradingsymbol'] ?? item['tradingSymbol'] ?? item['tsym'] ?? '').toString().trim();
           if (tsym.isEmpty) continue;
           final ex = (item['exchange'] ?? item['exch'] ?? 'NSE').toString().toUpperCase();
@@ -1512,7 +1561,9 @@ class CopyTradingEngine extends ChangeNotifier {
           final symTok = (item['symboltoken'] ?? item['symbolToken'] ?? item['token'] ?? '').toString();
           final buyAvg = double.tryParse((item['buyavgprice'] ?? item['daybuyavgprc'] ?? '0').toString()) ?? 0.0;
           final sellAvg = double.tryParse((item['sellavgprice'] ?? item['daysellavgprc'] ?? '0').toString()) ?? 0.0;
-          final genAvg = double.tryParse((item['avgprice'] ?? item['netavgprc'] ?? '0').toString()) ?? 0.0;
+          final genAvg = double.tryParse((item['avgprice'] ?? item['netavgprc'] ?? item['averageprice'] ?? '0').toString()) ?? 0.0;
+          final buyAmt = double.tryParse((item['buyamount'] ?? item['daybuyamt'] ?? '0').toString()) ?? 0.0;
+          final sellAmt = double.tryParse((item['sellamount'] ?? item['daysellamt'] ?? '0').toString()) ?? 0.0;
           final avg = netQty < 0
               ? (sellAvg > 0 ? sellAvg : (genAvg > 0 ? genAvg : buyAvg))
               : (buyAvg > 0 ? buyAvg : (genAvg > 0 ? genAvg : sellAvg));
@@ -1521,19 +1572,28 @@ class CopyTradingEngine extends ChangeNotifier {
           final rawM2m = double.tryParse((item['m2m'] ?? '').toString());
           final rawUnrealised = double.tryParse((item['unrealised'] ?? item['urmtom'] ?? '').toString());
           final rawRealised = double.tryParse((item['realised'] ?? item['rpnl'] ?? '').toString());
-          final bool hasBrokerPnl = (rawUnrealised != null) ||
-              (rawPnl != null && rawPnl != 0.0) ||
-              (rawM2m != null && rawM2m != 0.0);
+          final bool hasBrokerPnl = rawPnl != null || rawUnrealised != null || rawM2m != null;
           final double effectiveLtp = ltp > 0 ? ltp : avg;
-          final double fallbackCalc = (effectiveLtp > 0 && avg > 0) ? ((effectiveLtp - avg) * netQty) : 0.0;
-          final double pnl = (rawPnl != null && rawPnl != 0.0)
+          final double factor = _inferMcxPnlFactor(
+            tsym, ex, netQty.abs(), buyAmt, sellAmt, buyQty, sellQty, buyAvg, sellAvg, item,
+          );
+          final double fallbackCalc = isClosed
+              ? ((sellAmt > 0 && buyAmt > 0) ? (sellAmt - buyAmt) : ((sellAvg > 0 && buyAvg > 0) ? ((sellAvg - buyAvg) * buyQty * factor) : 0.0))
+              : ((effectiveLtp > 0 && avg > 0) ? ((effectiveLtp - avg) * netQty * factor) : 0.0);
+
+          final double totalPnl = rawPnl != null
               ? rawPnl
-              : ((rawUnrealised != null && rawUnrealised != 0.0)
-                  ? (rawUnrealised + (rawRealised ?? 0.0))
-                  : ((rawM2m != null && rawM2m != 0.0)
-                      ? rawM2m
-                      : (hasBrokerPnl ? ((rawUnrealised ?? 0.0) + (rawRealised ?? 0.0)) : fallbackCalc)));
-          out.add({
+              : ((rawUnrealised != null || rawRealised != null)
+                  ? ((rawUnrealised ?? 0.0) + (rawRealised ?? 0.0))
+                  : (rawM2m ?? fallbackCalc));
+          final double openM2mPnl = isClosed
+              ? 0.0
+              : ((rawUnrealised != null && (rawRealised != null && rawRealised != 0.0))
+                  ? rawUnrealised
+                  : totalPnl);
+          final double realisedPnl = rawRealised ?? (isClosed ? totalPnl : 0.0);
+
+          final row = <String, dynamic>{
             'account': acc,
             'accId': accId,
             'clientId': acc.clientId,
@@ -1543,17 +1603,32 @@ class CopyTradingEngine extends ChangeNotifier {
             'symbolToken': symTok,
             'productType': prod,
             'netQty': netQty,
+            'buyQty': buyQty,
+            'sellQty': sellQty,
+            'isClosed': isClosed,
             'avgPrice': avg,
+            'buyAvg': buyAvg,
+            'sellAvg': sellAvg,
             'ltp': effectiveLtp,
-            'pnl': pnl,
+            // For open leg monitoring, use openM2mPnl so prior closed trades on same symbol don't skew SL/Target
+            'pnl': isClosed ? totalPnl : openM2mPnl,
+            'totalSymbolPnl': totalPnl,
+            'realised': realisedPnl,
+            'unrealised': rawUnrealised ?? openM2mPnl,
             'hasBrokerPnl': hasBrokerPnl,
-          });
+          };
+          allOut.add(row);
+          if (!isClosed) {
+            openOut.add(row);
+          }
         }
-        _lastGoodLegsByAcc[accId] = List<Map<String, dynamic>>.from(out);
-        return out;
+        _lastGoodLegsByAcc[accId] = List<Map<String, dynamic>>.from(openOut);
+        _lastGoodAllLegsByAcc[accId] = List<Map<String, dynamic>>.from(allOut);
+        return includeClosed ? allOut : openOut;
       } catch (_) {
         lastAnyAccountFailed = true;
-        return List<Map<String, dynamic>>.from(_lastGoodLegsByAcc[accId] ?? const []);
+        final cached = includeClosed ? _lastGoodAllLegsByAcc[accId] : _lastGoodLegsByAcc[accId];
+        return List<Map<String, dynamic>>.from(cached ?? const []);
       }
     }).toList();
 

@@ -787,8 +787,9 @@ public class MasterMobileCopyTradingService {
         if (s.startsWith("CRUDEOIL")) return 100;
         if (s.startsWith("NATGASMINI")) return 250;
         if (s.startsWith("NATURALGAS")) return 1250;
-        if (s.startsWith("GOLDM")) return 1;
+        if (s.startsWith("GOLDM")) return 100;
         if (s.startsWith("SILVERM")) return 5;
+        if (s.startsWith("COPPER")) return 2500;
         return 1;
     }
 

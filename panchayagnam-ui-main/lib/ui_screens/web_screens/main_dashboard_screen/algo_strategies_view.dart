@@ -531,7 +531,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       id: 'CMD-NG01',
       title: 'MCX Natural Gas Mini ORB + Supertrend (2.0% Target · 1.0% SL)',
       category: 'MCX Energy · NatGas Mini',
-      description: 'Captures evening Henry Hub + MCX NATGASMINI breakouts using 15m ORB + Supertrend(10,3). Auto-exits at +2.0% Target & -1.0% Stop Loss on investment capital.',
+      description: 'Captures evening Henry Hub + MCX NATGASMINI breakouts using 15m ORB + Supertrend(10,3). Auto-exits at +2.0% Target (+₹1,500) & -1.0% Stop Loss (-₹750) on investment capital.',
       instrument: 'NATGASMINI-FUT',
       timeframe: '5m / MCX Energy',
       indicators: '15m ORB + Supertrend(10,3) + VWAP • 2.0% Target / 1.0% SL',
@@ -539,7 +539,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       maxDrawdown: 1.0,
       targetRoi: 2.0,
       cagr1y: 62.0,
-      capitalReq: '₹18,000–₹28,000 MIS',
+      capitalReq: '₹25,000 MIS',
       risk: 'MEDIUM',
       sharpeRatio: 2.48,
       calmarRatio: 3.40,
@@ -548,40 +548,40 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     ),
     MarketplaceTemplate(
       id: 'CMD-AU01',
-      title: 'MCX Gold Mini Trend + VWAP Rider (2.0% Target · 1.0% SL)',
+      title: 'MCX Gold Mini Trend + VWAP Rider (+₹2,400 Target · -₹1,500 SL)',
       category: 'MCX Bullion · Gold Mini',
-      description: '1 entry per trading day on GOLDM-FUT tracking COMEX Gold: EMA(9/21) above VWAP + RSI 50–70. Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
+      description: '1 entry per trading day on GOLDM-FUT tracking COMEX Gold: EMA(9/21) above VWAP + RSI 50–70. Strictly auto-exits at +₹2,400 Target (2.0%) or -₹1,500 Stop Loss (1.25%).',
       instrument: 'GOLDM-FUT',
       timeframe: '15m / MCX Bullion',
-      indicators: 'EMA(9/21) + VWAP + RSI(14) • 2.0% Target / 1.0% SL',
+      indicators: 'EMA(9/21) + VWAP + RSI(14) • Target +₹2,400 (2.0%) / SL -₹1,500 (1.25%)',
       winRate: 74.0,
-      maxDrawdown: 1.0,
+      maxDrawdown: 1.25,
       targetRoi: 2.0,
       cagr1y: 49.5,
-      capitalReq: '₹48,000–₹65,000 MIS',
+      capitalReq: '₹1,20,000 MIS',
       risk: 'LOW',
       sharpeRatio: 2.86,
       calmarRatio: 3.90,
-      tags: ['MCX BULLION', 'GOLDM', '2.0% TARGET', '1.0% SL'],
+      tags: ['MCX BULLION', 'GOLDM', '₹2,400 TARGET', '₹1,500 SL'],
       monthlyPnl: [4.1, 3.6, 1.8, 4.9, 4.3, 2.5, 5.2, 3.0, 5.6, 4.0, 4.7, 5.1],
     ),
     MarketplaceTemplate(
       id: 'CMD-AG01',
-      title: 'MCX Silver Mini Momentum Squeeze (2.0% Target · 1.0% SL)',
+      title: 'MCX Silver Mini Momentum Squeeze (+₹2,400 Target · -₹1,500 SL)',
       category: 'MCX Bullion · Silver Mini',
-      description: 'Tracks SILVERM-FUT volatility expansion with Bollinger Squeeze + MACD histogram flip. Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
+      description: 'Tracks SILVERM-FUT volatility expansion with Bollinger Squeeze + MACD histogram flip. Strictly auto-exits at +₹2,400 Target (2.0%) or -₹1,500 Stop Loss (1.25%).',
       instrument: 'SILVERM-FUT',
       timeframe: '15m / MCX Bullion',
-      indicators: 'Bollinger Squeeze + MACD(12,26,9) • 2.0% Target / 1.0% SL',
+      indicators: 'Bollinger Squeeze + MACD(12,26,9) • Target +₹2,400 (2.0%) / SL -₹1,500 (1.25%)',
       winRate: 69.5,
-      maxDrawdown: 1.0,
+      maxDrawdown: 1.25,
       targetRoi: 2.0,
       cagr1y: 55.2,
-      capitalReq: '₹35,000–₹50,000 MIS',
+      capitalReq: '₹1,20,000 MIS',
       risk: 'LOW-MEDIUM',
       sharpeRatio: 2.61,
       calmarRatio: 3.45,
-      tags: ['MCX BULLION', 'SILVERM', '2.0% TARGET', '1.0% SL'],
+      tags: ['MCX BULLION', 'SILVERM', '₹2,400 TARGET', '₹1,500 SL'],
       monthlyPnl: [5.4, 3.9, -0.7, 6.1, 4.6, 3.4, 6.5, 2.3, 5.9, 4.2, 5.1, 5.7],
     ),
     MarketplaceTemplate(
@@ -596,7 +596,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       maxDrawdown: 1.0,
       targetRoi: 2.0,
       cagr1y: 52.8,
-      capitalReq: '₹42,000–₹58,000 MIS',
+      capitalReq: '₹45,000 MIS',
       risk: 'LOW-MEDIUM',
       sharpeRatio: 2.58,
       calmarRatio: 3.55,
@@ -615,7 +615,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       maxDrawdown: 1.0,
       targetRoi: 2.0,
       cagr1y: 47.4,
-      capitalReq: '₹22,000–₹32,000 MIS',
+      capitalReq: '₹25,000 MIS',
       risk: 'LOW',
       sharpeRatio: 2.45,
       calmarRatio: 3.30,
@@ -854,19 +854,19 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       id: 'PRO-HP-GOLD',
       title: 'MCX Gold Mini Institutional Breakout Pro',
       category: 'High-Profit Bullion · Gold Mini Futures',
-      description: 'Captures evening COMEX & MCX Gold Mini breakouts via Bollinger Squeeze + EMA(9/21) + VWAP trend confirmation. +2.0% Target / -1.0% SL.',
+      description: 'Captures evening COMEX & MCX Gold Mini breakouts via Bollinger Squeeze + EMA(9/21) + VWAP trend confirmation. +₹2,400 Target (2.0%) / -₹1,500 SL (1.25%).',
       instrument: 'GOLDM-FUT',
       timeframe: '15m Bullion Pro',
-      indicators: 'BB Squeeze + EMA(9/21) + VWAP • 2.0% Target / 1.0% SL',
+      indicators: 'BB Squeeze + EMA(9/21) + VWAP • Target +₹2,400 (2.0%) / SL -₹1,500 (1.25%)',
       winRate: 83.0,
-      maxDrawdown: 1.0,
+      maxDrawdown: 1.25,
       targetRoi: 2.0,
       cagr1y: 78.6,
-      capitalReq: '₹50,000 MIS',
+      capitalReq: '₹1,20,000 MIS',
       risk: 'LOW',
       sharpeRatio: 3.42,
       calmarRatio: 4.90,
-      tags: ['HIGH PROFIT', 'GOLDM', '2.0% TARGET', '1.0% SL'],
+      tags: ['HIGH PROFIT', 'GOLDM', '₹2,400 TARGET', '₹1,500 SL'],
       monthlyPnl: [6.9, 6.1, 4.8, 7.8, 6.7, 5.4, 8.5, 4.6, 7.9, 6.4, 7.3, 8.1],
     ),
   ];
@@ -967,13 +967,22 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         }
         final matchedTpl = tplByTitle[resolvedName.toLowerCase()] ?? tplByTitle[s.name.trim().toLowerCase()];
         int resolvedQty = s.qty;
+        final bool isBullionMini = StrategyEngineService.isGoldOrSilverMini('${s.instrument} ${s.id} $resolvedName');
         final double effTgtPct = (s.targetPct > 0 && s.targetPct <= 25.0) ? s.targetPct : 2.0;
-        final double effSlPct = (s.stopLossPct > 0 && s.stopLossPct <= 25.0) ? s.stopLossPct : 1.0;
+        final double effSlPct = (isBullionMini && (s.stopLossPct <= 0 || s.stopLossPct == 1.0))
+            ? 1.25
+            : ((s.stopLossPct > 0 && s.stopLossPct <= 25.0) ? s.stopLossPct : 1.0);
+        final String effCapital = (isBullionMini && StrategyEngineService.parseInvestmentCapital(s.capitalRequired) < 100000.0)
+            ? '₹1,20,000 MIS'
+            : s.capitalRequired;
         final caps = StrategyEngineService.capitalTargets(
-          s.capitalRequired,
+          effCapital,
           multiplier: s.lotMultiplier.clamp(1, 25),
           targetPct: effTgtPct,
           stopLossPct: effSlPct,
+          instrument: s.instrument,
+          strategyId: s.id,
+          strategyName: resolvedName,
         );
         String resolvedRule = s.indicatorRule
             .replaceAll('EMA(9/20) + OptiMatrix(65) + QuantAlgo(20)', 'QuantAlgo(20) + EMA(9/20)')
@@ -981,9 +990,13 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         final bool hasLegacyRuleText = resolvedRule.contains('1,500') ||
             resolvedRule.contains('1500') ||
             RegExp(r'Max\s*SL\s*₹?\s*700', caseSensitive: false).hasMatch(resolvedRule);
-        double resolvedTgtInr = (!hasLegacyRuleText && s.dailyTargetInr > 0) ? s.dailyTargetInr : caps.targetInr;
-        double resolvedSlInr = (!hasLegacyRuleText && s.dailyMaxLossInr > 0) ? s.dailyMaxLossInr : caps.slInr;
-        if (hasLegacyRuleText) {
+        double resolvedTgtInr = (isBullionMini || hasLegacyRuleText || s.dailyTargetInr < caps.targetInr)
+            ? caps.targetInr
+            : (s.dailyTargetInr > 0 ? s.dailyTargetInr : caps.targetInr);
+        double resolvedSlInr = (isBullionMini || hasLegacyRuleText || s.dailyMaxLossInr < caps.slInr)
+            ? caps.slInr
+            : (s.dailyMaxLossInr > 0 ? s.dailyMaxLossInr : caps.slInr);
+        if (hasLegacyRuleText && !isBullionMini) {
           final cleanBaseRule = resolvedRule
               .replaceAll(RegExp(r'[•·|,-]*\s*Strictly exits on Target[^•\n]*', caseSensitive: false), '')
               .replaceAll(RegExp(r'₹\s*1,?500\s*Target[^•\n]*', caseSensitive: false), '')
@@ -991,12 +1004,16 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           final tgtLabel = '${effTgtPct.toStringAsFixed(1)}% Target (+₹${resolvedTgtInr.round()}) · ${effSlPct.toStringAsFixed(1)}% SL (-₹${resolvedSlInr.round()})';
           resolvedRule = cleanBaseRule.isNotEmpty ? '$cleanBaseRule • $tgtLabel' : tgtLabel;
         }
-        bool needsPersist = resolvedName != s.name || resolvedRule != s.indicatorRule ||
-            (s.dailyTargetInr - resolvedTgtInr).abs() >= 1.0 || (s.dailyMaxLossInr - resolvedSlInr).abs() >= 1.0;
-        if (s.qty <= 1 && !s.instrument.toUpperCase().contains('GOLDM')) {
+        bool needsPersist = resolvedName != s.name ||
+            resolvedRule != s.indicatorRule ||
+            effCapital != s.capitalRequired ||
+            (s.stopLossPct - effSlPct).abs() >= 0.01 ||
+            (s.dailyTargetInr - resolvedTgtInr).abs() >= 1.0 ||
+            (s.dailyMaxLossInr - resolvedSlInr).abs() >= 1.0;
+        if (s.qty <= 1) {
           final scaledBase = _defaultQtyForInstrument(
             s.instrument,
-            s.capitalRequired,
+            effCapital,
             templateId: matchedTpl?.id ?? s.id,
           );
           if (scaledBase > 1) {
@@ -1005,18 +1022,34 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           }
         }
         if (needsPersist) {
-          StrategyEngineService.saveStrategy(
-            s.copyWith(
-              name: resolvedName,
-              indicatorRule: resolvedRule,
-              qty: resolvedQty,
-              targetPct: effTgtPct,
-              stopLossPct: effSlPct,
-              dailyTargetInr: resolvedTgtInr,
-              dailyMaxLossInr: resolvedSlInr,
-            ),
-            isPaper: _isPaperView,
+          final updatedRec = SavedAlgoStrategyRecord(
+            id: s.id,
+            name: resolvedName,
+            instrument: s.instrument,
+            timeframe: s.timeframe,
+            strategyType: s.strategyType,
+            indicatorRule: resolvedRule,
+            programCode: s.programCode,
+            qty: resolvedQty,
+            lotMultiplier: s.lotMultiplier,
+            exchange: s.exchange,
+            stopLossPct: effSlPct,
+            targetPct: effTgtPct,
+            dailyTargetInr: resolvedTgtInr,
+            dailyMaxLossInr: resolvedSlInr,
+            status: s.status,
+            lastTradeDate: s.lastTradeDate,
+            dailyCycleState: s.dailyCycleState,
+            dailyExitReason: s.dailyExitReason,
+            activeSymbol: s.activeSymbol,
+            entrySide: s.entrySide,
+            entryAtIso: s.entryAtIso,
+            realizedTodayPnl: s.realizedTodayPnl,
+            winRate: s.winRate,
+            capitalRequired: effCapital,
+            createdAt: s.createdAt,
           );
+          StrategyEngineService.saveStrategy(updatedRec, isPaper: _isPaperView);
         }
         if (_isPaperView && resolvedQty > 1) {
           StrategyEngineService.upgradeUndersizedPaperPosition(s.id, resolvedQty);
@@ -1032,8 +1065,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             qty: resolvedQty,
             lotMultiplier: s.lotMultiplier,
             exchange: s.exchange,
-            stopLossPct: s.stopLossPct,
-            targetPct: s.targetPct,
+            stopLossPct: effSlPct,
+            targetPct: effTgtPct,
             dailyTargetInr: resolvedTgtInr,
             dailyMaxLossInr: resolvedSlInr,
             status: s.status,
@@ -1046,7 +1079,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             todayPnl: s.realizedTodayPnl,
             signalsTriggered: s.dailyCycleState == 'IDLE' ? 0 : 1,
             winRate: s.winRate,
-            capitalRequired: s.capitalRequired,
+            capitalRequired: effCapital,
             createdAt: s.createdAt,
           );
       }));
@@ -1730,7 +1763,11 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     final engine = CopyTradingEngine()..syncWithStorage();
     if (!engine.hasConnectedAccount) return;
     try {
-      final legs = await engine.fetchAllOpenPositionLegs();
+      final allLegs = await engine.fetchAllPositionLegs(includeClosed: true);
+      if (allLegs.isNotEmpty) {
+        StrategyEngineService.reconcileTodayLivePnlWithBroker(allLegs);
+      }
+      final legs = allLegs.where((l) => ((l['netQty'] as num?)?.toInt() ?? 0) != 0).toList();
       final Map<String, Map<String, dynamic>> grouped = {};
       for (final leg in legs) {
         final netQty = (leg['netQty'] as num?)?.toInt() ?? 0;
@@ -1802,8 +1839,34 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       final double liveLtp = (group['ltp'] as num?)?.toDouble() ?? 0.0;
       final legs = List<Map<String, dynamic>>.from(group['legs'] as List);
       final (int okCount, List<String> failedMsgs) = await CopyTradingEngine().squareOffPositionLegs(legs);
-      StrategyEngineService.markSymbolClosedManuallyToday(sym, reason: 'MANUAL_WATCH_EXIT', pnl: livePnl);
       final canon = StrategyEngineService.canonicalSymbol(sym);
+      double settledPnl = livePnl;
+      double settledPx = liveLtp;
+      if (okCount > 0) {
+        await Future.delayed(const Duration(milliseconds: 800));
+        try {
+          final postAll = await CopyTradingEngine().fetchAllPositionLegs(includeClosed: true);
+          final bool exitBuySide = totalQty < 0;
+          final settled = StrategyEngineService.extractBrokerPnlForSymbol(
+            postAll,
+            canon,
+            isExitBuySide: exitBuySide,
+            isMultiOrHedge: true,
+          );
+          if (settled.foundClosed || settled.foundAny) {
+            final today = StrategyEngineService.todayIstDate();
+            final double priorExited = StrategyEngineService.loadLiveOrders()
+                .where((o) =>
+                    (o['date'] ?? '').toString() == today &&
+                    (o['status'] ?? '').toString().toUpperCase().contains('EXIT') &&
+                    StrategyEngineService.canonicalSymbol((o['symbol'] ?? '').toString()) == canon)
+                .fold<double>(0.0, (a, o) => a + ((o['pnl'] as num?)?.toDouble() ?? 0.0));
+            settledPnl = double.parse((settled.closedOnlyPnl - priorExited).toStringAsFixed(2));
+            if (settled.fillPrice > 0) settledPx = settled.fillPrice;
+          }
+        } catch (_) {}
+      }
+      StrategyEngineService.markSymbolClosedManuallyToday(sym, reason: 'MANUAL_WATCH_EXIT', pnl: settledPnl);
       if (okCount > 0) {
         final matched = _strategies
             .where((s) => StrategyEngineService.canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument) == canon)
@@ -1814,11 +1877,11 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           symbol: sym,
           side: totalQty >= 0 ? 'SELL' : 'BUY',
           qty: totalQty.abs() > 0 ? totalQty.abs() : 1,
-          price: liveLtp,
+          price: settledPx,
           status: 'LIVE EXITED',
           broker: '$okCount Broker(s)',
-          remarks: 'MANUAL_WATCH_EXIT • P&L ${livePnl >= 0 ? "+" : "-"}₹${livePnl.abs().toStringAsFixed(2)}',
-          pnl: livePnl,
+          remarks: 'MANUAL_WATCH_EXIT • P&L ${settledPnl >= 0 ? "+" : "-"}₹${settledPnl.abs().toStringAsFixed(2)}',
+          pnl: settledPnl,
         );
         if (failedMsgs.isEmpty && mounted) {
           setState(() {
@@ -1826,7 +1889,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           });
         }
       }
-      await Future.delayed(const Duration(milliseconds: 900));
+      await Future.delayed(const Duration(milliseconds: 300));
       await _refreshLiveBrokerPositions();
       if (!mounted) return;
       setState(() => _reloadStrategiesFromStorage());
@@ -1880,14 +1943,51 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           okCount = res.$1;
           failedMsgs = res.$2;
           if (failedMsgs.isEmpty && okCount > 0) {
+            await Future.delayed(const Duration(milliseconds: 800));
+            List<Map<String, dynamic>> postAll = const [];
+            try {
+              postAll = await CopyTradingEngine().fetchAllPositionLegs(includeClosed: true);
+            } catch (_) {}
             StrategyEngineService.pauseAllRunningStrategies(reason: 'SQUARE_ALL_WATCH', isPaper: false);
             for (final g in algoLiveGroups) {
               final s = (g['symbol'] ?? '').toString();
-              final p = (g['livePnl'] as num?)?.toDouble() ?? 0.0;
+              final c = StrategyEngineService.canonicalSymbol(s);
+              final int tQty = (g['totalQty'] as num?)?.toInt() ?? 0;
+              double p = (g['livePnl'] as num?)?.toDouble() ?? 0.0;
+              double px = (g['ltp'] as num?)?.toDouble() ?? 0.0;
+              if (postAll.isNotEmpty) {
+                final settled = StrategyEngineService.extractBrokerPnlForSymbol(
+                  postAll,
+                  c,
+                  isExitBuySide: tQty < 0,
+                  isMultiOrHedge: true,
+                );
+                if (settled.foundClosed || settled.foundAny) {
+                  p = settled.closedOnlyPnl;
+                  if (settled.fillPrice > 0) px = settled.fillPrice;
+                }
+              }
               StrategyEngineService.markSymbolClosedManuallyToday(s, reason: 'SQUARE_ALL_WATCH', pnl: p);
+              final matched = _strategies
+                  .where((st) => StrategyEngineService.canonicalSymbol(st.activeSymbol.isNotEmpty ? st.activeSymbol : st.instrument) == c)
+                  .firstOrNull;
+              if (matched != null) {
+                StrategyEngineService.recordLiveOrder(
+                  strategyId: matched.id,
+                  strategyName: matched.name,
+                  symbol: s,
+                  side: tQty >= 0 ? 'SELL' : 'BUY',
+                  qty: tQty.abs() > 0 ? tQty.abs() : matched.qty,
+                  price: px,
+                  status: 'LIVE EXITED',
+                  broker: '$okCount Broker(s)',
+                  remarks: 'SQUARE_ALL_WATCH • P&L ${p >= 0 ? "+" : "-"}₹${p.abs().toStringAsFixed(2)}',
+                  pnl: p,
+                );
+              }
             }
           }
-          await Future.delayed(const Duration(milliseconds: 900));
+          await Future.delayed(const Duration(milliseconds: 300));
           await _refreshLiveBrokerPositions();
         }
         if (!mounted) return;
@@ -2488,7 +2588,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       }
       return;
     }
-    final int baseResolvedQty = (strategy.qty <= 1 && !strategy.instrument.toUpperCase().contains('GOLDM'))
+    final int baseResolvedQty = strategy.qty <= 1
         ? (_defaultQtyForInstrument(strategy.instrument, strategy.capitalRequired, templateId: strategy.id) *
             strategy.lotMultiplier.clamp(1, 25))
         : strategy.qty;
@@ -2617,17 +2717,24 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       }
     }
 
+    final String liveCanon = StrategyEngineService.canonicalSymbol(liveExecSym);
+    final int brokerBaseQty = liveCanon == 'GOLDM'
+        ? (mult * 100)
+        : (liveCanon == 'COPPER' && qty < 2500 ? (mult * 2500) : qty);
+    final int brokerLotSize = liveCanon == 'GOLDM'
+        ? 100
+        : (liveCanon == 'SILVERM' ? 5 : (liveCanon == 'COPPER' ? 2500 : 1));
     CopyExecutionReceipt? copyReceipt;
     String? execError;
     try {
       copyReceipt = await engine.replicateTrade(
         symbol: liveExecSym,
         side: liveExecSide,
-        baseQty: qty,
+        baseQty: brokerBaseQty,
         price: liveExecPrice,
         orderType: liveExecSym.endsWith('CE') || liveExecSym.endsWith('PE') ? 'LIMIT' : 'MARKET',
         productType: prodType,
-        lotSize: 1,
+        lotSize: brokerLotSize,
         exchange: exch,
         replicateToChildren: true,
       );
@@ -2635,11 +2742,11 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         await engine.replicateTrade(
           symbol: liveHedgeOptSym,
           side: 'BUY',
-          baseQty: qty,
+          baseQty: brokerBaseQty,
           price: 0.0,
           orderType: 'MARKET',
           productType: prodType,
-          lotSize: 1,
+          lotSize: brokerLotSize,
           exchange: exch,
           replicateToChildren: true,
         );
@@ -2941,16 +3048,21 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                       const SizedBox(width: 14),
                       Expanded(
                         child: Builder(builder: (_) {
+                          final bool isMini = StrategyEngineService.isGoldOrSilverMini('${template.instrument} ${template.id} ${template.title}');
+                          final double modalSlPct = isMini ? 1.25 : 1.0;
                           final caps = StrategyEngineService.capitalTargets(
                             template.capitalReq,
                             multiplier: multiplier,
                             targetPct: 2.0,
-                            stopLossPct: 1.0,
+                            stopLossPct: modalSlPct,
+                            instrument: template.instrument,
+                            strategyId: template.id,
+                            strategyName: template.title,
                           );
                           return Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text('SCALED CAPITAL · +2% / -1%', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280))),
+                              Text('SCALED CAPITAL · +2% / -${modalSlPct.toStringAsFixed(isMini ? 2 : 0)}%', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280))),
                               const SizedBox(height: 6),
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -3013,13 +3125,17 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                         template.instrument.toUpperCase().contains('ZINC')
                     ? 'MCX'
                     : 'NSE';
+                final bool isMini = StrategyEngineService.isGoldOrSilverMini('${template.instrument} ${template.id} ${template.title}');
                 const double tgtPct = 2.0;
-                const double slPct = 1.0;
+                final double slPct = isMini ? 1.25 : 1.0;
                 final caps = StrategyEngineService.capitalTargets(
                   template.capitalReq,
                   multiplier: multiplier,
                   targetPct: tgtPct,
                   stopLossPct: slPct,
+                  instrument: template.instrument,
+                  strategyId: template.id,
+                  strategyName: template.title,
                 );
                 final initialStatus = _autoExecuteArmed ? 'PAUSED' : 'RUNNING';
                 final newStrat = AlgoStrategyModel(
@@ -6648,6 +6764,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               multiplier: matched?.lotMultiplier ?? 1,
               targetPct: tgtPct,
               stopLossPct: slPct,
+              instrument: matched?.instrument ?? sym,
+              strategyId: matched?.id ?? '',
+              strategyName: matched?.name ?? '',
             );
             final double tgtInr = (matched != null && matched.dailyTargetInr > 0) ? matched.dailyTargetInr : caps.targetInr;
             final double slInr = (matched != null && matched.dailyMaxLossInr > 0) ? matched.dailyMaxLossInr : caps.slInr;
@@ -6696,6 +6815,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               multiplier: matched?.lotMultiplier ?? 1,
               targetPct: tgtPct,
               stopLossPct: slPct,
+              instrument: matched?.instrument ?? sym,
+              strategyId: matched?.id ?? '',
+              strategyName: matched?.name ?? '',
             );
             final double tgtInr = (matched != null && matched.dailyTargetInr > 0) ? matched.dailyTargetInr : caps.targetInr;
             final double slInr = (matched != null && matched.dailyMaxLossInr > 0) ? matched.dailyMaxLossInr : caps.slInr;
@@ -6935,7 +7057,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     if (templateId == 'CMD-NG01') return 250;
 
     final up = instrument.toUpperCase();
-    if (up.contains('GOLDM')) return 1;
+    if (up.contains('GOLDM')) return 10;
     if (up.contains('SILVERM')) return 5;
     if (up.contains('CRUDEOILM')) return 10;
     if (up.contains('CRUDEOIL')) return 100;
@@ -6974,13 +7096,17 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         ? 'PPR-${t.id}'
         : 'USR-${DateTime.now().millisecondsSinceEpoch % 100000}';
     final created = DateFormat('yyyy-MM-dd').format(DateTime.now());
-    const double slPct = 1.0;
+    final bool isMini = StrategyEngineService.isGoldOrSilverMini('${t.instrument} ${t.id} ${t.title}');
+    final double slPct = isMini ? 1.25 : 1.0;
     const double tgtPct = 2.0;
     final caps = StrategyEngineService.capitalTargets(
       t.capitalReq,
       multiplier: safeMult,
       targetPct: tgtPct,
       stopLossPct: slPct,
+      instrument: t.instrument,
+      strategyId: t.id,
+      strategyName: t.title,
     );
     final tmpModel = AlgoStrategyModel(
       id: id,
@@ -7375,7 +7501,13 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     multiplier: s.lotMultiplier,
                     targetPct: s.targetPct,
                     stopLossPct: s.stopLossPct,
+                    instrument: s.instrument,
+                    strategyId: s.id,
+                    strategyName: s.name,
                   );
+                  final slPctStr = (s.stopLossPct * 100).round() % 10 != 0
+                      ? s.stopLossPct.toStringAsFixed(2)
+                      : s.stopLossPct.toStringAsFixed(1);
                   return Wrap(
                     alignment: WrapAlignment.spaceBetween,
                     crossAxisAlignment: WrapCrossAlignment.center,
@@ -7388,7 +7520,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           Text('Target +${s.targetPct.toStringAsFixed(1)}% (+₹${caps.targetInr.round()})', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF059669))),
-                          Text('SL -${s.stopLossPct.toStringAsFixed(1)}% (-₹${caps.slInr.round()})', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFFDC2626))),
+                          Text('SL -$slPctStr% (-₹${caps.slInr.round()})', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFFDC2626))),
                           Text('Cap ₹${NumberFormat('#,##,##0').format(caps.capital.round())} • Qty ${s.qty} (${s.lotMultiplier}x)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.grey.shade700)),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
@@ -8272,11 +8404,16 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           // Client Interest Lot/Capital Multiplier (1x / 2x / 3x / 5x) + 2% Target / 1% SL
           Builder(builder: (_) {
             final int selMult = _templateMultipliers[t.id] ?? 1;
+            final bool isMini = StrategyEngineService.isGoldOrSilverMini('${t.instrument} ${t.id} ${t.title}');
+            final double slPct = isMini ? 1.25 : 1.0;
             final caps = StrategyEngineService.capitalTargets(
               t.capitalReq,
               multiplier: selMult,
               targetPct: 2.0,
-              stopLossPct: 1.0,
+              stopLossPct: slPct,
+              instrument: t.instrument,
+              strategyId: t.id,
+              strategyName: t.title,
             );
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -8316,7 +8453,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                       ],
                     ),
                     Text(
-                      'Tgt 2% (+₹${caps.targetInr.round()}) · SL 1% (-₹${caps.slInr.round()})',
+                      'Tgt 2% (+₹${caps.targetInr.round()}) · SL ${isMini ? "1.25" : "1"}% (-₹${caps.slInr.round()})',
                       style: const TextStyle(fontSize: 9.2, fontWeight: FontWeight.w800, color: Color(0xFF059669)),
                     ),
                   ],
@@ -8444,9 +8581,19 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           } else if (visibleDays == 0) {
             selectedDay = 1;
           }
-          final double scaledCap = baseCap * activeMult;
-          final double target2Inr = double.parse((scaledCap * 0.02).toStringAsFixed(2));
-          final double sl1Inr = double.parse((scaledCap * 0.01).toStringAsFixed(2));
+          final bool isMini = StrategyEngineService.isGoldOrSilverMini('${t.instrument} ${t.id} ${t.title}');
+          final hmCaps = StrategyEngineService.capitalTargets(
+            t.capitalReq,
+            multiplier: activeMult,
+            targetPct: 2.0,
+            stopLossPct: isMini ? 1.25 : 1.0,
+            instrument: t.instrument,
+            strategyId: t.id,
+            strategyName: t.title,
+          );
+          final double scaledCap = hmCaps.capital;
+          final double target2Inr = hmCaps.targetInr;
+          final double sl1Inr = hmCaps.slInr;
           final double monthTemplatePct = activeMonthIdx < t.monthlyPnl.length ? t.monthlyPnl[activeMonthIdx] : 3.4;
 
           // Strictly generate +2.0% Profit OR -1.0% Loss per trading day based on Investment Capital (or actual recorded order P&L if traded)
@@ -9195,12 +9342,30 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     final matchedTpl = _marketplaceTemplates
                         .where((t) => t.title.trim().toLowerCase() == row.name.trim().toLowerCase())
                         .firstOrNull;
+                    final bool isMini = StrategyEngineService.isGoldOrSilverMini('${row.instrument} ${row.id} ${row.name}');
+                    final double rowTgtPct = (row.record != null && row.record!.targetPct > 0) ? row.record!.targetPct : 2.0;
+                    final double rowSlPct = (row.record != null && row.record!.stopLossPct > 0)
+                        ? row.record!.stopLossPct
+                        : (isMini ? 1.25 : 1.0);
                     final caps = StrategyEngineService.capitalTargets(
                       row.record?.capitalRequired ?? matchedTpl?.capitalReq ?? '₹1,00,000',
                       multiplier: row.record?.lotMultiplier ?? 1,
-                      targetPct: 2.0,
-                      stopLossPct: 1.0,
+                      targetPct: rowTgtPct,
+                      stopLossPct: rowSlPct,
+                      instrument: row.instrument,
+                      strategyId: row.id,
+                      strategyName: row.name,
                     );
+                    final double lbTgtInr = (row.record != null && row.record!.dailyTargetInr > 0)
+                        ? row.record!.dailyTargetInr
+                        : caps.targetInr;
+                    final double lbSlInr = (row.record != null && row.record!.dailyMaxLossInr > 0)
+                        ? row.record!.dailyMaxLossInr
+                        : caps.slInr;
+                    final String slLabelPct = (rowSlPct * 100).round() % 10 != 0
+                        ? rowSlPct.toStringAsFixed(2)
+                        : rowSlPct.toStringAsFixed(0);
+                    final String tgtLabelPct = rowTgtPct.toStringAsFixed(0);
                     final String statusTag = row.isInTrade
                         ? 'OPEN TRADE'
                         : (_isPaperView
@@ -9280,11 +9445,11 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  '1:2 · +₹${caps.targetInr.round()}',
+                                  '${isMini ? "TGT" : "1:2"} · +₹${lbTgtInr.round()}',
                                   style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: Color(0xFF059669)),
                                 ),
                                 Text(
-                                  'SL -₹${caps.slInr.round()} (1%/2%)',
+                                  'SL -₹${lbSlInr.round()} ($slLabelPct%/$tgtLabelPct%)',
                                   style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFFDC2626)),
                                 ),
                               ],
