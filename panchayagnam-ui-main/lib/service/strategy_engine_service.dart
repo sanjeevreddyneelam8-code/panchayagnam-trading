@@ -1468,6 +1468,8 @@ class StrategyEngineService {
     }
   }
 
+  static DateTime? _lastPeriodicServerSyncAt;
+
   static void ensurePnlMonitorRunning() {
     CopyTradingEngine.onEmergencyKillSwitchHook = () {
       pauseAllRunningStrategies(reason: 'KILL_SWITCH');
@@ -1480,9 +1482,13 @@ class StrategyEngineService {
       LiveMarketDataService().addListener(_onLiveMarketTickEvaluateTargets);
     }
     if (_pnlMonitorTimer != null && _pnlMonitorTimer!.isActive) return;
-    _pnlMonitorTimer = Timer.periodic(const Duration(milliseconds: 1200), (_) {
+    _pnlMonitorTimer = Timer.periodic(const Duration(milliseconds: 350), (_) {
       checkOpenStrategyTargetsAndManualCloses();
-      syncFromServer();
+      final now = DateTime.now();
+      if (_lastPeriodicServerSyncAt == null || now.difference(_lastPeriodicServerSyncAt!).inMilliseconds >= 2500) {
+        _lastPeriodicServerSyncAt = now;
+        syncFromServer();
+      }
     });
   }
 
@@ -2168,10 +2174,12 @@ class StrategyEngineService {
         }
       } else if (info.hasClosed) {
         // Check if a strategy for this symbol marked DONE_TODAY (e.g. MANUAL_CLOSE) has no exit order yet or wrong P&L
+        bool matchedStrat = false;
         for (int si = 0; si < strats.length; si++) {
           final s = strats[si];
           final sCanon = canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument);
           if (s.dailyCycleState == 'DONE_TODAY' && s.lastTradeDate == today && sCanon == canon) {
+            matchedStrat = true;
             if ((s.realizedTodayPnl - info.realised).abs() >= 0.50 ||
                 !orders.any((o) => o['strategyId'] == s.id && _extractOrderIstDate(o) == today && (o['status'] ?? '').toString().toUpperCase().contains('EXIT'))) {
               strats[si] = s.copyWith(
@@ -2197,6 +2205,26 @@ class StrategyEngineService {
             }
             break;
           }
+        }
+        // Also ensure closed Angel One / Broker trades not linked to a strategy are still reflected in Live Daily P&L
+        if (!matchedStrat &&
+            info.realised != 0.0 &&
+            !orders.any((o) =>
+                _extractOrderIstDate(o) == today &&
+                (o['status'] ?? '').toString().toUpperCase().contains('EXIT') &&
+                _matchesCanonSymbol(canonicalSymbol((o['symbol'] ?? '').toString()), canon, isMultiOrHedge: true))) {
+          recordLiveOrder(
+            strategyId: 'BROKER-SYNC-$canon',
+            strategyName: '$canon (Broker Trade)',
+            symbol: canon,
+            side: 'EXIT',
+            qty: 1,
+            price: info.fillPrice,
+            status: 'LIVE EXITED',
+            broker: 'BROKER SYNC',
+            remarks: 'Broker Settled P&L (${info.realised >= 0 ? "+" : "-"}₹${info.realised.abs().toStringAsFixed(2)})',
+            pnl: double.parse(info.realised.toStringAsFixed(2)),
+          );
         }
       }
     }
@@ -2414,10 +2442,12 @@ class StrategyEngineService {
 
       final engine = CopyTradingEngine()..syncWithStorage();
       final now = DateTime.now();
+      final bool hasInTradeLive = liveCandidates.any((s) => s.dailyCycleState == 'IN_TRADE');
+      final int syncIntervalMs = hasInTradeLive ? 600 : 2000;
       if (_lastLiveLegsSyncAt == null) {
         await _refreshLiveLegsInBackground(engine);
-      } else if (now.difference(_lastLiveLegsSyncAt!).inMilliseconds >= 2500) {
-        _refreshLiveLegsInBackground(engine); // Non-blocking background sync!
+      } else if (now.difference(_lastLiveLegsSyncAt!).inMilliseconds >= syncIntervalMs) {
+        _refreshLiveLegsInBackground(engine); // Fast 600ms poll when IN_TRADE so SL/Target never overshoots!
       }
       final openLegs = List<Map<String, dynamic>>.from(_cachedLiveLegs);
 
@@ -2533,9 +2563,24 @@ class StrategyEngineService {
           if (avgPrice > 0) {
             liveNotional += avgPrice * netQty.abs();
           }
-          // ALWAYS prefer authoritative broker M2M & LTP over mismatched/spot feed quotes!
+          // Prefer authoritative broker M2M, plus sub-second live tick delta between broker polls so SL/Target fires immediately
           if (hasBrokerPnl || brokerPnl != 0.0) {
-            livePnl += brokerPnl;
+            double projPnl = brokerPnl;
+            if (!isMultiOrHedge &&
+                q != null &&
+                q.ltp > 0 &&
+                brokerLtp > 0 &&
+                avgPrice > 0 &&
+                (brokerLtp - avgPrice).abs() >= 1.0 &&
+                (q.ltp - brokerLtp).abs() > 0.05 &&
+                !isAnomalousQuote(targetCanon, q.ltp, brokerLtp, prevLtp: brokerLtp) &&
+                ((q.ltp - brokerLtp).abs() / brokerLtp) <= 0.015) {
+              final double inferredScale = brokerPnl / (brokerLtp - avgPrice);
+              if ((inferredScale * netQty) > 0 && inferredScale.abs() <= math.max(5000.0, netQty.abs() * 25.0)) {
+                projPnl = brokerPnl + ((q.ltp - brokerLtp) * inferredScale);
+              }
+            }
+            livePnl += projPnl;
           } else {
             double useLtp = brokerLtp > 0
                 ? brokerLtp

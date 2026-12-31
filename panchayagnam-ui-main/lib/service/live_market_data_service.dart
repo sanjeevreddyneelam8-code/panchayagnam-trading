@@ -86,12 +86,12 @@ class LiveMarketDataService extends ChangeNotifier {
     'ICICIBANK',
   ];
 
-  static const Duration _priorityPollInterval = Duration(milliseconds: 350);
-  static const Duration _quotesPollInterval = Duration(milliseconds: 700);
-  static const Duration _minPriorityCooldown = Duration(milliseconds: 250);
-  static const Duration _minQuotesCooldown = Duration(milliseconds: 500);
-  static const Duration _minCommoditiesCooldown = Duration(milliseconds: 500);
-  static const Duration _minOptionChainCooldown = Duration(milliseconds: 900);
+  static const Duration _priorityPollInterval = Duration(milliseconds: 250);
+  static const Duration _quotesPollInterval = Duration(milliseconds: 450);
+  static const Duration _minPriorityCooldown = Duration(milliseconds: 180);
+  static const Duration _minQuotesCooldown = Duration(milliseconds: 300);
+  static const Duration _minCommoditiesCooldown = Duration(milliseconds: 250);
+  static const Duration _minOptionChainCooldown = Duration(milliseconds: 700);
 
   void setExtraWatchSymbols(Iterable<String> symbols) {
     final next = <String>{};

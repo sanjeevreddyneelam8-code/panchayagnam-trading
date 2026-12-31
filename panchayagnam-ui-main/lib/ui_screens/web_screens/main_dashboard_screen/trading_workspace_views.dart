@@ -4454,116 +4454,34 @@ class ReportsView extends StatefulWidget {
 
 class _ReportsViewState extends State<ReportsView> with SingleTickerProviderStateMixin {
   late TabController _tabController;
-  String _selectedRange = 'FY 2024-25 (YTD)';
-  String _selectedSegment = 'All Segments';
 
-  final List<Map<String, dynamic>> _tradeBook = [
-    {
-      'date': '2024-11-03 14:32:05',
-      'orderId': 'ORD-982141',
-      'account': 'Dhan Master',
-      'symbol': 'NIFTY 24200 CE',
-      'segment': 'NFO OPT',
-      'side': 'BUY',
-      'qty': 200,
-      'price': 135.50,
-      'turnover': 27100.0,
-      'charges': 42.50,
-      'pnl': 6400.00,
-      'latency': '11ms',
-      'status': 'FILLED',
-    },
-    {
-      'date': '2024-11-03 14:32:05',
-      'orderId': 'ORD-982142',
-      'account': 'Angel Child 1',
-      'symbol': 'NIFTY 24200 CE',
-      'segment': 'NFO OPT',
-      'side': 'BUY',
-      'qty': 200,
-      'price': 135.50,
-      'turnover': 27100.0,
-      'charges': 42.50,
-      'pnl': 6400.00,
-      'latency': '14ms',
-      'status': 'FILLED',
-    },
-    {
-      'date': '2024-11-03 14:32:05',
-      'orderId': 'ORD-982143',
-      'account': 'Zerodha Child 2',
-      'symbol': 'NIFTY 24200 CE',
-      'segment': 'NFO OPT',
-      'side': 'BUY',
-      'qty': 400,
-      'price': 135.55,
-      'turnover': 54220.0,
-      'charges': 85.00,
-      'pnl': 12760.00,
-      'latency': '16ms',
-      'status': 'FILLED',
-    },
-    {
-      'date': '2024-11-03 13:15:22',
-      'orderId': 'ORD-981902',
-      'account': 'Dhan Master',
-      'symbol': 'BANKNIFTY 51800 PE',
-      'segment': 'NFO OPT',
-      'side': 'SELL',
-      'qty': 150,
-      'price': 210.40,
-      'turnover': 31560.0,
-      'charges': 48.00,
-      'pnl': 8250.00,
-      'latency': '10ms',
-      'status': 'FILLED',
-    },
-    {
-      'date': '2024-11-03 11:45:10',
-      'orderId': 'ORD-981240',
-      'account': 'Dhan Master',
-      'symbol': 'RELIANCE',
-      'segment': 'NSE EQ',
-      'side': 'BUY',
-      'qty': 50,
-      'price': 2940.00,
-      'turnover': 147000.0,
-      'charges': 58.20,
-      'pnl': 4600.00,
-      'latency': '12ms',
-      'status': 'FILLED',
-    },
-    {
-      'date': '2024-11-03 10:20:44',
-      'orderId': 'ORD-980812',
-      'account': 'Dhan Master',
-      'symbol': 'TCS',
-      'segment': 'NSE EQ',
-      'side': 'BUY',
-      'qty': 30,
-      'price': 4110.00,
-      'turnover': 123300.0,
-      'charges': 52.00,
-      'pnl': 3150.00,
-      'latency': '15ms',
-      'status': 'FILLED',
-    },
-    {
-      'date': '2024-11-03 09:35:12',
-      'orderId': 'ORD-980102',
-      'account': 'Dhan Master',
-      'symbol': 'NIFTY 24300 CE',
-      'segment': 'NFO OPT',
-      'side': 'BUY',
-      'qty': 300,
-      'price': 98.20,
-      'turnover': 29460.0,
-      'charges': 45.00,
-      'pnl': -1860.00,
-      'latency': '11ms',
-      'status': 'FILLED',
-    },
-  ];
+  List<Map<String, dynamic>> _loadLiveTradeBook() {
+    final orders = StrategyEngineService.loadLiveOrders();
+    return orders.map((o) {
+      final qty = ((o['qty'] as num?)?.toInt() ?? 0);
+      final price = ((o['price'] as num?)?.toDouble() ?? (o['exitPrice'] as num?)?.toDouble() ?? (o['entryPrice'] as num?)?.toDouble() ?? 0.0);
+      final pnl = ((o['pnl'] as num?)?.toDouble() ?? 0.0);
+      final turnover = (qty.abs() * price.abs());
+      return <String, dynamic>{
+        'date': (o['time'] ?? o['date'] ?? o['istDate'] ?? '—').toString(),
+        'orderId': (o['orderId'] ?? o['strategyId'] ?? '—').toString(),
+        'account': (o['broker'] ?? o['account'] ?? 'Angel One / Broker').toString(),
+        'symbol': (o['instrument'] ?? o['symbol'] ?? o['strategyName'] ?? '—').toString(),
+        'side': (o['side'] ?? o['action'] ?? 'EXIT').toString(),
+        'qty': qty,
+        'price': price,
+        'turnover': turnover,
+        'pnl': pnl,
+        'status': (o['status'] ?? o['exitReason'] ?? 'FILLED').toString(),
+      };
+    }).toList();
+  }
+
+  String _fmtInr(double val, {bool signed = false}) {
+    final absStr = NumberFormat('#,##,##0.00').format(val.abs());
+    if (!signed) return val < 0 ? '-₹$absStr' : '₹$absStr';
+    return val > 0 ? '+₹$absStr' : (val < 0 ? '-₹$absStr' : '₹0.00');
+  }
 
   @override
   void initState() {
@@ -4579,6 +4497,18 @@ class _ReportsViewState extends State<ReportsView> with SingleTickerProviderStat
 
   @override
   Widget build(BuildContext context) {
+    final engine = CopyTradingEngine()..syncWithStorage();
+    final tradeBook = _loadLiveTradeBook();
+    final double grossTurnover = tradeBook.fold<double>(0.0, (a, b) => a + (b['turnover'] as double));
+    final closedOrders = tradeBook.where((o) => (o['pnl'] as double).abs() > 0.001 || (o['status'] as String).contains('TARGET') || (o['status'] as String).contains('SL') || (o['status'] as String).contains('EXIT') || (o['status'] as String).contains('CLOSE')).toList();
+    final double realizedNetPnl = tradeBook.fold<double>(0.0, (a, b) => a + (b['pnl'] as double));
+    final int wins = closedOrders.where((o) => (o['pnl'] as double) > 0).length;
+    final int losses = closedOrders.where((o) => (o['pnl'] as double) < 0).length;
+    final int decided = wins + losses;
+    final double winRatePct = decided > 0 ? (wins * 100.0 / decided) : 0.0;
+    final double avgTradePnl = decided > 0 ? realizedNetPnl / decided : 0.0;
+    final double estCharges = grossTurnover * 0.0005;
+
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       body: SingleChildScrollView(
@@ -4595,36 +4525,22 @@ class _ReportsViewState extends State<ReportsView> with SingleTickerProviderStat
                     children: [
                       const Text('Reports, Tax P&L & Audit Station', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
                       const SizedBox(height: 4),
-                      Text('Comprehensive execution ledger, SEBI-compliant Tax P&L statements, and latency audits across ${CopyTradingEngine().totalAccountsCount} Brokers.', style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600)),
+                      Text('Live execution ledger and broker audit across ${engine.totalAccountsCount} connected demat(s).', style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600)),
                     ],
                   ),
                 ),
                 OutlinedButton.icon(
                   onPressed: () {
+                    setState(() {});
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Tax P&L Statement (PDF) generated with SEBI schedule breakdown.'), duration: Duration(seconds: 2)),
+                      const SnackBar(content: Text('Refreshed live trade ledger from executed orders.'), duration: Duration(seconds: 2)),
                     );
                   },
-                  icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
-                  label: const Text('Export Tax P&L (PDF)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                  icon: const Icon(Icons.refresh_rounded, size: 16),
+                  label: const Text('Refresh Ledger', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: const Color(0xFF0F172A),
                     side: const BorderSide(color: Color(0xFFCBD5E1)),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                ElevatedButton.icon(
-                  onPressed: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Consolidated Trade Book CSV exported successfully.'), duration: Duration(seconds: 2)),
-                    );
-                  },
-                  icon: const Icon(Icons.file_download_outlined, size: 16, color: Colors.white),
-                  label: const Text('Export Trade Book (CSV)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white)),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF059669),
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
                   ),
@@ -4633,20 +4549,22 @@ class _ReportsViewState extends State<ReportsView> with SingleTickerProviderStat
             ),
             const SizedBox(height: 18),
 
-            // KPI Summary Cards
+            // KPI Summary Cards (Computed 100% from real executed orders)
             LayoutBuilder(
               builder: (context, constraints) {
                 final maxW = constraints.maxWidth;
+                final String winSub = decided > 0 ? '${winRatePct.toStringAsFixed(1)}% Win Rate ($wins/$decided)' : 'No Closed Trades Yet';
+                final String avgSub = '${tradeBook.length} Recorded Order(s)';
                 if (maxW >= 760) {
                   return Row(
                     children: [
-                      Expanded(child: _buildKpiCard('Gross Turnover', '₹1,42,80,500.00', 'Total Traded Volume', Icons.bar_chart_rounded, const Color(0xFF059669))),
+                      Expanded(child: _buildKpiCard('Recorded Turnover', _fmtInr(grossTurnover), 'Executed Order Volume', Icons.bar_chart_rounded, const Color(0xFF059669))),
                       const SizedBox(width: 12),
-                      Expanded(child: _buildKpiCard('Realized Net P&L', '+₹2,84,350.00', '+78.4% Win Rate (87/111)', Icons.trending_up_rounded, const Color(0xFF059669), isProfit: true)),
+                      Expanded(child: _buildKpiCard('Realized Net P&L', _fmtInr(realizedNetPnl, signed: true), winSub, Icons.trending_up_rounded, realizedNetPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626), isProfit: true, isNegative: realizedNetPnl < 0)),
                       const SizedBox(width: 12),
-                      Expanded(child: _buildKpiCard('Total Taxes & Charges', '₹6,420.00', 'STT, Stamp Duty & Brokerage', Icons.receipt_long_rounded, const Color(0xFF64748B))),
+                      Expanded(child: _buildKpiCard('Est. Charges (~0.05%)', _fmtInr(estCharges), 'Exact charges on broker contract note', Icons.receipt_long_rounded, const Color(0xFF64748B))),
                       const SizedBox(width: 12),
-                      Expanded(child: _buildKpiCard('Avg Trade P&L', '+₹3,268.00', 'Profit Factor: 2.84', Icons.speed_rounded, const Color(0xFF10B981), isProfit: true)),
+                      Expanded(child: _buildKpiCard('Avg Closed Trade P&L', _fmtInr(avgTradePnl, signed: true), avgSub, Icons.speed_rounded, avgTradePnl >= 0 ? const Color(0xFF10B981) : const Color(0xFFDC2626), isProfit: true, isNegative: avgTradePnl < 0)),
                     ],
                   );
                 }
@@ -4655,10 +4573,10 @@ class _ReportsViewState extends State<ReportsView> with SingleTickerProviderStat
                   spacing: 10,
                   runSpacing: 10,
                   children: [
-                    SizedBox(width: halfW, child: _buildKpiCard('Gross Turnover', '₹1,42,80,500.00', 'Total Traded Volume', Icons.bar_chart_rounded, const Color(0xFF059669))),
-                    SizedBox(width: halfW, child: _buildKpiCard('Realized Net P&L', '+₹2,84,350.00', '+78.4% Win Rate', Icons.trending_up_rounded, const Color(0xFF059669), isProfit: true)),
-                    SizedBox(width: halfW, child: _buildKpiCard('Total Taxes & Charges', '₹6,420.00', 'STT & Brokerage', Icons.receipt_long_rounded, const Color(0xFF64748B))),
-                    SizedBox(width: halfW, child: _buildKpiCard('Avg Trade P&L', '+₹3,268.00', 'Profit Factor: 2.84', Icons.speed_rounded, const Color(0xFF10B981), isProfit: true)),
+                    SizedBox(width: halfW, child: _buildKpiCard('Recorded Turnover', _fmtInr(grossTurnover), 'Executed Volume', Icons.bar_chart_rounded, const Color(0xFF059669))),
+                    SizedBox(width: halfW, child: _buildKpiCard('Realized Net P&L', _fmtInr(realizedNetPnl, signed: true), winSub, Icons.trending_up_rounded, realizedNetPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626), isProfit: true, isNegative: realizedNetPnl < 0)),
+                    SizedBox(width: halfW, child: _buildKpiCard('Est. Charges', _fmtInr(estCharges), 'Approx. Brokerage & Taxes', Icons.receipt_long_rounded, const Color(0xFF64748B))),
+                    SizedBox(width: halfW, child: _buildKpiCard('Avg Trade P&L', _fmtInr(avgTradePnl, signed: true), avgSub, Icons.speed_rounded, avgTradePnl >= 0 ? const Color(0xFF10B981) : const Color(0xFFDC2626), isProfit: true, isNegative: avgTradePnl < 0)),
                   ],
                 );
               },
@@ -4682,8 +4600,8 @@ class _ReportsViewState extends State<ReportsView> with SingleTickerProviderStat
                 labelStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
                 tabs: const [
                   Tab(text: 'Trade Book & Execution Ledger'),
-                  Tab(text: 'Tax P&L Statement (SEBI Format)'),
-                  Tab(text: 'Multi-Broker Latency & Slippage Audit'),
+                  Tab(text: 'Tax P&L Breakdown (Live)'),
+                  Tab(text: 'Connected Demat Execution Audit'),
                 ],
               ),
             ),
@@ -4695,9 +4613,9 @@ class _ReportsViewState extends State<ReportsView> with SingleTickerProviderStat
               child: TabBarView(
                 controller: _tabController,
                 children: [
-                  _buildTradeBookTab(),
-                  _buildTaxPnlTab(),
-                  _buildLatencyAuditTab(),
+                  _buildTradeBookTab(tradeBook),
+                  _buildTaxPnlTab(tradeBook, realizedNetPnl, estCharges, engine.totalAccountsCount),
+                  _buildLatencyAuditTab(engine),
                 ],
               ),
             ),
@@ -4707,7 +4625,23 @@ class _ReportsViewState extends State<ReportsView> with SingleTickerProviderStat
     );
   }
 
-  Widget _buildTradeBookTab() {
+  Widget _buildTradeBookTab(List<Map<String, dynamic>> tradeBook) {
+    if (tradeBook.isEmpty) {
+      return Container(
+        alignment: Alignment.center,
+        padding: const EdgeInsets.all(24),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+        ),
+        child: const Text(
+          'No live orders executed yet.\nAll orders placed via Auto Trading or Quick Trade will appear here with real P&L.',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 13, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+        ),
+      );
+    }
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -4731,72 +4665,73 @@ class _ReportsViewState extends State<ReportsView> with SingleTickerProviderStat
                       borderRadius: BorderRadius.only(topLeft: Radius.circular(10), topRight: Radius.circular(10)),
                       border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
                     ),
-            child: const Row(
-              children: [
-                Expanded(flex: 3, child: Text('DATE & TIME', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
-                Expanded(flex: 2, child: Text('ORDER ID', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
-                Expanded(flex: 2, child: Text('DEMAT', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
-                Expanded(flex: 3, child: Text('INSTRUMENT', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
-                Expanded(flex: 1, child: Text('SIDE', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
-                Expanded(flex: 2, child: Text('QTY', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
-                Expanded(flex: 2, child: Text('PRICE', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
-                Expanded(flex: 2, child: Text('TURNOVER', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
-                Expanded(flex: 2, child: Text('REALIZED P&L', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
-                Expanded(flex: 1, child: Text('STATUS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)), textAlign: TextAlign.right)),
-              ],
-            ),
-          ),
-          Expanded(
-            child: ListView.separated(
-              itemCount: _tradeBook.length,
-              separatorBuilder: (_, __) => const Divider(height: 1, color: Color(0xFFF1F5F9)),
-              itemBuilder: (ctx, idx) {
-                final t = _tradeBook[idx];
-                final isBuy = t['side'] == 'BUY';
-                final isGreen = (t['pnl'] as double) >= 0;
-
-                return Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  child: Row(
-                    children: [
-                      Expanded(flex: 3, child: Text(t['date'] as String, style: const TextStyle(fontSize: 11.5, color: Color(0xFF334155)))),
-                      Expanded(flex: 2, child: Text(t['orderId'] as String, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)))),
-                      Expanded(flex: 2, child: Text(t['account'] as String, style: const TextStyle(fontSize: 11.5, color: Color(0xFF059669), fontWeight: FontWeight.bold))),
-                      Expanded(flex: 3, child: Text(t['symbol'] as String, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)))),
-                      Expanded(
-                        flex: 1,
-                        child: Text(
-                          t['side'] as String,
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: isBuy ? const Color(0xFF059669) : const Color(0xFFDC2626)),
-                        ),
-                      ),
-                      Expanded(flex: 2, child: Text('${t['qty']} Qty', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700))),
-                      Expanded(flex: 2, child: Text('₹${(t['price'] as double).toStringAsFixed(2)}', style: const TextStyle(fontSize: 11.5))),
-                      Expanded(flex: 2, child: Text('₹${(t['turnover'] as double).toStringAsFixed(0)}', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700))),
-                      Expanded(
-                        flex: 2,
-                        child: Text(
-                          '${isGreen ? '+' : ''}₹${(t['pnl'] as double).toStringAsFixed(2)}',
-                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: isGreen ? const Color(0xFF059669) : const Color(0xFFDC2626)),
-                        ),
-                      ),
-                      Expanded(
-                        flex: 1,
-                        child: Align(
-                          alignment: Alignment.centerRight,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(color: const Color(0xFFECFDF5), borderRadius: BorderRadius.circular(4)),
-                            child: const Text('FILLED', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: Color(0xFF059669))),
-                          ),
-                        ),
-                      ),
-                    ],
+                    child: const Row(
+                      children: [
+                        Expanded(flex: 3, child: Text('DATE & TIME', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                        Expanded(flex: 2, child: Text('ORDER ID', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                        Expanded(flex: 2, child: Text('DEMAT', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                        Expanded(flex: 3, child: Text('INSTRUMENT', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                        Expanded(flex: 1, child: Text('SIDE', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                        Expanded(flex: 2, child: Text('QTY', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                        Expanded(flex: 2, child: Text('PRICE', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                        Expanded(flex: 2, child: Text('TURNOVER', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                        Expanded(flex: 2, child: Text('REALIZED P&L', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)))),
+                        Expanded(flex: 2, child: Text('STATUS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569)), textAlign: TextAlign.right)),
+                      ],
+                    ),
                   ),
-                );
-              },
-            ),
-          ),
+                  Expanded(
+                    child: ListView.separated(
+                      itemCount: tradeBook.length,
+                      separatorBuilder: (_, __) => const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                      itemBuilder: (ctx, idx) {
+                        final t = tradeBook[idx];
+                        final isBuy = (t['side'] as String).toUpperCase().contains('BUY');
+                        final pnlVal = t['pnl'] as double;
+                        final isGreen = pnlVal >= 0;
+
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                          child: Row(
+                            children: [
+                              Expanded(flex: 3, child: Text(t['date'] as String, style: const TextStyle(fontSize: 11.5, color: Color(0xFF334155)), overflow: TextOverflow.ellipsis)),
+                              Expanded(flex: 2, child: Text(t['orderId'] as String, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)), overflow: TextOverflow.ellipsis)),
+                              Expanded(flex: 2, child: Text(t['account'] as String, style: const TextStyle(fontSize: 11.5, color: Color(0xFF059669), fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis)),
+                              Expanded(flex: 3, child: Text(t['symbol'] as String, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)), overflow: TextOverflow.ellipsis)),
+                              Expanded(
+                                flex: 1,
+                                child: Text(
+                                  t['side'] as String,
+                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: isBuy ? const Color(0xFF059669) : const Color(0xFFDC2626)),
+                                ),
+                              ),
+                              Expanded(flex: 2, child: Text('${t['qty']} Qty', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700))),
+                              Expanded(flex: 2, child: Text('₹${(t['price'] as double).toStringAsFixed(2)}', style: const TextStyle(fontSize: 11.5))),
+                              Expanded(flex: 2, child: Text(_fmtInr(t['turnover'] as double), style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700))),
+                              Expanded(
+                                flex: 2,
+                                child: Text(
+                                  _fmtInr(pnlVal, signed: true),
+                                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: isGreen ? const Color(0xFF059669) : const Color(0xFFDC2626)),
+                                ),
+                              ),
+                              Expanded(
+                                flex: 2,
+                                child: Align(
+                                  alignment: Alignment.centerRight,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(color: const Color(0xFFECFDF5), borderRadius: BorderRadius.circular(4)),
+                                    child: Text(t['status'] as String, style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: Color(0xFF059669)), overflow: TextOverflow.ellipsis),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -4806,7 +4741,21 @@ class _ReportsViewState extends State<ReportsView> with SingleTickerProviderStat
     );
   }
 
-  Widget _buildTaxPnlTab() {
+  Widget _buildTaxPnlTab(List<Map<String, dynamic>> tradeBook, double totalPnl, double estCharges, int accCount) {
+    bool isCommodity(String s) {
+      final u = s.toUpperCase();
+      return u.contains('GOLD') || u.contains('SILVER') || u.contains('CRUDE') || u.contains('NATGAS') || u.contains('COPPER') || u.contains('ZINC') || u.contains('MCX');
+    }
+
+    bool isFno(String s) {
+      final u = s.toUpperCase();
+      return u.contains('CE') || u.contains('PE') || u.contains('FUT') || u.contains('NIFTY') || u.contains('SENSEX');
+    }
+
+    final mcxPnl = tradeBook.where((o) => isCommodity(o['symbol'] as String)).fold<double>(0.0, (a, b) => a + (b['pnl'] as double));
+    final fnoPnl = tradeBook.where((o) => !isCommodity(o['symbol'] as String) && isFno(o['symbol'] as String)).fold<double>(0.0, (a, b) => a + (b['pnl'] as double));
+    final eqPnl = totalPnl - mcxPnl - fnoPnl;
+
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFE2E8F0))),
@@ -4815,20 +4764,20 @@ class _ReportsViewState extends State<ReportsView> with SingleTickerProviderStat
         children: [
           Row(
             children: [
-              const Text('SEBI & Income Tax Act Compliant Statement (FY 2024-25)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5, color: Color(0xFF0F172A))),
+              const Text('Realized P&L Segment Breakdown (Current Session / Recorded)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5, color: Color(0xFF0F172A))),
               const Spacer(),
-              Text('Prepared for PAN: ABCDE****F', style: TextStyle(fontSize: 12, color: Colors.grey.shade600, fontWeight: FontWeight.w600)),
+              Text('As of ${StrategyEngineService.todayIstDate()}', style: TextStyle(fontSize: 12, color: Colors.grey.shade600, fontWeight: FontWeight.w600)),
             ],
           ),
           const SizedBox(height: 16),
           Table(
             border: TableBorder.all(color: const Color(0xFFE2E8F0)),
             children: [
-              _buildTableRow('Segment', 'Gross Realized Profit', 'Brokerage / STT / Charges', 'Net Taxable Profit', isHeader: true),
-              _buildTableRow('NSE Equity Delivery (STCG u/s 111A)', '₹1,56,710.00', '₹1,240.00', '+₹1,55,470.00'),
-              _buildTableRow('NSE Intraday Speculative Trading', '₹45,200.00', '₹980.00', '+₹44,220.00'),
-              _buildTableRow('NSE F&O Non-Speculative Business', '₹88,860.00', '₹4,200.00', '+₹84,660.00'),
-              _buildTableRow('Consolidated Total', '₹2,90,770.00', '₹6,420.00', '+₹2,84,350.00', isBold: true),
+              _buildTableRow('Segment', 'Recorded Gross P&L', 'Est. Charges (~0.05%)', 'Net Estimated P&L', isHeader: true),
+              _buildTableRow('MCX Commodity Futures & Options', _fmtInr(mcxPnl, signed: true), 'Per Broker Note', _fmtInr(mcxPnl, signed: true)),
+              _buildTableRow('NSE / BSE Index F&O', _fmtInr(fnoPnl, signed: true), 'Per Broker Note', _fmtInr(fnoPnl, signed: true)),
+              _buildTableRow('NSE Equity Cash / Delivery', _fmtInr(eqPnl, signed: true), 'Per Broker Note', _fmtInr(eqPnl, signed: true)),
+              _buildTableRow('Consolidated Total (${tradeBook.length} orders)', _fmtInr(totalPnl, signed: true), _fmtInr(estCharges), _fmtInr(totalPnl - estCharges, signed: true), isBold: true),
             ],
           ),
           const SizedBox(height: 20),
@@ -4841,7 +4790,7 @@ class _ReportsViewState extends State<ReportsView> with SingleTickerProviderStat
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    'All figures are aggregated across all ${CopyTradingEngine().totalAccountsCount} verified Broker accounts. This statement matches the Annual Information Statement (AIS) and Form 26AS format for direct ITR filing.',
+                    'All P&L figures above are computed strictly from real executed orders across your $accCount connected broker account(s). Official GST/STT contract notes remain available directly inside your broker backoffice.',
                     style: TextStyle(fontSize: 12, color: Colors.grey.shade700, height: 1.4),
                   ),
                 ),
@@ -4870,17 +4819,20 @@ class _ReportsViewState extends State<ReportsView> with SingleTickerProviderStat
     );
   }
 
-  Widget _buildLatencyAuditTab() {
-    final latencies = [
-      {'broker': 'Dhan Pro Master (Equinix Direct)', 'latency': '11 ms', 'rate': 99.9, 'color': const Color(0xFF059669)},
-      {'broker': 'Angel One Child 1', 'latency': '14 ms', 'rate': 99.8, 'color': const Color(0xFF059669)},
-      {'broker': 'Zerodha Child 2', 'latency': '16 ms', 'rate': 99.7, 'color': const Color(0xFF059669)},
-      {'broker': 'AliceBlue Child 3', 'latency': '18 ms', 'rate': 99.5, 'color': const Color(0xFF059669)},
-      {'broker': 'Motilal Oswal Child 4', 'latency': '21 ms', 'rate': 99.4, 'color': const Color(0xFF059669)},
-      {'broker': 'Groww Child 5', 'latency': '22 ms', 'rate': 99.3, 'color': const Color(0xFF059669)},
-      {'broker': 'Fyers Child 6', 'latency': '17 ms', 'rate': 99.6, 'color': const Color(0xFF059669)},
-      {'broker': 'Upstox Child 7', 'latency': '19 ms', 'rate': 99.5, 'color': const Color(0xFF059669)},
-    ];
+  Widget _buildLatencyAuditTab(CopyTradingEngine engine) {
+    final accounts = <Map<String, String>>[];
+    if (engine.hasConnectedAccount && engine.masterAccount.clientId.isNotEmpty && engine.masterAccount.broker != 'NONE') {
+      accounts.add({
+        'label': '${engine.masterAccount.name} (${engine.masterAccount.broker} • ${engine.masterAccount.clientId})',
+        'role': 'MASTER LEADER',
+      });
+    }
+    for (final ch in engine.childAccounts) {
+      accounts.add({
+        'label': '${ch.name} (${ch.broker} • ${ch.clientId})',
+        'role': 'CHILD FOLLOWER',
+      });
+    }
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -4888,43 +4840,50 @@ class _ReportsViewState extends State<ReportsView> with SingleTickerProviderStat
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Multi-Broker API Execution Latency & Parallel Fan-Out SLA', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5, color: Color(0xFF0F172A))),
+          const Text('Connected Demat Accounts & Execution Routing Status', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5, color: Color(0xFF0F172A))),
           const SizedBox(height: 4),
-          Text('Real-time telemetry measured from Panchayagnam Protected Server Gateway to broker exchange endpoints.', style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+          Text('Real-time status of connected broker sessions configured for live execution and SL/Target monitoring.', style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
           const SizedBox(height: 16),
           Expanded(
-            child: ListView.separated(
-              itemCount: latencies.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 10),
-              itemBuilder: (ctx, idx) {
-                final item = latencies[idx];
-                return Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(8), border: Border.all(color: const Color(0xFFE2E8F0))),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.flash_on_rounded, color: Color(0xFFF59E0B), size: 18),
-                      const SizedBox(width: 10),
-                      Expanded(child: Text(item['broker'] as String, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)))),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(color: const Color(0xFFECFDF5), borderRadius: BorderRadius.circular(4)),
-                        child: Text(item['latency'] as String, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF059669))),
-                      ),
-                      const SizedBox(width: 12),
-                      Text('SLA ${item['rate']}%', style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600, fontWeight: FontWeight.w600)),
-                    ],
+            child: accounts.isEmpty
+                ? const Center(
+                    child: Text(
+                      'No demat accounts connected yet.\nConnect Angel One or Motilal Oswal in Parent Children Trading / Account Tools.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 13, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                    ),
+                  )
+                : ListView.separated(
+                    itemCount: accounts.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 10),
+                    itemBuilder: (ctx, idx) {
+                      final item = accounts[idx];
+                      return Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(8), border: Border.all(color: const Color(0xFFE2E8F0))),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.verified_user_rounded, color: Color(0xFF059669), size: 18),
+                            const SizedBox(width: 10),
+                            Expanded(child: Text(item['label']!, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)))),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(color: const Color(0xFFECFDF5), borderRadius: BorderRadius.circular(4)),
+                              child: Text(item['role']!, style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF059669))),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
-                );
-              },
-            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildKpiCard(String title, String val, String sub, IconData icon, Color color, {bool isProfit = false}) {
+  Widget _buildKpiCard(String title, String val, String sub, IconData icon, Color color, {bool isProfit = false, bool isNegative = false}) {
+    final valCol = isProfit ? (isNegative ? const Color(0xFFDC2626) : const Color(0xFF059669)) : const Color(0xFF0F172A);
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFE2E8F0))),
@@ -4939,9 +4898,9 @@ class _ReportsViewState extends State<ReportsView> with SingleTickerProviderStat
             ],
           ),
           const SizedBox(height: 8),
-          Text(val, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: isProfit ? const Color(0xFF059669) : const Color(0xFF0F172A))),
+          Text(val, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: valCol)),
           const SizedBox(height: 2),
-          Text(sub, style: TextStyle(fontSize: 10.5, color: isProfit ? const Color(0xFF059669) : Colors.grey.shade500, fontWeight: isProfit ? FontWeight.w700 : FontWeight.normal)),
+          Text(sub, style: TextStyle(fontSize: 10.5, color: isProfit ? valCol : Colors.grey.shade500, fontWeight: isProfit ? FontWeight.w700 : FontWeight.normal)),
         ],
       ),
     );

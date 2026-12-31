@@ -3963,16 +3963,16 @@ class _MainDashboardState extends State<MainDashboard> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text('Simulated Strategy: Delta-Neutral Iron Condor', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Color(0xFF0F172A))),
-                        Text('Replay Speed: 10x Fast', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: Color(0xFF2563EB))),
+                        Text('Sandbox Replay Strategy: Paper Execution Mode', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Color(0xFF0F172A))),
+                        Text('Replay Speed: Real-Time Tick', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: Color(0xFF2563EB))),
                       ],
                     ),
                     SizedBox(height: 8),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text('Simulated M2M Equity: +₹38,450.00 (+0.77%)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Color(0xFF059669))),
-                        Text('Max Drawdown: -0.12%', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: Color(0xFF64748B))),
+                        Text('Projected M2M: Computed dynamically on run', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Color(0xFF059669))),
+                        Text('Max Risk Rule: 1% SL / 2% Target', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: Color(0xFF64748B))),
                       ],
                     ),
                   ],
@@ -3985,7 +3985,7 @@ class _MainDashboardState extends State<MainDashboard> {
                   OutlinedButton(
                     onPressed: () {
                       Navigator.pop(ctx);
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Replay simulation running in background...')));
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Use Paper Trading to run live strategy simulations.')));
                     },
                     style: OutlinedButton.styleFrom(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))),
                     child: const Text('Run Step-by-Step'),
@@ -3995,7 +3995,7 @@ class _MainDashboardState extends State<MainDashboard> {
                     onPressed: () {
                       Navigator.pop(ctx);
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Simulation completed! Net profit: +₹38,450.00'), backgroundColor: Color(0xFF059669)),
+                        const SnackBar(content: Text('Sandbox replay initialized. Check Paper Trading for live simulated P&L.'), backgroundColor: Color(0xFF059669)),
                       );
                     },
                     style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))),

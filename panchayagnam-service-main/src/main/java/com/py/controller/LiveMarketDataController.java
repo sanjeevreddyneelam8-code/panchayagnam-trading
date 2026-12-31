@@ -264,7 +264,7 @@ public class LiveMarketDataController {
     private final Semaphore growwConcurrencyLimiter = new Semaphore(6);
     private static final long CACHE_TTL_MS = 650L;
     private static final long PRIORITY_CACHE_TTL_MS = 220L;
-    private static final long COMMODITY_CACHE_TTL_MS = 500L;
+    private static final long COMMODITY_CACHE_TTL_MS = 250L;
 
     // MCX commodity active future token cache (refreshed every 6 hours)
     private final Map<String, String[]> mcxTokenCache = new ConcurrentHashMap<>(); // sym -> [token, tradingsymbol]

@@ -2026,7 +2026,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
   void _startLivePnlStream() {
     _livePnlTimer?.cancel();
-    _livePnlTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+    _livePnlTimer = Timer.periodic(const Duration(milliseconds: 1200), (_) {
       if (!mounted) return;
       final svc = LiveMarketDataService();
       svc.setExtraWatchSymbols(_strategies.map(_strategyUnderlying));
@@ -2035,12 +2035,15 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         svc.fetchNow();
         svc.fetchCommoditiesNow();
       }
-      final scanInterval = _autoExecuteArmed ? 6 : 12;
+      final scanInterval = _autoExecuteArmed ? 4 : 10;
       if ((LiveMarketDataService.isAnyIndianMarketOpenNow() || _lastSignalScanAt == null) &&
           (_lastSignalScanAt == null || DateTime.now().difference(_lastSignalScanAt!).inSeconds >= scanInterval)) {
         _refreshLiveSignals();
       }
-      if (!_isPaperView && (_lastBrokerPosSyncAt == null || DateTime.now().difference(_lastBrokerPosSyncAt!).inSeconds >= 4)) {
+      final bool hasOpenLiveTrade = (!_isPaperView && _strategies.any((s) => s.dailyCycleState == 'IN_TRADE')) || _liveBrokerPositions.isNotEmpty;
+      final int brokerSyncMs = hasOpenLiveTrade ? 900 : 4000;
+      if (!_isPaperView &&
+          (_lastBrokerPosSyncAt == null || DateTime.now().difference(_lastBrokerPosSyncAt!).inMilliseconds >= brokerSyncMs)) {
         _refreshLiveBrokerPositions();
       }
       setState(() {});
@@ -5336,10 +5339,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                       ),
                     ];
                   } else {
-                    final algoLivePos = _filteredAlgoLivePositions();
-                    final liveDailyList = StrategyEngineService.computeLiveDailyPnlBreakdown(algoLivePos);
-                    final liveMonthlyList = StrategyEngineService.computePeriodPnlBreakdown('MONTHLY', isPaper: false, liveBrokerPositions: algoLivePos);
-                    final liveYearlyList = StrategyEngineService.computePeriodPnlBreakdown('YEARLY', isPaper: false, liveBrokerPositions: algoLivePos);
+                    final kpiLivePos = _liveBrokerPositions.isNotEmpty ? _liveBrokerPositions : _filteredAlgoLivePositions();
+                    final liveDailyList = StrategyEngineService.computeLiveDailyPnlBreakdown(kpiLivePos);
+                    final liveMonthlyList = StrategyEngineService.computePeriodPnlBreakdown('MONTHLY', isPaper: false, liveBrokerPositions: kpiLivePos);
+                    final liveYearlyList = StrategyEngineService.computePeriodPnlBreakdown('YEARLY', isPaper: false, liveBrokerPositions: kpiLivePos);
                     final todayLiveStr = StrategyEngineService.todayIstDate();
                     final todayLiveRow = liveDailyList.where((d) => d.date == todayLiveStr).firstOrNull;
                     final double todayLivePnl = todayLiveRow?.netPnl ?? totalPnl;
@@ -8608,9 +8611,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           final double scaledCap = hmCaps.capital;
           final double target2Inr = hmCaps.targetInr;
           final double sl1Inr = hmCaps.slInr;
-          final double monthTemplatePct = activeMonthIdx < t.monthlyPnl.length ? t.monthlyPnl[activeMonthIdx] : 3.4;
 
-          // Strictly generate +2.0% Profit OR -1.0% Loss per trading day based on Investment Capital (or actual recorded order P&L if traded)
+          // Strictly display actual recorded/executed order P&L per day (no synthetic/fake P&L)
           final recordedOrders = (_isPaperView ? StrategyEngineService.loadPaperOrders() : StrategyEngineService.loadLiveOrders())
               .where((o) =>
                   (o['strategyName'] ?? '').toString() == t.title ||
@@ -8623,9 +8625,13 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             final dt = DateTime(year, activeMonthIdx + 1, d);
             final bool isWeekend = dt.weekday == DateTime.saturday || dt.weekday == DateTime.sunday;
             final String dateKey = '$year-${(activeMonthIdx + 1).toString().padLeft(2, '0')}-${d.toString().padLeft(2, '0')}';
+            final String ddMmmYyyy = '${d.toString().padLeft(2, '0')}-${shortMonths[activeMonthIdx]}-$year';
             final dayRecorded = recordedOrders.where((o) {
-              final rawTime = (o['istDate'] ?? o['time'] ?? o['createdAt'] ?? '').toString();
-              return rawTime.startsWith(dateKey);
+              final rawDate = (o['date'] ?? o['istDate'] ?? '').toString();
+              final rawTime = (o['time'] ?? o['createdAt'] ?? '').toString();
+              return rawDate.startsWith(dateKey) ||
+                  rawTime.startsWith(dateKey) ||
+                  rawTime.startsWith(ddMmmYyyy);
             }).toList();
             if (dayRecorded.isNotEmpty) {
               final double realInr = dayRecorded.fold<double>(0.0, (a, b) => a + ((b['pnl'] as num?)?.toDouble() ?? 0.0));
@@ -8648,23 +8654,13 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                 note: 'Market Holiday (Weekend)',
               ));
             } else {
-              // Strictly +2.0% profit OR -1.0% loss based on investment capital
-              final int h = (seed * 31 + (activeMonthIdx + 1) * 17 + d * 13) % 100;
-              final int winCutoff = monthTemplatePct < 0
-                  ? 25
-                  : t.winRate.round().clamp(55, 82);
-              final bool isWin = h < winCutoff;
-              final double dayPct = isWin ? 2.0 : -1.0;
-              final double dayInr = isWin ? target2Inr : -sl1Inr;
               dayEntries.add((
                 day: d,
                 isWeekend: false,
-                pct: dayPct,
-                inr: dayInr,
-                trades: 1,
-                note: isWin
-                    ? '+2.0% Target Reached on Investment Capital • Done for Day'
-                    : '-1.0% Stop Loss Exit on Investment Capital • Done for Day',
+                pct: 0.0,
+                inr: 0.0,
+                trades: 0,
+                note: 'No Executed Trades',
               ));
             }
           }
@@ -8673,8 +8669,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           final selectedDt = DateTime(year, activeMonthIdx + 1, selectedDay.clamp(1, totalMonthDays));
           final double computedMonthInr = dayEntries.fold<double>(0.0, (a, b) => a + b.inr);
           final double computedMtdPct = dayEntries.fold<double>(0.0, (a, b) => a + b.pct);
-          final int winDays = dayEntries.where((e) => !e.isWeekend && e.pct > 0).length;
-          final int lossDays = dayEntries.where((e) => !e.isWeekend && e.pct < 0).length;
+          final int winDays = dayEntries.where((e) => !e.isWeekend && e.trades > 0 && e.inr > 0).length;
+          final int lossDays = dayEntries.where((e) => !e.isWeekend && e.trades > 0 && e.inr < 0).length;
 
           return AlertDialog(
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -8693,7 +8689,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '${fullMonths[activeMonthIdx]} $year • Daily (+2% / -1%) & Monthly P&L',
+                        '${fullMonths[activeMonthIdx]} $year • Recorded Daily & Monthly P&L',
                         style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
                       ),
                       Text(
@@ -8807,7 +8803,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                           ],
                         ),
                         Text(
-                          'Daily Rule: +2% (+₹${target2Inr.round()}) / -1% (-₹${sl1Inr.round()})',
+                          'Daily Rule: +2% (+₹${target2Inr.round()}) / -${isMini ? "1.25" : "1"}% (-₹${sl1Inr.round()})',
                           style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Color(0xFF059669)),
                         ),
                       ],
@@ -8844,12 +8840,17 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                       itemBuilder: (_, idx) {
                         final entry = dayEntries[idx];
                         final isSelected = entry.day == selectedDay;
+                        final bool hasTrades = entry.trades > 0;
                         final Color bg = entry.isWeekend
                             ? const Color(0xFFF1F5F9)
-                            : (entry.inr >= 0 ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2));
+                            : (!hasTrades
+                                ? const Color(0xFFF8FAFC)
+                                : (entry.inr >= 0 ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2)));
                         final Color fg = entry.isWeekend
                             ? const Color(0xFF94A3B8)
-                            : (entry.inr >= 0 ? const Color(0xFF065F46) : const Color(0xFFB91C1C));
+                            : (!hasTrades
+                                ? const Color(0xFF64748B)
+                                : (entry.inr >= 0 ? const Color(0xFF065F46) : const Color(0xFFB91C1C)));
                         return InkWell(
                           onTap: () => setDlgState(() => selectedDay = entry.day),
                           borderRadius: BorderRadius.circular(7),
@@ -8860,7 +8861,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                               border: Border.all(
                                 color: isSelected
                                     ? const Color(0xFF059669)
-                                    : (entry.isWeekend ? const Color(0xFFE2E8F0) : fg.withOpacity(0.35)),
+                                    : (entry.isWeekend || !hasTrades ? const Color(0xFFE2E8F0) : fg.withOpacity(0.35)),
                                 width: isSelected ? 2 : 1,
                               ),
                             ),
@@ -8874,7 +8875,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                                 Text(
                                   entry.isWeekend
                                       ? 'HOLIDAY'
-                                      : '${entry.inr >= 0 ? '+' : '-'}₹${NumberFormat('#,##,##0').format(entry.inr.abs().round())}',
+                                      : (!hasTrades
+                                          ? '—'
+                                          : '${entry.inr >= 0 ? '+' : '-'}₹${NumberFormat('#,##,##0').format(entry.inr.abs().round())}'),
                                   style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: fg),
                                 ),
                               ],
@@ -8885,7 +8888,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                     ),
                     const SizedBox(height: 14),
 
-                    // Bottom Dark Block: Monthly Profit & Loss Summary (based on Investment Capital + Daily +2%/-1% rule)
+                    // Bottom Dark Block: Monthly Profit & Loss Summary (Recorded P&L)
                     Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
@@ -8905,12 +8908,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                                 ),
                                 const SizedBox(height: 3),
                                 Text(
-                                  '$winDays Profit Days (+2%) · $lossDays SL Days (-1%) • Capital ₹${NumberFormat('#,##,##0').format(scaledCap.round())} (${activeMult}x)',
+                                  '$winDays Profit Days · $lossDays SL Days • Capital ₹${NumberFormat('#,##,##0').format(scaledCap.round())} (${activeMult}x)',
                                   style: const TextStyle(fontSize: 11, color: Color(0xFFCBD5E1)),
                                 ),
                                 const SizedBox(height: 3),
                                 Text(
-                                  'Selected: ${selectedDay.toString().padLeft(2, '0')} ${shortMonths[activeMonthIdx]} (${weekdayNames[selectedDt.weekday - 1]}) -> ${selectedEntry!.isWeekend ? 'Holiday ₹0' : '${selectedEntry.pct >= 0 ? '+' : ''}${selectedEntry.pct.toStringAsFixed(0)}% (${selectedEntry.inr >= 0 ? '+' : '-'}₹${NumberFormat('#,##,##0').format(selectedEntry.inr.abs().round())})'}',
+                                  'Selected: ${selectedDay.toString().padLeft(2, '0')} ${shortMonths[activeMonthIdx]} (${weekdayNames[selectedDt.weekday - 1]}) -> ${selectedEntry!.isWeekend ? 'Holiday ₹0' : (selectedEntry.trades == 0 ? 'No Executed Trades (₹0)' : '${selectedEntry.pct >= 0 ? '+' : ''}${selectedEntry.pct.toStringAsFixed(2)}% (${selectedEntry.inr >= 0 ? '+' : '-'}₹${NumberFormat('#,##,##0').format(selectedEntry.inr.abs().round())})')}',
                                   style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFFA7F3D0)),
                                 ),
                               ],
@@ -9061,7 +9064,14 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                 ),
               ),
               OutlinedButton.icon(
-                onPressed: _isScanningSignals ? null : _refreshLiveSignals,
+                onPressed: _isScanningSignals
+                    ? null
+                    : () async {
+                        await _refreshLiveSignals();
+                        if (!_isPaperView) {
+                          await _refreshLiveBrokerPositions();
+                        }
+                      },
                 icon: _isScanningSignals
                     ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF047857)))
                     : const Icon(Icons.refresh_rounded, size: 16),
@@ -9150,6 +9160,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                                 StrategyEngineService.clearPaperOrders();
                               } else {
                                 StrategyEngineService.clearLiveOrders();
+                                _refreshLiveBrokerPositions();
                               }
                               _executionLogs.clear();
                               setState(() => _reloadStrategiesFromStorage());
@@ -9474,7 +9485,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                             child: Text(
                               row.closedTrades > 0
                                   ? '${row.wins}W/${row.losses}L (${row.winRatePct.toStringAsFixed(0)}%)'
-                                  : '${row.totalTrades} open • ${row.winRatePct.toStringAsFixed(0)}% hist',
+                                  : (row.totalTrades > 0
+                                      ? '${row.totalTrades} open'
+                                      : '0 trades (${row.winRatePct.toStringAsFixed(0)}% est)'),
                               style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
                             ),
                           ),
