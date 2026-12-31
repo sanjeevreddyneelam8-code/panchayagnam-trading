@@ -311,7 +311,18 @@ class StrategyEngineService {
   static Timer? _syncPushTimer;
   static DateTime? _lastServerSyncAt;
   static bool _syncFetchInFlight = false;
+  static bool _syncPushInFlight = false;
+  static bool _pushQueued = false;
+  static bool _hasPendingLocalSync = false;
+  static int _mutationSeq = 0;
   static bool _isApplyingServerState = false;
+  static final Set<String> _dirtyLiveUpserts = <String>{};
+  static final Set<String> _dirtyLiveDeletes = <String>{};
+  static final Set<String> _dirtyPaperUpserts = <String>{};
+  static final Set<String> _dirtyPaperDeletes = <String>{};
+  static bool _dirtyPaperPositions = false;
+  static bool _dirtyLiveOrders = false;
+  static bool _dirtyPaperOrders = false;
 
   static String get _syncTsKey {
     final uid = CopyTradingEngine.currentPyUserId();
@@ -484,7 +495,12 @@ class StrategyEngineService {
   static void _writeOrderList(String key, List<Map<String, dynamic>> items) {
     try {
       html.window.localStorage[key] = jsonEncode(items.take(500).toList());
-      _scheduleServerPush();
+      if (key == _liveOrdersKey) {
+        _dirtyLiveOrders = true;
+      } else if (key == _paperOrdersKey) {
+        _dirtyPaperOrders = true;
+      }
+      _scheduleServerPush(immediate: true);
     } catch (_) {}
   }
 
@@ -672,7 +688,10 @@ class StrategyEngineService {
   static void _writePaperPositions(List<Map<String, dynamic>> items) {
     try {
       html.window.localStorage[_paperPositionsKey] = jsonEncode(items);
-      _scheduleServerPush();
+      _dirtyPaperPositions = true;
+      _hasPendingLocalSync = true;
+      _mutationSeq++;
+      _scheduleServerPush(immediate: true);
     } catch (_) {}
   }
 
@@ -974,8 +993,19 @@ class StrategyEngineService {
   }
 
   static Future<void> syncForCurrentUser() async {
+    _syncPushTimer?.cancel();
     _lastServerSyncAt = null;
     _syncFetchInFlight = false;
+    _syncPushInFlight = false;
+    _pushQueued = false;
+    _hasPendingLocalSync = false;
+    _dirtyLiveUpserts.clear();
+    _dirtyLiveDeletes.clear();
+    _dirtyPaperUpserts.clear();
+    _dirtyPaperDeletes.clear();
+    _dirtyPaperPositions = false;
+    _dirtyLiveOrders = false;
+    _dirtyPaperOrders = false;
     _lastKnownServerTs = 0;
     _lastKnownServerArmedLiveTs = 0;
     _lastKnownServerArmedPaperTs = 0;
@@ -988,6 +1018,16 @@ class StrategyEngineService {
     _syncPushTimer?.cancel();
     _lastServerSyncAt = null;
     _syncFetchInFlight = false;
+    _syncPushInFlight = false;
+    _pushQueued = false;
+    _hasPendingLocalSync = false;
+    _dirtyLiveUpserts.clear();
+    _dirtyLiveDeletes.clear();
+    _dirtyPaperUpserts.clear();
+    _dirtyPaperDeletes.clear();
+    _dirtyPaperPositions = false;
+    _dirtyLiveOrders = false;
+    _dirtyPaperOrders = false;
     _lastKnownServerTs = 0;
     _lastKnownServerArmedLiveTs = 0;
     _lastKnownServerArmedPaperTs = 0;
@@ -998,7 +1038,35 @@ class StrategyEngineService {
     _bumpRevision();
   }
 
+  static void _markDirtyUpserts(Iterable<String> ids, {required bool isPaper, bool immediate = false}) {
+    if (_isApplyingServerState) return;
+    final ups = isPaper ? _dirtyPaperUpserts : _dirtyLiveUpserts;
+    final dels = isPaper ? _dirtyPaperDeletes : _dirtyLiveDeletes;
+    for (final id in ids) {
+      if (id.isNotEmpty) {
+        ups.add(id);
+        dels.remove(id);
+      }
+    }
+    _hasPendingLocalSync = true;
+    _mutationSeq++;
+    _scheduleServerPush(immediate: immediate);
+  }
+
+  static void _markDirtyDelete(String id, {required bool isPaper}) {
+    if (_isApplyingServerState || id.isEmpty) return;
+    final ups = isPaper ? _dirtyPaperUpserts : _dirtyLiveUpserts;
+    final dels = isPaper ? _dirtyPaperDeletes : _dirtyLiveDeletes;
+    ups.remove(id);
+    dels.add(id);
+    _hasPendingLocalSync = true;
+    _mutationSeq++;
+    _scheduleServerPush(immediate: true);
+  }
+
   static void notifyWorkspaceMutated({bool immediate = false}) {
+    _hasPendingLocalSync = true;
+    _mutationSeq++;
     _scheduleServerPush(immediate: immediate);
   }
 
@@ -1007,78 +1075,281 @@ class StrategyEngineService {
     try {
       final token = (html.window.sessionStorage['auth_token'] ?? '').trim();
       if (token.isEmpty) return;
-      final nowMs = math.max(DateTime.now().millisecondsSinceEpoch, _lastKnownServerTs + 5);
+      _hasPendingLocalSync = true;
+      final nowMs = math.max(DateTime.now().millisecondsSinceEpoch, _lastKnownServerTs + 15);
       _syncPushTimer?.cancel();
       if (immediate) {
         unawaited(pushStateToServer(updatedAtMs: nowMs, forceReset: forceReset));
       } else {
-        _syncPushTimer = Timer(const Duration(milliseconds: 650), () {
+        _syncPushTimer = Timer(const Duration(milliseconds: 500), () {
           unawaited(pushStateToServer(updatedAtMs: nowMs, forceReset: forceReset));
         });
       }
     } catch (_) {}
   }
 
+  static String _mergeStrategyJsonStrings(
+    String localRaw,
+    dynamic serverRawVal,
+    Set<String> upserts,
+    Set<String> deletes,
+  ) {
+    final List<Map<String, dynamic>> localList = [];
+    final List<Map<String, dynamic>> serverList = [];
+    try {
+      final dec = jsonDecode(localRaw);
+      if (dec is List) {
+        for (final e in dec) {
+          if (e is Map) localList.add(Map<String, dynamic>.from(e));
+        }
+      }
+    } catch (_) {}
+    if (serverRawVal is String && serverRawVal.isNotEmpty) {
+      try {
+        final dec = jsonDecode(serverRawVal);
+        if (dec is List) {
+          for (final e in dec) {
+            if (e is Map) serverList.add(Map<String, dynamic>.from(e));
+          }
+        }
+      } catch (_) {}
+    }
+
+    final Map<String, Map<String, dynamic>> localById = {
+      for (final m in localList)
+        if ((m['id'] ?? '').toString().isNotEmpty) (m['id'] ?? '').toString(): m,
+    };
+
+    // Start from server list, removing explicit local deletes and applying dirty local updates
+    final Map<String, Map<String, dynamic>> mergedById = {};
+    final List<String> orderIds = [];
+    void putItem(Map<String, dynamic> m, {bool prepend = false}) {
+      final id = (m['id'] ?? '').toString();
+      if (id.isEmpty || deletes.contains(id)) return;
+      final isNew = !mergedById.containsKey(id);
+      mergedById[id] = m;
+      if (isNew) {
+        if (prepend) {
+          orderIds.insert(0, id);
+        } else {
+          orderIds.add(id);
+        }
+      }
+    }
+
+    // Put newly created/updated dirty items first so deploys appear at the top cleanly
+    for (final m in localList) {
+      final id = (m['id'] ?? '').toString();
+      if (upserts.contains(id)) {
+        putItem(m, prepend: true);
+      }
+    }
+    // Keep server items that aren't deleted or overridden by dirty upserts
+    for (final m in serverList) {
+      final id = (m['id'] ?? '').toString();
+      if (!mergedById.containsKey(id)) {
+        putItem(m);
+      }
+    }
+    // Also preserve any remaining local items when server had empty list
+    if (serverList.isEmpty) {
+      for (final m in localList) {
+        final id = (m['id'] ?? '').toString();
+        if (!mergedById.containsKey(id)) {
+          putItem(m);
+        }
+      }
+    }
+    final result = [for (final id in orderIds) mergedById[id]!];
+    return jsonEncode(result);
+  }
+
+  static String _mergeOrderJsonStrings(String localRaw, dynamic serverRawVal) {
+    final List<Map<String, dynamic>> merged = [];
+    final Set<String> seen = {};
+    void addFromRaw(dynamic raw) {
+      if (raw is! String || raw.isEmpty) return;
+      try {
+        final dec = jsonDecode(raw);
+        if (dec is! List) return;
+        for (final e in dec) {
+          if (e is! Map) continue;
+          final m = Map<String, dynamic>.from(e);
+          final key = '${m['id'] ?? ''}|${m['orderId'] ?? ''}|${m['timestamp'] ?? ''}|${m['symbol'] ?? ''}|${m['status'] ?? ''}';
+          if (seen.add(key)) merged.add(m);
+        }
+      } catch (_) {}
+    }
+
+    addFromRaw(localRaw);
+    addFromRaw(serverRawVal);
+    return jsonEncode(merged.take(500).toList());
+  }
+
   static Future<void> pushStateToServer({int? updatedAtMs, bool forceReset = false}) async {
+    if (_syncPushInFlight) {
+      _pushQueued = true;
+      return;
+    }
+    _syncPushInFlight = true;
     try {
       final token = (html.window.sessionStorage['auth_token'] ?? '').trim();
       if (token.isEmpty) return;
-      final ts = updatedAtMs ?? math.max(DateTime.now().millisecondsSinceEpoch, _lastKnownServerTs + 5);
-      final int localArmedLiveTs = int.tryParse(html.window.localStorage[_armedLiveTsKey] ?? '') ?? 0;
-      final int localArmedPaperTs = int.tryParse(html.window.localStorage[_armedPaperTsKey] ?? '') ?? 0;
-      final bool useServerLiveArmed = !forceReset && _lastKnownServerArmedLive != null && _lastKnownServerArmedLiveTs > localArmedLiveTs;
-      final bool useServerPaperArmed = !forceReset && _lastKnownServerArmedPaper != null && _lastKnownServerArmedPaperTs > localArmedPaperTs;
 
-      final payload = <String, dynamic>{
-        'updatedAtMs': ts,
-        if (forceReset) 'forceReset': true,
-        'liveStrategies': html.window.localStorage[_storageKey] ?? '[]',
-        'paperStrategies': html.window.localStorage[_paperStrategiesKey] ?? '[]',
-        'paperPositions': html.window.localStorage[_paperPositionsKey] ?? '[]',
-        'paperOrders': html.window.localStorage[_paperOrdersKey] ?? '[]',
-        'liveOrders': html.window.localStorage[_liveOrdersKey] ?? '[]',
-        'armedLive': useServerLiveArmed ? _lastKnownServerArmedLive! : (html.window.localStorage[_armedKey] == 'true'),
-        'armedPaper': useServerPaperArmed ? _lastKnownServerArmedPaper! : (html.window.localStorage[_paperArmedKey] == 'true'),
-        'armedLiveUpdatedAtMs': useServerLiveArmed ? _lastKnownServerArmedLiveTs : localArmedLiveTs,
-        'armedPaperUpdatedAtMs': useServerPaperArmed ? _lastKnownServerArmedPaperTs : localArmedPaperTs,
-        'paperMode': html.window.localStorage[_paperModeKey] == 'true',
-        if ((html.window.localStorage['py_custom_indicators_v1'] ?? '').isNotEmpty)
-          'chartCustomIndicators': html.window.localStorage['py_custom_indicators_v1'],
-        if ((html.window.localStorage['py_marketplace_scripts_v1'] ?? '').isNotEmpty)
-          'chartMarketplaceScripts': html.window.localStorage['py_marketplace_scripts_v1'],
-      };
-      final resp = await http
-          .put(
-            Uri.parse('${ApiUrls.baseUrl}/api/v1/user/algo-state'),
-            headers: AuthHeaderHelper.getHeaders(),
-            body: jsonEncode(payload),
-          )
-          .timeout(const Duration(seconds: 8));
-      if (resp.statusCode == 200) {
-        final dec = jsonDecode(resp.body);
-        if (dec is Map && dec['ignoredStale'] == true) {
-          final int serverTopTs = (dec['updatedAtMs'] as num?)?.toInt() ?? ts;
-          _lastKnownServerTs = serverTopTs;
-          if (forceReset) {
-            payload['updatedAtMs'] = serverTopTs + 15;
-            await http.put(
+      for (int attempt = 0; attempt < 3; attempt++) {
+        final int startSeq = _mutationSeq;
+        final snapLiveUps = Set<String>.from(_dirtyLiveUpserts);
+        final snapLiveDels = Set<String>.from(_dirtyLiveDeletes);
+        final snapPaperUps = Set<String>.from(_dirtyPaperUpserts);
+        final snapPaperDels = Set<String>.from(_dirtyPaperDeletes);
+        final snapPaperPos = _dirtyPaperPositions;
+        final snapLiveOrd = _dirtyLiveOrders;
+        final snapPaperOrd = _dirtyPaperOrders;
+
+        Map<String, dynamic> srvState = {};
+        int srvTs = _lastKnownServerTs;
+        if (!forceReset) {
+          try {
+            final getResp = await http
+                .get(
+                  Uri.parse('${ApiUrls.baseUrl}/api/v1/user/algo-state'),
+                  headers: AuthHeaderHelper.getHeaders(),
+                )
+                .timeout(const Duration(seconds: 8));
+            if (getResp.statusCode == 200) {
+              final gDec = jsonDecode(getResp.body);
+              if (gDec is Map && gDec['status'] == 'SUCCESS') {
+                srvTs = (gDec['updatedAtMs'] as num?)?.toInt() ?? srvTs;
+                if (srvTs > _lastKnownServerTs) _lastKnownServerTs = srvTs;
+                if (gDec['state'] is Map) {
+                  srvState = Map<String, dynamic>.from(gDec['state'] as Map);
+                }
+              }
+            }
+          } catch (_) {}
+        }
+
+        final String localLiveStr = html.window.localStorage[_storageKey] ?? '[]';
+        final String localPaperStr = html.window.localStorage[_paperStrategiesKey] ?? '[]';
+        final String localPaperPosStr = html.window.localStorage[_paperPositionsKey] ?? '[]';
+        final String localPaperOrdStr = html.window.localStorage[_paperOrdersKey] ?? '[]';
+        final String localLiveOrdStr = html.window.localStorage[_liveOrdersKey] ?? '[]';
+
+        final String mergedLiveStr = forceReset
+            ? localLiveStr
+            : _mergeStrategyJsonStrings(localLiveStr, srvState['liveStrategies'], snapLiveUps, snapLiveDels);
+        final String mergedPaperStr = forceReset
+            ? localPaperStr
+            : _mergeStrategyJsonStrings(localPaperStr, srvState['paperStrategies'], snapPaperUps, snapPaperDels);
+        final String mergedLiveOrdStr = forceReset
+            ? localLiveOrdStr
+            : _mergeOrderJsonStrings(localLiveOrdStr, srvState['liveOrders']);
+        final String mergedPaperOrdStr = forceReset
+            ? localPaperOrdStr
+            : _mergeOrderJsonStrings(localPaperOrdStr, srvState['paperOrders']);
+        final String mergedPaperPosStr = (forceReset || snapPaperPos || srvState['paperPositions'] is! String)
+            ? localPaperPosStr
+            : (srvState['paperPositions'] as String);
+
+        final int ts = math.max(
+          DateTime.now().millisecondsSinceEpoch,
+          math.max(updatedAtMs ?? 0, math.max(_lastKnownServerTs, srvTs)) + 25,
+        );
+        final int localArmedLiveTs = int.tryParse(html.window.localStorage[_armedLiveTsKey] ?? '') ?? 0;
+        final int localArmedPaperTs = int.tryParse(html.window.localStorage[_armedPaperTsKey] ?? '') ?? 0;
+        final int srvArmedLiveTs = (srvState['armedLiveUpdatedAtMs'] as num?)?.toInt() ?? srvTs;
+        final int srvArmedPaperTs = (srvState['armedPaperUpdatedAtMs'] as num?)?.toInt() ?? srvTs;
+        final bool useServerLiveArmed = !forceReset && srvState['armedLive'] is bool && srvArmedLiveTs > localArmedLiveTs;
+        final bool useServerPaperArmed = !forceReset && srvState['armedPaper'] is bool && srvArmedPaperTs > localArmedPaperTs;
+
+        final payload = <String, dynamic>{
+          'updatedAtMs': ts,
+          if (forceReset) 'forceReset': true,
+          'liveStrategies': mergedLiveStr,
+          'paperStrategies': mergedPaperStr,
+          'paperPositions': mergedPaperPosStr,
+          'paperOrders': mergedPaperOrdStr,
+          'liveOrders': mergedLiveOrdStr,
+          'armedLive': useServerLiveArmed ? (srvState['armedLive'] as bool) : (html.window.localStorage[_armedKey] == 'true'),
+          'armedPaper': useServerPaperArmed ? (srvState['armedPaper'] as bool) : (html.window.localStorage[_paperArmedKey] == 'true'),
+          'armedLiveUpdatedAtMs': useServerLiveArmed ? srvArmedLiveTs : localArmedLiveTs,
+          'armedPaperUpdatedAtMs': useServerPaperArmed ? srvArmedPaperTs : localArmedPaperTs,
+          'paperMode': html.window.localStorage[_paperModeKey] == 'true',
+          if ((html.window.localStorage['py_custom_indicators_v1'] ?? '').isNotEmpty)
+            'chartCustomIndicators': html.window.localStorage['py_custom_indicators_v1'],
+          if ((html.window.localStorage['py_marketplace_scripts_v1'] ?? '').isNotEmpty)
+            'chartMarketplaceScripts': html.window.localStorage['py_marketplace_scripts_v1'],
+        };
+
+        final resp = await http
+            .put(
               Uri.parse('${ApiUrls.baseUrl}/api/v1/user/algo-state'),
               headers: AuthHeaderHelper.getHeaders(),
               body: jsonEncode(payload),
-            );
-          } else {
-            unawaited(syncFromServer(force: true));
+            )
+            .timeout(const Duration(seconds: 8));
+        if (resp.statusCode == 200) {
+          final dec = jsonDecode(resp.body);
+          if (dec is Map && dec['ignoredStale'] == true) {
+            final int serverTopTs = (dec['updatedAtMs'] as num?)?.toInt() ?? ts;
+            _lastKnownServerTs = math.max(_lastKnownServerTs, serverTopTs);
+            updatedAtMs = serverTopTs + 30;
+            continue;
           }
-          return;
+          _lastKnownServerTs = ts;
+          html.window.localStorage[_syncTsKey] = ts.toString();
+
+          if (!forceReset && _mutationSeq == startSeq) {
+            final bool mergedChanged = mergedLiveStr != localLiveStr ||
+                mergedPaperStr != localPaperStr ||
+                (snapLiveOrd && mergedLiveOrdStr != localLiveOrdStr) ||
+                (snapPaperOrd && mergedPaperOrdStr != localPaperOrdStr) ||
+                (!snapPaperPos && mergedPaperPosStr != localPaperPosStr);
+            if (mergedChanged) {
+              _isApplyingServerState = true;
+              try {
+                html.window.localStorage[_storageKey] = mergedLiveStr;
+                html.window.localStorage[_paperStrategiesKey] = mergedPaperStr;
+                html.window.localStorage[_liveOrdersKey] = mergedLiveOrdStr;
+                html.window.localStorage[_paperOrdersKey] = mergedPaperOrdStr;
+                html.window.localStorage[_paperPositionsKey] = mergedPaperPosStr;
+              } finally {
+                _isApplyingServerState = false;
+              }
+              _bumpRevision();
+            }
+            _dirtyLiveUpserts.removeAll(snapLiveUps);
+            _dirtyLiveDeletes.removeAll(snapLiveDels);
+            _dirtyPaperUpserts.removeAll(snapPaperUps);
+            _dirtyPaperDeletes.removeAll(snapPaperDels);
+            if (snapPaperPos) _dirtyPaperPositions = false;
+            if (snapLiveOrd) _dirtyLiveOrders = false;
+            if (snapPaperOrd) _dirtyPaperOrders = false;
+            _hasPendingLocalSync = _dirtyLiveUpserts.isNotEmpty ||
+                _dirtyLiveDeletes.isNotEmpty ||
+                _dirtyPaperUpserts.isNotEmpty ||
+                _dirtyPaperDeletes.isNotEmpty ||
+                _dirtyPaperPositions;
+          } else if (_mutationSeq != startSeq) {
+            _pushQueued = true;
+          } else {
+            _hasPendingLocalSync = false;
+          }
+          break;
         }
-        _lastKnownServerTs = ts;
-        html.window.localStorage[_syncTsKey] = ts.toString();
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _syncPushInFlight = false;
+      if (_pushQueued) {
+        _pushQueued = false;
+        unawaited(pushStateToServer());
+      }
+    }
   }
 
   static Future<void> syncFromServer({bool force = false}) async {
-    if (_syncFetchInFlight) return;
+    if (_syncFetchInFlight || _syncPushInFlight || _hasPendingLocalSync) return;
     try {
       final token = (html.window.sessionStorage['auth_token'] ?? '').trim();
       if (token.isEmpty) return;
@@ -1330,7 +1601,8 @@ class StrategyEngineService {
       }
     }
     if (updated) {
-      _writeStrategiesRaw(list, isPaper: isPaper);
+      _markDirtyUpserts([strategyId], isPaper: isPaper, immediate: true);
+      _writeStrategiesRaw(list, isPaper: isPaper, immediate: true);
       _bumpRevision();
     }
   }
@@ -1358,15 +1630,15 @@ class StrategyEngineService {
         targetPct: 2.0,
         stopLossPct: 1.0,
       );
-      if (s.targetPct != 2.0 ||
-          s.stopLossPct != 1.0 ||
-          (s.dailyTargetInr - caps.targetInr).abs() > 1.0 ||
-          (s.dailyMaxLossInr - caps.slInr).abs() > 1.0) {
+      if (s.targetPct <= 0 ||
+          s.stopLossPct <= 0 ||
+          s.dailyTargetInr <= 0 ||
+          s.dailyMaxLossInr <= 0) {
         s = s.copyWith(
-          targetPct: 2.0,
-          stopLossPct: 1.0,
-          dailyTargetInr: caps.targetInr,
-          dailyMaxLossInr: caps.slInr,
+          targetPct: s.targetPct > 0 ? s.targetPct : 2.0,
+          stopLossPct: s.stopLossPct > 0 ? s.stopLossPct : 1.0,
+          dailyTargetInr: s.dailyTargetInr > 0 ? s.dailyTargetInr : caps.targetInr,
+          dailyMaxLossInr: s.dailyMaxLossInr > 0 ? s.dailyMaxLossInr : caps.slInr,
         );
         changed = true;
       }
@@ -1392,11 +1664,11 @@ class StrategyEngineService {
     return out;
   }
 
-  static void _writeStrategiesRaw(List<SavedAlgoStrategyRecord> list, {bool isPaper = false}) {
+  static void _writeStrategiesRaw(List<SavedAlgoStrategyRecord> list, {bool isPaper = false, bool immediate = false}) {
     try {
       html.window.localStorage[isPaper ? _paperStrategiesKey : _storageKey] =
           jsonEncode(list.map((e) => e.toJson()).toList());
-      _scheduleServerPush();
+      _scheduleServerPush(immediate: immediate);
     } catch (_) {}
   }
 
@@ -1404,7 +1676,8 @@ class StrategyEngineService {
     final existing = loadSavedStrategies(isPaper: isPaper)
       ..removeWhere((s) => s.id == record.id || s.name.toLowerCase() == record.name.toLowerCase());
     existing.insert(0, record);
-    _writeStrategiesRaw(existing, isPaper: isPaper);
+    _markDirtyUpserts([record.id], isPaper: isPaper, immediate: true);
+    _writeStrategiesRaw(existing, isPaper: isPaper, immediate: true);
     ensurePnlMonitorRunning();
     _bumpRevision();
   }
@@ -1471,7 +1744,8 @@ class StrategyEngineService {
       }
     }
     if (changed) {
-      _writeStrategiesRaw(existing, isPaper: isPaper);
+      _markDirtyUpserts([id], isPaper: isPaper, immediate: true);
+      _writeStrategiesRaw(existing, isPaper: isPaper, immediate: true);
       _bumpRevision();
     }
   }
@@ -1489,7 +1763,8 @@ class StrategyEngineService {
       }
     }
     if (changed) {
-      _writeStrategiesRaw(existing, isPaper: isPaper);
+      _markDirtyUpserts([id], isPaper: isPaper, immediate: true);
+      _writeStrategiesRaw(existing, isPaper: isPaper, immediate: true);
       _bumpRevision();
     }
   }
@@ -1516,7 +1791,8 @@ class StrategyEngineService {
       }
     }
     if (changed) {
-      _writeStrategiesRaw(existing, isPaper: isPaper);
+      _markDirtyUpserts([id], isPaper: isPaper, immediate: true);
+      _writeStrategiesRaw(existing, isPaper: isPaper, immediate: true);
       ensurePnlMonitorRunning();
       _bumpRevision();
     }
@@ -1559,7 +1835,8 @@ class StrategyEngineService {
       }
     }
     if (changed) {
-      _writeStrategiesRaw(existing, isPaper: isPaper);
+      _markDirtyUpserts([id], isPaper: isPaper, immediate: true);
+      _writeStrategiesRaw(existing, isPaper: isPaper, immediate: true);
       _bumpRevision();
     }
   }
@@ -1569,7 +1846,7 @@ class StrategyEngineService {
     if (canon.isEmpty) return;
     final today = todayIstDate();
     final existing = loadSavedStrategies(isPaper: isPaper);
-    bool changed = false;
+    final List<String> changedIds = [];
     for (int i = 0; i < existing.length; i++) {
       final s = existing[i];
       final sCanon = canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument);
@@ -1581,11 +1858,12 @@ class StrategyEngineService {
           activeSymbol: '',
           realizedTodayPnl: pnl ?? s.realizedTodayPnl,
         );
-        changed = true;
+        changedIds.add(s.id);
       }
     }
-    if (changed) {
-      _writeStrategiesRaw(existing, isPaper: isPaper);
+    if (changedIds.isNotEmpty) {
+      _markDirtyUpserts(changedIds, isPaper: isPaper, immediate: true);
+      _writeStrategiesRaw(existing, isPaper: isPaper, immediate: true);
       _bumpRevision();
     }
   }
@@ -1596,7 +1874,7 @@ class StrategyEngineService {
     } catch (_) {}
     final today = todayIstDate();
     final existing = loadSavedStrategies(isPaper: isPaper);
-    bool changed = false;
+    final List<String> changedIds = [];
     for (int i = 0; i < existing.length; i++) {
       final s = existing[i];
       if (s.status == 'RUNNING' || s.dailyCycleState == 'IN_TRADE') {
@@ -1607,11 +1885,12 @@ class StrategyEngineService {
           dailyExitReason: reason,
           activeSymbol: '',
         );
-        changed = true;
+        changedIds.add(s.id);
       }
     }
-    if (changed) {
-      _writeStrategiesRaw(existing, isPaper: isPaper);
+    if (changedIds.isNotEmpty) {
+      _markDirtyUpserts(changedIds, isPaper: isPaper, immediate: true);
+      _writeStrategiesRaw(existing, isPaper: isPaper, immediate: true);
     }
     if (isPaper) {
       _writePaperPositions([]);
@@ -1621,9 +1900,11 @@ class StrategyEngineService {
 
   static void removeStrategy(String id, {bool isPaper = false}) {
     final existing = loadSavedStrategies(isPaper: isPaper)..removeWhere((s) => s.id == id);
-    _writeStrategiesRaw(existing, isPaper: isPaper);
+    _markDirtyDelete(id, isPaper: isPaper);
+    _writeStrategiesRaw(existing, isPaper: isPaper, immediate: true);
     if (isPaper) {
       final papers = loadPaperPositions()..removeWhere((p) => p['strategyId'] == id);
+      _dirtyPaperPositions = true;
       _writePaperPositions(papers);
     }
     _inFlightStrategyIds.remove(id);
