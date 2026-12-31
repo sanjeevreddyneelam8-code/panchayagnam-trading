@@ -1662,6 +1662,11 @@ class StrategyEngineService {
         s = s.copyWith(qty: 10 * mult);
         changed = true;
       }
+      final cleanedRule = sanitizeIndicatorRuleText(s.indicatorRule);
+      if (cleanedRule != s.indicatorRule) {
+        s = s.copyWith(indicatorRule: cleanedRule);
+        changed = true;
+      }
       final double effTgtPct = s.targetPct > 0 ? s.targetPct : 2.0;
       final double effSlPct = (isMini && (s.stopLossPct <= 0 || s.stopLossPct == 1.0))
           ? 1.25
@@ -1739,12 +1744,46 @@ class StrategyEngineService {
     return out;
   }
 
+  static String sanitizeIndicatorRuleText(String rawRule) {
+    // Collapse any accidentally repeated trailing Target/SL segments cleanly
+    final dupPat = RegExp(r'(?:\s*[•·]\s*2\.0%\s*Target\s*\(\+₹\d+\)\s*[•·]\s*1\.0%\s*SL\s*\(-₹\d+\))+', caseSensitive: false);
+    final m = dupPat.firstMatch(rawRule);
+    if (m != null) {
+      final before = rawRule.substring(0, m.start).trim();
+      final after = rawRule.substring(m.end).trim();
+      final clean = '$before${after.isNotEmpty ? " $after" : ""}'.trim();
+      return clean.isNotEmpty ? clean : rawRule;
+    }
+    return rawRule;
+  }
+
   static void _writeStrategiesRaw(List<SavedAlgoStrategyRecord> list, {bool isPaper = false, bool immediate = false}) {
     try {
       html.window.localStorage[isPaper ? _paperStrategiesKey : _storageKey] =
           jsonEncode(list.map((e) => e.toJson()).toList());
       _scheduleServerPush(immediate: immediate);
     } catch (_) {}
+  }
+
+  /// Persists background UI schema migrations quietly without bumping revision (prevents listener recursion).
+  static void persistMigratedStrategies(List<SavedAlgoStrategyRecord> updates, {bool isPaper = false}) {
+    if (updates.isEmpty) return;
+    final byId = {for (final u in updates) u.id: u};
+    final existing = loadSavedStrategies(isPaper: isPaper);
+    bool changed = false;
+    final List<String> updatedIds = [];
+    for (int i = 0; i < existing.length; i++) {
+      final repl = byId[existing[i].id];
+      if (repl != null && jsonEncode(repl.toJson()) != jsonEncode(existing[i].toJson())) {
+        existing[i] = repl;
+        updatedIds.add(repl.id);
+        changed = true;
+      }
+    }
+    if (changed) {
+      _markDirtyUpserts(updatedIds, isPaper: isPaper, immediate: false);
+      _writeStrategiesRaw(existing, isPaper: isPaper, immediate: false);
+    }
   }
 
   static void saveStrategy(SavedAlgoStrategyRecord record, {bool isPaper = false}) {

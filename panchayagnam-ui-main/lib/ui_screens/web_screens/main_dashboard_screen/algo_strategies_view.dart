@@ -919,8 +919,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     });
   }
 
+  bool _isReloadingStrategies = false;
+
   void _onStrategiesRevisionChanged() {
-    if (!mounted) return;
+    if (!mounted || _isReloadingStrategies) return;
     setState(() {
       _autoExecuteArmed = StrategyEngineService.isAutoExecuteArmed(isPaper: _isPaperView);
       _reloadStrategiesFromStorage();
@@ -928,34 +930,37 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   }
 
   void _reloadStrategiesFromStorage() {
-    final savedCustom = StrategyEngineService.loadSavedStrategies(isPaper: _isPaperView);
-    final tplByTitle = {
-      for (final t in _marketplaceTemplates) t.title.trim().toLowerCase(): t,
-    };
-    final List<String> unwantedDoubleCandleIds = [];
-    final filteredSaved = <SavedAlgoStrategyRecord>[];
-    for (final s in savedCustom) {
-      final isUnrequestedDc = s.id == 'PRO-DC-IDX' ||
-          s.id == 'PPR-PRO-DC-IDX' ||
-          s.id == 'PRO-DC-EQ' ||
-          s.id == 'PPR-PRO-DC-EQ';
-      if (isUnrequestedDc && s.dailyCycleState != 'IN_TRADE' && s.realizedTodayPnl == 0.0) {
-        unwantedDoubleCandleIds.add(s.id);
-        continue;
-      }
-      filteredSaved.add(s);
-    }
-    if (unwantedDoubleCandleIds.isNotEmpty) {
-      final paperFlag = _isPaperView;
-      Future.microtask(() {
-        for (final id in unwantedDoubleCandleIds) {
-          StrategyEngineService.removeStrategy(id, isPaper: paperFlag);
+    if (_isReloadingStrategies) return;
+    _isReloadingStrategies = true;
+    try {
+      final savedCustom = StrategyEngineService.loadSavedStrategies(isPaper: _isPaperView);
+      final tplByTitle = {
+        for (final t in _marketplaceTemplates) t.title.trim().toLowerCase(): t,
+      };
+      final List<String> unwantedDoubleCandleIds = [];
+      final filteredSaved = <SavedAlgoStrategyRecord>[];
+      for (final s in savedCustom) {
+        final isUnrequestedDc = s.id == 'PRO-DC-IDX' ||
+            s.id == 'PPR-PRO-DC-IDX' ||
+            s.id == 'PRO-DC-EQ' ||
+            s.id == 'PPR-PRO-DC-EQ';
+        if (isUnrequestedDc && s.dailyCycleState != 'IN_TRADE' && s.realizedTodayPnl == 0.0) {
+          unwantedDoubleCandleIds.add(s.id);
+          continue;
         }
-      });
-    }
-    _strategies
-      ..clear()
-      ..addAll(filteredSaved.map((s) {
+        filteredSaved.add(s);
+      }
+      if (unwantedDoubleCandleIds.isNotEmpty) {
+        final paperFlag = _isPaperView;
+        Future.microtask(() {
+          for (final id in unwantedDoubleCandleIds) {
+            StrategyEngineService.removeStrategy(id, isPaper: paperFlag);
+          }
+        });
+      }
+      final List<AlgoStrategyModel> nextStrategies = [];
+      final List<SavedAlgoStrategyRecord> migratedRecords = [];
+      for (final s in filteredSaved) {
         String resolvedName = s.name
             .replaceAll(RegExp(r'\(\s*₹\s*1,?500\s*Target[^)]*\)', caseSensitive: false), '(2.0% Target · 1.0% SL)')
             .replaceAll(RegExp(r'₹\s*1,?500\s*Target\s*[·/•|,-]*\s*₹?\s*700\s*(?:Max\s*)?SL', caseSensitive: false), '2.0% Target · 1.0% SL')
@@ -984,11 +989,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           strategyId: s.id,
           strategyName: resolvedName,
         );
-        String resolvedRule = s.indicatorRule
-            .replaceAll('EMA(9/20) + OptiMatrix(65) + QuantAlgo(20)', 'QuantAlgo(20) + EMA(9/20)')
-            .replaceAll('OptiMatrix(65) + QuantAlgo(20)', 'QuantAlgo(20)');
-        final bool hasLegacyRuleText = resolvedRule.contains('1,500') ||
-            resolvedRule.contains('1500') ||
+        String resolvedRule = StrategyEngineService.sanitizeIndicatorRuleText(
+          s.indicatorRule
+              .replaceAll('EMA(9/20) + OptiMatrix(65) + QuantAlgo(20)', 'QuantAlgo(20) + EMA(9/20)')
+              .replaceAll('OptiMatrix(65) + QuantAlgo(20)', 'QuantAlgo(20)'),
+        );
+        final bool hasLegacyRuleText = RegExp(r'₹\s*1,?500\s*Target', caseSensitive: false).hasMatch(resolvedRule) ||
             RegExp(r'Max\s*SL\s*₹?\s*700', caseSensitive: false).hasMatch(resolvedRule);
         double resolvedTgtInr = (isBullionMini || hasLegacyRuleText || s.dailyTargetInr < caps.targetInr)
             ? caps.targetInr
@@ -1022,7 +1028,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           }
         }
         if (needsPersist) {
-          final updatedRec = SavedAlgoStrategyRecord(
+          migratedRecords.add(SavedAlgoStrategyRecord(
             id: s.id,
             name: resolvedName,
             instrument: s.instrument,
@@ -1048,41 +1054,49 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             winRate: s.winRate,
             capitalRequired: effCapital,
             createdAt: s.createdAt,
-          );
-          StrategyEngineService.saveStrategy(updatedRec, isPaper: _isPaperView);
+          ));
         }
         if (_isPaperView && resolvedQty > 1) {
           StrategyEngineService.upgradeUndersizedPaperPosition(s.id, resolvedQty);
         }
-        return AlgoStrategyModel(
-            id: s.id,
-            name: resolvedName,
-            instrument: s.instrument,
-            timeframe: s.timeframe,
-            strategyType: s.strategyType,
-            indicatorRule: resolvedRule,
-            programCode: s.programCode,
-            qty: resolvedQty,
-            lotMultiplier: s.lotMultiplier,
-            exchange: s.exchange,
-            stopLossPct: effSlPct,
-            targetPct: effTgtPct,
-            dailyTargetInr: resolvedTgtInr,
-            dailyMaxLossInr: resolvedSlInr,
-            status: s.status,
-            lastTradeDate: s.lastTradeDate,
-            dailyCycleState: s.dailyCycleState,
-            dailyExitReason: s.dailyExitReason,
-            activeSymbol: s.activeSymbol,
-            entrySide: s.entrySide,
-            deployedBrokers: _isPaperView ? const ['PAPER SANDBOX'] : const ['Synced'],
-            todayPnl: s.realizedTodayPnl,
-            signalsTriggered: s.dailyCycleState == 'IDLE' ? 0 : 1,
-            winRate: s.winRate,
-            capitalRequired: effCapital,
-            createdAt: s.createdAt,
-          );
-      }));
+        nextStrategies.add(AlgoStrategyModel(
+          id: s.id,
+          name: resolvedName,
+          instrument: s.instrument,
+          timeframe: s.timeframe,
+          strategyType: s.strategyType,
+          indicatorRule: resolvedRule,
+          programCode: s.programCode,
+          qty: resolvedQty,
+          lotMultiplier: s.lotMultiplier,
+          exchange: s.exchange,
+          stopLossPct: effSlPct,
+          targetPct: effTgtPct,
+          dailyTargetInr: resolvedTgtInr,
+          dailyMaxLossInr: resolvedSlInr,
+          status: s.status,
+          lastTradeDate: s.lastTradeDate,
+          dailyCycleState: s.dailyCycleState,
+          dailyExitReason: s.dailyExitReason,
+          activeSymbol: s.activeSymbol,
+          entrySide: s.entrySide,
+          deployedBrokers: _isPaperView ? const ['PAPER SANDBOX'] : const ['Synced'],
+          todayPnl: s.realizedTodayPnl,
+          signalsTriggered: s.dailyCycleState == 'IDLE' ? 0 : 1,
+          winRate: s.winRate,
+          capitalRequired: effCapital,
+          createdAt: s.createdAt,
+        ));
+      }
+      _strategies
+        ..clear()
+        ..addAll(nextStrategies);
+      if (migratedRecords.isNotEmpty) {
+        StrategyEngineService.persistMigratedStrategies(migratedRecords, isPaper: _isPaperView);
+      }
+    } finally {
+      _isReloadingStrategies = false;
+    }
     if (!_isPaperView) {
       _syncDeployedBrokersFromEngine();
       final persistedLive = StrategyEngineService.loadLiveOrders();
