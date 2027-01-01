@@ -2701,33 +2701,42 @@ class _OptionsChainViewState extends State<OptionsChainView> {
       List<({String symbol, String side, double price})> multiLegs = const [],
     }) async {
       final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+      final int safeMult = mult.clamp(1, 25);
       final double baseCap = (st['cap'] as num?)?.toDouble() ?? 45000.0;
-      final double capScaled = baseCap * mult;
-      final double tgtInr = double.parse((capScaled * 0.02).toStringAsFixed(0));
-      final double slInr = double.parse((capScaled * 0.01).toStringAsFixed(0));
-      final int qtyScaled = baseQty * mult;
+      final caps = StrategyEngineService.capitalTargets(
+        '₹${baseCap.round()} MIS',
+        multiplier: safeMult,
+        targetPct: 2.0,
+        stopLossPct: 1.0,
+        instrument: targetSym,
+        strategyId: (st['id'] ?? '').toString(),
+        strategyName: (st['name'] ?? '').toString(),
+      );
+      final double tgtInr = caps.targetInr;
+      final double slInr = caps.slInr;
+      final int qtyScaled = baseQty * safeMult;
       final String useExch = targetSym.contains('SENSEX') ? 'BFO' : 'NFO';
+      final bool isLiveAutoArmed = StrategyEngineService.isAutoExecuteArmed(isPaper: false);
       final liveRec = SavedAlgoStrategyRecord(
         id: 'LIVE-${st['id']}',
         name: st['name'] as String,
         instrument: targetSym,
         timeframe: '5m / Options',
         strategyType: 'Options Strategy',
-        indicatorRule: '${st['legs']} (${mult}x) • Target +2.0% (+₹$tgtInr) / SL -1.0% (-₹$slInr)',
+        indicatorRule: '${st['legs']} (${safeMult}x) • Target +2.0% (+₹${tgtInr.round()}) / SL -1.0% (-₹${slInr.round()})',
         qty: qtyScaled,
-        lotMultiplier: mult,
+        lotMultiplier: safeMult,
         exchange: useExch,
         stopLossPct: 1.0,
         targetPct: 2.0,
         dailyTargetInr: tgtInr,
         dailyMaxLossInr: slInr,
-        status: 'RUNNING',
+        status: isLiveAutoArmed ? 'PAUSED' : 'RUNNING',
         winRate: 76.4,
-        capitalRequired: '₹${NumberFormat('#,##,##0').format(baseCap.round())} MIS',
+        capitalRequired: '₹${NumberFormat('#,##,##0').format((caps.capital / safeMult).round())} MIS',
         createdAt: nowIst.toIso8601String(),
       );
       StrategyEngineService.saveStrategy(liveRec, isPaper: false);
-      StrategyEngineService.setAutoExecuteArmed(true, isPaper: false);
 
       final engine = CopyTradingEngine()..syncWithStorage();
       if (!engine.hasConnectedAccount) {
@@ -2740,8 +2749,8 @@ class _OptionsChainViewState extends State<OptionsChainView> {
           SnackBar(
             content: Text(
               engine.hasConnectedAccount
-                  ? '⚡ "${st['name']}" (${mult}x) saved to Auto Trading (RUNNING · Auto Execution ON)! Will execute ONLY when live BUY/SELL signal confirms (+₹${tgtInr.round()} / -₹${slInr.round()}).'
-                  : '⚡ "${st['name']}" (${mult}x) saved to Auto Trading (RUNNING)! Connect a Broker in Parent Children Trading to auto-execute live.',
+                  ? '⚡ "${st['name']}" (${safeMult}x) saved to Auto Trading${isLiveAutoArmed ? " (PAUSED safely — click Resume when ready)" : ""} (+₹${tgtInr.round()} / -₹${slInr.round()}).'
+                  : '⚡ "${st['name']}" (${safeMult}x) saved to Auto Trading! Connect a Broker in Parent Children Trading to auto-execute live.',
             ),
             backgroundColor: const Color(0xFF059669),
             duration: const Duration(seconds: 4),

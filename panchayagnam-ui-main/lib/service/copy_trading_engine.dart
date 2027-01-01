@@ -972,6 +972,30 @@ class CopyTradingEngine extends ChangeNotifier {
     bool isAmo = false,
   }) async {
     final tradeId = 'ORD-${DateTime.now().millisecondsSinceEpoch % 1000000}';
+    // Hard MCX lot-vs-unit guard: SmartAPI MCX takes quantity in LOTS (1 = 1 lot), NEVER contract units (10/100/250/1250)!
+    final String upSymMcx = symbol.toUpperCase().replaceAll(' ', '');
+    final bool isMcxOrder = (exchange ?? '').toUpperCase() == 'MCX' ||
+        upSymMcx.startsWith('CRUDEOIL') ||
+        upSymMcx.startsWith('GOLD') ||
+        upSymMcx.startsWith('SILVER') ||
+        upSymMcx.startsWith('NATURALGAS') ||
+        upSymMcx.startsWith('NATGAS') ||
+        upSymMcx.startsWith('COPPER') ||
+        upSymMcx.startsWith('ZINC') ||
+        upSymMcx.startsWith('ALUMINIUM') ||
+        upSymMcx.startsWith('LEAD') ||
+        upSymMcx.startsWith('NICKEL');
+    baseQty = math.max(1, baseQty);
+    if (isMcxOrder) {
+      if (lotSize > 1 && baseQty >= lotSize && baseQty % lotSize == 0) {
+        baseQty = math.max(1, (baseQty / lotSize).round());
+      } else if (lotSize <= 1 && (upSymMcx.startsWith('NATGAS') || upSymMcx.startsWith('NATURALGAS')) && baseQty >= 250 && baseQty % 250 == 0) {
+        baseQty = math.max(1, (baseQty / 250).round());
+      } else if (lotSize <= 1 && (upSymMcx.startsWith('CRUDEOIL') || upSymMcx.startsWith('GOLD')) && baseQty >= 100 && baseQty % 100 == 0) {
+        baseQty = math.max(1, (baseQty / 100).round());
+      }
+      lotSize = 1;
+    }
     if (_accounts.length <= 1 || _accounts.any((a) => a.isActive && (resolveNumericAccId(a) ?? 0) <= 0)) {
       await fetchServerChildAccountsAndBalances();
     }

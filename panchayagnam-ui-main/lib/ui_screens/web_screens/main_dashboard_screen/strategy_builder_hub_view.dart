@@ -92,18 +92,41 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
   void _saveSpecToMyStrategies(CompiledStrategySpec spec) {
     final nowStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
     final id = 'USR-${DateTime.now().millisecondsSinceEpoch % 100000}';
+    final bool isMini = StrategyEngineService.isGoldOrSilverMini('${spec.tradableSymbol} ${spec.name}');
+    final String safeCapStr = isMini
+        ? '₹1,20,000 MIS'
+        : (spec.exchange == 'MCX'
+            ? '₹35,000 MIS'
+            : ((spec.exchange == 'NFO' || spec.exchange == 'BFO') ? '₹40,000 MIS' : '₹25,000 MIS'));
+    final double safeTgtPct = spec.targetPct > 0 ? spec.targetPct.clamp(0.5, 10.0) : 2.0;
+    final double safeSlPct = isMini ? 1.25 : (spec.stopLossPct > 0 ? spec.stopLossPct.clamp(0.5, 5.0) : 1.0);
+    final caps = StrategyEngineService.capitalTargets(
+      safeCapStr,
+      multiplier: 1,
+      targetPct: safeTgtPct,
+      stopLossPct: safeSlPct,
+      instrument: spec.tradableSymbol,
+      strategyId: id,
+      strategyName: spec.name,
+    );
+    final int safeQty = spec.exchange == 'MCX' ? 1 : spec.lotSize;
+    final bool isArmed = StrategyEngineService.isAutoExecuteArmed(isPaper: false);
     StrategyEngineService.saveStrategy(SavedAlgoStrategyRecord(
       id: id,
       name: spec.name,
       instrument: spec.tradableSymbol,
       timeframe: '${spec.timeframe} · Live',
       strategyType: '${spec.side} · ${spec.productType}',
-      indicatorRule: spec.ruleSummary,
-      stopLossPct: spec.stopLossPct,
-      targetPct: spec.targetPct,
-      status: 'RUNNING',
+      indicatorRule: '${spec.ruleSummary} • Target +${safeTgtPct.toStringAsFixed(1)}% (+₹${caps.targetInr.round()}) / SL -${safeSlPct.toStringAsFixed(isMini ? 2 : 1)}% (-₹${caps.slInr.round()})',
+      qty: safeQty,
+      exchange: spec.exchange,
+      stopLossPct: safeSlPct,
+      targetPct: safeTgtPct,
+      dailyTargetInr: caps.targetInr,
+      dailyMaxLossInr: caps.slInr,
+      status: isArmed ? 'PAUSED' : 'RUNNING',
       winRate: spec.backtest.winRatePct,
-      capitalRequired: '₹${(spec.liveLtp * spec.lotSize).toStringAsFixed(0)}',
+      capitalRequired: safeCapStr,
       createdAt: nowStr,
     ));
   }
@@ -191,14 +214,15 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
                   ? spec.liveLtp
                   : (LiveMarketDataService().getQuote(spec.underlying)?.ltp ?? 0.0);
               final isOpt = spec.exchange == 'NFO' || spec.exchange == 'BFO' || spec.exchange == 'MCX';
+              final int safeExecQty = spec.exchange == 'MCX' ? 1 : spec.lotSize;
               final result = await engine.replicateTrade(
                 symbol: spec.tradableSymbol,
                 side: spec.side,
-                baseQty: spec.lotSize,
+                baseQty: safeExecQty,
                 price: execLtp,
                 orderType: isOpt ? 'LIMIT' : 'MARKET',
                 productType: spec.productType,
-                lotSize: spec.lotSize,
+                lotSize: safeExecQty,
                 exchange: spec.exchange,
               );
               if (mounted) {
@@ -788,21 +812,39 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
     final nowStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
     final id = 'USR-${DateTime.now().millisecondsSinceEpoch % 100000}';
     final title = _progResult?.title.isNotEmpty == true ? _progResult!.title : '${info.$1} Pine Program';
+    final bool isMini = StrategyEngineService.isGoldOrSilverMini('${info.$3} $title');
+    final String safeCapStr = isMini
+        ? '₹1,20,000 MIS'
+        : (info.$2 == 'MCX' ? '₹35,000 MIS' : (info.$2 == 'NFO' || info.$2 == 'BFO' ? '₹40,000 MIS' : '₹25,000 MIS'));
+    final double effSlPct = isMini ? 1.25 : 1.0;
+    final caps = StrategyEngineService.capitalTargets(
+      safeCapStr,
+      multiplier: 1,
+      targetPct: 2.0,
+      stopLossPct: effSlPct,
+      instrument: info.$3,
+      strategyId: id,
+      strategyName: title,
+    );
+    final int safeQty = info.$2 == 'MCX' ? _progQty.clamp(1, 25) : _progQty;
+    final bool isArmed = StrategyEngineService.isAutoExecuteArmed(isPaper: false);
     StrategyEngineService.saveStrategy(SavedAlgoStrategyRecord(
       id: id,
       name: title,
       instrument: info.$3,
       timeframe: _progTimeframe,
       strategyType: 'Pine Script Program · $_progProductType',
-      indicatorRule: code.split('\n').take(3).join(' · '),
+      indicatorRule: '${code.split('\n').take(3).join(' · ')} • Target +2.0% (+₹${caps.targetInr.round()}) / SL -${effSlPct.toStringAsFixed(isMini ? 2 : 1)}% (-₹${caps.slInr.round()})',
       programCode: code,
-      qty: _progQty,
+      qty: safeQty,
       exchange: info.$2,
-      stopLossPct: 1.0,
+      stopLossPct: effSlPct,
       targetPct: 2.0,
-      status: 'RUNNING',
+      dailyTargetInr: caps.targetInr,
+      dailyMaxLossInr: caps.slInr,
+      status: isArmed ? 'PAUSED' : 'RUNNING',
       winRate: _progResult?.winRatePct ?? 0.0,
-      capitalRequired: _progResolvedLtp > 0 ? '₹${(_progResolvedLtp * _progQty).toStringAsFixed(0)}' : 'Live Margin',
+      capitalRequired: safeCapStr,
       createdAt: nowStr,
     ));
     ScaffoldMessenger.of(context).showSnackBar(
@@ -835,10 +877,11 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
     final side = sig == 'SELL' ? 'SELL' : 'BUY';
     setState(() => _isExecutingProgram = true);
     try {
+      final int execProgQty = info.$2 == 'MCX' ? _progQty.clamp(1, 25) : _progQty;
       final result = await engine.replicateTrade(
         symbol: info.$3,
         side: side,
-        baseQty: _progQty,
+        baseQty: execProgQty,
         price: _progResolvedLtp,
         orderType: 'MARKET',
         productType: _progProductType,

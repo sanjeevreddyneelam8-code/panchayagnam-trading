@@ -1708,34 +1708,44 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
       int baseQty,
     ) async {
       final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+      final int safeMult = mult.clamp(1, 25);
       final double baseCap = (st['cap'] as num?)?.toDouble() ?? 135000.0;
-      final double capScaled = baseCap * mult;
-      final double tgtInr = double.parse((capScaled * 0.02).toStringAsFixed(0));
-      final double slInr = double.parse((capScaled * 0.01).toStringAsFixed(0));
-      final int qtyScaled = baseQty * mult;
+      final bool isMini = StrategyEngineService.isGoldOrSilverMini('$targetSym ${st['id']} ${st['name']}');
+      final caps = StrategyEngineService.capitalTargets(
+        '₹${baseCap.round()} MIS',
+        multiplier: safeMult,
+        targetPct: 2.0,
+        stopLossPct: isMini ? 1.25 : 1.0,
+        instrument: targetSym,
+        strategyId: (st['id'] ?? '').toString(),
+        strategyName: (st['name'] ?? '').toString(),
+      );
+      final double tgtInr = caps.targetInr;
+      final double slInr = caps.slInr;
+      final int qtyScaled = baseQty * safeMult;
       final isMcx = targetSym.contains('CRUDE') || targetSym.contains('GOLD') || targetSym.contains('SILVER');
       final String useExch = isMcx ? 'MCX' : 'NFO';
+      final bool isLiveAutoArmed = StrategyEngineService.isAutoExecuteArmed(isPaper: false);
       final liveRec = SavedAlgoStrategyRecord(
         id: 'LIVE-${st['id']}',
         name: st['name'] as String,
         instrument: targetSym,
         timeframe: '5m / Futures',
         strategyType: 'Futures Momentum',
-        indicatorRule: '${st['legs']} (${mult}x) • Target +2.0% (+₹$tgtInr) / SL -1.0% (-₹$slInr)',
-        qty: qtyScaled,
-        lotMultiplier: mult,
+        indicatorRule: '${st['legs']} (${safeMult}x) • Target +2.0% (+₹${tgtInr.round()}) / SL -${(isMini ? 1.25 : 1.0).toStringAsFixed(isMini ? 2 : 1)}% (-₹${slInr.round()})',
+        qty: isMcx ? safeMult : qtyScaled,
+        lotMultiplier: safeMult,
         exchange: useExch,
-        stopLossPct: 1.0,
+        stopLossPct: isMini ? 1.25 : 1.0,
         targetPct: 2.0,
         dailyTargetInr: tgtInr,
         dailyMaxLossInr: slInr,
-        status: 'RUNNING',
+        status: isLiveAutoArmed ? 'PAUSED' : 'RUNNING',
         winRate: 74.0,
-        capitalRequired: '₹${NumberFormat('#,##,##0').format(baseCap.round())} MIS',
+        capitalRequired: '₹${NumberFormat('#,##,##0').format((caps.capital / safeMult).round())} MIS',
         createdAt: nowIst.toIso8601String(),
       );
       StrategyEngineService.saveStrategy(liveRec, isPaper: false);
-      StrategyEngineService.setAutoExecuteArmed(true, isPaper: false);
 
       final engine = CopyTradingEngine()..syncWithStorage();
       if (!engine.hasConnectedAccount) {
@@ -1746,8 +1756,8 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
         SnackBar(
           content: Text(
             engine.hasConnectedAccount
-                ? '⚡ "${st['name']}" (${mult}x) saved to Auto Trading (RUNNING · Auto Execution ON)! Will execute ONLY when live BUY/SELL signal confirms (+₹${tgtInr.round()} / -₹${slInr.round()}).'
-                : '⚡ "${st['name']}" (${mult}x) saved to Auto Trading (RUNNING)! Connect a Broker in Parent Children Trading to auto-execute live.',
+                ? '⚡ "${st['name']}" (${safeMult}x) saved to Auto Trading${isLiveAutoArmed ? " (PAUSED safely — click Resume when ready)" : ""} (+₹${tgtInr.round()} / -₹${slInr.round()}).'
+                : '⚡ "${st['name']}" (${safeMult}x) saved to Auto Trading! Connect a Broker in Parent Children Trading to auto-execute live.',
           ),
           backgroundColor: const Color(0xFF059669),
           duration: const Duration(seconds: 4),

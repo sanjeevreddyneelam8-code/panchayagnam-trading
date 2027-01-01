@@ -1994,11 +1994,11 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                                         final receipt = await CopyTradingEngine().replicateTrade(
                                           symbol: futContract,
                                           side: 'BUY',
-                                          baseQty: lot,
+                                          baseQty: 1,
                                           price: 0.0,
                                           orderType: 'MARKET',
                                           productType: 'CARRYFORWARD',
-                                          lotSize: lot,
+                                          lotSize: 1,
                                           exchange: 'MCX',
                                         );
                                         if (!mounted) return;
@@ -2061,11 +2061,11 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                                       final receipt = await CopyTradingEngine().replicateTrade(
                                         symbol: futContract,
                                         side: 'BUY',
-                                        baseQty: lot,
+                                        baseQty: 1,
                                         price: 0.0,
                                         orderType: 'MARKET',
                                         productType: 'CARRYFORWARD',
-                                        lotSize: lot,
+                                        lotSize: 1,
                                         exchange: 'MCX',
                                       );
                                       if (!mounted) return;
@@ -2439,29 +2439,28 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
       final double tgtInr = rc.tgtInr;
       final double slInr = rc.slInr;
       final double baseCap1x = rc.cap / mult.clamp(1, 25);
-      final int baseQty = st['qty'] as int;
-      final int qtyScaled = baseQty * mult;
+      final int safeMult = mult.clamp(1, 25);
+      final bool isLiveAutoArmed = StrategyEngineService.isAutoExecuteArmed(isPaper: false);
       final liveRec = SavedAlgoStrategyRecord(
         id: 'LIVE-${st['id']}',
         name: st['name'] as String,
         instrument: '$targetSym-FUT',
         timeframe: '5m Intraday',
         strategyType: 'MCX ${st['sector']}',
-        indicatorRule: '${st['legs']} (${mult}x) • Target +${rc.tgtPct.toStringAsFixed(1)}% (+₹${tgtInr.round()}) / SL -${rc.slPct.toStringAsFixed(2)}% (-₹${slInr.round()})',
-        qty: qtyScaled,
-        lotMultiplier: mult,
+        indicatorRule: '${st['legs']} (${safeMult}x) • Target +${rc.tgtPct.toStringAsFixed(1)}% (+₹${tgtInr.round()}) / SL -${rc.slPct.toStringAsFixed(2)}% (-₹${slInr.round()})',
+        qty: safeMult,
+        lotMultiplier: safeMult,
         exchange: 'MCX',
         stopLossPct: rc.slPct,
         targetPct: rc.tgtPct,
         dailyTargetInr: tgtInr,
         dailyMaxLossInr: slInr,
-        status: 'RUNNING',
+        status: isLiveAutoArmed ? 'PAUSED' : 'RUNNING',
         winRate: 74.5,
         capitalRequired: '₹${NumberFormat('#,##,##0').format(baseCap1x.round())} MIS',
         createdAt: nowIst.toIso8601String(),
       );
       StrategyEngineService.saveStrategy(liveRec, isPaper: false);
-      StrategyEngineService.setAutoExecuteArmed(true, isPaper: false);
 
       final engine = CopyTradingEngine()..syncWithStorage();
       if (!engine.hasConnectedAccount) {
@@ -2474,8 +2473,8 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
           SnackBar(
             content: Text(
               engine.hasConnectedAccount
-                  ? '⚡ "${st['name']}" (${mult}x) saved to Auto Trading (RUNNING · Auto Execution ON)! Will execute ONLY when live BUY/SELL signal confirms (+₹${tgtInr.round()} / -₹${slInr.round()}).'
-                  : '⚡ "${st['name']}" (${mult}x) saved to Auto Trading (RUNNING)! Connect a Broker in Parent Children Trading to auto-execute live.',
+                  ? '⚡ "${st['name']}" (${safeMult}x) saved to Auto Trading${isLiveAutoArmed ? " (PAUSED safely — click Resume when ready)" : ""} (+₹${tgtInr.round()} / -₹${slInr.round()}).'
+                  : '⚡ "${st['name']}" (${safeMult}x) saved to Auto Trading! Connect a Broker in Parent Children Trading to auto-execute live.',
             ),
             backgroundColor: const Color(0xFF059669),
             duration: const Duration(seconds: 4),
@@ -2488,7 +2487,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('⚡ Saved "${st['name']}" (${mult}x) to Auto Trading (RUNNING)! Connect a broker or place Live order below.'),
+            content: Text('⚡ Saved "${st['name']}" (${safeMult}x) to Auto Trading! Connect a broker or place Live order below.'),
             backgroundColor: const Color(0xFF059669),
           ),
         );
@@ -2497,7 +2496,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
           symbol: multiLegs.first.symbol,
           side: multiLegs.first.side,
           ltp: multiLegs.first.price,
-          lotSize: targetSym.toUpperCase() == 'GOLDM' ? mult * 100 : qtyScaled,
+          lotSize: 1,
           category: 'COMMODITY',
         );
         return;
@@ -2507,10 +2506,8 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
       final List<String> filledLegs = [];
       final List<String> failedLegs = [];
       for (final leg in multiLegs) {
-        final legUpper = leg.symbol.toUpperCase();
-        final bool isGoldM = legUpper.startsWith('GOLDM');
-        final int liveQty = isGoldM ? mult * 100 : qtyScaled;
-        final int liveLot = isGoldM ? 100 : baseQty;
+        final int liveQty = safeMult;
+        const int liveLot = 1;
         final r = await engine.replicateTrade(
           symbol: leg.symbol,
           side: leg.side,
@@ -2527,7 +2524,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
             strategyName: liveRec.name,
             symbol: leg.symbol,
             side: leg.side,
-            qty: qtyScaled,
+            qty: liveQty,
             price: leg.price,
             status: 'FILLED',
             broker: '${engine.masterAccount.broker} (${engine.masterAccount.clientId})',
@@ -3105,11 +3102,11 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                 final receipt = await CopyTradingEngine().replicateTrade(
                   symbol: fullContract,
                   side: 'BUY',
-                  baseQty: effectiveLot,
+                  baseQty: 1,
                   price: snappedLtp,
                   orderType: 'LIMIT',
                   productType: 'CARRYFORWARD',
-                  lotSize: effectiveLot,
+                  lotSize: 1,
                   exchange: 'MCX',
                   symbolToken: optionToken.isNotEmpty ? optionToken : null,
                 );
