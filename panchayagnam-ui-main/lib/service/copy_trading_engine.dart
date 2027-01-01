@@ -1572,26 +1572,38 @@ class CopyTradingEngine extends ChangeNotifier {
           final rawM2m = double.tryParse((item['m2m'] ?? '').toString());
           final rawUnrealised = double.tryParse((item['unrealised'] ?? item['urmtom'] ?? '').toString());
           final rawRealised = double.tryParse((item['realised'] ?? item['rpnl'] ?? '').toString());
-          final bool hasBrokerPnl = rawPnl != null || rawUnrealised != null || rawM2m != null;
           final double effectiveLtp = ltp > 0 ? ltp : avg;
           final double factor = _inferMcxPnlFactor(
             tsym, ex, netQty.abs(), buyAmt, sellAmt, buyQty, sellQty, buyAvg, sellAvg, item,
           );
+          final int closedQty = math.min(buyQty, sellQty) > 0 ? math.min(buyQty, sellQty) : (buyQty > 0 ? buyQty : sellQty);
           final double fallbackCalc = isClosed
-              ? ((sellAmt > 0 && buyAmt > 0) ? (sellAmt - buyAmt) : ((sellAvg > 0 && buyAvg > 0) ? ((sellAvg - buyAvg) * buyQty * factor) : 0.0))
+              ? ((sellAmt > 0 && buyAmt > 0)
+                  ? (sellAmt - buyAmt)
+                  : ((sellAvg > 0 && buyAvg > 0 && closedQty > 0) ? ((sellAvg - buyAvg) * closedQty * factor) : 0.0))
               : ((effectiveLtp > 0 && avg > 0) ? ((effectiveLtp - avg) * netQty * factor) : 0.0);
 
-          final double totalPnl = rawPnl != null
-              ? rawPnl
-              : ((rawUnrealised != null || rawRealised != null)
-                  ? ((rawUnrealised ?? 0.0) + (rawRealised ?? 0.0))
-                  : (rawM2m ?? fallbackCalc));
+          // Angel One frequently returns "pnl": "0.00" on closed rows (netqty==0) while actual P&L is in realised / m2m / sellAmt-buyAmt.
+          final double totalPnl = isClosed
+              ? ((rawRealised != null && rawRealised != 0.0)
+                  ? rawRealised
+                  : ((rawPnl != null && rawPnl != 0.0)
+                      ? rawPnl
+                      : ((rawM2m != null && rawM2m != 0.0) ? rawM2m : fallbackCalc)))
+              : ((rawPnl != null && (rawPnl != 0.0 || ((rawUnrealised ?? 0.0) == 0.0 && (rawM2m ?? 0.0) == 0.0)))
+                  ? rawPnl
+                  : ((rawUnrealised != null || rawRealised != null)
+                      ? ((rawUnrealised ?? 0.0) + (rawRealised ?? 0.0))
+                      : (rawM2m ?? fallbackCalc)));
           final double openM2mPnl = isClosed
               ? 0.0
-              : ((rawUnrealised != null && (rawRealised != null && rawRealised != 0.0))
-                  ? rawUnrealised
+              : (rawUnrealised != null
+                  ? ((rawUnrealised != 0.0 || (rawRealised != null && rawRealised != 0.0)) ? rawUnrealised : totalPnl)
                   : totalPnl);
-          final double realisedPnl = rawRealised ?? (isClosed ? totalPnl : 0.0);
+          final double realisedPnl = (rawRealised != null && rawRealised != 0.0)
+              ? rawRealised
+              : (isClosed ? totalPnl : (rawRealised ?? 0.0));
+          final bool hasBrokerPnl = rawPnl != null || rawUnrealised != null || rawM2m != null || rawRealised != null || (isClosed && fallbackCalc != 0.0);
 
           final row = <String, dynamic>{
             'account': acc,

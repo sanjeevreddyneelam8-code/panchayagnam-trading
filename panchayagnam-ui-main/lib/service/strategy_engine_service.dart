@@ -2036,16 +2036,46 @@ class StrategyEngineService {
   /// 2) Handles BOTH saved strategy positions AND standalone Desk Paper positions cleanly
   /// 3) Syncs live broker legs & settled broker P&L in the background so Website matches Broker to the rupee
   static final Map<String, int> _emptyLegMissCounts = {};
-  static final Map<String, double> _livePeakPnlByStrategy = {};
 
-  static bool _matchesCanonSymbol(String legCanon, String targetCanon, {bool isMultiOrHedge = false}) {
+  static bool isMultiLegStrategy(SavedAlgoStrategyRecord s) {
+    final up = '${s.name} ${s.strategyType}'.toUpperCase();
+    return s.id.endsWith('-HDG') ||
+        up.contains('HEDGE') ||
+        up.contains('STRADDLE') ||
+        up.contains('STRANGLE') ||
+        up.contains('SPREAD') ||
+        up.contains('CONDOR') ||
+        up.contains('IRON');
+  }
+
+  static String? _extractOptionStrikeCp(String canon) {
+    return RegExp(r'(\d+(?:\.\d+)?(CE|PE))$').firstMatch(canon)?.group(1);
+  }
+
+  static String _extractBaseUnderlying(String canon) {
+    return canon.replaceFirst(RegExp(r'\d.*$'), '');
+  }
+
+  static bool matchesStrategyBrokerLeg(String legCanon, String targetCanon, {bool isMultiOrHedge = false}) {
     if (legCanon.isEmpty || targetCanon.isEmpty) return false;
     if (legCanon == targetCanon) return true;
+    // Exact strike+CE/PE match across Angel One expiry formatting (e.g. NIFTY25200CE <-> NIFTY05JAN2725200CE)
+    final targetStrikeCp = _extractOptionStrikeCp(targetCanon);
+    if (targetStrikeCp != null) {
+      final legStrikeCp = _extractOptionStrikeCp(legCanon);
+      if (legStrikeCp == targetStrikeCp) {
+        return _extractBaseUnderlying(legCanon) == _extractBaseUnderlying(targetCanon);
+      }
+      if (!isMultiOrHedge) return false;
+    }
     return isMultiOrHedge &&
         legCanon.startsWith(targetCanon) &&
         legCanon.length > targetCanon.length &&
         RegExp(r'^\d').hasMatch(legCanon.substring(targetCanon.length));
   }
+
+  static bool _matchesCanonSymbol(String legCanon, String targetCanon, {bool isMultiOrHedge = false}) =>
+      matchesStrategyBrokerLeg(legCanon, targetCanon, isMultiOrHedge: isMultiOrHedge);
 
   /// Extracts actual broker-settled P&L and fill price from [allLegs] (including closed netQty == 0 rows).
   static ({double totalPnl, double closedOnlyPnl, double fillPrice, bool foundClosed, bool foundAny}) extractBrokerPnlForSymbol(
@@ -2128,13 +2158,14 @@ class StrategyEngineService {
     bool ordersChanged = false;
     bool stratsChanged = false;
     final List<String> updatedStratIds = [];
+    final List<Map<String, dynamic>> pendingSyncOrders = [];
 
     for (final entry in brokerByCanon.entries) {
       final canon = entry.key;
       final info = entry.value;
       if (!info.hasClosed && info.realised == 0.0) continue;
 
-      // Find all today LIVE EXITED orders matching this canonical symbol
+      // Find all today LIVE EXITED orders matching this exact canonical symbol
       final List<int> exitIndices = [];
       double recordedSum = 0.0;
       for (int i = 0; i < orders.length; i++) {
@@ -2143,7 +2174,7 @@ class StrategyEngineService {
         final st = (o['status'] ?? '').toString().toUpperCase();
         if (!st.contains('EXIT')) continue;
         final oCanon = canonicalSymbol((o['symbol'] ?? '').toString());
-        if (_matchesCanonSymbol(oCanon, canon, isMultiOrHedge: true)) {
+        if (_matchesCanonSymbol(canon, oCanon, isMultiOrHedge: false)) {
           exitIndices.add(i);
           recordedSum += (o['pnl'] as num?)?.toDouble() ?? 0.0;
         }
@@ -2178,30 +2209,35 @@ class StrategyEngineService {
         for (int si = 0; si < strats.length; si++) {
           final s = strats[si];
           final sCanon = canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument);
-          if (s.dailyCycleState == 'DONE_TODAY' && s.lastTradeDate == today && sCanon == canon) {
+          final bool sMulti = isMultiLegStrategy(s);
+          final bool symLinked = sCanon == canon ||
+              _matchesCanonSymbol(canon, sCanon, isMultiOrHedge: sMulti) ||
+              orders.any((o) =>
+                  o['strategyId'] == s.id &&
+                  _extractOrderIstDate(o) == today &&
+                  _matchesCanonSymbol(canon, canonicalSymbol((o['symbol'] ?? '').toString()), isMultiOrHedge: false));
+          if (s.dailyCycleState == 'DONE_TODAY' && s.lastTradeDate == today && symLinked) {
             matchedStrat = true;
             if ((s.realizedTodayPnl - info.realised).abs() >= 0.50 ||
                 !orders.any((o) => o['strategyId'] == s.id && _extractOrderIstDate(o) == today && (o['status'] ?? '').toString().toUpperCase().contains('EXIT'))) {
               strats[si] = s.copyWith(
                 realizedTodayPnl: double.parse(info.realised.toStringAsFixed(2)),
-                dailyExitReason: s.dailyExitReason.contains('Broker')
+                dailyExitReason: (s.dailyExitReason.contains('TARGET') || s.dailyExitReason.contains('STOP LOSS'))
                     ? s.dailyExitReason
-                    : 'Broker Exited (${info.realised >= 0 ? "+" : "-"}₹${info.realised.abs().toStringAsFixed(0)})',
+                    : 'Broker Exited (${info.realised >= 0 ? "+" : "-"}₹${info.realised.abs().toStringAsFixed(2)})',
               );
               updatedStratIds.add(s.id);
               stratsChanged = true;
-              recordLiveOrder(
-                strategyId: s.id,
-                strategyName: s.name,
-                symbol: canon,
-                side: s.entrySide.toUpperCase() == 'SELL' ? 'BUY' : 'SELL',
-                qty: s.qty,
-                price: info.fillPrice,
-                status: 'LIVE EXITED',
-                broker: 'BROKER SYNC',
-                remarks: 'Broker Settled P&L (${info.realised >= 0 ? "+" : "-"}₹${info.realised.abs().toStringAsFixed(2)})',
-                pnl: double.parse(info.realised.toStringAsFixed(2)),
-              );
+              pendingSyncOrders.add({
+                'strategyId': s.id,
+                'strategyName': s.name,
+                'symbol': canon,
+                'side': s.entrySide.toUpperCase() == 'SELL' ? 'BUY' : 'SELL',
+                'qty': s.qty,
+                'price': info.fillPrice,
+                'remarks': 'Broker Settled P&L (${info.realised >= 0 ? "+" : "-"}₹${info.realised.abs().toStringAsFixed(2)})',
+                'pnl': double.parse(info.realised.toStringAsFixed(2)),
+              });
             }
             break;
           }
@@ -2212,19 +2248,17 @@ class StrategyEngineService {
             !orders.any((o) =>
                 _extractOrderIstDate(o) == today &&
                 (o['status'] ?? '').toString().toUpperCase().contains('EXIT') &&
-                _matchesCanonSymbol(canonicalSymbol((o['symbol'] ?? '').toString()), canon, isMultiOrHedge: true))) {
-          recordLiveOrder(
-            strategyId: 'BROKER-SYNC-$canon',
-            strategyName: '$canon (Broker Trade)',
-            symbol: canon,
-            side: 'EXIT',
-            qty: 1,
-            price: info.fillPrice,
-            status: 'LIVE EXITED',
-            broker: 'BROKER SYNC',
-            remarks: 'Broker Settled P&L (${info.realised >= 0 ? "+" : "-"}₹${info.realised.abs().toStringAsFixed(2)})',
-            pnl: double.parse(info.realised.toStringAsFixed(2)),
-          );
+                _matchesCanonSymbol(canon, canonicalSymbol((o['symbol'] ?? '').toString()), isMultiOrHedge: false))) {
+          pendingSyncOrders.add({
+            'strategyId': 'BROKER-SYNC-$canon',
+            'strategyName': '$canon (Broker Trade)',
+            'symbol': canon,
+            'side': 'EXIT',
+            'qty': 1,
+            'price': info.fillPrice,
+            'remarks': 'Broker Settled P&L (${info.realised >= 0 ? "+" : "-"}₹${info.realised.abs().toStringAsFixed(2)})',
+            'pnl': double.parse(info.realised.toStringAsFixed(2)),
+          });
         }
       }
     }
@@ -2232,6 +2266,21 @@ class StrategyEngineService {
     if (ordersChanged) {
       _writeOrderList(_liveOrdersKey, orders);
       _bumpOrderRevision();
+    }
+    for (final po in pendingSyncOrders) {
+      recordLiveOrder(
+        strategyId: po['strategyId'] as String,
+        strategyName: po['strategyName'] as String,
+        symbol: po['symbol'] as String,
+        side: po['side'] as String,
+        qty: po['qty'] as int,
+        price: po['price'] as double,
+        status: 'LIVE EXITED',
+        broker: 'BROKER SYNC',
+        remarks: po['remarks'] as String,
+        pnl: po['pnl'] as double,
+      );
+      ordersChanged = true;
     }
     if (stratsChanged) {
       _markDirtyUpserts(updatedStratIds, isPaper: false, immediate: true);
@@ -2357,30 +2406,17 @@ class StrategyEngineService {
         final double effCap = caps.capital > 0 ? caps.capital : paperNotional;
         final double tgtInr = (s != null && s.dailyTargetInr > 0) ? s.dailyTargetInr : caps.targetInr;
         final double slInr = (s != null && s.dailyMaxLossInr > 0) ? s.dailyMaxLossInr : caps.slInr;
-        final double prevPeakPnl = (p['peakPnl'] as num?)?.toDouble() ?? 0.0;
-        final double bestPnl = paperPnl > prevPeakPnl ? paperPnl : prevPeakPnl;
-        if (bestPnl > prevPeakPnl) {
-          p['peakPnl'] = bestPnl;
-          paperChanged = true;
-        }
-        // Trailing profit lock activates ONLY near Target (>=90% of Target) and holds >=80% so winners aren't cut in half
-        final bool trailLockHit = tgtInr > 0 && bestPnl >= (tgtInr * 0.90) && paperPnl <= (tgtInr * 0.80) && paperPnl >= (tgtInr * 0.78);
-        // Trigger strictly against authoritative strategy ₹ Target / ₹ SL
-        final bool targetHit = (tgtInr > 0 ? paperPnl >= tgtInr : (tgtPct > 0 && paperPnlPct >= tgtPct)) || trailLockHit;
+        // Trigger strictly ONLY when authoritative ₹ Target or ₹ SL is actually hit (never exit winners early at 80%)
+        final bool targetHit = tgtInr > 0 ? paperPnl >= tgtInr : (tgtPct > 0 && paperPnlPct >= tgtPct);
         final bool slHit = !targetHit && (slInr > 0 ? paperPnl <= -slInr : (slPct > 0 && paperPnlPct <= -slPct));
         if (targetHit || slHit) {
-          final double bookedPnl = trailLockHit
-              ? paperPnl
-              : (targetHit ? (tgtInr > 0 ? tgtInr : paperPnl) : (slInr > 0 ? -slInr : paperPnl));
+          final double bookedPnl = targetHit ? (tgtInr > 0 ? tgtInr : paperPnl) : (slInr > 0 ? -slInr : paperPnl);
           final double fillLtp = (qty > 0 && entryPx > 0)
               ? (isBuy ? (entryPx + (bookedPnl / qty)) : (entryPx - (bookedPnl / qty)))
               : curLtp;
-          final double capBookedPct = effCap > 0 ? (bookedPnl / effCap) * 100.0 : paperPnlPct;
-          final label = trailLockHit
-              ? 'Profit-Lock Secured (+${capBookedPct.toStringAsFixed(2)}% / +₹${bookedPnl.toStringAsFixed(0)}) • Auto-Exited (Next day will work)'
-              : (targetHit
-                  ? 'Today Target Reached (+${tgtPct.toStringAsFixed(2)}% / +₹${bookedPnl.toStringAsFixed(0)}) • Auto-Exited (Next day will work)'
-                  : 'Today Stop Loss Reached (-${slPct.toStringAsFixed(2)}% / -₹${bookedPnl.abs().toStringAsFixed(0)}) • Auto-Exited (Next day will work)');
+          final label = targetHit
+              ? 'Today Target Reached (+${tgtPct.toStringAsFixed(2)}% / +₹${bookedPnl.toStringAsFixed(0)}) • Auto-Exited (Next day will work)'
+              : 'Today Stop Loss Reached (-${slPct.toStringAsFixed(2)}% / -₹${bookedPnl.abs().toStringAsFixed(0)}) • Auto-Exited (Next day will work)';
           final exitSide = isBuy ? 'SELL' : 'BUY';
           recordPaperOrder(
             strategyId: sid,
@@ -2450,23 +2486,33 @@ class StrategyEngineService {
         _refreshLiveLegsInBackground(engine); // Fast 600ms poll when IN_TRADE so SL/Target never overshoots!
       }
       final openLegs = List<Map<String, dynamic>>.from(_cachedLiveLegs);
+      final todayLiveOrders = loadLiveOrders().where((o) => _extractOrderIstDate(o) == today).toList();
 
       for (final s in liveCandidates) {
-        final targetCanon = canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument);
-        final bool isMultiOrHedge = s.name.toUpperCase().contains('HEDGE') ||
-            s.name.toUpperCase().contains('STRADDLE') ||
-            s.name.toUpperCase().contains('SPREAD') ||
-            s.name.toUpperCase().contains('CONDOR') ||
-            s.strategyType.toUpperCase().contains('OPTIONS');
+        final bool isMultiOrHedge = isMultiLegStrategy(s);
+        final entryOrder = todayLiveOrders.where((o) {
+          final st = (o['status'] ?? '').toString().toUpperCase();
+          return (o['strategyId'] ?? '').toString() == s.id &&
+              !st.contains('EXIT') &&
+              !st.contains('REJECT') &&
+              (st.contains('FILL') || st.contains('OPEN'));
+        }).firstOrNull;
+        // CRITICAL: Never hijack external/manual Angel One positions into an IDLE strategy unless THIS strategy actually placed a FILLED entry order today!
+        if (s.dailyCycleState == 'IDLE' && entryOrder == null) {
+          continue;
+        }
+        String rawTargetSym = s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument;
+        if (entryOrder != null) {
+          final ordSym = (entryOrder['symbol'] ?? '').toString().trim();
+          if (ordSym.isNotEmpty) {
+            rawTargetSym = ordSym;
+          }
+        }
+        final targetCanon = canonicalSymbol(rawTargetSym);
         final matchingLegs = openLegs.where((leg) {
           final legCanon = canonicalSymbol((leg['symbol'] ?? '').toString());
           if (((leg['netQty'] as num?)?.toInt() ?? 0) == 0) return false;
-          if (legCanon == targetCanon) return true;
-          return isMultiOrHedge &&
-              targetCanon.isNotEmpty &&
-              legCanon.startsWith(targetCanon) &&
-              legCanon.length > targetCanon.length &&
-              RegExp(r'^\d').hasMatch(legCanon.substring(targetCanon.length));
+          return matchesStrategyBrokerLeg(legCanon, targetCanon, isMultiOrHedge: isMultiOrHedge);
         }).toList();
 
         if (matchingLegs.isEmpty) {
@@ -2492,6 +2538,7 @@ class StrategyEngineService {
               // Fetch closed broker positions so manual/broker exits record the exact broker rupee P&L
               double manualPnl = s.realizedTodayPnl;
               double manualExitPx = 0.0;
+              bool matchedClosedBroker = false;
               try {
                 final freshAll = await engine.fetchAllPositionLegs(includeClosed: true);
                 final bool exitBuySide = s.entrySide.toUpperCase() == 'SELL';
@@ -2502,17 +2549,30 @@ class StrategyEngineService {
                   isMultiOrHedge: isMultiOrHedge,
                 );
                 if (settled.foundClosed || settled.foundAny) {
-                  final double priorExited = loadLiveOrders()
+                  matchedClosedBroker = true;
+                  final double priorExited = todayLiveOrders
                       .where((o) =>
-                          _extractOrderIstDate(o) == today &&
                           (o['status'] ?? '').toString().toUpperCase().contains('EXIT') &&
-                          _matchesCanonSymbol(canonicalSymbol((o['symbol'] ?? '').toString()), targetCanon, isMultiOrHedge: isMultiOrHedge))
+                          matchesStrategyBrokerLeg(canonicalSymbol((o['symbol'] ?? '').toString()), targetCanon, isMultiOrHedge: isMultiOrHedge))
                       .fold<double>(0.0, (a, o) => a + ((o['pnl'] as num?)?.toDouble() ?? 0.0));
                   manualPnl = double.parse((settled.closedOnlyPnl - priorExited).toStringAsFixed(2));
                   manualExitPx = settled.fillPrice;
                 }
               } catch (_) {}
-              final mReason = 'MANUAL_CLOSE (Broker ${manualPnl >= 0 ? "+" : "-"}₹${manualPnl.abs().toStringAsFixed(0)})';
+              if (entryOrder == null && !matchedClosedBroker) {
+                // Legacy/orphan IN_TRADE state with no matching Angel One order or closed leg -> safely reset to IDLE instead of showing fake ₹0 MANUAL_CLOSE!
+                final curList = loadSavedStrategies(isPaper: false);
+                for (int i = 0; i < curList.length; i++) {
+                  if (curList[i].id == s.id) {
+                    curList[i] = curList[i].copyWith(dailyCycleState: 'IDLE', activeSymbol: '', realizedTodayPnl: 0.0);
+                  }
+                }
+                _markDirtyUpserts([s.id], isPaper: false, immediate: true);
+                _writeStrategiesRaw(curList, isPaper: false, immediate: true);
+                anyUpdated = true;
+                continue;
+              }
+              final mReason = 'MANUAL_CLOSE (Broker ${manualPnl >= 0 ? "+" : "-"}₹${manualPnl.abs().toStringAsFixed(2)})';
               markStrategyDoneToday(s.id, reason: mReason, pnl: manualPnl, isPaper: false);
               recordLiveOrder(
                 strategyId: s.id,
@@ -2533,20 +2593,12 @@ class StrategyEngineService {
         }
         _emptyLegMissCounts.remove(s.id);
 
-        // Auto-promote matching IDLE RUNNING strategy to IN_TRADE ONLY if NO other strategy already owns this symbol today
+        // Promote matching strategy to IN_TRADE using its exact placed broker symbol (never bare index name)
         if (s.dailyCycleState == 'IDLE') {
-          final bool anotherOwnsSymbol = liveStrategies.any((other) {
-            if (other.id == s.id || other.lastTradeDate != today) return false;
-            if (other.dailyCycleState != 'IN_TRADE' && other.dailyCycleState != 'DONE_TODAY') return false;
-            final oCanon = canonicalSymbol(other.activeSymbol.isNotEmpty ? other.activeSymbol : other.instrument);
-            return oCanon == targetCanon;
-          });
-          if (anotherOwnsSymbol) {
-            continue;
-          }
           final firstNet = (matchingLegs.first['netQty'] as num?)?.toInt() ?? 0;
+          final exactLegSym = (matchingLegs.first['symbol'] ?? rawTargetSym).toString();
           if (firstNet != 0) {
-            markStrategyInTrade(s.id, symbol: targetCanon, side: firstNet > 0 ? 'BUY' : 'SELL', isPaper: false);
+            markStrategyInTrade(s.id, symbol: exactLegSym, side: firstNet > 0 ? 'BUY' : 'SELL', isPaper: false);
             anyUpdated = true;
           }
         }
@@ -2621,29 +2673,17 @@ class StrategyEngineService {
         );
         final double tgtInr = s.dailyTargetInr > 0 ? s.dailyTargetInr : caps.targetInr;
         final double slInr = s.dailyMaxLossInr > 0 ? s.dailyMaxLossInr : caps.slInr;
-        final double prevPeakPnl = _livePeakPnlByStrategy[s.id] ?? 0.0;
-        final double bestPnl = livePnl > prevPeakPnl ? livePnl : prevPeakPnl;
-        if (bestPnl > prevPeakPnl) {
-          _livePeakPnlByStrategy[s.id] = bestPnl;
-        }
-        // Match Paper Trading: Trailing profit lock activates ONLY near Target (>=90% reached, holds >=80%)
-        final bool trailLockHit = tgtInr > 0 && bestPnl >= (tgtInr * 0.90) && livePnl <= (tgtInr * 0.80) && livePnl >= (tgtInr * 0.78);
-        final bool targetHit = (tgtInr > 0 ? livePnl >= tgtInr : (tgtPct > 0 && livePnlPct >= tgtPct)) || trailLockHit;
+        // Strictly exit ONLY when Target OR Stop Loss is actually hit (never cut winning positions early)
+        final bool targetHit = tgtInr > 0 ? livePnl >= tgtInr : (tgtPct > 0 && livePnlPct >= tgtPct);
         final bool slHit = !targetHit && (slInr > 0 ? livePnl <= -slInr : (slPct > 0 && livePnlPct <= -slPct));
         if ((targetHit || slHit) && !_inFlightExitStrategyIds.contains(s.id)) {
           _inFlightExitStrategyIds.add(s.id);
           try {
             final exitRes = await engine.squareOffPositionLegs(matchingLegs);
             if (exitRes.$2.isEmpty) {
-              _livePeakPnlByStrategy.remove(s.id);
               _cachedLiveLegs.removeWhere((leg) {
                 final lc = canonicalSymbol((leg['symbol'] ?? '').toString());
-                return lc == targetCanon ||
-                    (isMultiOrHedge &&
-                        targetCanon.isNotEmpty &&
-                        lc.startsWith(targetCanon) &&
-                        lc.length > targetCanon.length &&
-                        RegExp(r'^\d').hasMatch(lc.substring(targetCanon.length)));
+                return matchesStrategyBrokerLeg(lc, targetCanon, isMultiOrHedge: isMultiOrHedge);
               });
               final int netQtySum = matchingLegs.fold<int>(0, (acc, l) => acc + ((l['netQty'] as num?)?.toInt() ?? 0).abs());
               final int firstQty = matchingLegs.isNotEmpty ? ((matchingLegs.first['netQty'] as num?)?.toInt() ?? 1) : 1;
@@ -2654,7 +2694,7 @@ class StrategyEngineService {
                   : ((q != null && q.ltp > 0) ? q.ltp : 0.0);
               // Wait briefly for broker RMS fill & pull the EXACT settled rupee P&L from Angel One / Broker
               try {
-                await Future.delayed(const Duration(milliseconds: 800));
+                await Future.delayed(const Duration(milliseconds: 900));
                 final postExitAll = await engine.fetchAllPositionLegs(includeClosed: true);
                 final settled = extractBrokerPnlForSymbol(
                   postExitAll,
@@ -2663,22 +2703,22 @@ class StrategyEngineService {
                   isMultiOrHedge: isMultiOrHedge,
                 );
                 if (settled.foundClosed || settled.foundAny) {
-                  final double priorExited = loadLiveOrders()
+                  final double priorExited = todayLiveOrders
                       .where((o) =>
-                          _extractOrderIstDate(o) == today &&
                           (o['status'] ?? '').toString().toUpperCase().contains('EXIT') &&
-                          _matchesCanonSymbol(canonicalSymbol((o['symbol'] ?? '').toString()), targetCanon, isMultiOrHedge: isMultiOrHedge))
+                          matchesStrategyBrokerLeg(canonicalSymbol((o['symbol'] ?? '').toString()), targetCanon, isMultiOrHedge: isMultiOrHedge))
                       .fold<double>(0.0, (a, o) => a + ((o['pnl'] as num?)?.toDouble() ?? 0.0));
-                  settledPnl = double.parse((settled.closedOnlyPnl - priorExited).toStringAsFixed(2));
+                  final double netSettled = settled.closedOnlyPnl - priorExited;
+                  if (netSettled != 0.0 || settled.closedOnlyPnl != 0.0) {
+                    settledPnl = double.parse(netSettled.toStringAsFixed(2));
+                  }
                   if (settled.fillPrice > 0) lastPx = settled.fillPrice;
                 }
               } catch (_) {}
               final double settledPct = liveNotional > 0 ? (settledPnl / liveNotional) * 100.0 : livePnlPct;
-              final label = trailLockHit
-                  ? 'Profit-Lock Secured (+${settledPct.toStringAsFixed(2)}% / +₹${settledPnl.toStringAsFixed(0)}) • Auto-Exited (Next day will work)'
-                  : (targetHit
-                      ? 'Today Target Reached (+${settledPct.toStringAsFixed(2)}% / +₹${settledPnl.toStringAsFixed(0)}) • Auto-Exited (Next day will work)'
-                      : 'Today Stop Loss Reached (-${settledPct.abs().toStringAsFixed(2)}% / -₹${settledPnl.abs().toStringAsFixed(0)}) • Auto-Exited (Next day will work)');
+              final label = targetHit
+                  ? 'Today Target Reached (+${settledPct.toStringAsFixed(2)}% / +₹${settledPnl.toStringAsFixed(0)}) • Auto-Exited (Next day will work)'
+                  : 'Today Stop Loss Reached (-${settledPct.abs().toStringAsFixed(2)}% / -₹${settledPnl.abs().toStringAsFixed(0)}) • Auto-Exited (Next day will work)';
               markStrategyDoneToday(s.id, reason: label, pnl: settledPnl, isPaper: false);
               recordLiveOrder(
                 strategyId: s.id,
@@ -2693,7 +2733,7 @@ class StrategyEngineService {
                 pnl: settledPnl,
               );
               lastAutoExitAlert.value = targetHit
-                  ? '🎯 ${s.name}: ${trailLockHit ? "Profit-Lock Secured" : "Today Target Reached"} (+₹${settledPnl.toStringAsFixed(0)}) & Auto-Exited! Tomorrow it will work automatically.'
+                  ? '🎯 ${s.name}: Today Target Reached (+₹${settledPnl.toStringAsFixed(0)}) & Auto-Exited! Tomorrow it will work automatically.'
                   : '🛑 ${s.name}: Today Stop Loss Reached (-₹${settledPnl.abs().toStringAsFixed(0)}) & Auto-Exited! Tomorrow it will work automatically.';
               anyUpdated = true;
             } else {

@@ -995,17 +995,19 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               .replaceAll('OptiMatrix(65) + QuantAlgo(20)', 'QuantAlgo(20)'),
         );
         final bool hasLegacyRuleText = RegExp(r'₹\s*1,?500\s*Target', caseSensitive: false).hasMatch(resolvedRule) ||
-            RegExp(r'Max\s*SL\s*₹?\s*700', caseSensitive: false).hasMatch(resolvedRule);
+            RegExp(r'Max\s*SL\s*₹?\s*700', caseSensitive: false).hasMatch(resolvedRule) ||
+            RegExp(r'Target\s*\+[\d.]+%\s*\(\+₹\s*\d+\)\s*/\s*SL', caseSensitive: false).hasMatch(resolvedRule);
         double resolvedTgtInr = (isBullionMini || hasLegacyRuleText || s.dailyTargetInr < caps.targetInr)
             ? caps.targetInr
             : (s.dailyTargetInr > 0 ? s.dailyTargetInr : caps.targetInr);
         double resolvedSlInr = (isBullionMini || hasLegacyRuleText || s.dailyMaxLossInr < caps.slInr)
             ? caps.slInr
             : (s.dailyMaxLossInr > 0 ? s.dailyMaxLossInr : caps.slInr);
-        if (hasLegacyRuleText && !isBullionMini) {
+        if (hasLegacyRuleText) {
           final cleanBaseRule = resolvedRule
               .replaceAll(RegExp(r'[•·|,-]*\s*Strictly exits on Target[^•\n]*', caseSensitive: false), '')
-              .replaceAll(RegExp(r'₹\s*1,?500\s*Target[^•\n]*', caseSensitive: false), '')
+              .replaceAll(RegExp(r'[•·|,-]*\s*₹\s*1,?500\s*Target[^•\n]*', caseSensitive: false), '')
+              .replaceAll(RegExp(r'[•·|,-]*\s*Target\s*\+[\d.]+%\s*\(\+₹[^)]+\)\s*/\s*SL\s*-[\d.]+%\s*\(-₹[^)]+\)', caseSensitive: false), '')
               .trim();
           final tgtLabel = '${effTgtPct.toStringAsFixed(1)}% Target (+₹${resolvedTgtInr.round()}) · ${effSlPct.toStringAsFixed(1)}% SL (-₹${resolvedSlInr.round()})';
           resolvedRule = cleanBaseRule.isNotEmpty ? '$cleanBaseRule • $tgtLabel' : tgtLabel;
@@ -2791,6 +2793,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       status: filled ? 'FILLED' : 'REJECTED',
     );
 
+    final String activeExecSym = liveExecSym.trim().isNotEmpty ? liveExecSym.trim() : tradableSymbol;
     if (!mounted) return;
     setState(() {
       _isExecutingSimulation = false;
@@ -2798,14 +2801,14 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         strategy.signalsTriggered += 1;
         strategy.dailyCycleState = 'IN_TRADE';
         strategy.lastTradeDate = StrategyEngineService.todayIstDate();
-        strategy.activeSymbol = StrategyEngineService.canonicalSymbol(tradableSymbol);
+        strategy.activeSymbol = StrategyEngineService.canonicalSymbol(activeExecSym);
         strategy.entrySide = liveExecSide;
       }
       _executionLogs.insert(0, newLog);
     });
 
     if (filled) {
-      StrategyEngineService.markStrategyInTrade(strategy.id, symbol: tradableSymbol, side: liveExecSide, isPaper: false);
+      StrategyEngineService.markStrategyInTrade(strategy.id, symbol: activeExecSym, side: liveExecSide, isPaper: false);
       StrategyEngineService.recordLiveOrder(
         strategyId: strategy.id,
         strategyName: strategy.name,
@@ -6016,6 +6019,24 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       final parsed = m != null ? double.tryParse((m.group(1) ?? '').replaceAll(',', '')) : null;
       return -(parsed != null && parsed > 0 ? parsed : (s.dailyMaxLossInr > 0 ? s.dailyMaxLossInr : 750.0));
     }
+    if (s.todayPnl.abs() >= 0.01) return s.todayPnl;
+    // Check recorded executed orders for this strategy today if cached strategy field is still 0.0
+    final today = StrategyEngineService.todayIstDate();
+    final orders = _isPaperView ? StrategyEngineService.loadPaperOrders() : StrategyEngineService.loadLiveOrders();
+    final double orderSum = orders
+        .where((o) =>
+            (o['date'] ?? '').toString() == today &&
+            (o['strategyId'] ?? '').toString() == s.id &&
+            (o['status'] ?? '').toString().toUpperCase().contains('EXIT'))
+        .fold<double>(0.0, (acc, o) => acc + ((o['pnl'] as num?)?.toDouble() ?? 0.0));
+    if (orderSum.abs() >= 0.01) return orderSum;
+    final m = RegExp(r'([+-])\s*₹\s*([0-9][0-9,]*(?:\.[0-9]+)?)').firstMatch(s.dailyExitReason);
+    if (m != null) {
+      final parsed = double.tryParse((m.group(2) ?? '').replaceAll(',', ''));
+      if (parsed != null && parsed > 0) {
+        return m.group(1) == '-' ? -parsed : parsed;
+      }
+    }
     return s.todayPnl;
   }
 
@@ -6765,11 +6786,21 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                 ? brokerPnl
                 : ((ltp > 0 && avg > 0) ? ((ltp - avg) * totalQty) : brokerPnl);
             final matched = _strategies
-                .where((st) =>
-                    st.dailyCycleState != 'DONE_TODAY' &&
-                    (StrategyEngineService.canonicalSymbol(st.activeSymbol.isNotEmpty ? st.activeSymbol : st.instrument) == canon ||
-                        StrategyEngineService.canonicalSymbol(_toTradableSymbol(_strategyUnderlying(st))) == canon))
+                .where((st) {
+                  if (st.dailyCycleState != 'IN_TRADE') return false;
+                  final stUp = '${st.name} ${st.strategyType}'.toUpperCase();
+                  final bool isMulti = st.id.endsWith('-HDG') ||
+                      stUp.contains('HEDGE') ||
+                      stUp.contains('STRADDLE') ||
+                      stUp.contains('STRANGLE') ||
+                      stUp.contains('SPREAD') ||
+                      stUp.contains('CONDOR') ||
+                      stUp.contains('IRON');
+                  final stCanon = StrategyEngineService.canonicalSymbol(st.activeSymbol.isNotEmpty ? st.activeSymbol : st.instrument);
+                  return StrategyEngineService.matchesStrategyBrokerLeg(canon, stCanon, isMultiOrHedge: isMulti);
+                })
                 .firstOrNull;
+            final bool hasAutoRule = matched != null;
             final double tgtPct = (matched != null && matched.targetPct > 0 && matched.targetPct <= 25.0)
                 ? matched.targetPct
                 : 2.0;
@@ -6789,7 +6820,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             final double slInr = (matched != null && matched.dailyMaxLossInr > 0) ? matched.dailyMaxLossInr : caps.slInr;
             return _buildWatchTradeRow(
               isPaper: false,
-              title: matched?.name ?? sym,
+              hasAutoRule: hasAutoRule,
+              title: matched?.name ?? 'Angel One / Broker Position',
               symbol: sym,
               side: side,
               qty: totalQty.abs(),
@@ -6864,6 +6896,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
   Widget _buildWatchTradeRow({
     required bool isPaper,
+    bool hasAutoRule = true,
     required String title,
     required String symbol,
     required String side,
@@ -6880,12 +6913,14 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     final bool isProf = pnl >= 0;
     final double notional = entryPrice * qty;
     final double pnlPct = notional > 0 ? (pnl / notional) * 100.0 : 0.0;
-    final double tgtProgress = targetInrCap > 0 && isProf ? (pnl / targetInrCap).clamp(0.0, 1.0) : 0.0;
-    final double slProgress = maxLossInrCap > 0 && !isProf ? (pnl.abs() / maxLossInrCap).clamp(0.0, 1.0) : 0.0;
+    final double tgtProgress = hasAutoRule && targetInrCap > 0 && isProf ? (pnl / targetInrCap).clamp(0.0, 1.0) : 0.0;
+    final double slProgress = hasAutoRule && maxLossInrCap > 0 && !isProf ? (pnl.abs() / maxLossInrCap).clamp(0.0, 1.0) : 0.0;
     final double progressVal = isProf ? tgtProgress : slProgress;
-    final String distanceText = isProf
-        ? '₹${(targetInrCap - pnl).clamp(0.0, targetInrCap).round()} left to Target +₹${targetInrCap.round()} (${(tgtProgress * 100).round()}%)'
-        : '₹${(maxLossInrCap - pnl.abs()).clamp(0.0, maxLossInrCap).round()} buffer left before SL -₹${maxLossInrCap.round()}';
+    final String distanceText = !hasAutoRule
+        ? 'Manual Broker Position • Open M2M Only (No Auto-Exit)'
+        : (isProf
+            ? '₹${(targetInrCap - pnl).clamp(0.0, targetInrCap).round()} left to Target +₹${targetInrCap.round()} (${(tgtProgress * 100).round()}%)'
+            : '₹${(maxLossInrCap - pnl.abs()).clamp(0.0, maxLossInrCap).round()} buffer left before SL -₹${maxLossInrCap.round()}');
 
     final bool isMobileCard = MediaQuery.sizeOf(context).width < 760;
     return Container(
@@ -7021,7 +7056,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                             style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: isProf ? const Color(0xFF34D399) : const Color(0xFFF87171)),
                           ),
                           Text(
-                            isProf ? 'TGT +₹${targetInrCap.round()}' : 'SL -₹${maxLossInrCap.round()}',
+                            !hasAutoRule
+                                ? 'MANUAL BROKER'
+                                : (isProf ? 'TGT +₹${targetInrCap.round()}' : 'SL -₹${maxLossInrCap.round()}'),
                             style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF94A3B8)),
                           ),
                         ],
@@ -7401,14 +7438,32 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                   children: [
                     const Text('TODAY P&L', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF6B7280))),
                     const SizedBox(height: 2),
-                    Text(
-                      '${s.todayPnl >= 0 ? '+' : '-'}₹${NumberFormat('#,##,##0.00').format(s.todayPnl.abs())}',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                        color: s.todayPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
-                      ),
-                    ),
+                    Builder(builder: (_) {
+                      double cardTodayPnl = isDoneToday ? _effectiveCompletedPnl(s) : s.todayPnl;
+                      if (!isDoneToday && s.dailyCycleState == 'IN_TRADE' && !_isPaperView && cardTodayPnl.abs() < 0.01) {
+                        final stUp = '${s.name} ${s.strategyType}'.toUpperCase();
+                        final bool isMulti = s.id.endsWith('-HDG') ||
+                            stUp.contains('HEDGE') ||
+                            stUp.contains('STRADDLE') ||
+                            stUp.contains('STRANGLE') ||
+                            stUp.contains('SPREAD') ||
+                            stUp.contains('CONDOR') ||
+                            stUp.contains('IRON');
+                        final stCanon = StrategyEngineService.canonicalSymbol(s.activeSymbol.isNotEmpty ? s.activeSymbol : s.instrument);
+                        final double openSum = _liveBrokerPositions
+                            .where((g) => StrategyEngineService.matchesStrategyBrokerLeg((g['canon'] ?? '').toString(), stCanon, isMultiOrHedge: isMulti))
+                            .fold<double>(0.0, (acc, g) => acc + ((g['livePnl'] as num?)?.toDouble() ?? 0.0));
+                        if (openSum.abs() >= 0.01) cardTodayPnl = openSum;
+                      }
+                      return Text(
+                        '${cardTodayPnl >= 0 ? '+' : '-'}₹${NumberFormat('#,##,##0.00').format(cardTodayPnl.abs())}',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: cardTodayPnl >= 0 ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                        ),
+                      );
+                    }),
                     const SizedBox(height: 4),
                     Text(
                       'Target +${s.targetPct.toStringAsFixed(1)}% · Max SL -${s.stopLossPct.toStringAsFixed(1)}%',
