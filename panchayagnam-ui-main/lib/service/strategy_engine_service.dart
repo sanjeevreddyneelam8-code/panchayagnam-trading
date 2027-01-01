@@ -395,6 +395,11 @@ class StrategyEngineService {
     return 'py_paper_sanitized_v5_${uid > 0 ? uid : 0}';
   }
 
+  static String get _liveSanitizedKey {
+    final uid = CopyTradingEngine.currentPyUserId();
+    return 'py_live_sanitized_v2_${uid > 0 ? uid : 0}';
+  }
+
   static double? _parseInrFromReason(String reason) {
     final m = RegExp(r'([+-])?\s*₹\s*([0-9][0-9,]*(?:\.[0-9]+)?)').firstMatch(reason);
     if (m == null) return null;
@@ -478,7 +483,40 @@ class StrategyEngineService {
     return items;
   }
 
-  static List<Map<String, dynamic>> loadLiveOrders() => _loadOrderList(_liveOrdersKey);
+  static List<Map<String, dynamic>> loadLiveOrders() {
+    final items = _loadOrderList(_liveOrdersKey);
+    if (html.window.localStorage[_liveSanitizedKey] == '1') {
+      return items;
+    }
+    try {
+      final seenKeys = <String>{};
+      final cleaned = <Map<String, dynamic>>[];
+      for (final o in items) {
+        final d = _extractOrderIstDate(o);
+        if (d.isEmpty) continue; // Drop legacy un-dated orders so they cannot leak onto today
+        final oid = (o['orderId'] ?? '').toString().trim();
+        final st = (o['status'] ?? '').toString().toUpperCase();
+        final pnl = (o['pnl'] as num?)?.toDouble();
+        // Drop bogus phantom lakhs glitch exits lacking real broker sync remarks
+        if (st.contains('EXIT') && pnl != null && pnl.abs() > 25000.0 && !(o['remarks'] ?? '').toString().contains('Broker')) {
+          continue;
+        }
+        final dedupKey = oid.isNotEmpty
+            ? '$oid|${o['symbol'] ?? ""}|$st'
+            : '${o['strategyId'] ?? ""}|${o['symbol'] ?? ""}|$st|${o['time'] ?? ""}|$pnl';
+        if (seenKeys.add(dedupKey)) {
+          cleaned.add(o);
+        }
+      }
+      if (cleaned.length != items.length) {
+        _writeOrderList(_liveOrdersKey, cleaned);
+      }
+      html.window.localStorage[_liveSanitizedKey] = '1';
+      return cleaned;
+    } catch (_) {
+      return items;
+    }
+  }
 
   static List<Map<String, dynamic>> _loadOrderList(String key) {
     try {
@@ -1740,6 +1778,22 @@ class StrategyEngineService {
           realizedTodayPnl: 0.0,
         ));
         changed = true;
+      } else if (!isPaper &&
+          s.dailyCycleState == 'DONE_TODAY' &&
+          s.lastTradeDate == today &&
+          s.realizedTodayPnl.abs() < 0.01 &&
+          (s.dailyExitReason.toUpperCase().contains('MANUAL_CLOSE') || s.dailyExitReason.toUpperCase().contains('BROKER +₹0'))) {
+        // Auto-heal stale ₹0 MANUAL_CLOSE stuck from older builds back to IDLE so no ghost +₹0.00 card stays on screen
+        out.add(s.copyWith(
+          lastTradeDate: '',
+          dailyCycleState: 'IDLE',
+          dailyExitReason: s.status == 'PAUSED' ? 'PAUSED' : '',
+          activeSymbol: '',
+          entrySide: '',
+          entryAtIso: '',
+          realizedTodayPnl: 0.0,
+        ));
+        changed = true;
       } else {
         out.add(s);
       }
@@ -2124,8 +2178,11 @@ class StrategyEngineService {
 
   /// Reconciles today's recorded LIVE EXITED order P&L & DONE_TODAY strategies with the broker's
   /// actual closed/realised position P&L so Website Today Live P&L matches Angel One to the exact rupee.
-  static bool reconcileTodayLivePnlWithBroker(List<Map<String, dynamic>> allBrokerLegs) {
-    if (allBrokerLegs.isEmpty) return false;
+  static bool reconcileTodayLivePnlWithBroker(
+    List<Map<String, dynamic>> allBrokerLegs, {
+    bool cleanSuccess = false,
+  }) {
+    if (allBrokerLegs.isEmpty && !cleanSuccess) return false;
     final today = todayIstDate();
     // Aggregate broker closed/realised P&L per canonical symbol ONLY for symbols traded today
     final Map<String, ({double realised, bool hasClosed, double fillPrice})> brokerByCanon = {};
@@ -2151,7 +2208,6 @@ class StrategyEngineService {
         fillPrice: (prev?.fillPrice ?? 0.0) > 0 ? prev!.fillPrice : bestPx,
       );
     }
-    if (brokerByCanon.isEmpty) return false;
 
     final orders = _loadOrderList(_liveOrdersKey);
     final strats = loadSavedStrategies(isPaper: false);
@@ -2159,6 +2215,49 @@ class StrategyEngineService {
     bool stratsChanged = false;
     final List<String> updatedStratIds = [];
     final List<Map<String, dynamic>> pendingSyncOrders = [];
+
+    // When broker API responded cleanly (200 OK), prune ANY phantom/duplicate today EXIT orders
+    // whose symbol was NOT actually closed on Angel One today — fixes bogus +₹23,411 / 15W/9L inflation!
+    if (cleanSuccess) {
+      final Set<String> closedCanons = {
+        for (final e in brokerByCanon.entries)
+          if (e.value.hasClosed || e.value.realised != 0.0) e.key,
+      };
+      final Set<String> seenClosedExitCanon = <String>{};
+      final List<Map<String, dynamic>> filteredOrders = [];
+      for (final o in orders) {
+        final d = _extractOrderIstDate(o);
+        final st = (o['status'] ?? '').toString().toUpperCase();
+        if (d == today && st.contains('EXIT')) {
+          final oCanon = canonicalSymbol((o['symbol'] ?? '').toString());
+          final matchingClosed = closedCanons
+              .where((c) => _matchesCanonSymbol(c, oCanon, isMultiOrHedge: false))
+              .firstOrNull;
+          if (matchingClosed == null || !seenClosedExitCanon.add(matchingClosed)) {
+            ordersChanged = true;
+            continue; // Prune phantom/duplicate today EXIT order
+          }
+          if (oCanon != matchingClosed) {
+            o['symbol'] = matchingClosed;
+            ordersChanged = true;
+          }
+        }
+        filteredOrders.add(o);
+      }
+      if (filteredOrders.length != orders.length) {
+        orders
+          ..clear()
+          ..addAll(filteredOrders);
+      }
+    }
+    if (brokerByCanon.isEmpty) {
+      if (ordersChanged) {
+        _writeOrderList(_liveOrdersKey, orders);
+        _bumpOrderRevision();
+        _bumpRevision();
+      }
+      return ordersChanged;
+    }
 
     for (final entry in brokerByCanon.entries) {
       final canon = entry.key;
@@ -2299,8 +2398,8 @@ class StrategyEngineService {
       if (!(engine.lastAnyAccountFailed && fetched.isEmpty && _cachedLiveLegs.isNotEmpty)) {
         _cachedLiveLegs = openOnly;
       }
-      if (fetched.isNotEmpty) {
-        reconcileTodayLivePnlWithBroker(fetched);
+      if (!engine.lastAnyAccountFailed) {
+        reconcileTodayLivePnlWithBroker(fetched, cleanSuccess: true);
       }
       _lastLiveLegsSyncAt = DateTime.now();
     } catch (_) {
@@ -2769,13 +2868,15 @@ class StrategyEngineService {
         final parsed = DateFormat('dd-MMM-yyyy HH:mm:ss').parseStrict(rawTime);
         return DateFormat('yyyy-MM-dd').format(parsed);
       } catch (_) {}
+      final isoMatch = RegExp(r'^(\d{4}-\d{2}-\d{2})').firstMatch(rawTime);
+      if (isoMatch != null) return isoMatch.group(1)!;
     }
     final sortTs = (po['sortTs'] as num?)?.toInt();
     if (sortTs != null && sortTs > 0) {
       final ist = DateTime.fromMillisecondsSinceEpoch(sortTs).toUtc().add(const Duration(hours: 5, minutes: 30));
       return DateFormat('yyyy-MM-dd').format(ist);
     }
-    return todayIstDate();
+    return '';
   }
 
   static List<DailyPaperPnlSummary> computePeriodPnlBreakdown(
@@ -2948,8 +3049,15 @@ class StrategyEngineService {
   }) {
     final today = todayIstDate();
     final Map<String, List<Map<String, dynamic>>> ordersByDate = {};
+    final Set<String> seenOrderKeys = <String>{};
     for (final po in orders) {
       final d = _extractOrderIstDate(po);
+      if (d.isEmpty) continue;
+      final oid = (po['orderId'] ?? '').toString().trim();
+      final dedup = oid.isNotEmpty
+          ? '$d|$oid|${po['status'] ?? ""}|${po['symbol'] ?? ""}'
+          : '$d|${po['strategyId'] ?? ""}|${po['symbol'] ?? ""}|${po['status'] ?? ""}|${po['time'] ?? ""}|${po['pnl'] ?? ""}';
+      if (!seenOrderKeys.add(dedup)) continue;
       ordersByDate.putIfAbsent(d, () => []).add(po);
     }
     if (hasOpenPositions) {

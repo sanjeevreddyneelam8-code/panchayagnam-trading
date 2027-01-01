@@ -1102,24 +1102,28 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     if (!_isPaperView) {
       _syncDeployedBrokersFromEngine();
       final persistedLive = StrategyEngineService.loadLiveOrders();
-      final existingIds = _executionLogs.map((e) => e.orderId).toSet();
-      for (final lo in persistedLive.reversed) {
+      _executionLogs.clear();
+      final seenKeys = <String>{};
+      for (final lo in persistedLive) {
         final oid = (lo['orderId'] ?? '').toString();
-        if (oid.isNotEmpty && !existingIds.contains(oid)) {
-          _executionLogs.insert(
-            0,
+        final sym = (lo['symbol'] ?? '').toString();
+        final st = (lo['status'] ?? 'FILLED').toString();
+        final ts = (lo['displayTime'] ?? lo['time'] ?? '').toString();
+        final k = '$oid|$sym|$st|$ts';
+        if (seenKeys.add(k)) {
+          _executionLogs.add(
             ExecutionLog(
-              id: oid,
-              timestamp: (lo['displayTime'] ?? lo['time'] ?? '').toString(),
+              id: oid.isNotEmpty ? oid : k,
+              timestamp: ts,
               strategyName: (lo['strategyName'] ?? '').toString(),
-              instrument: (lo['symbol'] ?? '').toString(),
+              instrument: sym,
               action: (lo['side'] ?? 'BUY').toString(),
               quantity: (lo['qtyNum'] as num?)?.toInt() ?? 1,
               price: (lo['price'] as num?)?.toDouble() ?? 0.0,
               broker: (lo['broker'] ?? 'BROKER').toString(),
               latencyMs: 12,
               orderId: oid,
-              status: (lo['status'] ?? 'FILLED').toString(),
+              status: st,
             ),
           );
         }
@@ -1780,7 +1784,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     if (!engine.hasConnectedAccount) return;
     try {
       final allLegs = await engine.fetchAllPositionLegs(includeClosed: true);
-      if (allLegs.isNotEmpty) {
+      if (!engine.lastAnyAccountFailed) {
+        StrategyEngineService.reconcileTodayLivePnlWithBroker(allLegs, cleanSuccess: true);
+      } else if (allLegs.isNotEmpty) {
         StrategyEngineService.reconcileTodayLivePnlWithBroker(allLegs);
       }
       final legs = allLegs.where((l) => ((l['netQty'] as num?)?.toInt() ?? 0) != 0).toList();
@@ -1948,7 +1954,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           ),
         );
       } else {
-        final algoLiveGroups = _filteredAlgoLivePositions();
+        final algoLiveGroups = _liveBrokerPositions.isNotEmpty ? _liveBrokerPositions : _filteredAlgoLivePositions();
         int okCount = 0;
         List<String> failedMsgs = const [];
         if (algoLiveGroups.isNotEmpty) {
@@ -6673,7 +6679,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
 
   Widget _buildActiveTradesWatchPanel() {
     final papers = _isPaperView ? StrategyEngineService.loadPaperPositions() : const <Map<String, dynamic>>[];
-    final liveGroups = _filteredAlgoLivePositions();
+    final liveGroups = !_isPaperView ? _liveBrokerPositions : const <Map<String, dynamic>>[];
     final hasLive = liveGroups.isNotEmpty;
     final hasPaper = papers.isNotEmpty;
     if (!hasLive && !hasPaper) return const SizedBox.shrink();
