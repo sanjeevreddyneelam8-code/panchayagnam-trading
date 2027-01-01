@@ -6557,6 +6557,32 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                         ),
                       ),
                     ),
+                    if (!_isPaperView)
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          StrategyEngineService.resetAllLiveTradingData();
+                          _executionLogs.clear();
+                          setState(() {
+                            _autoExecuteArmed = false;
+                            _reloadStrategiesFromStorage();
+                          });
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('🔄 Live P&L & Execution Feed reset to ₹0.00 cleanly.'),
+                              backgroundColor: Color(0xFF047857),
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.restart_alt_rounded, size: 15),
+                        label: const Text('Reset Live', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFFB45309),
+                          side: const BorderSide(color: Color(0xFFF59E0B), width: 1.3),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                      ),
                   ],
                 ),
               ],
@@ -6885,10 +6911,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
               exchange: (g['exchange'] ?? 'NSE').toString(),
               ownerStrategy: savedOwner,
             );
+            final bool allowAutoWatchGuard = _strategies.isNotEmpty || _autoExecuteArmed;
+            final bool isProtectedWatch = matched != null || allowAutoWatchGuard;
             return _buildWatchTradeRow(
               isPaper: false,
-              hasAutoRule: true,
-              title: matched?.name ?? 'Auto Target/SL Guard',
+              hasAutoRule: isProtectedWatch,
+              title: matched?.name ?? (isProtectedWatch ? 'Auto Target/SL Guard' : 'Manual Broker Position'),
               symbol: sym,
               side: side,
               qty: totalQty.abs(),

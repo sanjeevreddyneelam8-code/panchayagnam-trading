@@ -307,6 +307,7 @@ class StrategyEngineService {
   static List<Map<String, dynamic>> _cachedLiveLegs = [];
   static final Set<String> _inFlightStrategyIds = <String>{};
   static final Set<String> _inFlightExitStrategyIds = <String>{};
+  static final Map<String, DateTime> _recentAutoExitAt = <String, DateTime>{};
 
   static Timer? _syncPushTimer;
   static DateTime? _lastServerSyncAt;
@@ -2966,8 +2967,11 @@ class StrategyEngineService {
         // Strictly exit ONLY when Target OR Stop Loss is actually hit (never cut winning positions early)
         final bool targetHit = tgtInr > 0 ? livePnl >= tgtInr : (tgtPct > 0 && livePnlPct >= tgtPct);
         final bool slHit = !targetHit && (slInr > 0 ? livePnl <= -slInr : (slPct > 0 && livePnlPct <= -slPct));
-        if ((targetHit || slHit) && !_inFlightExitStrategyIds.contains(s.id)) {
+        final DateTime? recentExit = _recentAutoExitAt[targetCanon];
+        final bool onCooldown = recentExit != null && now.difference(recentExit).inSeconds < 25;
+        if ((targetHit || slHit) && !onCooldown && !_inFlightExitStrategyIds.contains(s.id)) {
           _inFlightExitStrategyIds.add(s.id);
+          _recentAutoExitAt[targetCanon] = DateTime.now();
           try {
             final exitRes = await engine.squareOffPositionLegs(matchingLegs);
             if (exitRes.$2.isEmpty) {
@@ -3037,147 +3041,154 @@ class StrategyEngineService {
         }
       }
 
-      // 3) Evaluate ALL remaining open Angel One / Watch positions INDIVIDUALLY by canonical symbol
-      //    (never pools different options/stocks together; strictly exits ONLY when THAT individual position hits Target or SL)
-      final Map<String, List<Map<String, dynamic>>> uncoveredByCanon = {};
-      for (final leg in openLegs) {
-        final int nq = (leg['netQty'] as num?)?.toInt() ?? 0;
-        if (nq == 0) continue;
-        final String prod = (leg['productType'] ?? '').toString().toUpperCase();
-        if (prod == 'DELIVERY') continue; // Never auto-square off CNC/Demat Delivery holdings
-        final lc = canonicalSymbol((leg['symbol'] ?? '').toString());
-        if (lc.isEmpty || coveredWatchCanons.contains(lc) || _blockedWatchCanons.contains(lc)) continue;
-        uncoveredByCanon.putIfAbsent(lc, () => []).add(leg);
-      }
-      for (final entry in uncoveredByCanon.entries) {
-        final watchCanon = entry.key;
-        final legs = entry.value;
-        final watchKey = 'WATCH-$watchCanon';
-        if (_inFlightExitStrategyIds.contains(watchKey)) continue;
-
-        double watchPnl = 0.0;
-        double watchNotional = 0.0;
-        int sumNetQty = 0;
-        double weightedCost = 0.0;
-        int absQtySum = 0;
-        final qWatch = quoteSvc.getQuote(watchCanon);
-        for (final leg in legs) {
-          final netQty = (leg['netQty'] as num).toInt();
-          final avgPrice = (leg['avgPrice'] as num).toDouble();
-          final brokerLtp = (leg['ltp'] as num).toDouble();
-          final bool hasBrokerPnl = leg['hasBrokerPnl'] == true;
-          final double brokerPnl = (leg['pnl'] as num?)?.toDouble() ?? 0.0;
-          sumNetQty += netQty;
-          absQtySum += netQty.abs();
-          if (avgPrice > 0) {
-            watchNotional += avgPrice * netQty.abs();
-            weightedCost += avgPrice * netQty.abs();
-          }
-          if (hasBrokerPnl || brokerPnl != 0.0) {
-            double projPnl = brokerPnl;
-            if (qWatch != null &&
-                qWatch.ltp > 0 &&
-                brokerLtp > 0 &&
-                avgPrice > 0 &&
-                (brokerLtp - avgPrice).abs() >= 1.0 &&
-                (qWatch.ltp - brokerLtp).abs() > 0.05 &&
-                !isAnomalousQuote(watchCanon, qWatch.ltp, brokerLtp, prevLtp: brokerLtp) &&
-                ((qWatch.ltp - brokerLtp).abs() / brokerLtp) <= 0.015) {
-              final double inferredScale = brokerPnl / (brokerLtp - avgPrice);
-              if ((inferredScale * netQty) > 0 && inferredScale.abs() <= math.max(5000.0, netQty.abs() * 25.0)) {
-                projPnl = brokerPnl + ((qWatch.ltp - brokerLtp) * inferredScale);
-              }
-            }
-            watchPnl += projPnl;
-          } else {
-            double useLtp = brokerLtp > 0
-                ? brokerLtp
-                : ((qWatch != null && qWatch.ltp > 0) ? qWatch.ltp : avgPrice);
-            if (isAnomalousQuote(watchCanon, useLtp, avgPrice, prevLtp: brokerLtp)) {
-              useLtp = brokerLtp > 0 ? brokerLtp : avgPrice;
-            }
-            if (useLtp > 0 && avgPrice > 0) {
-              watchPnl += (useLtp - avgPrice) * netQty;
-            } else {
-              watchPnl += brokerPnl;
-            }
-          }
+      // 3) Evaluate remaining open Angel One / Watch positions INDIVIDUALLY ONLY when user has
+      //    at least 1 deployed strategy OR Auto Execution explicitly armed (never auto-place orders when 0 strategies & OFF!)
+      if (liveStrategies.isNotEmpty || isAutoExecuteArmed(isPaper: false)) {
+        final Map<String, List<Map<String, dynamic>>> uncoveredByCanon = {};
+        for (final leg in openLegs) {
+          final int nq = (leg['netQty'] as num?)?.toInt() ?? 0;
+          if (nq == 0) continue;
+          final String prod = (leg['productType'] ?? '').toString().toUpperCase();
+          if (prod == 'DELIVERY') continue; // Never auto-square off CNC/Demat Delivery holdings
+          final lc = canonicalSymbol((leg['symbol'] ?? '').toString());
+          if (lc.isEmpty || coveredWatchCanons.contains(lc) || _blockedWatchCanons.contains(lc)) continue;
+          uncoveredByCanon.putIfAbsent(lc, () => []).add(leg);
         }
-        final double avgPx = absQtySum > 0 ? (weightedCost / absQtySum) : 0.0;
-        final String displaySym = (legs.first['symbol'] ?? watchCanon).toString();
-        final String exch = (legs.first['exchange'] ?? 'NSE').toString();
-        final limits = watchPositionLimits(displaySym, netQty: sumNetQty, avgPrice: avgPx, exchange: exch);
-        final bool watchTgtHit = watchPnl >= limits.targetInr;
-        final bool watchSlHit = !watchTgtHit && watchPnl <= -limits.slInr;
-        if (watchTgtHit || watchSlHit) {
-          _inFlightExitStrategyIds.add(watchKey);
-          try {
-            final exitRes = await engine.squareOffPositionLegs(legs);
-            if (exitRes.$2.isEmpty) {
-              _cachedLiveLegs.removeWhere((leg) => canonicalSymbol((leg['symbol'] ?? '').toString()) == watchCanon);
-              final bool exitBuySide = sumNetQty < 0;
-              double settledPnl = watchPnl;
-              double lastPx = ((legs.first['ltp'] as num?)?.toDouble() ?? 0.0) > 0
-                  ? ((legs.first['ltp'] as num).toDouble())
-                  : ((qWatch != null && qWatch.ltp > 0) ? qWatch.ltp : avgPx);
-              try {
-                await Future.delayed(const Duration(milliseconds: 900));
-                final postExitAll = await engine.fetchAllPositionLegs(includeClosed: true);
-                final settled = extractBrokerPnlForSymbol(
-                  postExitAll,
-                  watchCanon,
-                  isExitBuySide: exitBuySide,
-                  isMultiOrHedge: false,
-                );
-                if (settled.foundClosed || settled.foundAny) {
-                  final double priorExited = todayLiveOrders
-                      .where((o) =>
-                          (o['status'] ?? '').toString().toUpperCase().contains('EXIT') &&
-                          matchesStrategyBrokerLeg(canonicalSymbol((o['symbol'] ?? '').toString()), watchCanon, isMultiOrHedge: false))
-                      .fold<double>(0.0, (a, o) => a + ((o['pnl'] as num?)?.toDouble() ?? 0.0));
-                  final double netSettled = settled.closedOnlyPnl - priorExited;
-                  if (netSettled != 0.0 || settled.closedOnlyPnl != 0.0) {
-                    settledPnl = double.parse(netSettled.toStringAsFixed(2));
-                  }
-                  if (settled.fillPrice > 0) lastPx = settled.fillPrice;
+        for (final entry in uncoveredByCanon.entries) {
+          final watchCanon = entry.key;
+          final legs = entry.value;
+          final watchKey = 'WATCH-$watchCanon';
+          final DateTime? recentWatchExit = _recentAutoExitAt[watchCanon];
+          if (_inFlightExitStrategyIds.contains(watchKey) ||
+              (recentWatchExit != null && now.difference(recentWatchExit).inSeconds < 25)) {
+            continue;
+          }
+
+          double watchPnl = 0.0;
+          double watchNotional = 0.0;
+          int sumNetQty = 0;
+          double weightedCost = 0.0;
+          int absQtySum = 0;
+          final qWatch = quoteSvc.getQuote(watchCanon);
+          for (final leg in legs) {
+            final netQty = (leg['netQty'] as num).toInt();
+            final avgPrice = (leg['avgPrice'] as num).toDouble();
+            final brokerLtp = (leg['ltp'] as num).toDouble();
+            final bool hasBrokerPnl = leg['hasBrokerPnl'] == true;
+            final double brokerPnl = (leg['pnl'] as num?)?.toDouble() ?? 0.0;
+            sumNetQty += netQty;
+            absQtySum += netQty.abs();
+            if (avgPrice > 0) {
+              watchNotional += avgPrice * netQty.abs();
+              weightedCost += avgPrice * netQty.abs();
+            }
+            if (hasBrokerPnl || brokerPnl != 0.0) {
+              double projPnl = brokerPnl;
+              if (qWatch != null &&
+                  qWatch.ltp > 0 &&
+                  brokerLtp > 0 &&
+                  avgPrice > 0 &&
+                  (brokerLtp - avgPrice).abs() >= 1.0 &&
+                  (qWatch.ltp - brokerLtp).abs() > 0.05 &&
+                  !isAnomalousQuote(watchCanon, qWatch.ltp, brokerLtp, prevLtp: brokerLtp) &&
+                  ((qWatch.ltp - brokerLtp).abs() / brokerLtp) <= 0.015) {
+                final double inferredScale = brokerPnl / (brokerLtp - avgPrice);
+                if ((inferredScale * netQty) > 0 && inferredScale.abs() <= math.max(5000.0, netQty.abs() * 25.0)) {
+                  projPnl = brokerPnl + ((qWatch.ltp - brokerLtp) * inferredScale);
                 }
-              } catch (_) {}
-              final double settledPct = watchNotional > 0 ? (settledPnl / watchNotional) * 100.0 : 0.0;
-              final label = watchTgtHit
-                  ? 'Target Reached (+${settledPct.toStringAsFixed(2)}% / +₹${settledPnl.toStringAsFixed(0)}) • Auto-Exited'
-                  : 'Stop Loss Hit (-${settledPct.abs().toStringAsFixed(2)}% / -₹${settledPnl.abs().toStringAsFixed(0)}) • Auto-Exited';
-              recordLiveOrder(
-                strategyId: watchKey,
-                strategyName: displaySym,
-                symbol: watchCanon,
-                side: exitBuySide ? 'BUY' : 'SELL',
-                qty: absQtySum > 0 ? absQtySum : 1,
-                price: lastPx,
-                status: 'LIVE EXITED',
-                broker: '${exitRes.$1} Broker(s)',
-                remarks: '$label @ ₹${lastPx.toStringAsFixed(2)}',
-                pnl: settledPnl,
-              );
-              lastAutoExitAlert.value = watchTgtHit
-                  ? '🎯 $displaySym: Target Reached (+₹${settledPnl.toStringAsFixed(0)}) & Auto-Exited!'
-                  : '🛑 $displaySym: Stop Loss Hit (-₹${settledPnl.abs().toStringAsFixed(0)}) & Auto-Exited!';
-              anyUpdated = true;
+              }
+              watchPnl += projPnl;
             } else {
-              final errJoined = exitRes.$2.join(' | ');
-              final lowerErr = errJoined.toLowerCase();
-              if (lowerErr.contains('ab4036') ||
-                  lowerErr.contains('cautionary') ||
-                  lowerErr.contains('cannot create fresh') ||
-                  lowerErr.contains('risk policy')) {
-                _blockedWatchCanons.add(watchCanon);
-                lastAutoExitAlert.value = '⚠️ $displaySym restricted by Angel One ($errJoined) — Please manage directly in Angel One app.';
+              double useLtp = brokerLtp > 0
+                  ? brokerLtp
+                  : ((qWatch != null && qWatch.ltp > 0) ? qWatch.ltp : avgPrice);
+              if (isAnomalousQuote(watchCanon, useLtp, avgPrice, prevLtp: brokerLtp)) {
+                useLtp = brokerLtp > 0 ? brokerLtp : avgPrice;
+              }
+              if (useLtp > 0 && avgPrice > 0) {
+                watchPnl += (useLtp - avgPrice) * netQty;
               } else {
-                _lastLiveLegsSyncAt = DateTime.now().subtract(const Duration(seconds: 5));
-                lastAutoExitAlert.value = '⚠️ Auto-Exit Retry Needed for $displaySym: $errJoined';
+                watchPnl += brokerPnl;
               }
             }
-          } finally {
-            _inFlightExitStrategyIds.remove(watchKey);
+          }
+          final double avgPx = absQtySum > 0 ? (weightedCost / absQtySum) : 0.0;
+          final String displaySym = (legs.first['symbol'] ?? watchCanon).toString();
+          final String exch = (legs.first['exchange'] ?? 'NSE').toString();
+          final limits = watchPositionLimits(displaySym, netQty: sumNetQty, avgPrice: avgPx, exchange: exch);
+          final bool watchTgtHit = watchPnl >= limits.targetInr;
+          final bool watchSlHit = !watchTgtHit && watchPnl <= -limits.slInr;
+          if (watchTgtHit || watchSlHit) {
+            _inFlightExitStrategyIds.add(watchKey);
+            _recentAutoExitAt[watchCanon] = DateTime.now();
+            try {
+              final exitRes = await engine.squareOffPositionLegs(legs);
+              if (exitRes.$2.isEmpty) {
+                _cachedLiveLegs.removeWhere((leg) => canonicalSymbol((leg['symbol'] ?? '').toString()) == watchCanon);
+                final bool exitBuySide = sumNetQty < 0;
+                double settledPnl = watchPnl;
+                double lastPx = ((legs.first['ltp'] as num?)?.toDouble() ?? 0.0) > 0
+                    ? ((legs.first['ltp'] as num).toDouble())
+                    : ((qWatch != null && qWatch.ltp > 0) ? qWatch.ltp : avgPx);
+                try {
+                  await Future.delayed(const Duration(milliseconds: 900));
+                  final postExitAll = await engine.fetchAllPositionLegs(includeClosed: true);
+                  final settled = extractBrokerPnlForSymbol(
+                    postExitAll,
+                    watchCanon,
+                    isExitBuySide: exitBuySide,
+                    isMultiOrHedge: false,
+                  );
+                  if (settled.foundClosed || settled.foundAny) {
+                    final double priorExited = todayLiveOrders
+                        .where((o) =>
+                            (o['status'] ?? '').toString().toUpperCase().contains('EXIT') &&
+                            matchesStrategyBrokerLeg(canonicalSymbol((o['symbol'] ?? '').toString()), watchCanon, isMultiOrHedge: false))
+                        .fold<double>(0.0, (a, o) => a + ((o['pnl'] as num?)?.toDouble() ?? 0.0));
+                    final double netSettled = settled.closedOnlyPnl - priorExited;
+                    if (netSettled != 0.0 || settled.closedOnlyPnl != 0.0) {
+                      settledPnl = double.parse(netSettled.toStringAsFixed(2));
+                    }
+                    if (settled.fillPrice > 0) lastPx = settled.fillPrice;
+                  }
+                } catch (_) {}
+                final double settledPct = watchNotional > 0 ? (settledPnl / watchNotional) * 100.0 : 0.0;
+                final label = watchTgtHit
+                    ? 'Target Reached (+${settledPct.toStringAsFixed(2)}% / +₹${settledPnl.toStringAsFixed(0)}) • Auto-Exited'
+                    : 'Stop Loss Hit (-${settledPct.abs().toStringAsFixed(2)}% / -₹${settledPnl.abs().toStringAsFixed(0)}) • Auto-Exited';
+                recordLiveOrder(
+                  strategyId: watchKey,
+                  strategyName: displaySym,
+                  symbol: watchCanon,
+                  side: exitBuySide ? 'BUY' : 'SELL',
+                  qty: absQtySum > 0 ? absQtySum : 1,
+                  price: lastPx,
+                  status: 'LIVE EXITED',
+                  broker: '${exitRes.$1} Broker(s)',
+                  remarks: '$label @ ₹${lastPx.toStringAsFixed(2)}',
+                  pnl: settledPnl,
+                );
+                lastAutoExitAlert.value = watchTgtHit
+                    ? '🎯 $displaySym: Target Reached (+₹${settledPnl.toStringAsFixed(0)}) & Auto-Exited!'
+                    : '🛑 $displaySym: Stop Loss Hit (-₹${settledPnl.abs().toStringAsFixed(0)}) & Auto-Exited!';
+                anyUpdated = true;
+              } else {
+                final errJoined = exitRes.$2.join(' | ');
+                final lowerErr = errJoined.toLowerCase();
+                if (lowerErr.contains('ab4036') ||
+                    lowerErr.contains('cautionary') ||
+                    lowerErr.contains('cannot create fresh') ||
+                    lowerErr.contains('risk policy')) {
+                  _blockedWatchCanons.add(watchCanon);
+                  lastAutoExitAlert.value = '⚠️ $displaySym restricted by Angel One ($errJoined) — Please manage directly in Angel One app.';
+                } else {
+                  _lastLiveLegsSyncAt = DateTime.now().subtract(const Duration(seconds: 5));
+                  lastAutoExitAlert.value = '⚠️ Auto-Exit Retry Needed for $displaySym: $errJoined';
+                }
+              }
+            } finally {
+              _inFlightExitStrategyIds.remove(watchKey);
+            }
           }
         }
       }
@@ -3349,12 +3360,12 @@ class StrategyEngineService {
 
   static List<DailyPaperPnlSummary> computeLiveDailyPnlBreakdown(List<Map<String, dynamic>> liveBrokerPositions) {
     final liveStrats = loadSavedStrategies(isPaper: false);
-    final orders = loadLiveOrders();
-    // When 0 Live strategies are deployed AND no live order history exists, keep Live P&L strictly ₹0.00
-    // (never fabricate/tick M2M from unrelated manual broker holdings)
-    if (liveStrats.isEmpty && orders.isEmpty) {
+    // When 0 Live strategies are deployed, keep Auto Trading P&L strictly ₹0.00
+    // (never show stale/old order totals or tick M2M from unrelated manual broker holdings)
+    if (liveStrats.isEmpty) {
       return [];
     }
+    final orders = loadLiveOrders();
     final quoteSvc = LiveMarketDataService();
     double todayOpenM2m = 0.0;
     if (liveStrats.isNotEmpty) {
