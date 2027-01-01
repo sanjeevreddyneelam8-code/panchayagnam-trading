@@ -1367,9 +1367,8 @@ class _LiveMarketSearchDialogState extends State<LiveMarketSearchDialog> {
             onPressed: () {
               final count = CopyTradingEngine().totalAccountsCount;
               Navigator.of(context).pop();
-              CopyTradingEngine().replicateTrade(symbol: 'NIFTY 24200 CE', side: 'BUY', baseQty: 25, price: 218.40);
               ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('⚡ 1-Click Auto Copy Active for $sym across $count Brokers!'), backgroundColor: const Color(0xFF059669)),
+                SnackBar(content: Text('Use Parent Children Trading or Market Trading to place your exact chosen lot size across $count Broker(s).'), backgroundColor: const Color(0xFF059669)),
               );
             },
             icon: const Icon(Icons.bolt_rounded, size: 14, color: Colors.white),

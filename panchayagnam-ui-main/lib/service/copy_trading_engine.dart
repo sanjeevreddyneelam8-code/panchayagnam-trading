@@ -917,26 +917,31 @@ class CopyTradingEngine extends ChangeNotifier {
   }
 
   int _inferContractLotSize(String symbol, int providedLotSize) {
-    if (providedLotSize > 1) return providedLotSize;
     final up = symbol.toUpperCase().replaceAll(' ', '');
+    final bool isMcx = up.startsWith('CRUDEOIL') ||
+        up.startsWith('GOLD') ||
+        up.startsWith('SILVER') ||
+        up.startsWith('NATURALGAS') ||
+        up.startsWith('NATGAS') ||
+        up.startsWith('COPPER') ||
+        up.startsWith('ZINC') ||
+        up.startsWith('ALUMINIUM') ||
+        up.startsWith('LEAD') ||
+        up.startsWith('NICKEL');
+    // SmartAPI expects MCX order quantity in LOTS (1 = 1 lot), NEVER raw grams/barrels (100/2500)!
+    if (isMcx) return 1;
+    if (providedLotSize > 1) return providedLotSize;
     final isDeriv = RegExp(r'(?:CE|PE|FUT)$').hasMatch(up) ||
         RegExp(r'\d+[CP]\d+$').hasMatch(up) ||
         up.contains('-OPT') ||
         up.contains('-FUT');
     if (!isDeriv) return 1;
     if (up.startsWith('BANKNIFTY')) return 30;
-    if (up.startsWith('FINNIFTY')) return 65;
+    if (up.startsWith('FINNIFTY')) return 60;
     if (up.startsWith('MIDCPNIFTY')) return 120;
-    if (up.startsWith('NIFTY')) return 75;
+    if (up.startsWith('NIFTY')) return 65;
     if (up.startsWith('SENSEX')) return 20;
     if (up.startsWith('BANKEX')) return 15;
-    if (up.startsWith('CRUDEOILM')) return 10;
-    if (up.startsWith('CRUDEOIL')) return 100;
-    if (up.startsWith('NATGASMINI')) return 250;
-    if (up.startsWith('NATURALGAS')) return 1250;
-    if (up.startsWith('GOLDM')) return 100;
-    if (up.startsWith('SILVERM')) return 5;
-    if (up.startsWith('COPPER')) return 2500;
     return 1;
   }
 

@@ -1018,7 +1018,11 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             (s.stopLossPct - effSlPct).abs() >= 0.01 ||
             (s.dailyTargetInr - resolvedTgtInr).abs() >= 1.0 ||
             (s.dailyMaxLossInr - resolvedSlInr).abs() >= 1.0;
-        if (s.qty <= 1) {
+        final upInst = s.instrument.toUpperCase();
+        if (!_isPaperView && (upInst.contains('NIFTY') && !upInst.contains('BANKNIFTY') && !upInst.contains('FINNIFTY') && !upInst.contains('NIFTYBEES')) && resolvedQty == 75 * s.lotMultiplier.clamp(1, 25)) {
+          resolvedQty = 65 * s.lotMultiplier.clamp(1, 25);
+          needsPersist = true;
+        } else if (_isPaperView && s.qty <= 1) {
           final scaledBase = _defaultQtyForInstrument(
             s.instrument,
             effCapital,
@@ -1789,7 +1793,11 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       } else if (allLegs.isNotEmpty) {
         StrategyEngineService.reconcileTodayLivePnlWithBroker(allLegs);
       }
-      final legs = allLegs.where((l) => ((l['netQty'] as num?)?.toInt() ?? 0) != 0).toList();
+      final legs = allLegs
+          .where((l) =>
+              ((l['netQty'] as num?)?.toInt() ?? 0) != 0 &&
+              (l['productType'] ?? '').toString().toUpperCase() != 'DELIVERY')
+          .toList();
       final Map<String, Map<String, dynamic>> grouped = {};
       for (final leg in legs) {
         final netQty = (leg['netQty'] as num?)?.toInt() ?? 0;
@@ -2743,12 +2751,35 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     }
 
     final String liveCanon = StrategyEngineService.canonicalSymbol(liveExecSym);
-    final int brokerBaseQty = liveCanon == 'GOLDM'
-        ? (mult * 100)
-        : (liveCanon == 'COPPER' && qty < 2500 ? (mult * 2500) : qty);
-    final int brokerLotSize = liveCanon == 'GOLDM'
-        ? 100
-        : (liveCanon == 'SILVERM' ? 5 : (liveCanon == 'COPPER' ? 2500 : 1));
+    int brokerBaseQty;
+    int brokerLotSize;
+    if (exch == 'MCX' ||
+        liveCanon.startsWith('GOLD') ||
+        liveCanon.startsWith('SILVER') ||
+        liveCanon.startsWith('CRUDEOIL') ||
+        liveCanon.startsWith('NATGAS') ||
+        liveCanon.startsWith('NATURALGAS') ||
+        liveCanon.startsWith('COPPER') ||
+        liveCanon.startsWith('ZINC')) {
+      // SmartAPI MCX expects quantity in exact LOTS (1x = 1 lot), NEVER raw grams/barrels (10/100/250/2500)!
+      brokerLotSize = 1;
+      brokerBaseQty = mult;
+    } else if (liveCanon.startsWith('BANKNIFTY')) {
+      brokerLotSize = 30;
+      brokerBaseQty = 30 * mult;
+    } else if (liveCanon.startsWith('FINNIFTY')) {
+      brokerLotSize = 60;
+      brokerBaseQty = 60 * mult;
+    } else if (liveCanon.startsWith('SENSEX')) {
+      brokerLotSize = 20;
+      brokerBaseQty = 20 * mult;
+    } else if (liveCanon.startsWith('NIFTY') && !liveCanon.startsWith('NIFTYBEES')) {
+      brokerLotSize = 65;
+      brokerBaseQty = 65 * mult;
+    } else {
+      brokerLotSize = 1;
+      brokerBaseQty = qty > 0 ? qty : 1;
+    }
     CopyExecutionReceipt? copyReceipt;
     String? execError;
     try {
@@ -7100,17 +7131,26 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   }
 
   int _defaultQtyForInstrument(String instrument, String capitalReq, {String templateId = ''}) {
-    if (templateId == 'PRO-DC-MCX') return 10;
-    if (templateId == 'PRO-OPT-N50' || templateId == 'PY-N50-FUT-ST' || templateId == 'PY-N50-OPT-ST' || templateId == 'PY-ORB-FUT' || templateId == 'PY-ORB-OPT' || templateId == 'TMP-HZ-NIFTY') return 75;
+    final up = instrument.toUpperCase();
+    final bool isMcxSym = up.contains('GOLD') ||
+        up.contains('SILVER') ||
+        up.contains('CRUDEOIL') ||
+        up.contains('NATGAS') ||
+        up.contains('NATURALGAS') ||
+        up.contains('COPPER') ||
+        up.contains('ZINC');
+    if (!_isPaperView && isMcxSym) return 1; // Always 1 lot per 1x in Live MCX trading
+
+    if (templateId == 'PRO-DC-MCX') return _isPaperView ? 10 : 1;
+    if (templateId == 'PRO-OPT-N50' || templateId == 'PY-N50-FUT-ST' || templateId == 'PY-N50-OPT-ST' || templateId == 'PY-ORB-FUT' || templateId == 'PY-ORB-OPT' || templateId == 'TMP-HZ-NIFTY') return 65;
     if (templateId == 'PRO-OPT-BNF' || templateId == 'TMP-BNF-OPT' || templateId == 'TMP-BNF-FUT') return 30;
     if (templateId == 'TMP-HZ-SENSEX') return 20;
-    if (templateId == 'AUTO-201') return 75;
+    if (templateId == 'AUTO-201') return 65;
     if (templateId == 'AUTO-202') return 60;
     if (templateId == 'AUTO-203') return 50;
-    if (templateId == 'AUTO-204') return 10;
-    if (templateId == 'CMD-NG01') return 250;
+    if (templateId == 'AUTO-204') return _isPaperView ? 10 : 1;
+    if (templateId == 'CMD-NG01') return _isPaperView ? 250 : 1;
 
-    final up = instrument.toUpperCase();
     if (up.contains('GOLDM')) return 10;
     if (up.contains('SILVERM')) return 5;
     if (up.contains('CRUDEOILM')) return 10;
@@ -7118,10 +7158,11 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     if (up.contains('COPPER')) return 100;
     if (up.contains('ZINCMINI')) return 100;
     if (up.contains('BANKNIFTY')) return 30;
+    if (up.contains('FINNIFTY')) return 60;
     if (up.contains('SENSEX')) return 20;
     if (up.contains('NIFTYBEES')) return 100;
     if (up.contains('BANKBEES')) return 40;
-    if (up.contains('NIFTY')) return 75;
+    if (up.contains('NIFTY')) return 65;
 
     final double baseCap = StrategyEngineService.parseInvestmentCapital(capitalReq);
     final canon = StrategyEngineService.canonicalSymbol(instrument);
@@ -7140,6 +7181,9 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       } else {
         ltp = 1000.0;
       }
+    }
+    if (!_isPaperView) {
+      return (baseCap / ltp).floor().clamp(1, 10);
     }
     return math.max(10, (baseCap / ltp).round());
   }

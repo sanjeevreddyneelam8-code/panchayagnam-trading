@@ -2090,6 +2090,7 @@ class StrategyEngineService {
   /// 2) Handles BOTH saved strategy positions AND standalone Desk Paper positions cleanly
   /// 3) Syncs live broker legs & settled broker P&L in the background so Website matches Broker to the rupee
   static final Map<String, int> _emptyLegMissCounts = {};
+  static final Set<String> _blockedWatchCanons = <String>{};
 
   static bool isMultiLegStrategy(SavedAlgoStrategyRecord s) {
     final up = '${s.name} ${s.strategyType}'.toUpperCase();
@@ -2636,7 +2637,9 @@ class StrategyEngineService {
       } else if (now.difference(_lastLiveLegsSyncAt!).inMilliseconds >= syncIntervalMs) {
         _refreshLiveLegsInBackground(engine); // Fast 600ms poll when open so SL/Target never overshoots!
       }
-      final openLegs = List<Map<String, dynamic>>.from(_cachedLiveLegs);
+      final openLegs = _cachedLiveLegs
+          .where((leg) => (leg['productType'] ?? '').toString().toUpperCase() != 'DELIVERY')
+          .toList();
       final todayLiveOrders = loadLiveOrders().where((o) => _extractOrderIstDate(o) == today).toList();
       final Set<String> coveredWatchCanons = <String>{};
 
@@ -2913,8 +2916,10 @@ class StrategyEngineService {
       for (final leg in openLegs) {
         final int nq = (leg['netQty'] as num?)?.toInt() ?? 0;
         if (nq == 0) continue;
+        final String prod = (leg['productType'] ?? '').toString().toUpperCase();
+        if (prod == 'DELIVERY') continue; // Never auto-square off CNC/Demat Delivery holdings
         final lc = canonicalSymbol((leg['symbol'] ?? '').toString());
-        if (lc.isEmpty || coveredWatchCanons.contains(lc)) continue;
+        if (lc.isEmpty || coveredWatchCanons.contains(lc) || _blockedWatchCanons.contains(lc)) continue;
         uncoveredByCanon.putIfAbsent(lc, () => []).add(leg);
       }
       for (final entry in uncoveredByCanon.entries) {
@@ -3031,8 +3036,18 @@ class StrategyEngineService {
                   : '🛑 $displaySym: Stop Loss Hit (-₹${settledPnl.abs().toStringAsFixed(0)}) & Auto-Exited!';
               anyUpdated = true;
             } else {
-              _lastLiveLegsSyncAt = DateTime.now().subtract(const Duration(seconds: 5));
-              lastAutoExitAlert.value = '⚠️ Auto-Exit Retry Needed for $displaySym: ${exitRes.$2.join(" | ")}';
+              final errJoined = exitRes.$2.join(' | ');
+              final lowerErr = errJoined.toLowerCase();
+              if (lowerErr.contains('ab4036') ||
+                  lowerErr.contains('cautionary') ||
+                  lowerErr.contains('cannot create fresh') ||
+                  lowerErr.contains('risk policy')) {
+                _blockedWatchCanons.add(watchCanon);
+                lastAutoExitAlert.value = '⚠️ $displaySym restricted by Angel One ($errJoined) — Please manage directly in Angel One app.';
+              } else {
+                _lastLiveLegsSyncAt = DateTime.now().subtract(const Duration(seconds: 5));
+                lastAutoExitAlert.value = '⚠️ Auto-Exit Retry Needed for $displaySym: $errJoined';
+              }
             }
           } finally {
             _inFlightExitStrategyIds.remove(watchKey);
