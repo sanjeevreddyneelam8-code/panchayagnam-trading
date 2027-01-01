@@ -6806,38 +6806,32 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                   return StrategyEngineService.matchesStrategyBrokerLeg(canon, stCanon, isMultiOrHedge: isMulti);
                 })
                 .firstOrNull;
-            final bool hasAutoRule = matched != null;
-            final double tgtPct = (matched != null && matched.targetPct > 0 && matched.targetPct <= 25.0)
-                ? matched.targetPct
-                : 2.0;
-            final double slPct = (matched != null && matched.stopLossPct > 0 && matched.stopLossPct <= 25.0)
-                ? matched.stopLossPct
-                : 1.0;
-            final caps = StrategyEngineService.capitalTargets(
-              matched?.capitalRequired ?? '₹25,000 MIS',
-              multiplier: matched?.lotMultiplier ?? 1,
-              targetPct: tgtPct,
-              stopLossPct: slPct,
-              instrument: matched?.instrument ?? sym,
-              strategyId: matched?.id ?? '',
-              strategyName: matched?.name ?? '',
+            final savedOwner = matched == null
+                ? null
+                : StrategyEngineService.loadSavedStrategies(isPaper: false)
+                    .where((sv) => sv.id == matched.id)
+                    .firstOrNull;
+            final limits = StrategyEngineService.watchPositionLimits(
+              sym,
+              netQty: totalQty,
+              avgPrice: avg,
+              exchange: (g['exchange'] ?? 'NSE').toString(),
+              ownerStrategy: savedOwner,
             );
-            final double tgtInr = (matched != null && matched.dailyTargetInr > 0) ? matched.dailyTargetInr : caps.targetInr;
-            final double slInr = (matched != null && matched.dailyMaxLossInr > 0) ? matched.dailyMaxLossInr : caps.slInr;
             return _buildWatchTradeRow(
               isPaper: false,
-              hasAutoRule: hasAutoRule,
-              title: matched?.name ?? 'Angel One / Broker Position',
+              hasAutoRule: true,
+              title: matched?.name ?? 'Auto Target/SL Guard',
               symbol: sym,
               side: side,
               qty: totalQty.abs(),
               entryPrice: avg,
               ltp: ltp,
               pnl: pnl,
-              targetPct: tgtPct,
-              stopLossPct: slPct,
-              maxLossInrCap: slInr,
-              targetInrCap: tgtInr,
+              targetPct: limits.targetPct,
+              stopLossPct: limits.slPct,
+              maxLossInrCap: limits.slInr,
+              targetInrCap: limits.targetInr,
               onExit: () => _exitLiveBrokerPositionGroup(g),
             );
           }),

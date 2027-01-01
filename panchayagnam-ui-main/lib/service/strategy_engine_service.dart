@@ -2434,6 +2434,57 @@ class StrategyEngineService {
     return false;
   }
 
+  /// Shared authoritative per-position Target / Stop-Loss limits used by BOTH the Live Trade Watch UI
+  /// and the background Auto-Exit monitor so displayed caps and actual exit triggers match to the rupee.
+  static ({double capital, double targetInr, double slInr, double targetPct, double slPct}) watchPositionLimits(
+    String symbol, {
+    int netQty = 0,
+    double avgPrice = 0.0,
+    String exchange = 'NSE',
+    SavedAlgoStrategyRecord? ownerStrategy,
+  }) {
+    if (ownerStrategy != null) {
+      final double tgtPct = (ownerStrategy.targetPct > 0 && ownerStrategy.targetPct <= 25.0) ? ownerStrategy.targetPct : 2.0;
+      final double slPct = (ownerStrategy.stopLossPct > 0 && ownerStrategy.stopLossPct <= 25.0) ? ownerStrategy.stopLossPct : 1.0;
+      final caps = capitalTargets(
+        ownerStrategy.capitalRequired,
+        multiplier: math.max(1, ownerStrategy.lotMultiplier),
+        targetPct: tgtPct,
+        stopLossPct: slPct,
+        instrument: ownerStrategy.instrument,
+        strategyId: ownerStrategy.id,
+        strategyName: ownerStrategy.name,
+      );
+      final double tgtInr = ownerStrategy.dailyTargetInr > 0 ? ownerStrategy.dailyTargetInr : caps.targetInr;
+      final double slInr = ownerStrategy.dailyMaxLossInr > 0 ? ownerStrategy.dailyMaxLossInr : caps.slInr;
+      return (capital: caps.capital, targetInr: tgtInr, slInr: slInr, targetPct: tgtPct, slPct: slPct);
+    }
+    final up = symbol.toUpperCase().replaceAll(' ', '');
+    final bool isMini = isGoldOrSilverMini(symbol);
+    final bool isOpt = RegExp(r'(?:^|\s|\d)(CE|PE)$').hasMatch(up);
+    final double notional = avgPrice > 0 && netQty != 0 ? (avgPrice * netQty.abs()) : 0.0;
+    double estCap;
+    if (isMini) {
+      estCap = 120000.0;
+    } else if (isOpt) {
+      estCap = netQty < 0 ? math.max(notional, 90000.0) : math.max(notional, 25000.0);
+    } else {
+      // Intraday Equity / Futures 5x MIS margin estimate
+      final double margin = notional > 0 ? (notional / 5.0) : 25000.0;
+      estCap = math.max(margin, 25000.0);
+    }
+    final double tgtPct = 2.0;
+    final double slPct = isMini ? 1.25 : 1.0;
+    final caps = capitalTargets(
+      '₹${estCap.round()} MIS',
+      multiplier: 1,
+      targetPct: tgtPct,
+      stopLossPct: slPct,
+      instrument: symbol,
+    );
+    return (capital: caps.capital, targetInr: caps.targetInr, slInr: caps.slInr, targetPct: tgtPct, slPct: slPct);
+  }
+
   static Future<void> checkOpenStrategyTargetsAndManualCloses() async {
     if (_pnlMonitorBusy) return;
     final today = todayIstDate();
@@ -2442,8 +2493,9 @@ class StrategyEngineService {
     final hasLiveToCheck = liveStrategies.any((s) =>
         (s.dailyCycleState == 'IN_TRADE' && s.lastTradeDate == today) ||
         (s.status == 'RUNNING' && s.dailyCycleState == 'IDLE'));
+    final engineCheck = CopyTradingEngine()..syncWithStorage();
     final paperList = loadPaperPositions();
-    if (!hasLiveToCheck && paperList.isEmpty) return;
+    if (!hasLiveToCheck && paperList.isEmpty && _cachedLiveLegs.isEmpty && !engineCheck.hasConnectedAccount) return;
 
     _pnlMonitorBusy = true;
     try {
@@ -2561,12 +2613,13 @@ class StrategyEngineService {
         markStrategyDoneToday(ex.id, reason: ex.label, pnl: ex.pnl, isPaper: true);
       }
 
-      // 2) Evaluate ALL open Live Broker positions strictly for Live Auto-Trading strategies
+      // 2) Evaluate ALL open Live Broker positions strictly for Live Auto-Trading + Individual Watch Target/SL
       final liveCandidates = liveStrategies.where((s) {
         if (s.dailyCycleState == 'IN_TRADE' && s.lastTradeDate == today) return true;
         return s.status == 'RUNNING' && s.dailyCycleState == 'IDLE';
       }).toList();
-      if (liveCandidates.isEmpty) {
+      final engine = CopyTradingEngine()..syncWithStorage();
+      if (liveCandidates.isEmpty && _cachedLiveLegs.isEmpty && !engine.hasConnectedAccount) {
         if (exitedPaperStrategies.isNotEmpty) {
           _bumpRevision();
         } else if (anyUpdated) {
@@ -2575,17 +2628,17 @@ class StrategyEngineService {
         return;
       }
 
-      final engine = CopyTradingEngine()..syncWithStorage();
       final now = DateTime.now();
-      final bool hasInTradeLive = liveCandidates.any((s) => s.dailyCycleState == 'IN_TRADE');
+      final bool hasInTradeLive = liveCandidates.any((s) => s.dailyCycleState == 'IN_TRADE') || _cachedLiveLegs.isNotEmpty;
       final int syncIntervalMs = hasInTradeLive ? 600 : 2000;
       if (_lastLiveLegsSyncAt == null) {
         await _refreshLiveLegsInBackground(engine);
       } else if (now.difference(_lastLiveLegsSyncAt!).inMilliseconds >= syncIntervalMs) {
-        _refreshLiveLegsInBackground(engine); // Fast 600ms poll when IN_TRADE so SL/Target never overshoots!
+        _refreshLiveLegsInBackground(engine); // Fast 600ms poll when open so SL/Target never overshoots!
       }
       final openLegs = List<Map<String, dynamic>>.from(_cachedLiveLegs);
       final todayLiveOrders = loadLiveOrders().where((o) => _extractOrderIstDate(o) == today).toList();
+      final Set<String> coveredWatchCanons = <String>{};
 
       for (final s in liveCandidates) {
         final bool isMultiOrHedge = isMultiLegStrategy(s);
@@ -2634,6 +2687,10 @@ class StrategyEngineService {
             _emptyLegMissCounts[s.id] = misses;
             if (misses >= 3) {
               _emptyLegMissCounts.remove(s.id);
+        for (final leg in matchingLegs) {
+          final lc = canonicalSymbol((leg['symbol'] ?? '').toString());
+          if (lc.isNotEmpty) coveredWatchCanons.add(lc);
+        }
               // Fetch closed broker positions so manual/broker exits record the exact broker rupee P&L
               double manualPnl = s.realizedTodayPnl;
               double manualExitPx = 0.0;
@@ -2691,6 +2748,10 @@ class StrategyEngineService {
           continue;
         }
         _emptyLegMissCounts.remove(s.id);
+        for (final leg in matchingLegs) {
+          final lc = canonicalSymbol((leg['symbol'] ?? '').toString());
+          if (lc.isNotEmpty) coveredWatchCanons.add(lc);
+        }
 
         // Promote matching strategy to IN_TRADE using its exact placed broker symbol (never bare index name)
         if (s.dailyCycleState == 'IDLE') {
@@ -2842,6 +2903,139 @@ class StrategyEngineService {
             }
           } finally {
             _inFlightExitStrategyIds.remove(s.id);
+          }
+        }
+      }
+
+      // 3) Evaluate ALL remaining open Angel One / Watch positions INDIVIDUALLY by canonical symbol
+      //    (never pools different options/stocks together; strictly exits ONLY when THAT individual position hits Target or SL)
+      final Map<String, List<Map<String, dynamic>>> uncoveredByCanon = {};
+      for (final leg in openLegs) {
+        final int nq = (leg['netQty'] as num?)?.toInt() ?? 0;
+        if (nq == 0) continue;
+        final lc = canonicalSymbol((leg['symbol'] ?? '').toString());
+        if (lc.isEmpty || coveredWatchCanons.contains(lc)) continue;
+        uncoveredByCanon.putIfAbsent(lc, () => []).add(leg);
+      }
+      for (final entry in uncoveredByCanon.entries) {
+        final watchCanon = entry.key;
+        final legs = entry.value;
+        final watchKey = 'WATCH-$watchCanon';
+        if (_inFlightExitStrategyIds.contains(watchKey)) continue;
+
+        double watchPnl = 0.0;
+        double watchNotional = 0.0;
+        int sumNetQty = 0;
+        double weightedCost = 0.0;
+        int absQtySum = 0;
+        final qWatch = quoteSvc.getQuote(watchCanon);
+        for (final leg in legs) {
+          final netQty = (leg['netQty'] as num).toInt();
+          final avgPrice = (leg['avgPrice'] as num).toDouble();
+          final brokerLtp = (leg['ltp'] as num).toDouble();
+          final bool hasBrokerPnl = leg['hasBrokerPnl'] == true;
+          final double brokerPnl = (leg['pnl'] as num?)?.toDouble() ?? 0.0;
+          sumNetQty += netQty;
+          absQtySum += netQty.abs();
+          if (avgPrice > 0) {
+            watchNotional += avgPrice * netQty.abs();
+            weightedCost += avgPrice * netQty.abs();
+          }
+          if (hasBrokerPnl || brokerPnl != 0.0) {
+            double projPnl = brokerPnl;
+            if (qWatch != null &&
+                qWatch.ltp > 0 &&
+                brokerLtp > 0 &&
+                avgPrice > 0 &&
+                (brokerLtp - avgPrice).abs() >= 1.0 &&
+                (qWatch.ltp - brokerLtp).abs() > 0.05 &&
+                !isAnomalousQuote(watchCanon, qWatch.ltp, brokerLtp, prevLtp: brokerLtp) &&
+                ((qWatch.ltp - brokerLtp).abs() / brokerLtp) <= 0.015) {
+              final double inferredScale = brokerPnl / (brokerLtp - avgPrice);
+              if ((inferredScale * netQty) > 0 && inferredScale.abs() <= math.max(5000.0, netQty.abs() * 25.0)) {
+                projPnl = brokerPnl + ((qWatch.ltp - brokerLtp) * inferredScale);
+              }
+            }
+            watchPnl += projPnl;
+          } else {
+            double useLtp = brokerLtp > 0
+                ? brokerLtp
+                : ((qWatch != null && qWatch.ltp > 0) ? qWatch.ltp : avgPrice);
+            if (isAnomalousQuote(watchCanon, useLtp, avgPrice, prevLtp: brokerLtp)) {
+              useLtp = brokerLtp > 0 ? brokerLtp : avgPrice;
+            }
+            if (useLtp > 0 && avgPrice > 0) {
+              watchPnl += (useLtp - avgPrice) * netQty;
+            } else {
+              watchPnl += brokerPnl;
+            }
+          }
+        }
+        final double avgPx = absQtySum > 0 ? (weightedCost / absQtySum) : 0.0;
+        final String displaySym = (legs.first['symbol'] ?? watchCanon).toString();
+        final String exch = (legs.first['exchange'] ?? 'NSE').toString();
+        final limits = watchPositionLimits(displaySym, netQty: sumNetQty, avgPrice: avgPx, exchange: exch);
+        final bool watchTgtHit = watchPnl >= limits.targetInr;
+        final bool watchSlHit = !watchTgtHit && watchPnl <= -limits.slInr;
+        if (watchTgtHit || watchSlHit) {
+          _inFlightExitStrategyIds.add(watchKey);
+          try {
+            final exitRes = await engine.squareOffPositionLegs(legs);
+            if (exitRes.$2.isEmpty) {
+              _cachedLiveLegs.removeWhere((leg) => canonicalSymbol((leg['symbol'] ?? '').toString()) == watchCanon);
+              final bool exitBuySide = sumNetQty < 0;
+              double settledPnl = watchPnl;
+              double lastPx = ((legs.first['ltp'] as num?)?.toDouble() ?? 0.0) > 0
+                  ? ((legs.first['ltp'] as num).toDouble())
+                  : ((qWatch != null && qWatch.ltp > 0) ? qWatch.ltp : avgPx);
+              try {
+                await Future.delayed(const Duration(milliseconds: 900));
+                final postExitAll = await engine.fetchAllPositionLegs(includeClosed: true);
+                final settled = extractBrokerPnlForSymbol(
+                  postExitAll,
+                  watchCanon,
+                  isExitBuySide: exitBuySide,
+                  isMultiOrHedge: false,
+                );
+                if (settled.foundClosed || settled.foundAny) {
+                  final double priorExited = todayLiveOrders
+                      .where((o) =>
+                          (o['status'] ?? '').toString().toUpperCase().contains('EXIT') &&
+                          matchesStrategyBrokerLeg(canonicalSymbol((o['symbol'] ?? '').toString()), watchCanon, isMultiOrHedge: false))
+                      .fold<double>(0.0, (a, o) => a + ((o['pnl'] as num?)?.toDouble() ?? 0.0));
+                  final double netSettled = settled.closedOnlyPnl - priorExited;
+                  if (netSettled != 0.0 || settled.closedOnlyPnl != 0.0) {
+                    settledPnl = double.parse(netSettled.toStringAsFixed(2));
+                  }
+                  if (settled.fillPrice > 0) lastPx = settled.fillPrice;
+                }
+              } catch (_) {}
+              final double settledPct = watchNotional > 0 ? (settledPnl / watchNotional) * 100.0 : 0.0;
+              final label = watchTgtHit
+                  ? 'Target Reached (+${settledPct.toStringAsFixed(2)}% / +₹${settledPnl.toStringAsFixed(0)}) • Auto-Exited'
+                  : 'Stop Loss Hit (-${settledPct.abs().toStringAsFixed(2)}% / -₹${settledPnl.abs().toStringAsFixed(0)}) • Auto-Exited';
+              recordLiveOrder(
+                strategyId: watchKey,
+                strategyName: displaySym,
+                symbol: watchCanon,
+                side: exitBuySide ? 'BUY' : 'SELL',
+                qty: absQtySum > 0 ? absQtySum : 1,
+                price: lastPx,
+                status: 'LIVE EXITED',
+                broker: '${exitRes.$1} Broker(s)',
+                remarks: '$label @ ₹${lastPx.toStringAsFixed(2)}',
+                pnl: settledPnl,
+              );
+              lastAutoExitAlert.value = watchTgtHit
+                  ? '🎯 $displaySym: Target Reached (+₹${settledPnl.toStringAsFixed(0)}) & Auto-Exited!'
+                  : '🛑 $displaySym: Stop Loss Hit (-₹${settledPnl.abs().toStringAsFixed(0)}) & Auto-Exited!';
+              anyUpdated = true;
+            } else {
+              _lastLiveLegsSyncAt = DateTime.now().subtract(const Duration(seconds: 5));
+              lastAutoExitAlert.value = '⚠️ Auto-Exit Retry Needed for $displaySym: ${exitRes.$2.join(" | ")}';
+            }
+          } finally {
+            _inFlightExitStrategyIds.remove(watchKey);
           }
         }
       }
