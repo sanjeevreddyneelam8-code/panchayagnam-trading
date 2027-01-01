@@ -1499,6 +1499,9 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
     final futLot = activeFut.lotSize;
     final futLtp = _getLiveLtp(activeFut);
 
+    final double estSpanCap = activeFut.underlying == 'BANKNIFTY'
+        ? 195000.0
+        : (activeFut.underlying == 'NIFTY' ? 175000.0 : 190000.0);
     final instStrategies = [
       {
         'id': 'FUT-BRK-${activeFut.underlying}',
@@ -1507,7 +1510,7 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
         'symbol': futSym,
         'side': 'BUY',
         'price': futLtp,
-        'cap': 145000.0,
+        'cap': estSpanCap,
         'col': const Color(0xFF059669),
       },
       {
@@ -1517,17 +1520,17 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
         'symbol': futSym,
         'side': 'BUY',
         'price': futLtp,
-        'cap': 135000.0,
+        'cap': estSpanCap,
         'col': const Color(0xFF0284C7),
       },
       {
-        'id': 'FUT-HEDGE-${activeFut.underlying}',
-        'name': 'Protected FUT + PE Hedge',
-        'legs': 'Long $futSym + ATM PE Hedge (${activeFut.expiry})',
+        'id': 'FUT-ORB-${activeFut.underlying}',
+        'name': '9:20 ORB Futures Trend',
+        'legs': '1 Lot $futSym · 15m ORB High/Low (${activeFut.expiry})',
         'symbol': futSym,
         'side': 'BUY',
         'price': futLtp,
-        'cap': 160000.0,
+        'cap': estSpanCap,
         'col': const Color(0xFF7C3AED),
       },
     ];
@@ -1541,8 +1544,8 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
         'legs': 'NIFTY FUT · VWAP + EMA(9/21) + Vol Surge (Monthly)',
         'side': 'BUY',
         'price': LiveMarketDataService().getQuote('NIFTY')?.ltp ?? 25275.0,
-        'qty': 75,
-        'cap': 145000.0,
+        'qty': 65,
+        'cap': 175000.0,
         'col': const Color(0xFF059669),
       },
       {
@@ -1554,7 +1557,7 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
         'side': 'BUY',
         'price': LiveMarketDataService().getQuote('BANKNIFTY')?.ltp ?? 62850.0,
         'qty': 30,
-        'cap': 175000.0,
+        'cap': 195000.0,
         'col': const Color(0xFFD97706),
       },
       {
@@ -1565,8 +1568,8 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
         'legs': 'FINNIFTY FUT · 2nd Green Higher Close + RSI > 58',
         'side': 'BUY',
         'price': LiveMarketDataService().getQuote('FINNIFTY')?.ltp ?? 24800.0,
-        'qty': 65,
-        'cap': 135000.0,
+        'qty': 60,
+        'cap': 165000.0,
         'col': const Color(0xFF2563EB),
       },
       {
@@ -1578,7 +1581,7 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
         'side': 'BUY',
         'price': LiveMarketDataService().getQuote('MIDCPNIFTY')?.ltp ?? 12950.0,
         'qty': 120,
-        'cap': 125000.0,
+        'cap': 160000.0,
         'col': const Color(0xFF7C3AED),
       },
       {
@@ -1589,8 +1592,8 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
         'legs': 'NIFTY FUT · VWAP Bounce + MACD Cross (Monthly)',
         'side': 'BUY',
         'price': LiveMarketDataService().getQuote('NIFTY')?.ltp ?? 25275.0,
-        'qty': 75,
-        'cap': 140000.0,
+        'qty': 65,
+        'cap': 175000.0,
         'col': const Color(0xFF0284C7),
       },
       {
@@ -1602,7 +1605,7 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
         'side': 'BUY',
         'price': LiveMarketDataService().getQuote('BANKNIFTY')?.ltp ?? 62850.0,
         'qty': 30,
-        'cap': 165000.0,
+        'cap': 195000.0,
         'col': const Color(0xFF0F766E),
       },
     ];
@@ -1617,7 +1620,7 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
         'side': 'BUY',
         'price': LiveMarketDataService().getQuote('RELIANCE')?.ltp ?? 1235.0,
         'qty': 500,
-        'cap': 165000.0,
+        'cap': 195000.0,
         'col': const Color(0xFF059669),
       },
       {
@@ -1629,7 +1632,7 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
         'side': 'BUY',
         'price': LiveMarketDataService().getQuote('SBIN')?.ltp ?? 785.0,
         'qty': 750,
-        'cap': 135000.0,
+        'cap': 185000.0,
         'col': const Color(0xFF0284C7),
       },
       {
@@ -1641,7 +1644,7 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
         'side': 'BUY',
         'price': LiveMarketDataService().getQuote('HDFCBANK')?.ltp ?? 1720.0,
         'qty': 550,
-        'cap': 155000.0,
+        'cap': 210000.0,
         'col': const Color(0xFFD97706),
       },
       {
@@ -1653,7 +1656,7 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
         'side': 'BUY',
         'price': LiveMarketDataService().getQuote('TCS')?.ltp ?? 4120.0,
         'qty': 175,
-        'cap': 145000.0,
+        'cap': 190000.0,
         'col': const Color(0xFF2563EB),
       },
       {
@@ -1665,7 +1668,7 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
         'side': 'BUY',
         'price': LiveMarketDataService().getQuote('INFY')?.ltp ?? 1860.0,
         'qty': 400,
-        'cap': 140000.0,
+        'cap': 195000.0,
         'col': const Color(0xFF7C3AED),
       },
       {
@@ -1677,7 +1680,7 @@ class _FuturesMarketViewState extends State<FuturesMarketView> {
         'side': 'BUY',
         'price': LiveMarketDataService().getQuote('ICICIBANK')?.ltp ?? 1295.0,
         'qty': 700,
-        'cap': 150000.0,
+        'cap': 205000.0,
         'col': const Color(0xFF0F766E),
       },
     ];

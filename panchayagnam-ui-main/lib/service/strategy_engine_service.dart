@@ -1277,7 +1277,16 @@ class StrategyEngineService {
         for (final e in dec) {
           if (e is! Map) continue;
           final m = Map<String, dynamic>.from(e);
-          final key = '${m['id'] ?? ''}|${m['orderId'] ?? ''}|${m['timestamp'] ?? ''}|${m['symbol'] ?? ''}|${m['status'] ?? ''}';
+          final sid = (m['strategyId'] ?? '').toString();
+          final oid = (m['orderId'] ?? '').toString();
+          final String key;
+          if (sid.startsWith('BROKER-SYNC-')) {
+            key = 'SYNC|${_extractOrderIstDate(m)}|$sid|${m['symbol'] ?? ''}|${m['status'] ?? ''}';
+          } else if (oid.isNotEmpty && !oid.startsWith('SIM-')) {
+            key = 'OID|${_extractOrderIstDate(m)}|$oid|${m['symbol'] ?? ''}|${m['status'] ?? ''}';
+          } else {
+            key = '${m['id'] ?? ''}|$oid|${m['timestamp'] ?? ''}|${m['symbol'] ?? ''}|${m['status'] ?? ''}';
+          }
           if (seen.add(key)) merged.add(m);
         }
       } catch (_) {}
@@ -1352,10 +1361,10 @@ class StrategyEngineService {
         final String mergedPaperStr = forceReset
             ? localPaperStr
             : _mergeStrategyJsonStrings(localPaperStr, srvState['paperStrategies'], snapPaperUps, snapPaperDels);
-        final String mergedLiveOrdStr = resetLiveOrdFromClear
+        final String mergedLiveOrdStr = (resetLiveOrdFromClear || snapLiveOrd)
             ? localLiveOrdStr
             : _mergeOrderJsonStrings(localLiveOrdStr, srvState['liveOrders']);
-        final String mergedPaperOrdStr = forceReset
+        final String mergedPaperOrdStr = (forceReset || snapPaperOrd)
             ? localPaperOrdStr
             : _mergeOrderJsonStrings(localPaperOrdStr, srvState['paperOrders']);
         final String mergedPaperPosStr = (forceReset || snapPaperPos || srvState['paperPositions'] is! String)
@@ -1473,7 +1482,7 @@ class StrategyEngineService {
   }
 
   static Future<void> syncFromServer({bool force = false}) async {
-    if (_syncFetchInFlight || _syncPushInFlight || _hasPendingLocalSync) return;
+    if (_syncFetchInFlight || _syncPushInFlight || _hasPendingLocalSync || _dirtyLiveOrders || _dirtyPaperOrders) return;
     try {
       final token = (html.window.sessionStorage['auth_token'] ?? '').trim();
       if (token.isEmpty) return;
@@ -1708,8 +1717,8 @@ class StrategyEngineService {
     if (isBullionMini && baseCap < 100000.0) {
       baseCap = 120000.0;
     }
-    // Sanity-clamp 1x margin capital to [15k, 2L] so notional values (ltp * lotSize) NEVER inflate Target/SL to ₹1,00,000+!
-    baseCap = baseCap.clamp(15000.0, 200000.0);
+    // Clamp 1x margin capital to realistic MIS broker bounds [15k, 6.5L] so card capital matches Target/SL honestly.
+    baseCap = baseCap.clamp(15000.0, 650000.0);
     final double cap = baseCap * safeMult;
     final double tgtPct = targetPct > 0 ? targetPct.clamp(0.5, 10.0) : 2.0;
     final double slPct = stopLossPct > 0 ? stopLossPct.clamp(0.5, 5.0) : (isBullionMini ? 1.25 : 1.0);
@@ -1814,8 +1823,21 @@ class StrategyEngineService {
       final double effSlPct = (isMini && (s.stopLossPct <= 0 || s.stopLossPct == 1.0))
           ? 1.25
           : (s.stopLossPct > 0 ? s.stopLossPct : 1.0);
+      final double parsedCap = parseInvestmentCapital(s.capitalRequired);
+      final String instUp = s.instrument.toUpperCase();
+      String? honestCapStr;
+      if (isMini && parsedCap < 100000.0) {
+        honestCapStr = '₹1,20,000 MIS';
+      } else if (instUp.contains('BANKNIFTY-FUT') && parsedCap < 190000.0) {
+        honestCapStr = '₹1,95,000 MIS';
+      } else if (instUp.contains('NIFTY-FUT') && !instUp.contains('BANK') && !instUp.contains('FIN') && !instUp.contains('MID') && parsedCap < 170000.0) {
+        honestCapStr = '₹1,75,000 MIS';
+      } else if (instUp.startsWith('CRUDEOIL-FUT') && parsedCap < 140000.0) {
+        honestCapStr = '₹1,42,500 MIS';
+      }
+      final String effCapitalReq = honestCapStr ?? s.capitalRequired;
       final caps = capitalTargets(
-        s.capitalRequired,
+        effCapitalReq,
         multiplier: mult,
         targetPct: effTgtPct,
         stopLossPct: effSlPct,
@@ -1823,48 +1845,41 @@ class StrategyEngineService {
         strategyId: s.id,
         strategyName: s.name,
       );
-      if (s.targetPct <= 0 ||
+      if (honestCapStr != null ||
+          s.targetPct <= 0 ||
           s.stopLossPct <= 0 ||
           s.dailyTargetInr < (caps.targetInr - 0.5) ||
           s.dailyMaxLossInr < (caps.slInr - 0.5) ||
           s.dailyTargetInr > (caps.targetInr * 1.5 + 1.0) ||
           s.dailyMaxLossInr > (caps.slInr * 1.5 + 1.0) ||
           (isMini && (s.stopLossPct < 1.25 || (s.dailyTargetInr - caps.targetInr).abs() >= 1.0 || (s.dailyMaxLossInr - caps.slInr).abs() >= 1.0))) {
-        s = s.copyWith(
-          targetPct: effTgtPct,
+        s = SavedAlgoStrategyRecord(
+          id: s.id,
+          name: s.name,
+          instrument: s.instrument,
+          timeframe: s.timeframe,
+          strategyType: s.strategyType,
+          indicatorRule: s.indicatorRule,
+          programCode: s.programCode,
+          qty: s.qty,
+          lotMultiplier: s.lotMultiplier,
+          exchange: s.exchange,
           stopLossPct: effSlPct,
+          targetPct: effTgtPct,
           dailyTargetInr: caps.targetInr,
           dailyMaxLossInr: caps.slInr,
+          status: s.status,
+          lastTradeDate: s.lastTradeDate,
+          dailyCycleState: s.dailyCycleState,
+          dailyExitReason: s.dailyExitReason,
+          activeSymbol: s.activeSymbol,
+          entrySide: s.entrySide,
+          entryAtIso: s.entryAtIso,
+          realizedTodayPnl: s.realizedTodayPnl,
+          winRate: s.winRate,
+          capitalRequired: effCapitalReq,
+          createdAt: s.createdAt,
         );
-        if (isMini && parseInvestmentCapital(s.capitalRequired) < 100000.0) {
-          s = SavedAlgoStrategyRecord(
-            id: s.id,
-            name: s.name,
-            instrument: s.instrument,
-            timeframe: s.timeframe,
-            strategyType: s.strategyType,
-            indicatorRule: s.indicatorRule,
-            programCode: s.programCode,
-            qty: s.qty,
-            lotMultiplier: s.lotMultiplier,
-            exchange: s.exchange,
-            stopLossPct: s.stopLossPct,
-            targetPct: s.targetPct,
-            dailyTargetInr: s.dailyTargetInr,
-            dailyMaxLossInr: s.dailyMaxLossInr,
-            status: s.status,
-            lastTradeDate: s.lastTradeDate,
-            dailyCycleState: s.dailyCycleState,
-            dailyExitReason: s.dailyExitReason,
-            activeSymbol: s.activeSymbol,
-            entrySide: s.entrySide,
-            entryAtIso: s.entryAtIso,
-            realizedTodayPnl: s.realizedTodayPnl,
-            winRate: s.winRate,
-            capitalRequired: '₹1,20,000 MIS',
-            createdAt: s.createdAt,
-          );
-        }
         changed = true;
       }
       if (s.lastTradeDate.isNotEmpty && s.lastTradeDate != today) {
@@ -3342,25 +3357,11 @@ class StrategyEngineService {
       }
       return true;
     }).toList();
-    final quoteSvc = LiveMarketDataService();
     double todayOpenM2m = 0.0;
     for (final g in liveBrokerPositions) {
-      final bool hasBrokerPnl = g['hasBrokerPnl'] == true;
-      final double brokerPnl = (g['livePnl'] as num?)?.toDouble() ?? 0.0;
-      if (hasBrokerPnl || brokerPnl != 0.0) {
-        todayOpenM2m += brokerPnl;
-      } else {
-        final canon = (g['canon'] ?? '').toString();
-        final q = quoteSvc.getQuote(canon);
-        final avg = (g['avgPrice'] as num?)?.toDouble() ?? 0.0;
-        final totalQty = (g['totalQty'] as num?)?.toInt() ?? 0;
-        final prevLtp = (g['ltp'] as num?)?.toDouble() ?? avg;
-        double ltp = prevLtp > 0 ? prevLtp : ((q != null && q.ltp > 0) ? q.ltp : avg);
-        if (isAnomalousQuote(canon, ltp, avg, prevLtp: prevLtp)) {
-          ltp = prevLtp;
-        }
-        todayOpenM2m += (ltp > 0 && avg > 0) ? ((ltp - avg) * totalQty) : brokerPnl;
-      }
+      // Strictly trust actual broker-reported M2M / P&L from CopyTradingEngine so DAILY LIVE P&L never ticks from synthetic spot quotes.
+      final double brokerPnl = (g['livePnl'] as num?)?.toDouble() ?? (g['pnl'] as num?)?.toDouble() ?? 0.0;
+      todayOpenM2m += brokerPnl;
     }
     return _computeDailyPnlBreakdownFromOrders(
       orders,

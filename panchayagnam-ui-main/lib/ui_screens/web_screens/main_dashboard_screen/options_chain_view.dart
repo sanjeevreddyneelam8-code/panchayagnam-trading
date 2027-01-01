@@ -2580,43 +2580,43 @@ class _OptionsChainViewState extends State<OptionsChainView> {
     final atmCePx = atmStrikeRow?.callLtp ?? 185.0;
     final atmPePx = atmStrikeRow?.putLtp ?? 175.0;
 
+    final String optSym = _underlying == 'NIFTY' ? 'NIFTY50-OPT' : '$_underlying-OPT';
+    final double baseIdxCap = _underlying == 'BANKNIFTY'
+        ? 45000.0
+        : (_underlying == 'SENSEX' ? 40000.0 : 35000.0);
+
     final institutionalStrategies = [
       {
-        'id': 'OPT-STRADDLE-${_underlying}',
-        'name': 'ATM Short Straddle',
-        'legs': '$_underlying $atmStrike CE + PE',
-        'symbol': '$_underlying-OPT',
-        'side': 'SELL',
-        'price': atmCePx + atmPePx,
-        'cap': 55000.0,
+        'id': 'OPT-ORB-${_underlying}',
+        'name': '9:20 Breakout Call Buyer',
+        'legs': 'Buy $_underlying $atmStrike CE (Defined Risk · 1 Leg)',
+        'symbol': optSym,
+        'side': 'BUY',
+        'price': atmCePx,
+        'cap': baseIdxCap,
         'col': const Color(0xFFD97706),
       },
       {
-        'id': 'OPT-BULL-SPREAD-${_underlying}',
-        'name': 'Bull Call Spread',
-        'legs': 'Buy $atmStrike CE / Sell ${atmStrike + step} CE',
-        'symbol': '$_underlying-OPT',
+        'id': 'OPT-BRK-${_underlying}',
+        'name': 'VWAP Momentum CE Buyer',
+        'legs': 'Buy $_underlying $atmStrike CE · VWAP + EMA(9/21)',
+        'symbol': optSym,
         'side': 'BUY',
         'price': atmCePx,
-        'cap': 35000.0,
+        'cap': baseIdxCap,
         'col': const Color(0xFF059669),
       },
       {
-        'id': 'OPT-BEAR-HEDGE-${_underlying}',
-        'name': 'Bear Put / Iron Hedge',
-        'legs': 'Buy $atmStrike PE / Sell ${atmStrike - step} PE',
-        'symbol': '$_underlying-OPT',
+        'id': 'OPT-PE-SHIELD-${_underlying}',
+        'name': 'Trend Breakdown PE Buyer',
+        'legs': 'Buy $_underlying $atmStrike PE · Bearish Breakdown',
+        'symbol': optSym,
         'side': 'BUY',
         'price': atmPePx,
-        'cap': 35000.0,
+        'cap': baseIdxCap,
         'col': const Color(0xFF0284C7),
       },
     ];
-
-    final String optSym = _underlying == 'NIFTY' ? 'NIFTY50-OPT' : '$_underlying-OPT';
-    final double baseIdxCap = _underlying == 'BANKNIFTY'
-        ? 55000.0
-        : (_underlying == 'SENSEX' ? 50000.0 : 40000.0);
 
     final bestOptionsStrategies = [
       {
@@ -2640,19 +2640,19 @@ class _OptionsChainViewState extends State<OptionsChainView> {
         'side': 'BUY',
         'price': atmCePx,
         'qty': lotSize,
-        'cap': baseIdxCap - 5000.0,
+        'cap': baseIdxCap,
         'col': const Color(0xFF0284C7),
       },
       {
-        'sector': '$_underlying THETA',
-        'id': 'OC-$_underlying-IRON',
-        'name': '$_underlying Delta-Neutral Iron Condor Shield',
+        'sector': '$_underlying DEFINED RISK',
+        'id': 'OC-$_underlying-PULLBACK',
+        'name': '$_underlying Trend Pullback Defined-Risk Buyer',
         'symbol': optSym,
-        'legs': '$_underlying ${atmStrike + step * 2} CE / ${atmStrike - step * 2} PE Hedge ($expShort)',
-        'side': 'SELL',
-        'price': (atmCePx + atmPePx) * 0.65,
+        'legs': '$_underlying $atmStrike CE/PE · Single-Leg Trend Pullback ($expShort)',
+        'side': 'BUY',
+        'price': atmCePx,
         'qty': lotSize,
-        'cap': baseIdxCap + 20000.0,
+        'cap': baseIdxCap,
         'col': const Color(0xFFD97706),
       },
       {
@@ -2926,23 +2926,14 @@ class _OptionsChainViewState extends State<OptionsChainView> {
                               const SizedBox(width: 5),
                               InkWell(
                                 onTap: () {
-                                  final List<({String symbol, String side, double price})> legsToPlace;
-                                  if (sid.startsWith('OPT-BULL-SPREAD')) {
-                                    legsToPlace = [
-                                      (symbol: '$_underlying ${atmStrike}CE', side: 'BUY', price: atmCePx),
-                                      (symbol: '$_underlying ${atmStrike + step}CE', side: 'SELL', price: math.max(5.0, atmCePx * 0.55)),
-                                    ];
-                                  } else if (sid.startsWith('OPT-BEAR-HEDGE')) {
-                                    legsToPlace = [
-                                      (symbol: '$_underlying ${atmStrike}PE', side: 'BUY', price: atmPePx),
-                                      (symbol: '$_underlying ${atmStrike - step}PE', side: 'SELL', price: math.max(5.0, atmPePx * 0.55)),
-                                    ];
-                                  } else {
-                                    legsToPlace = [
-                                      (symbol: '$_underlying ${atmStrike}CE', side: 'SELL', price: atmCePx),
-                                      (symbol: '$_underlying ${atmStrike}PE', side: 'SELL', price: atmPePx),
-                                    ];
-                                  }
+                                  // Single defined-risk Option Buying leg matching the displayed Cap cleanly (never naked multi-leg short!)
+                                  final List<({String symbol, String side, double price})> legsToPlace = sid.startsWith('OPT-PE-SHIELD')
+                                      ? [
+                                          (symbol: '$_underlying ${atmStrike}PE', side: 'BUY', price: atmPePx),
+                                        ]
+                                      : [
+                                          (symbol: '$_underlying ${atmStrike}CE', side: 'BUY', price: atmCePx),
+                                        ];
                                   deployAndExecuteLive(st, targetSym, mult, lotSize, multiLegs: legsToPlace);
                                 },
                                 borderRadius: BorderRadius.circular(5),
@@ -3050,13 +3041,7 @@ class _OptionsChainViewState extends State<OptionsChainView> {
                               const SizedBox(width: 5),
                               InkWell(
                                 onTap: () {
-                                  final legsToPlace = sid.endsWith('-IRON')
-                                      ? <({String symbol, String side, double price})>[
-                                          (symbol: '$_underlying ${atmStrike + step * 2}CE', side: 'SELL', price: math.max(5.0, atmCePx * 0.45)),
-                                          (symbol: '$_underlying ${atmStrike - step * 2}PE', side: 'SELL', price: math.max(5.0, atmPePx * 0.45)),
-                                        ]
-                                      : const <({String symbol, String side, double price})>[];
-                                  deployAndExecuteLive(st, targetSym, mult, baseQty, multiLegs: legsToPlace);
+                                  deployAndExecuteLive(st, targetSym, mult, baseQty);
                                 },
                                 borderRadius: BorderRadius.circular(5),
                                 child: Container(

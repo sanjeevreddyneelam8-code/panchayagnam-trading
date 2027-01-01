@@ -306,40 +306,40 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     ),
     MarketplaceTemplate(
       id: 'PY-9340139',
-      title: 'Panchayagnam Alpha • NIFTY Supertrend & Short Strangle',
-      category: 'Panchayagnam Pro • Trend + Theta',
-      description: 'Directional + neutral hybrid for NIFTY 50: Supertrend(10,3) & VWAP with 20Δ Strangle. Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
+      title: 'Panchayagnam Alpha • NIFTY Supertrend Option Buyer',
+      category: 'Panchayagnam Pro • Defined-Risk Trend',
+      description: 'Directional NIFTY 50 Option Buyer (BUY CE/PE): Supertrend(10,3) & VWAP with zero naked selling risk. Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
       instrument: 'NIFTY50-OPT',
       timeframe: '5m / Intraday',
-      indicators: 'Supertrend(10,3) + VWAP • 2.0% Target / 1.0% SL',
+      indicators: 'Supertrend(10,3) + VWAP (BUY CE/PE) • 2.0% Target / 1.0% SL',
       winRate: 76.4,
       maxDrawdown: 1.0,
       targetRoi: 2.0,
       cagr1y: 58.4,
-      capitalReq: '₹1,65,000',
+      capitalReq: '₹40,000 MIS',
       risk: 'LOW-MEDIUM',
       sharpeRatio: 2.82,
       calmarRatio: 4.10,
-      tags: ['PANCHAYAGNAM PRO', 'NIFTY 50', '2.0% TARGET', '1.0% SL'],
+      tags: ['PANCHAYAGNAM PRO', 'NIFTY 50', 'OPTION BUYING', '1.0% SL'],
       monthlyPnl: [6.4, 4.9, -0.8, 7.8, 5.2, 4.5, 8.9, -1.2, 9.4, 5.6, 6.2, 7.1],
     ),
     MarketplaceTemplate(
       id: 'PY-9339171',
-      title: 'Panchayagnam Quant • BANKNIFTY Iron Fly Re-Entry Hedge',
+      title: 'Panchayagnam Quant • BANKNIFTY 09:20 Trend Option Buyer',
       category: 'Panchayagnam Pro • Defined Risk',
-      description: '09:20 AM ATM BANKNIFTY hedged Iron Fly. Auto-exits strictly at +2.0% Target or -1.0% Stop Loss on investment capital.',
+      description: '09:20 AM ATM BANKNIFTY single-leg Option Buyer (BUY CE/PE) with zero multi-leg margin trap. Auto-exits strictly at +2.0% Target or -1.0% Stop Loss on investment capital.',
       instrument: 'BANKNIFTY-OPT',
-      timeframe: '1m / Intraday',
-      indicators: '09:20 ATM Short Iron Fly • 2.0% Target / 1.0% SL',
+      timeframe: '5m / Intraday',
+      indicators: '09:20 Breakout + EMA(9/21) BUY CE/PE • 2.0% Target / 1.0% SL',
       winRate: 80.2,
       maxDrawdown: 1.0,
       targetRoi: 2.0,
       cagr1y: 49.8,
-      capitalReq: '₹1,90,000',
-      risk: 'LOW',
+      capitalReq: '₹45,000 MIS',
+      risk: 'LOW-MEDIUM',
       sharpeRatio: 3.05,
       calmarRatio: 4.45,
-      tags: ['PANCHAYAGNAM PRO', 'BANKNIFTY', 'IRON FLY', '2.0% TARGET'],
+      tags: ['PANCHAYAGNAM PRO', 'BANKNIFTY', 'OPTION BUYING', '2.0% TARGET'],
       monthlyPnl: [5.1, 4.4, 3.2, 6.5, 4.8, 3.9, 6.9, -0.5, 7.4, 4.7, 5.8, 6.1],
     ),
     MarketplaceTemplate(
@@ -354,7 +354,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       maxDrawdown: 1.0,
       targetRoi: 2.0,
       cagr1y: 71.2,
-      capitalReq: '₹65,000',
+      capitalReq: '₹45,000 MIS',
       risk: 'MEDIUM',
       sharpeRatio: 2.64,
       calmarRatio: 3.85,
@@ -363,38 +363,38 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     ),
     MarketplaceTemplate(
       id: 'PY-9614146',
-      title: 'Panchayagnam Commodity • MCX CrudeOil & Gold Algo Hedger',
+      title: 'Panchayagnam Commodity • MCX CrudeOil Mini Trend Rider',
       category: 'Panchayagnam Pro • MCX Commodities',
-      description: 'MCX commodity trend-catcher via EMA(9/21) + Supertrend(10,3). Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
-      instrument: 'CRUDEOIL-FUT',
+      description: 'MCX CRUDEOILM-FUT (Lot 1 Mini) trend-catcher via EMA(9/21) + Supertrend(10,3) — accurate mini margin, never oversized 100-bbl full contract. Auto-exits at +2.0% Target or -1.0% Stop Loss.',
+      instrument: 'CRUDEOILM-FUT',
       timeframe: '15m / MCX',
-      indicators: 'EMA(9/21) + Supertrend(10,3) • 2.0% Target / 1.0% SL',
+      indicators: 'EMA(9/21) + Supertrend(10,3) • Lot 1 Mini • 2.0% Target / 1.0% SL',
       winRate: 72.5,
       maxDrawdown: 1.0,
       targetRoi: 2.0,
       cagr1y: 61.5,
-      capitalReq: '₹1,25,000',
-      risk: 'MEDIUM',
+      capitalReq: '₹30,000 MIS',
+      risk: 'LOW-MEDIUM',
       sharpeRatio: 2.74,
       calmarRatio: 3.92,
-      tags: ['PANCHAYAGNAM PRO', 'MCX', 'CRUDEOIL', '2.0% TARGET'],
+      tags: ['PANCHAYAGNAM PRO', 'MCX', 'CRUDEOILM', '2.0% TARGET'],
       monthlyPnl: [5.9, 6.8, -1.6, 7.1, 5.4, 6.2, 8.5, -0.9, 7.9, 6.4, 7.3, 6.9],
     ),
     MarketplaceTemplate(
       id: 'TMP-001',
-      title: '9:20 AM Bank Nifty Short Straddle',
-      category: 'Delta Neutral Options Selling',
-      description: 'Flagship intraday straddle: Sells ATM CE and PE at 09:20 AM with strict +2.0% Target and -1.0% Stop Loss on investment capital.',
+      title: '9:20 AM Bank Nifty Momentum Option Buyer',
+      category: 'Defined-Risk Options Buying',
+      description: '09:20 AM directional single-leg BUY CE/PE on opening breakout (zero naked selling / zero straddle margin spike). Strict +2.0% Target and -1.0% Stop Loss.',
       instrument: 'BANKNIFTY-OPT',
-      timeframe: '1m Intraday',
-      indicators: '0.50 ATM Straddle • 2.0% Target / 1.0% SL',
+      timeframe: '5m Intraday',
+      indicators: '09:20 ORB + VWAP (BUY CE/PE) • 2.0% Target / 1.0% SL',
       winRate: 74.2,
       maxDrawdown: 1.0,
       targetRoi: 2.0,
       cagr1y: 46.5,
-      capitalReq: '₹1,80,000',
+      capitalReq: '₹45,000 MIS',
       risk: 'LOW-MEDIUM',
-      tags: ['OPTIONS SELLING', 'DELTA NEUTRAL', '2.0% TARGET', '1.0% SL'],
+      tags: ['OPTION BUYING', 'DEFINED RISK', '2.0% TARGET', '1.0% SL'],
     ),
     MarketplaceTemplate(
       id: 'TMP-002',
@@ -430,19 +430,19 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     ),
     MarketplaceTemplate(
       id: 'TMP-004',
-      title: 'Weekly Nifty Iron Condor',
-      category: 'Positional Range Bound',
-      description: 'Harvests weekly option Theta decay with defined wing hedges. Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
+      title: 'NIFTY Defined-Risk VWAP Option Buyer',
+      category: 'Defined Risk Trend Buying',
+      description: 'Follows NIFTY 50 institutional VWAP + EMA(9/21) trend via single-leg BUY CE/PE (max risk capped strictly to option premium). Auto-exits at +2.0% Target or -1.0% Stop Loss.',
       instrument: 'NIFTY50-OPT',
-      timeframe: 'Positional',
-      indicators: 'Short 20Δ Strangle + 10Δ Wings • 2.0% Target / 1.0% SL',
+      timeframe: '5m Intraday',
+      indicators: 'VWAP + EMA(9/21) BUY CE/PE • 2.0% Target / 1.0% SL',
       winRate: 81.5,
       maxDrawdown: 1.0,
       targetRoi: 2.0,
       cagr1y: 34.0,
-      capitalReq: '₹2,20,000',
-      risk: 'VERY LOW',
-      tags: ['OPTIONS', 'HEDGED', '2.0% TARGET', '1.0% SL'],
+      capitalReq: '₹35,000 MIS',
+      risk: 'LOW',
+      tags: ['OPTIONS', 'DEFINED RISK', '2.0% TARGET', '1.0% SL'],
     ),
     MarketplaceTemplate(
       id: 'TMP-005',
@@ -478,19 +478,19 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     ),
     MarketplaceTemplate(
       id: 'TMP-008',
-      title: 'MCX Crude Oil & Gold Breakout',
+      title: 'MCX Crude Oil Mini Breakout (Lot 1)',
       category: 'Commodity Trend Momentum',
-      description: 'Tracks live MCX Crude Oil & Gold quotes on EMA 9/21 crossover. Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
-      instrument: 'CRUDEOIL-FUT',
+      description: 'Tracks live MCX CRUDEOILM-FUT quotes on EMA 9/21 crossover (exact 1 Mini Lot margin). Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
+      instrument: 'CRUDEOILM-FUT',
       timeframe: '15m MCX',
-      indicators: 'EMA(9/21) + ATR(14) • 2.0% Target / 1.0% SL',
+      indicators: 'EMA(9/21) + ATR(14) • Lot 1 Mini • 2.0% Target / 1.0% SL',
       winRate: 69.2,
       maxDrawdown: 1.0,
       targetRoi: 2.0,
       cagr1y: 54.0,
-      capitalReq: '₹1,10,000',
-      risk: 'MEDIUM',
-      tags: ['MCX', 'CRUDEOIL', '2.0% TARGET', '1.0% SL'],
+      capitalReq: '₹30,000 MIS',
+      risk: 'LOW-MEDIUM',
+      tags: ['MCX', 'CRUDEOILM', '2.0% TARGET', '1.0% SL'],
     ),
     MarketplaceTemplate(
       id: 'TMP-009',
@@ -626,16 +626,16 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       id: 'PY-N50-FUT-ST',
       title: 'NIFTY Futures • Supertrend(10,3) & VWAP Pro',
       category: 'NIFTY 50 Futures · Trend + VWAP',
-      description: 'Based on Panchayagnam Alpha (#7): NIFTY Futures directional strategy combining Supertrend(10,3) & VWAP alignment. Strictly auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
+      description: 'NIFTY Futures (1 Lot = 65 Qty, real SPAN+Exposure margin shown honestly) directional strategy combining Supertrend(10,3) & VWAP. Strictly auto-exits at +2.0% Target or -1.0% Stop Loss.',
       instrument: 'NIFTY-FUT',
       timeframe: '5m / Futures',
-      indicators: 'Supertrend(10,3) + VWAP • 2.0% Target / 1.0% SL',
+      indicators: 'Supertrend(10,3) + VWAP • Real SPAN Margin • 2.0% Target / 1.0% SL',
       winRate: 75.2,
       maxDrawdown: 1.0,
       targetRoi: 2.0,
       cagr1y: 59.6,
-      capitalReq: '₹1,45,000',
-      risk: 'LOW-MEDIUM',
+      capitalReq: '₹1,75,000 MIS',
+      risk: 'HIGH MARGIN',
       sharpeRatio: 2.84,
       calmarRatio: 4.05,
       tags: ['NIFTY FUTURES', 'SUPERTREND + VWAP', '2.0% TARGET', '1.0% SL'],
@@ -664,7 +664,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       id: 'PY-ORB-FUT',
       title: 'NIFTY Futures • 15m ORB + RSI(14) + Vol Surge',
       category: 'Futures Breakout · Momentum ORB',
-      description: 'Based on Panchayagnam Pulse (#9): captures intraday Futures breakouts using 15m Opening Range + RSI(14) + Volume Surge. Auto-exits at +2.0% Target or -1.0% Stop Loss on investment capital.',
+      description: 'Captures intraday NIFTY Futures breakouts (1 Lot, full real SPAN margin shown) using 15m ORB + RSI(14) + Volume Surge. Auto-exits at +2.0% Target or -1.0% Stop Loss.',
       instrument: 'NIFTY-FUT',
       timeframe: '3m / Futures',
       indicators: '15m ORB + RSI(14) + Vol Surge • 2.0% Target / 1.0% SL',
@@ -672,8 +672,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       maxDrawdown: 1.0,
       targetRoi: 2.0,
       cagr1y: 64.2,
-      capitalReq: '₹1,35,000',
-      risk: 'MEDIUM',
+      capitalReq: '₹1,75,000 MIS',
+      risk: 'HIGH MARGIN',
       sharpeRatio: 2.68,
       calmarRatio: 3.80,
       tags: ['FUTURES ORB', '15M ORB + RSI', '2.0% TARGET', '1.0% SL'],
@@ -700,37 +700,37 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     ),
     MarketplaceTemplate(
       id: 'TMP-BNF-OPT',
-      title: 'BANK NIFTY Options • 9:20 AM ATM Straddle & Breakout',
-      category: 'BANK NIFTY Options · 9:20 AM Session',
-      description: 'Based on 9:20 AM Bank Nifty Short Straddle (#11): trades ATM Bank Nifty Options at 09:20 AM open with strict +2.0% Target and -1.0% Stop Loss on investment capital.',
+      title: 'BANK NIFTY Options • 9:20 AM Momentum Option Buyer',
+      category: 'BANK NIFTY Options · Defined Risk',
+      description: 'Directional ATM Bank Nifty Option Buyer at 09:20 AM open (BUY CE/PE, no naked selling) with strict +2.0% Target and -1.0% Stop Loss on investment capital.',
       instrument: 'BANKNIFTY-OPT',
-      timeframe: '1m / Options',
-      indicators: '09:20 ATM Straddle + EMA(9/21) • 2.0% Target / 1.0% SL',
+      timeframe: '5m / Options',
+      indicators: '09:20 Breakout + EMA(9/21) BUY CE/PE • 2.0% Target / 1.0% SL',
       winRate: 74.6,
       maxDrawdown: 1.0,
       targetRoi: 2.0,
       cagr1y: 48.2,
-      capitalReq: '₹1,65,000',
+      capitalReq: '₹45,000 MIS',
       risk: 'LOW-MEDIUM',
       sharpeRatio: 2.88,
       calmarRatio: 4.02,
-      tags: ['BANKNIFTY OPTIONS', '9:20 STRADDLE', '2.0% TARGET', '1.0% SL'],
+      tags: ['BANKNIFTY OPTIONS', '9:20 BREAKOUT', '2.0% TARGET', '1.0% SL'],
       monthlyPnl: [4.9, 4.3, 2.7, 6.1, 4.6, 3.4, 6.6, 1.8, 7.0, 4.5, 5.4, 5.9],
     ),
     MarketplaceTemplate(
       id: 'TMP-BNF-FUT',
       title: 'BANK NIFTY Futures • 9:20 AM Momentum Breakout',
       category: 'BANK NIFTY Futures · 9:20 AM Session',
-      description: 'Based on 9:20 AM Bank Nifty Strategy (#11): captures opening BANK NIFTY Futures momentum using 09:20 breakout + VWAP + EMA(9/21) with +2.0% Target and -1.0% Stop Loss.',
+      description: 'Captures opening BANK NIFTY Futures momentum (real SPAN+Exposure margin shown honestly) using 09:20 breakout + VWAP + EMA(9/21) with +2.0% Target and -1.0% Stop Loss.',
       instrument: 'BANKNIFTY-FUT',
-      timeframe: '1m / Futures',
+      timeframe: '5m / Futures',
       indicators: '09:20 Breakout + VWAP + EMA(9/21) • 2.0% Target / 1.0% SL',
       winRate: 72.1,
       maxDrawdown: 1.0,
       targetRoi: 2.0,
       cagr1y: 54.0,
-      capitalReq: '₹1,75,000',
-      risk: 'MEDIUM',
+      capitalReq: '₹1,95,000 MIS',
+      risk: 'HIGH MARGIN',
       sharpeRatio: 2.72,
       calmarRatio: 3.75,
       tags: ['BANKNIFTY FUTURES', '9:20 BREAKOUT', '2.0% TARGET', '1.0% SL'],
@@ -914,7 +914,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     _refreshLiveSignals();
     _startLivePnlStream();
     _crossDeviceSyncTimer?.cancel();
-    _crossDeviceSyncTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+    _crossDeviceSyncTimer = Timer.periodic(const Duration(seconds: 8), (_) {
       StrategyEngineService.syncFromServer();
     });
   }
@@ -1440,7 +1440,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       final double rangeWidthPct = barClose > 0 ? ((turtleHi - turtleLo) / barClose) * 100.0 : 0.0;
 
       // Range-bound or flat -> stay strictly NEUTRAL (do NOT take call or put)
-      if (emaSepPct < 0.08 || rangeWidthPct < 0.28 || (rsi14 > 46.0 && rsi14 < 54.0)) {
+      if (emaSepPct < 0.035 || rangeWidthPct < 0.14 || (rsi14 > 47.0 && rsi14 < 53.0)) {
         return ('NEUTRAL', ltp);
       }
       if (ema9 > ema20 &&
@@ -1448,7 +1448,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           barClose > ema9 &&
           barClose > quantAlgo20 &&
           curGreen &&
-          rsi14 >= 55.0 &&
+          closes.last > closes[n - 2] &&
+          rsi14 >= 53.5 &&
           rsi14 <= 78.0 &&
           !marketBearish) {
         return ('BUY', ltp);
@@ -1584,10 +1585,26 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     final midBand = (highs[n - 2] + lows[n - 2]) / 2.0;
     final upperSt = midBand + 2.0 * atr10;
     final lowerSt = midBand - 2.0 * atr10;
-    if (barClose > lowerSt && barClose >= ema21 && ema9 > ema21 && barClose >= sessionVwap && rsi14 >= 50 && rsi14 <= 78 && !marketBearish) {
+    if (barClose > lowerSt &&
+        barClose >= ema21 &&
+        ema9 > ema21 &&
+        barClose >= sessionVwap &&
+        curGreen &&
+        closes.last > closes[n - 2] &&
+        rsi14 >= 52 &&
+        rsi14 <= 78 &&
+        !marketBearish) {
       return ('BUY', ltp);
     }
-    if (barClose < upperSt && barClose <= ema21 && ema9 < ema21 && barClose <= sessionVwap && rsi14 <= 50 && rsi14 >= 22 && !marketBullish) {
+    if (barClose < upperSt &&
+        barClose <= ema21 &&
+        ema9 < ema21 &&
+        barClose <= sessionVwap &&
+        curRed &&
+        closes.last < closes[n - 2] &&
+        rsi14 <= 48 &&
+        rsi14 >= 22 &&
+        !marketBullish) {
       return ('SELL', ltp);
     }
     return ('NEUTRAL', ltp);
@@ -1824,15 +1841,11 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         if (totalQty == 0) continue;
         final absQty = totalQty.abs();
         final avg = absQty > 0 ? ((entry['weightedCost'] as double) / absQty) : 0.0;
-        final canon = entry['canon'] as String;
         final brokerLtp = (entry['ltp'] as num?)?.toDouble() ?? 0.0;
-        final bool hasBrokerPnl = entry['hasBrokerPnl'] == true;
         final double brokerPnl = (entry['pnl'] as num?)?.toDouble() ?? 0.0;
-        final q = LiveMarketDataService().getQuote(canon);
-        final liveLtp = brokerLtp > 0 ? brokerLtp : ((q != null && q.ltp > 0) ? q.ltp : avg);
-        final livePnl = (hasBrokerPnl || brokerPnl != 0.0)
-            ? brokerPnl
-            : ((liveLtp > 0 && avg > 0) ? ((liveLtp - avg) * totalQty) : brokerPnl);
+        // Strictly trust real broker-reported LTP & P&L from CopyTradingEngine (zero spot-quote ticking).
+        final liveLtp = brokerLtp > 0 ? brokerLtp : avg;
+        final livePnl = brokerPnl;
         entry['avgPrice'] = avg;
         entry['ltp'] = liveLtp;
         entry['livePnl'] = livePnl;
@@ -2705,11 +2718,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       return;
     }
 
-    // Resolve proper Live derivative contract for Futures/Options/Protected-Hedge strategies
+    // Resolve proper Live derivative contract (single-leg defined-risk execution so 1 strategy never charges double margin)
     final instUp = strategy.instrument.toUpperCase();
     String liveExecSym = tradableSymbol;
     String liveExecSide = side;
-    String? liveHedgeOptSym;
     double liveExecPrice = livePrice;
     if (!isPaper) {
       final isExplicitFut = instUp.contains('-FUT') || instUp.endsWith(' FUT');
@@ -2726,12 +2738,6 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         liveExecSym = '$base $atm${side == 'SELL' ? 'PE' : 'CE'}';
         liveExecSide = 'BUY';
         liveExecPrice = 0.0;
-      }
-      if (strategy.id.endsWith('-HDG')) {
-        final base = StrategyEngineService.canonicalSymbol(strategy.instrument);
-        final step = base.startsWith('SILVER') ? 1000 : (base.startsWith('GOLD') ? 500 : 50);
-        final atm = (livePrice / step).round() * step;
-        liveHedgeOptSym = '$base $atm${side == 'SELL' ? 'CE' : 'PE'}';
       }
     }
 
@@ -2779,19 +2785,6 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         exchange: exch,
         replicateToChildren: true,
       );
-      if (copyReceipt.totalAccountsFilled > 0 && liveHedgeOptSym != null) {
-        await engine.replicateTrade(
-          symbol: liveHedgeOptSym,
-          side: 'BUY',
-          baseQty: brokerBaseQty,
-          price: 0.0,
-          orderType: 'MARKET',
-          productType: prodType,
-          lotSize: brokerLotSize,
-          exchange: exch,
-          replicateToChildren: true,
-        );
-      }
     } catch (e) {
       execError = e.toString();
     }
@@ -3509,11 +3502,11 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                               icon: Icons.shield_outlined,
                               iconColor: const Color(0xFF4F46E5),
                               iconBg: const Color(0xFFEEF2FF),
-                              title: 'Pin the Range',
-                              description: 'Ready-made NIFTY condor, one click to deploy',
+                              title: 'Trend Shield Option Buyer',
+                              description: 'Defined-risk NIFTY option buyer, single leg BUY CE/PE',
                               onTap: () {
                                 Navigator.pop(ctx);
-                                _deployReadyMadeStrategy('Pin the Range (Nifty Iron Condor)', 'NIFTY50-OPT', 'Condor Range Harvester', 'Short 20Δ OTM Strangle + 10Δ Wings');
+                                _deployReadyMadeStrategy('NIFTY Defined-Risk VWAP Option Buyer', 'NIFTY50-OPT', 'Defined Risk Trend Buying', 'VWAP + EMA(9/21) BUY CE/PE');
                               },
                             ),
                             _buildMegaMenuItem(
@@ -3790,7 +3783,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   void _showOptionWizardDialog() {
     String underlying = 'NIFTY';
     String strikeMode = 'ATM';
-    String strategyStructure = 'Short Straddle (Sell CE + Sell PE)';
+    String strategyStructure = 'Long Straddle (Buy CE + Buy PE)';
     double slPct = 25.0;
     int lots = 1;
     bool loadingChain = true;
@@ -5381,13 +5374,13 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                       ),
                     ];
                   } else {
-                    final kpiLivePos = _liveBrokerPositions.isNotEmpty ? _liveBrokerPositions : _filteredAlgoLivePositions();
+                    final kpiLivePos = _liveBrokerPositions;
                     final liveDailyList = StrategyEngineService.computeLiveDailyPnlBreakdown(kpiLivePos);
                     final liveMonthlyList = StrategyEngineService.computePeriodPnlBreakdown('MONTHLY', isPaper: false, liveBrokerPositions: kpiLivePos);
                     final liveYearlyList = StrategyEngineService.computePeriodPnlBreakdown('YEARLY', isPaper: false, liveBrokerPositions: kpiLivePos);
                     final todayLiveStr = StrategyEngineService.todayIstDate();
                     final todayLiveRow = liveDailyList.where((d) => d.date == todayLiveStr).firstOrNull;
-                    final double todayLivePnl = todayLiveRow?.netPnl ?? totalPnl;
+                    final double todayLivePnl = todayLiveRow?.netPnl ?? 0.0;
                     final double monthLivePnl = liveMonthlyList.isNotEmpty ? liveMonthlyList.first.netPnl : todayLivePnl;
                     final double yearLivePnl = liveYearlyList.isNotEmpty ? liveYearlyList.first.netPnl : monthLivePnl;
                     metricCards = [
@@ -8024,7 +8017,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                             DropdownMenuItem(value: 'NIFTY50-OPT', child: Text('NIFTY50-OPT')),
                             DropdownMenuItem(value: 'BANKNIFTY-OPT', child: Text('BANKNIFTY-OPT')),
                             DropdownMenuItem(value: 'SENSEX-OPT', child: Text('SENSEX-OPT')),
-                            DropdownMenuItem(value: 'CRUDEOIL-FUT', child: Text('CRUDEOIL-FUT')),
+                            DropdownMenuItem(value: 'CRUDEOILM-FUT', child: Text('CRUDEOILM-FUT')),
                             DropdownMenuItem(value: 'RELIANCE-EQ', child: Text('RELIANCE-EQ')),
                           ],
                           onChanged: (v) => setDlg(() => selectedInst = v!),

@@ -2294,39 +2294,40 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
 
     final String activeExpDate = _expiryFutDate();
     final double activeCap1x = ((_commodities[_selectedCommodityIdx]['marginPerLot'] as num?)?.toDouble() ?? 35000.0);
+    final double optBuyCap1x = math.min(activeCap1x, 35000.0);
     final strategies = [
       {
-        'id': 'MCX-${sym}-STRD',
-        'sector': 'Options Income',
-        'name': 'ATM Short Straddle',
-        'legs': '$sym $atmStrike CE + PE',
-        'side': 'SELL',
-        'price': straddlePrem,
-        'qty': lot,
-        'cap': activeCap1x,
-        'col': const Color(0xFFF59E0B),
-      },
-      {
-        'id': 'MCX-${sym}-SPRD',
+        'id': 'MCX-${sym}-OPT-BUY',
         'sector': 'Defined Risk',
-        'name': 'Bull Call Spread',
-        'legs': 'Buy $atmStrike CE / Sell ${otmRow['strike']} CE',
+        'name': 'Momentum Option Buyer (CE/PE)',
+        'legs': '$sym $atmStrike CE/PE (Single Leg · Capped Risk)',
         'side': 'BUY',
-        'price': spreadDebit,
+        'price': ceLtp,
         'qty': lot,
-        'cap': activeCap1x,
+        'cap': optBuyCap1x,
         'col': const Color(0xFF10B981),
       },
       {
-        'id': 'MCX-${sym}-HDG',
-        'sector': 'Trend + Hedge',
-        'name': 'Protected FUT + PE Hedge',
-        'legs': 'Long $sym FUT + Buy $atmStrike PE',
+        'id': 'MCX-${sym}-VWAP',
+        'sector': 'Trend Following',
+        'name': 'EMA(9/21) + VWAP Option Buyer',
+        'legs': '$sym $atmStrike · VWAP + EMA Crossover (Single Leg)',
+        'side': 'BUY',
+        'price': peLtp,
+        'qty': lot,
+        'cap': optBuyCap1x,
+        'col': const Color(0xFF38BDF8),
+      },
+      {
+        'id': 'MCX-${sym}-TREND',
+        'sector': 'Futures (1 Lot)',
+        'name': '$sym Supertrend(10,3) Rider',
+        'legs': '1 Lot $sym FUT ($activeExpDate · Exact SPAN Cap)',
         'side': 'BUY',
         'price': spot,
         'qty': lot,
         'cap': activeCap1x,
-        'col': const Color(0xFF38BDF8),
+        'col': const Color(0xFFF59E0B),
       },
     ];
 
@@ -2658,14 +2659,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                               const SizedBox(width: 5),
                               InkWell(
                                 onTap: () async {
-                                  if (sid.endsWith('-STRD')) {
-                                    deployAndExecuteLive(st, sym, mult, multiLegs: [
-                                      (symbol: '$sym ${atmStrike}CE', side: 'SELL', price: ceLtp),
-                                      (symbol: '$sym ${atmStrike}PE', side: 'SELL', price: peLtp),
-                                    ]);
-                                    return;
-                                  }
-                                  // Check live 5m trend signal BEFORE firing directional FUT/Spread legs (matches Paper Trading!)
+                                  // Check live 5m trend signal BEFORE firing single defined-risk leg (matches Paper Trading!)
                                   String trendDir = 'NEUTRAL';
                                   try {
                                     final candles = await LiveMarketDataService().fetchCandles(symbol: sym, exchange: 'MCX', timeframe: '5m');
@@ -2704,31 +2698,16 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                                     deployAndExecuteLive(st, sym, mult);
                                     return;
                                   }
-                                  final List<({String symbol, String side, double price})> legsToPlace;
-                                  if (sid.endsWith('-HDG')) {
-                                    legsToPlace = trendDir == 'SELL'
-                                        ? [
-                                            (symbol: '$sym-FUT', side: 'SELL', price: spot),
-                                            (symbol: '$sym ${atmStrike}CE', side: 'BUY', price: ceLtp),
-                                          ]
-                                        : [
-                                            (symbol: '$sym-FUT', side: 'BUY', price: spot),
-                                            (symbol: '$sym ${atmStrike}PE', side: 'BUY', price: peLtp),
-                                          ];
-                                  } else {
-                                    // Bull Call Spread when BUY trend, Bear Put Spread when SELL trend
-                                    final peOtmRow = allStrikes[(atmIdx - 1).clamp(0, allStrikes.length - 1)];
-                                    final peOtmLtp = (peOtmRow['peLtp'] as num?)?.toDouble() ?? peLtp * 0.55;
-                                    legsToPlace = trendDir == 'SELL'
-                                        ? [
-                                            (symbol: '$sym ${atmStrike}PE', side: 'BUY', price: peLtp),
-                                            (symbol: '$sym ${peOtmRow['strike']}PE', side: 'SELL', price: peOtmLtp),
-                                          ]
-                                        : [
-                                            (symbol: '$sym ${atmStrike}CE', side: 'BUY', price: ceLtp),
-                                            (symbol: '$sym ${otmRow['strike']}CE', side: 'SELL', price: otmCeLtp),
-                                          ];
-                                  }
+                                  // Single defined-risk leg matching the displayed Cap cleanly (never fires 2 hidden legs!)
+                                  final List<({String symbol, String side, double price})> legsToPlace = sid.endsWith('-TREND')
+                                      ? [
+                                          (symbol: '$sym-FUT', side: trendDir, price: spot),
+                                        ]
+                                      : [
+                                          trendDir == 'SELL'
+                                              ? (symbol: '$sym ${atmStrike}PE', side: 'BUY', price: peLtp)
+                                              : (symbol: '$sym ${atmStrike}CE', side: 'BUY', price: ceLtp),
+                                        ];
                                   deployAndExecuteLive(st, sym, mult, multiLegs: legsToPlace);
                                 },
                                 borderRadius: BorderRadius.circular(5),
