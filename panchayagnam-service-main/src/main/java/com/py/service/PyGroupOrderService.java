@@ -875,6 +875,8 @@ public class PyGroupOrderService {
         if (orderId == null || orderId.isEmpty()) {
             throw new RuntimeException("Null orderId from AngelOne microservice");
         }
+        com.py.service.impl.MasterMobileCopyTradingService.markWebsiteHandledOrder(orderId);
+        com.py.service.impl.MasterMobileCopyTradingService.markWebsiteHandledOrder(response.optString("uniqueOrderId", ""));
 
         log.info("AngelOne group order SUCCESS | symbol={} orderId={}",
                 stock.getTradingSymbol(), orderId);
@@ -936,6 +938,8 @@ public class PyGroupOrderService {
 
         String orderId = response.optString("uniqueorderid",
                 response.optString("orderid", "UNKNOWN"));
+        com.py.service.impl.MasterMobileCopyTradingService.markWebsiteHandledOrder(orderId);
+        com.py.service.impl.MasterMobileCopyTradingService.markWebsiteHandledOrder(response.optString("orderid", ""));
 
         log.info("Motilal group order SUCCESS | symbol={} orderId={}",
                 stock.getTradingSymbol(), orderId);

@@ -373,19 +373,8 @@ public class MasterMobileCopyTradingService {
                         if (cidUpper.equals(master.getClientId().trim().toUpperCase())) continue;
                         if (acc.getActive() != null && !Boolean.TRUE.equals(acc.getActive())) continue;
                         PyCopyTradingChildAccountEntity cfg = configByCid.get(cidUpper);
-                        if (cfg != null) {
-                            if (Boolean.TRUE.equals(cfg.getActive())) {
-                                children.add(cfg);
-                            }
-                        } else {
-                            PyCopyTradingChildAccountEntity autoChild = new PyCopyTradingChildAccountEntity();
-                            autoChild.setClientId(cidUpper);
-                            autoChild.setBroker(acc.getBrokerType() != null ? acc.getBrokerType().name() : "ANGELONE");
-                            autoChild.setName(acc.getUserName() != null ? acc.getUserName() : cidUpper);
-                            autoChild.setMultiplier(1.0);
-                            autoChild.setCopyMode("ALL");
-                            autoChild.setActive(true);
-                            children.add(autoChild);
+                        if (cfg != null && Boolean.TRUE.equals(cfg.getActive())) {
+                            children.add(cfg);
                         }
                     }
 
@@ -577,10 +566,10 @@ public class MasterMobileCopyTradingService {
 
             prevMasterOpenPositions.put(masterId, currOpen);
 
-            // 2. Process confirmed Master exits (>= 2500ms after flatten so parallel website exits settle first)
+            // 2. Process confirmed Master exits (>= 3500ms after flatten so parallel website exits settle first)
             List<String> keysToCheck = new ArrayList<>();
             for (Map.Entry<String, PendingMasterExit> pe : pendingMasterExits.entrySet()) {
-                if (masterId.equals(pe.getValue().masterAccId()) && (now - pe.getValue().detectedAtMs()) >= 2500L) {
+                if (masterId.equals(pe.getValue().masterAccId()) && (now - pe.getValue().detectedAtMs()) >= 3500L) {
                     keysToCheck.add(pe.getKey());
                 }
             }
@@ -677,7 +666,8 @@ public class MasterMobileCopyTradingService {
 
                         String coolKey = childAcc.getId() + ":" + targetCanon;
                         Long prevCool = childAutoExitCooldownMs.get(coolKey);
-                        if (prevCool != null && (now - prevCool) < 12_000L) continue;
+                        if (prevCool != null && (now - prevCool) < 30_000L) continue;
+                        childAutoExitCooldownMs.put(coolKey, now);
 
                         String exitSide = childNetQty > 0 ? "SELL" : "BUY";
                         String childTok = p.optString("symboltoken", p.optString("token", "")).trim();

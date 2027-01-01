@@ -1780,6 +1780,8 @@ public class PyBrokerAccountServiceImpl implements PyBrokerAccountService {
             audit.setUniqueOrderId(order.uniqueOrderId);
             audit.setRemarks(null);
             individualOrderAuditRepository.save(audit);
+            com.py.service.impl.MasterMobileCopyTradingService.markWebsiteHandledOrder(order.orderId);
+            com.py.service.impl.MasterMobileCopyTradingService.markWebsiteHandledOrder(order.uniqueOrderId);
 
             log.info("{} order SUCCESS — clientId={} symbol={} orderId={}",
                     transactionType, dematAccount.getClientId(),
