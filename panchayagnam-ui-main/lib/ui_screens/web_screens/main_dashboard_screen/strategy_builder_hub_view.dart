@@ -109,7 +109,7 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
       strategyId: id,
       strategyName: spec.name,
     );
-    final int safeQty = spec.exchange == 'MCX' ? 1 : spec.lotSize;
+    const int safeQty = 1;
     final bool isArmed = StrategyEngineService.isAutoExecuteArmed(isPaper: false);
     StrategyEngineService.saveStrategy(SavedAlgoStrategyRecord(
       id: id,
@@ -119,6 +119,7 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
       strategyType: '${spec.side} · ${spec.productType}',
       indicatorRule: '${spec.ruleSummary} • Target +${safeTgtPct.toStringAsFixed(1)}% (+₹${caps.targetInr.round()}) / SL -${safeSlPct.toStringAsFixed(isMini ? 2 : 1)}% (-₹${caps.slInr.round()})',
       qty: safeQty,
+      lotMultiplier: 1,
       exchange: spec.exchange,
       stopLossPct: safeSlPct,
       targetPct: safeTgtPct,
@@ -826,7 +827,7 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
       strategyId: id,
       strategyName: title,
     );
-    final int safeQty = info.$2 == 'MCX' ? _progQty.clamp(1, 25) : _progQty;
+    const int safeQty = 1;
     final bool isArmed = StrategyEngineService.isAutoExecuteArmed(isPaper: false);
     StrategyEngineService.saveStrategy(SavedAlgoStrategyRecord(
       id: id,
@@ -837,6 +838,7 @@ class _StrategyBuilderHubViewState extends State<StrategyBuilderHubView> {
       indicatorRule: '${code.split('\n').take(3).join(' · ')} • Target +2.0% (+₹${caps.targetInr.round()}) / SL -${effSlPct.toStringAsFixed(isMini ? 2 : 1)}% (-₹${caps.slInr.round()})',
       programCode: code,
       qty: safeQty,
+      lotMultiplier: 1,
       exchange: info.$2,
       stopLossPct: effSlPct,
       targetPct: 2.0,

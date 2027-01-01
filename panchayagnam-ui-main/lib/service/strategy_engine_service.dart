@@ -833,28 +833,8 @@ class StrategyEngineService {
   }
 
   static void upgradeUndersizedPaperPosition(String strategyId, int targetQty) {
-    if (targetQty <= 1) return;
-    final items = loadPaperPositions();
-    bool changed = false;
-    for (int i = 0; i < items.length; i++) {
-      final p = items[i];
-      if (p['strategyId'] == strategyId) {
-        final curQty = (p['qty'] as num?)?.toInt() ?? 1;
-        if (curQty <= 1) {
-          final entry = (p['entryPrice'] as num?)?.toDouble() ?? 0.0;
-          final ltp = (p['ltp'] as num?)?.toDouble() ?? entry;
-          final isBuy = (p['side'] ?? 'BUY').toString().toUpperCase() == 'BUY';
-          p['qty'] = targetQty;
-          if (entry > 0 && ltp > 0) {
-            p['pnl'] = (isBuy ? (ltp - entry) : (entry - ltp)) * targetQty;
-          }
-          changed = true;
-        }
-      }
-    }
-    if (changed) {
-      _writePaperPositions(items);
-    }
+    // Locked to Qty 1 across all strategies (never upscale Paper positions above 1)
+    return;
   }
 
   static void closePaperPosition(String strategyId, {String reason = 'MANUAL_PAPER_CLOSE', double? overridePnl}) {
@@ -1770,17 +1750,15 @@ class StrategyEngineService {
     );
   }
 
-  /// Updates a deployed strategy's client interest multiplier (1x, 2x, 3x, 5x...) and scales qty + ₹ caps.
+  /// Keeps strategy multiplier locked to 1 (Qty 1 max across all strategies) and recomputes ₹ caps.
   static void updateStrategyMultiplier(String strategyId, int newMultiplier, {bool isPaper = false}) {
-    final int safeMult = newMultiplier.clamp(1, 25);
+    const int safeMult = 1;
     final list = loadSavedStrategies(isPaper: isPaper);
     bool updated = false;
     for (int i = 0; i < list.length; i++) {
       final s = list[i];
       if (s.id == strategyId) {
-        final int oldMult = s.lotMultiplier > 0 ? s.lotMultiplier : 1;
-        final int baseQty = math.max(1, (s.qty / oldMult).round());
-        final int scaledQty = baseQty * safeMult;
+        const int scaledQty = 1;
         final bool isMini = isGoldOrSilverMini('${s.instrument} ${s.id} ${s.name}');
         final double tgtPct = s.targetPct > 0 ? s.targetPct : 2.0;
         final double slPct = s.stopLossPct > 0 ? s.stopLossPct : (isMini ? 1.25 : 1.0);
@@ -1820,14 +1798,11 @@ class StrategyEngineService {
     final out = <SavedAlgoStrategyRecord>[];
     for (final rawS in list) {
       var s = rawS;
-      final int mult = s.lotMultiplier > 0 ? s.lotMultiplier : 1;
+      const int mult = 1;
       final bool isMini = isGoldOrSilverMini('${s.instrument} ${s.id} ${s.name}');
-      // Enforce 10 mini lot base for CRUDEOILM if still on legacy 20 qty, and 10 (1 lot of 100g @ ₹10/pt) for GOLDM if still on legacy 1 qty
-      if (s.instrument.toUpperCase().contains('CRUDEOILM') && s.qty == 20 && mult == 1) {
-        s = s.copyWith(qty: 10);
-        changed = true;
-      } else if (s.instrument.toUpperCase().contains('GOLDM') && s.qty <= mult) {
-        s = s.copyWith(qty: 10 * mult);
+      // Strictly enforce Quantity 1 (not more than 1) across every strategy
+      if (s.qty != 1 || s.lotMultiplier != 1) {
+        s = s.copyWith(qty: 1, lotMultiplier: 1);
         changed = true;
       }
       final cleanedRule = sanitizeIndicatorRuleText(s.indicatorRule);
@@ -2468,10 +2443,8 @@ class StrategyEngineService {
             break;
           }
         }
-        // Only create BROKER-SYNC order rows when user actually has deployed live strategies
-        // (prevents manual Angel One holdings/trades from injecting phantom P&L when 0 strategies are deployed)
+        // Reflect real closed broker trades in Live Daily P&L whenever broker reports actual closed P&L
         if (!matchedStrat &&
-            strats.isNotEmpty &&
             info.realised != 0.0 &&
             !orders.any((o) =>
                 _extractOrderIstDate(o) == today &&
@@ -3359,39 +3332,40 @@ class StrategyEngineService {
   }
 
   static List<DailyPaperPnlSummary> computeLiveDailyPnlBreakdown(List<Map<String, dynamic>> liveBrokerPositions) {
-    final liveStrats = loadSavedStrategies(isPaper: false);
-    // When 0 Live strategies are deployed, keep Auto Trading P&L strictly ₹0.00
-    // (never show stale/old order totals or tick M2M from unrelated manual broker holdings)
-    if (liveStrats.isEmpty) {
-      return [];
-    }
-    final orders = loadLiveOrders();
+    final orders = loadLiveOrders().where((o) {
+      final st = (o['status'] ?? '').toString().toUpperCase();
+      final pnl = (o['pnl'] as num?)?.toDouble();
+      final rem = (o['remarks'] ?? '').toString();
+      // Never include unverified phantom glitch exits (>₹25,000 without Broker settle confirmation)
+      if (st.contains('EXIT') && pnl != null && pnl.abs() > 25000.0 && !rem.contains('Broker')) {
+        return false;
+      }
+      return true;
+    }).toList();
     final quoteSvc = LiveMarketDataService();
     double todayOpenM2m = 0.0;
-    if (liveStrats.isNotEmpty) {
-      for (final g in liveBrokerPositions) {
-        final bool hasBrokerPnl = g['hasBrokerPnl'] == true;
-        final double brokerPnl = (g['livePnl'] as num?)?.toDouble() ?? 0.0;
-        if (hasBrokerPnl || brokerPnl != 0.0) {
-          todayOpenM2m += brokerPnl;
-        } else {
-          final canon = (g['canon'] ?? '').toString();
-          final q = quoteSvc.getQuote(canon);
-          final avg = (g['avgPrice'] as num?)?.toDouble() ?? 0.0;
-          final totalQty = (g['totalQty'] as num?)?.toInt() ?? 0;
-          final prevLtp = (g['ltp'] as num?)?.toDouble() ?? avg;
-          double ltp = prevLtp > 0 ? prevLtp : ((q != null && q.ltp > 0) ? q.ltp : avg);
-          if (isAnomalousQuote(canon, ltp, avg, prevLtp: prevLtp)) {
-            ltp = prevLtp;
-          }
-          todayOpenM2m += (ltp > 0 && avg > 0) ? ((ltp - avg) * totalQty) : brokerPnl;
+    for (final g in liveBrokerPositions) {
+      final bool hasBrokerPnl = g['hasBrokerPnl'] == true;
+      final double brokerPnl = (g['livePnl'] as num?)?.toDouble() ?? 0.0;
+      if (hasBrokerPnl || brokerPnl != 0.0) {
+        todayOpenM2m += brokerPnl;
+      } else {
+        final canon = (g['canon'] ?? '').toString();
+        final q = quoteSvc.getQuote(canon);
+        final avg = (g['avgPrice'] as num?)?.toDouble() ?? 0.0;
+        final totalQty = (g['totalQty'] as num?)?.toInt() ?? 0;
+        final prevLtp = (g['ltp'] as num?)?.toDouble() ?? avg;
+        double ltp = prevLtp > 0 ? prevLtp : ((q != null && q.ltp > 0) ? q.ltp : avg);
+        if (isAnomalousQuote(canon, ltp, avg, prevLtp: prevLtp)) {
+          ltp = prevLtp;
         }
+        todayOpenM2m += (ltp > 0 && avg > 0) ? ((ltp - avg) * totalQty) : brokerPnl;
       }
     }
     return _computeDailyPnlBreakdownFromOrders(
       orders,
       todayOpenM2m,
-      hasOpenPositions: liveStrats.isNotEmpty && liveBrokerPositions.isNotEmpty,
+      hasOpenPositions: liveBrokerPositions.isNotEmpty || loadSavedStrategies(isPaper: false).isNotEmpty,
       fallbackLabel: 'Live',
     );
   }

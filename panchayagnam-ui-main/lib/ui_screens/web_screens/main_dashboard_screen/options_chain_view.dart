@@ -2701,7 +2701,7 @@ class _OptionsChainViewState extends State<OptionsChainView> {
       List<({String symbol, String side, double price})> multiLegs = const [],
     }) async {
       final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
-      final int safeMult = mult.clamp(1, 25);
+      const int safeMult = 1;
       final double baseCap = (st['cap'] as num?)?.toDouble() ?? 45000.0;
       final caps = StrategyEngineService.capitalTargets(
         '₹${baseCap.round()} MIS',
@@ -2714,7 +2714,7 @@ class _OptionsChainViewState extends State<OptionsChainView> {
       );
       final double tgtInr = caps.targetInr;
       final double slInr = caps.slInr;
-      final int qtyScaled = baseQty * safeMult;
+      final int qtyScaled = baseQty;
       final String useExch = targetSym.contains('SENSEX') ? 'BFO' : 'NFO';
       final bool isLiveAutoArmed = StrategyEngineService.isAutoExecuteArmed(isPaper: false);
       final liveRec = SavedAlgoStrategyRecord(
@@ -2724,8 +2724,8 @@ class _OptionsChainViewState extends State<OptionsChainView> {
         timeframe: '5m / Options',
         strategyType: 'Options Strategy',
         indicatorRule: '${st['legs']} (${safeMult}x) • Target +2.0% (+₹${tgtInr.round()}) / SL -1.0% (-₹${slInr.round()})',
-        qty: qtyScaled,
-        lotMultiplier: safeMult,
+        qty: 1,
+        lotMultiplier: 1,
         exchange: useExch,
         stopLossPct: 1.0,
         targetPct: 2.0,
@@ -2847,8 +2847,8 @@ class _OptionsChainViewState extends State<OptionsChainView> {
         timeframe: '5m / Options',
         strategyType: 'Options Strategy',
         indicatorRule: '${st['legs']} (${mult}x) • Target +2.0% (+₹$tgtInr) / SL -1.0% (-₹$slInr)',
-        qty: baseQty * mult,
-        lotMultiplier: mult,
+        qty: 1,
+        lotMultiplier: 1,
         exchange: targetSym.contains('SENSEX') ? 'BFO' : 'NFO',
         stopLossPct: 1.0,
         targetPct: 2.0,
@@ -2962,12 +2962,12 @@ class _OptionsChainViewState extends State<OptionsChainView> {
                       Text('Cap ₹${NumberFormat('#,##,##0').format(scaledCap.round())} · Tgt 2% (+₹$tgtInr) · SL 1% (-₹$slInr)', style: TextStyle(color: textSub, fontSize: 10.5)),
                       const SizedBox(height: 6),
                       Row(
-                        children: [1, 2, 3, 5].map((m) {
+                        children: const [1].map((m) {
                           final isSel = m == mult;
                           return Padding(
                             padding: const EdgeInsets.only(right: 4),
                             child: InkWell(
-                              onTap: () => setState(() => _optionStrategyMultipliers[sid] = m),
+                              onTap: () => setState(() => _optionStrategyMultipliers[sid] = 1),
                               borderRadius: BorderRadius.circular(4),
                               child: Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
@@ -3074,10 +3074,10 @@ class _OptionsChainViewState extends State<OptionsChainView> {
                       const SizedBox(height: 2),
                       Text(legs, style: TextStyle(color: col, fontSize: 10.5, fontWeight: FontWeight.w700), maxLines: 1, overflow: TextOverflow.ellipsis),
                       const SizedBox(height: 2),
-                      Text('Qty $qtyScaled · Cap ₹${NumberFormat('#,##,##0').format(scaledCap.round())} · Tgt +2% (₹$tgtInr) / SL -1% (₹$slInr)', style: TextStyle(color: textSub, fontSize: 10), maxLines: 2, overflow: TextOverflow.ellipsis),
+                      Text('Qty 1 (1 Lot) · Cap ₹${NumberFormat('#,##,##0').format(scaledCap.round())} · Tgt +2% (₹$tgtInr) / SL -1% (₹$slInr)', style: TextStyle(color: textSub, fontSize: 10), maxLines: 2, overflow: TextOverflow.ellipsis),
                       const SizedBox(height: 6),
                       Row(
-                        children: [1, 2, 3, 5].map((m) {
+                        children: const [1].map((m) {
                           final isSel = m == mult;
                           return Padding(
                             padding: const EdgeInsets.only(right: 4),

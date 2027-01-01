@@ -232,10 +232,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       id: 'PRO-DC-MCX',
       title: 'MCX Crude Oil Mini • Double-Candle + Trend Suite Pro (2nd Green BUY / 2nd Red SELL)',
       category: 'MCX Crude Oil Mini · 10xTrading + Turtle Suite',
-      description: 'Dedicated CRUDEOILM-FUT (Lot 10) strategy using your chart indicators: automatically BUYs on the 2nd consecutive higher Green candle above 10xTrading EMA(9/21) & Turtle Breakout midline, and automatically SELLs on the 2nd consecutive lower Red candle below Trend Suite & VWAP. Strict 1:2 Target +2.0% / SL -1.0%.',
+      description: 'Dedicated CRUDEOILM-FUT (Lot 1) strategy using your chart indicators: automatically BUYs on the 2nd consecutive higher Green candle above 10xTrading EMA(9/21) & Turtle Breakout midline, and automatically SELLs on the 2nd consecutive lower Red candle below Trend Suite & VWAP. Strict 1:2 Target +2.0% / SL -1.0%.',
       instrument: 'CRUDEOILM-FUT',
       timeframe: '15m / MCX',
-      indicators: '2nd Higher Green BUY / 2nd Lower Red SELL + 10xTrading EMA(9/21) + Turtle Breakout + VWAP • Lot 10 • 2.0% Target / 1.0% SL',
+      indicators: '2nd Higher Green BUY / 2nd Lower Red SELL + 10xTrading EMA(9/21) + Turtle Breakout + VWAP • Lot 1 • 2.0% Target / 1.0% SL',
       winRate: 76.5,
       maxDrawdown: 1.0,
       targetRoi: 2.0,
@@ -510,12 +510,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
     ),
     MarketplaceTemplate(
       id: 'AUTO-204',
-      title: 'MCX Crude Oil Mini (Lot 10 · 2.0% Target · 1.0% SL)',
-      category: 'MCX Energy · 1 Mini Lot (10 Qty)',
-      description: '1 entry per trading day on CRUDEOILM-FUT (Lot Size 10): EMA(9/21) + VWAP + RSI. Auto-exits at +2.0% target or -1.0% stop loss on investment capital.',
+      title: 'MCX Crude Oil Mini (Lot 1 · 2.0% Target · 1.0% SL)',
+      category: 'MCX Energy · 1 Mini Lot (1 Qty)',
+      description: '1 entry per trading day on CRUDEOILM-FUT (Lot Size 1): EMA(9/21) + VWAP + RSI. Auto-exits at +2.0% target or -1.0% stop loss on investment capital.',
       instrument: 'CRUDEOILM-FUT',
       timeframe: '5m / MCX',
-      indicators: 'EMA(9/21) + VWAP + RSI(14) • Lot Size 10 • 2.0% Target / 1.0% SL',
+      indicators: 'EMA(9/21) + VWAP + RSI(14) • Lot Size 1 • 2.0% Target / 1.0% SL',
       winRate: 68.5,
       maxDrawdown: 1.0,
       targetRoi: 2.0,
@@ -524,7 +524,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       risk: 'LOW-MEDIUM',
       sharpeRatio: 2.54,
       calmarRatio: 3.35,
-      tags: ['MCX ENERGY', 'CRUDEOILM LOT 10', '2.0% TARGET', '1.0% SL'],
+      tags: ['MCX ENERGY', 'CRUDEOILM LOT 1', '2.0% TARGET', '1.0% SL'],
       monthlyPnl: [5.1, 4.2, -1.0, 6.3, 4.8, 3.2, 5.9, 2.7, 6.1, 4.4, 5.2, 5.8],
     ),
     MarketplaceTemplate(
@@ -816,10 +816,10 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       id: 'PRO-HP-CRUDE',
       title: 'MCX Crude Oil Institutional Trend Profit Rider',
       category: 'High-Profit MCX · CrudeOil Futures',
-      description: 'Tracks high-conviction MCX US/London overlap momentum in CRUDEOILM-FUT (Lot 10) with Double-Candle + Supertrend(10,3) + VWAP. +2.0% Target / -1.0% SL.',
+      description: 'Tracks high-conviction MCX US/London overlap momentum in CRUDEOILM-FUT (Lot 1) with Double-Candle + Supertrend(10,3) + VWAP. +2.0% Target / -1.0% SL.',
       instrument: 'CRUDEOILM-FUT',
       timeframe: '5m MCX Pro',
-      indicators: 'Double-Candle + Supertrend(10,3) + VWAP • Lot 10 • 2.0% Target / 1.0% SL',
+      indicators: 'Double-Candle + Supertrend(10,3) + VWAP • Lot 1 • 2.0% Target / 1.0% SL',
       winRate: 81.2,
       maxDrawdown: 1.0,
       targetRoi: 2.0,
@@ -1021,24 +1021,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
         bool needsPersist = resolvedName != s.name ||
             resolvedRule != s.indicatorRule ||
             effCapital != s.capitalRequired ||
+            s.qty != 1 ||
+            s.lotMultiplier != 1 ||
             (s.stopLossPct - effSlPct).abs() >= 0.01 ||
             (s.dailyTargetInr - resolvedTgtInr).abs() >= 1.0 ||
             (s.dailyMaxLossInr - resolvedSlInr).abs() >= 1.0;
-        final upInst = s.instrument.toUpperCase();
-        if (!_isPaperView && (upInst.contains('NIFTY') && !upInst.contains('BANKNIFTY') && !upInst.contains('FINNIFTY') && !upInst.contains('NIFTYBEES')) && resolvedQty == 75 * s.lotMultiplier.clamp(1, 25)) {
-          resolvedQty = 65 * s.lotMultiplier.clamp(1, 25);
-          needsPersist = true;
-        } else if (_isPaperView && s.qty <= 1) {
-          final scaledBase = _defaultQtyForInstrument(
-            s.instrument,
-            effCapital,
-            templateId: matchedTpl?.id ?? s.id,
-          );
-          if (scaledBase > 1) {
-            resolvedQty = scaledBase * s.lotMultiplier.clamp(1, 25);
-            needsPersist = true;
-          }
-        }
+        resolvedQty = 1;
         if (needsPersist) {
           migratedRecords.add(SavedAlgoStrategyRecord(
             id: s.id,
@@ -1048,8 +1036,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             strategyType: s.strategyType,
             indicatorRule: resolvedRule,
             programCode: s.programCode,
-            qty: resolvedQty,
-            lotMultiplier: s.lotMultiplier,
+            qty: 1,
+            lotMultiplier: 1,
             exchange: s.exchange,
             stopLossPct: effSlPct,
             targetPct: effTgtPct,
@@ -1068,9 +1056,6 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             createdAt: s.createdAt,
           ));
         }
-        if (_isPaperView && resolvedQty > 1) {
-          StrategyEngineService.upgradeUndersizedPaperPosition(s.id, resolvedQty);
-        }
         nextStrategies.add(AlgoStrategyModel(
           id: s.id,
           name: resolvedName,
@@ -1079,8 +1064,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
           strategyType: s.strategyType,
           indicatorRule: resolvedRule,
           programCode: s.programCode,
-          qty: resolvedQty,
-          lotMultiplier: s.lotMultiplier,
+          qty: 1,
+          lotMultiplier: 1,
           exchange: s.exchange,
           stopLossPct: effSlPct,
           targetPct: effTgtPct,
@@ -2627,14 +2612,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       }
       return;
     }
-    final int baseResolvedQty = strategy.qty <= 1
-        ? (_defaultQtyForInstrument(strategy.instrument, strategy.capitalRequired, templateId: strategy.id) *
-            strategy.lotMultiplier.clamp(1, 25))
-        : strategy.qty;
-    final int mult = strategy.lotMultiplier.clamp(1, 25);
-    final int qty = isPaper && (tradableSymbol == 'NIFTY' || tradableSymbol == 'BANKNIFTY' || tradableSymbol == 'SENSEX')
-        ? (tradableSymbol == 'NIFTY' ? 2 * mult : 1 * mult)
-        : (baseResolvedQty > 0 ? baseResolvedQty : 1);
+    const int mult = 1;
+    const int qty = 1;
     final String prodType = strategy.strategyType.toUpperCase().contains('DELIVERY')
         ? 'DELIVERY'
         : (strategy.strategyType.toUpperCase().contains('CARRY') ? 'CARRYFORWARD' : 'INTRADAY');
@@ -3091,15 +3070,11 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                             const Text('LOT MULTIPLIER', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF6B7280))),
                             const SizedBox(height: 6),
                             DropdownButtonFormField<int>(
-                              value: multiplier,
+                              value: 1,
                               items: const [
-                                DropdownMenuItem(value: 1, child: Text('1x (Base Capital)')),
-                                DropdownMenuItem(value: 2, child: Text('2x (Double Lots)')),
-                                DropdownMenuItem(value: 3, child: Text('3x (Triple Lots)')),
-                                DropdownMenuItem(value: 5, child: Text('5x (HNI)')),
-                                DropdownMenuItem(value: 10, child: Text('10x (Institutional)')),
+                                DropdownMenuItem(value: 1, child: Text('Qty 1 (1x · Fixed)')),
                               ],
-                              onChanged: (v) => setDlgState(() => multiplier = v!),
+                              onChanged: (_) => setDlgState(() => multiplier = 1),
                               decoration: InputDecoration(
                                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                                 contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -3179,7 +3154,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
             ),
             ElevatedButton.icon(
               onPressed: () {
-                final int defaultQty = _defaultQtyForTemplate(template) * multiplier;
+                const int defaultQty = 1;
+                multiplier = 1;
                 final symExch = template.instrument.toUpperCase().contains('CRUDEOIL') ||
                         template.instrument.toUpperCase().contains('GOLD') ||
                         template.instrument.toUpperCase().contains('SILVER') ||
@@ -3677,7 +3653,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       strategyId: id,
       strategyName: name,
     );
-    final int safeQty = exchange == 'MCX' ? 1 : qty;
+    final int safeQty = 1;
     StrategyEngineService.saveStrategy(SavedAlgoStrategyRecord(
       id: id,
       name: name,
@@ -3687,6 +3663,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
       indicatorRule: '$rule • Target +${effTgtPct.toStringAsFixed(1)}% (+₹${caps.targetInr.round()}) / SL -${effSlPct.toStringAsFixed(isMini ? 2 : 1)}% (-₹${caps.slInr.round()})',
       programCode: programCode,
       qty: safeQty,
+      lotMultiplier: 1,
       exchange: exchange,
       stopLossPct: effSlPct,
       targetPct: effTgtPct,
@@ -5108,40 +5085,35 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          OutlinedButton.icon(
-                            onPressed: () {
-                              if (_isPaperView) {
+                          if (_isPaperView) ...[
+                            OutlinedButton.icon(
+                              onPressed: () {
                                 StrategyEngineService.resetAllPaperTradingData();
                                 _executionLogs.clear();
                                 StrategyEngineService.setAutoExecuteArmed(false, isPaper: true);
-                              } else {
-                                StrategyEngineService.resetAllLiveTradingData();
-                                _executionLogs.clear();
-                              }
-                              setState(() {
-                                _autoExecuteArmed = false;
-                                _reloadStrategiesFromStorage();
-                              });
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(_isPaperView
-                                      ? '🔄 Paper Trading reset to ₹0.00! Observe fresh trades, Targets, and Stop Losses cleanly.'
-                                      : '🔄 Live P&L & order history reset to ₹0.00 cleanly.'),
-                                  backgroundColor: const Color(0xFF047857),
-                                  behavior: SnackBarBehavior.floating,
-                                ),
-                              );
-                            },
-                            icon: const Icon(Icons.restart_alt_rounded, size: 15),
-                            label: Text(_isPaperView ? 'Reset Paper' : 'Reset Live', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: const Color(0xFFB45309),
-                              side: const BorderSide(color: Color(0xFFF59E0B), width: 1.4),
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                setState(() {
+                                  _autoExecuteArmed = false;
+                                  _reloadStrategiesFromStorage();
+                                });
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('🔄 Paper Trading reset to ₹0.00! Observe fresh trades, Targets, and Stop Losses cleanly.'),
+                                    backgroundColor: Color(0xFF047857),
+                                    behavior: SnackBarBehavior.floating,
+                                  ),
+                                );
+                              },
+                              icon: const Icon(Icons.restart_alt_rounded, size: 15),
+                              label: const Text('Reset Paper', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: const Color(0xFFB45309),
+                                side: const BorderSide(color: Color(0xFFF59E0B), width: 1.4),
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 8),
+                            const SizedBox(height: 8),
+                          ],
                           // Single aligned row on mobile so Square All sits cleanly beside Create Strategy
                           Row(
                             children: [
@@ -5250,39 +5222,33 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        OutlinedButton.icon(
-                          onPressed: () {
-                            if (_isPaperView) {
+                        if (_isPaperView)
+                          OutlinedButton.icon(
+                            onPressed: () {
                               StrategyEngineService.resetAllPaperTradingData();
                               _executionLogs.clear();
                               StrategyEngineService.setAutoExecuteArmed(false, isPaper: true);
-                            } else {
-                              StrategyEngineService.resetAllLiveTradingData();
-                              _executionLogs.clear();
-                            }
-                            setState(() {
-                              _autoExecuteArmed = false;
-                              _reloadStrategiesFromStorage();
-                            });
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(_isPaperView
-                                    ? '🔄 Paper Trading reset to ₹0.00! Observe fresh trades, Targets, and Stop Losses cleanly.'
-                                    : '🔄 Live P&L & order history reset to ₹0.00 cleanly.'),
-                                backgroundColor: const Color(0xFF047857),
-                                behavior: SnackBarBehavior.floating,
-                              ),
-                            );
-                          },
-                          icon: const Icon(Icons.restart_alt_rounded, size: 16),
-                          label: Text(_isPaperView ? 'Reset Paper' : 'Reset Live', style: const TextStyle(fontSize: 12)),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: const Color(0xFFB45309),
-                            side: const BorderSide(color: Color(0xFFF59E0B), width: 1.4),
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              setState(() {
+                                _autoExecuteArmed = false;
+                                _reloadStrategiesFromStorage();
+                              });
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('🔄 Paper Trading reset to ₹0.00! Observe fresh trades, Targets, and Stop Losses cleanly.'),
+                                  backgroundColor: Color(0xFF047857),
+                                  behavior: SnackBarBehavior.floating,
+                                ),
+                              );
+                            },
+                            icon: const Icon(Icons.restart_alt_rounded, size: 16),
+                            label: const Text('Reset Paper', style: TextStyle(fontSize: 12)),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFFB45309),
+                              side: const BorderSide(color: Color(0xFFF59E0B), width: 1.4),
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
                           ),
-                        ),
                         ElevatedButton.icon(
                           onPressed: _isExecutingSimulation ||
                                   !_strategies.any((s) => s.status == 'RUNNING' && s.dailyCycleState == 'IDLE')
@@ -6557,32 +6523,6 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                         ),
                       ),
                     ),
-                    if (!_isPaperView)
-                      OutlinedButton.icon(
-                        onPressed: () {
-                          StrategyEngineService.resetAllLiveTradingData();
-                          _executionLogs.clear();
-                          setState(() {
-                            _autoExecuteArmed = false;
-                            _reloadStrategiesFromStorage();
-                          });
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('🔄 Live P&L & Execution Feed reset to ₹0.00 cleanly.'),
-                              backgroundColor: Color(0xFF047857),
-                              behavior: SnackBarBehavior.floating,
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.restart_alt_rounded, size: 15),
-                        label: const Text('Reset Live', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFFB45309),
-                          side: const BorderSide(color: Color(0xFFF59E0B), width: 1.3),
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        ),
-                      ),
                   ],
                 ),
               ],
@@ -7195,65 +7135,12 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
   }
 
   int _defaultQtyForInstrument(String instrument, String capitalReq, {String templateId = ''}) {
-    final up = instrument.toUpperCase();
-    final bool isMcxSym = up.contains('GOLD') ||
-        up.contains('SILVER') ||
-        up.contains('CRUDEOIL') ||
-        up.contains('NATGAS') ||
-        up.contains('NATURALGAS') ||
-        up.contains('COPPER') ||
-        up.contains('ZINC');
-    if (!_isPaperView && isMcxSym) return 1; // Always 1 lot per 1x in Live MCX trading
-
-    if (templateId == 'PRO-DC-MCX') return _isPaperView ? 10 : 1;
-    if (templateId == 'PRO-OPT-N50' || templateId == 'PY-N50-FUT-ST' || templateId == 'PY-N50-OPT-ST' || templateId == 'PY-ORB-FUT' || templateId == 'PY-ORB-OPT' || templateId == 'TMP-HZ-NIFTY') return 65;
-    if (templateId == 'PRO-OPT-BNF' || templateId == 'TMP-BNF-OPT' || templateId == 'TMP-BNF-FUT') return 30;
-    if (templateId == 'TMP-HZ-SENSEX') return 20;
-    if (templateId == 'AUTO-201') return 65;
-    if (templateId == 'AUTO-202') return 60;
-    if (templateId == 'AUTO-203') return 50;
-    if (templateId == 'AUTO-204') return _isPaperView ? 10 : 1;
-    if (templateId == 'CMD-NG01') return _isPaperView ? 250 : 1;
-
-    if (up.contains('GOLDM')) return 10;
-    if (up.contains('SILVERM')) return 5;
-    if (up.contains('CRUDEOILM')) return 10;
-    if (up.contains('CRUDEOIL')) return 100;
-    if (up.contains('COPPER')) return 100;
-    if (up.contains('ZINCMINI')) return 100;
-    if (up.contains('BANKNIFTY')) return 30;
-    if (up.contains('FINNIFTY')) return 60;
-    if (up.contains('SENSEX')) return 20;
-    if (up.contains('NIFTYBEES')) return 100;
-    if (up.contains('BANKBEES')) return 40;
-    if (up.contains('NIFTY')) return 65;
-
-    final double baseCap = StrategyEngineService.parseInvestmentCapital(capitalReq);
-    final canon = StrategyEngineService.canonicalSymbol(instrument);
-    double ltp = LiveMarketDataService().getQuote(canon)?.ltp ?? 0.0;
-    if (ltp <= 0) {
-      if (canon.contains('TCS')) {
-        ltp = 3900.0;
-      } else if (canon.contains('INFY')) {
-        ltp = 1850.0;
-      } else if (canon.contains('SBIN')) {
-        ltp = 800.0;
-      } else if (canon.contains('HDFCBANK')) {
-        ltp = 1650.0;
-      } else if (canon.contains('RELIANCE')) {
-        ltp = 1250.0;
-      } else {
-        ltp = 1000.0;
-      }
-    }
-    if (!_isPaperView) {
-      return (baseCap / ltp).floor().clamp(1, 10);
-    }
-    return math.max(10, (baseCap / ltp).round());
+    // Strictly Qty 1 across every strategy (not more than 1)
+    return 1;
   }
 
   SavedAlgoStrategyRecord _recordFromTemplate(MarketplaceTemplate t, {required String status, int multiplier = 1}) {
-    final int safeMult = multiplier.clamp(1, 25);
+    const int safeMult = 1;
     final id = _isPaperView
         ? 'PPR-${t.id}'
         : 'USR-${DateTime.now().millisecondsSinceEpoch % 100000}';
@@ -7711,7 +7598,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
-                              children: [1, 2, 3, 5].map((m) {
+                              children: const [1].map((m) {
                                 final isSel = s.lotMultiplier == m;
                                 return InkWell(
                                   onTap: s.dailyCycleState == 'IN_TRADE'
@@ -8346,7 +8233,8 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                 timeframe: '${spec.timeframe} · Live',
                 strategyType: '${spec.side} · ${spec.productType}',
                 indicatorRule: '${spec.ruleSummary} • Target +${safeTgtPct.toStringAsFixed(1)}% (+₹${caps.targetInr.round()}) / SL -${safeSlPct.toStringAsFixed(isMini ? 2 : 1)}% (-₹${caps.slInr.round()})',
-                qty: safeExecQty,
+                qty: 1,
+                lotMultiplier: 1,
                 exchange: spec.exchange,
                 stopLossPct: safeSlPct,
                 targetPct: safeTgtPct,
@@ -8626,7 +8514,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                       children: [
                         const Text('SCALE:', style: TextStyle(fontSize: 8.8, fontWeight: FontWeight.w800, color: Color(0xFF64748B))),
                         const SizedBox(width: 5),
-                        for (final m in [1, 2, 3, 5])
+                        for (final m in const [1])
                           Padding(
                             padding: const EdgeInsets.only(right: 4),
                             child: InkWell(
@@ -8960,7 +8848,7 @@ class _AlgoStrategiesViewState extends State<AlgoStrategiesView>
                           children: [
                             const Text('Scale:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF475569))),
                             const SizedBox(width: 6),
-                            for (final m in [1, 2, 3, 5])
+                            for (final m in const [1])
                               Padding(
                                 padding: const EdgeInsets.only(right: 4),
                                 child: InkWell(

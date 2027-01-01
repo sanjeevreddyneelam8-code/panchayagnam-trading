@@ -2334,12 +2334,12 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
       {
         'sector': 'ENERGY',
         'id': 'CMD-CRUDE01',
-        'name': 'Crude Oil Mini Smart Trend (10 Qty)',
+        'name': 'Crude Oil Mini Smart Trend (1 Lot)',
         'symbol': 'CRUDEOILM',
         'legs': 'CRUDEOILM · EMA(9/21) + VWAP (${_getActiveExpiriesForSymbol('CRUDEOILM').first.futDate})',
         'side': 'BUY',
         'price': 7558.0,
-        'qty': 10,
+        'qty': 1,
         'cap': 25000.0,
         'col': const Color(0xFFEA580C),
       },
@@ -2351,7 +2351,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
         'legs': 'NATGASMINI · SuperTrend(10,2) + Vol (${_getActiveExpiriesForSymbol('NATGASMINI').first.futDate})',
         'side': 'BUY',
         'price': 251.0,
-        'qty': 250,
+        'qty': 1,
         'cap': 25000.0,
         'col': const Color(0xFFD97706),
       },
@@ -2363,7 +2363,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
         'legs': 'GOLDM · EMA(20) + VWAP Pullback (${_getActiveExpiriesForSymbol('GOLDM').first.futDate})',
         'side': 'BUY',
         'price': 123061.0,
-        'qty': 10,
+        'qty': 1,
         'cap': 120000.0,
         'col': const Color(0xFFCA8A04),
       },
@@ -2375,7 +2375,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
         'legs': 'SILVERM · Bollinger + RSI(14) (${_getActiveExpiriesForSymbol('SILVERM').first.futDate})',
         'side': 'BUY',
         'price': 152281.0,
-        'qty': 5,
+        'qty': 1,
         'cap': 120000.0,
         'col': const Color(0xFF64748B),
       },
@@ -2435,11 +2435,11 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
       List<({String symbol, String side, double price})> multiLegs = const [],
     }) async {
       final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
-      final rc = resolvedCapsFor(st, targetSym, mult);
+      const int safeMult = 1;
+      final rc = resolvedCapsFor(st, targetSym, safeMult);
       final double tgtInr = rc.tgtInr;
       final double slInr = rc.slInr;
-      final double baseCap1x = rc.cap / mult.clamp(1, 25);
-      final int safeMult = mult.clamp(1, 25);
+      final double baseCap1x = rc.cap;
       final bool isLiveAutoArmed = StrategyEngineService.isAutoExecuteArmed(isPaper: false);
       final liveRec = SavedAlgoStrategyRecord(
         id: 'LIVE-${st['id']}',
@@ -2562,20 +2562,20 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
 
     void saveAndNotifyPaper(Map<String, dynamic> st, String targetSym, int mult) {
       final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
-      final rc = resolvedCapsFor(st, targetSym, mult);
+      const int safeMult = 1;
+      final rc = resolvedCapsFor(st, targetSym, safeMult);
       final double tgtInr = rc.tgtInr;
       final double slInr = rc.slInr;
-      final double baseCap1x = rc.cap / mult.clamp(1, 25);
-      final int baseQty = st['qty'] as int;
+      final double baseCap1x = rc.cap;
       final rec = SavedAlgoStrategyRecord(
         id: 'PPR-${st['id']}',
         name: st['name'] as String,
         instrument: '$targetSym-FUT',
         timeframe: '5m Intraday',
         strategyType: 'MCX ${st['sector']}',
-        indicatorRule: '${st['legs']} (${mult}x) • Target +${rc.tgtPct.toStringAsFixed(1)}% (+₹${tgtInr.round()}) / SL -${rc.slPct.toStringAsFixed(2)}% (-₹${slInr.round()})',
-        qty: baseQty * mult,
-        lotMultiplier: mult,
+        indicatorRule: '${st['legs']} (1x) • Target +${rc.tgtPct.toStringAsFixed(1)}% (+₹${tgtInr.round()}) / SL -${rc.slPct.toStringAsFixed(2)}% (-₹${slInr.round()})',
+        qty: 1,
+        lotMultiplier: 1,
         exchange: 'MCX',
         stopLossPct: rc.slPct,
         targetPct: rc.tgtPct,
@@ -2748,7 +2748,7 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                       Text('Cap ₹${NumberFormat('#,##,##0').format(scaledCap.round())} · Tgt +${rc.tgtPct.toStringAsFixed(1)}% (+₹$tgtInr) · SL -${rc.slPct.toStringAsFixed(2)}% (-₹$slInr)', style: TextStyle(color: textSub, fontSize: 10.5)),
                       const SizedBox(height: 6),
                       Row(
-                        children: [1, 2, 3, 5].map((m) {
+                        children: const [1].map((m) {
                           final isSel = m == mult;
                           return Padding(
                             padding: const EdgeInsets.only(right: 4),
@@ -2853,10 +2853,10 @@ class _CommodityMarketViewState extends State<CommodityMarketView> {
                       const SizedBox(height: 2),
                       Text(legs, style: TextStyle(color: col, fontSize: 10.5, fontWeight: FontWeight.w700), maxLines: 1, overflow: TextOverflow.ellipsis),
                       const SizedBox(height: 2),
-                      Text('Qty $qtyScaled · Cap ₹${NumberFormat('#,##,##0').format(scaledCap.round())} · Tgt +${rc.tgtPct.toStringAsFixed(1)}% (+₹$tgtInr) / SL -${rc.slPct.toStringAsFixed(2)}% (-₹$slInr)', style: TextStyle(color: textSub, fontSize: 10), maxLines: 2, overflow: TextOverflow.ellipsis),
+                      Text('Qty 1 (1 Lot) · Cap ₹${NumberFormat('#,##,##0').format(scaledCap.round())} · Tgt +${rc.tgtPct.toStringAsFixed(1)}% (+₹$tgtInr) / SL -${rc.slPct.toStringAsFixed(2)}% (-₹$slInr)', style: TextStyle(color: textSub, fontSize: 10), maxLines: 2, overflow: TextOverflow.ellipsis),
                       const SizedBox(height: 6),
                       Row(
-                        children: [1, 2, 3, 5].map((m) {
+                        children: const [1].map((m) {
                           final isSel = m == mult;
                           return Padding(
                             padding: const EdgeInsets.only(right: 4),
